@@ -1,0 +1,32 @@
+# A proposed rule set for the champion and challenger comparison (Operations, Compare).
+# It is replayed over past cases and compared with the live rules; it decides nothing.
+# This example tries the data rule before the AI rule, to see how many verdicts would move.
+version: "2026.12-challenger-1"
+# Rules are tried in this order; the first whose evidence is on the board fires.
+order: [ai_wrong_failed_turn, data_wrong, ai_wrong, org_disagrees, belief_wrong]
+rules:
+  ai_wrong_failed_turn:
+    verdict: ai_wrong
+    needs: [context_cause.status]          # the turn failed outright: access gap, tool error or timeout
+  ai_wrong:
+    verdict: ai_wrong
+    needs: [answer_incorrect, context_cause]
+  data_wrong:
+    verdict: data_wrong
+    needs: [answer_correct, source_unhealthy]
+  org_disagrees:
+    verdict: org_disagrees
+    needs_any: [rating_split.team_lines, dual_definition]
+    not: [answer_incorrect]
+  belief_wrong:
+    verdict: belief_wrong
+    needs: [answer_correct, source_healthy, stated_expectation]
+    not: [source_unhealthy]
+confidence:
+  corroboration_bonus: 0.04     # each further finding that agrees
+  contradiction_penalty: 0.15   # each finding that disagrees
+  max_bonus: 0.08
+  precedent_bonus: 0.03
+  binding_precedent: 0.95
+# Verdicts a person always reviews, whatever the confidence.
+always_review: [belief_wrong, unresolved]

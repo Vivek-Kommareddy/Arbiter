@@ -59,6 +59,10 @@ def job(name: str, store, cfg) -> dict:
 
 def main() -> None:
     name = sys.argv[1] if len(sys.argv) > 1 else "all"
+    for pair in sys.argv[2:]:       # a deployment target passes its few settings as KEY=VALUE
+        key, _, value = pair.partition("=")
+        if key.startswith(("ARBITER_", "DATABRICKS_WAREHOUSE_ID")) and value:
+            os.environ[key] = value
     cfg = Config.load()
     store = open_store(cfg)
     if cfg.sim:

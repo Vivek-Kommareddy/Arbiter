@@ -34,8 +34,13 @@ class Config:
     def load(cls, path: str | os.PathLike | None = None, overrides: dict | None = None) -> "Config":
         p = Path(path or os.environ.get("ARBITER_CONFIG") or DEFAULT_PATH)
         data = yaml.safe_load(p.read_text()) or {}
-        if os.environ.get("ARBITER_MODE"):
-            data.setdefault("deployment", {})["mode"] = os.environ["ARBITER_MODE"]
+        # A deployment target sets these few values; everything else stays in the file.
+        for env, (section, key) in {"ARBITER_MODE": ("deployment", "mode"), "ARBITER_CLOUD": ("deployment", "cloud"), "ARBITER_REGION": ("deployment", "region"),
+                                    "ARBITER_ENVIRONMENT": ("deployment", "environment")}.items():
+            if os.environ.get(env):
+                data.setdefault(section, {})[key] = os.environ[env]
+        if os.environ.get("ARBITER_CATALOG"):
+            data["catalog"] = os.environ["ARBITER_CATALOG"]
         if overrides:
             data = _merge(data, overrides)
         return cls(data, p)

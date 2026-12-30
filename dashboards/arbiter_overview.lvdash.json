@@ -1,0 +1,561 @@
+{
+  "datasets": [
+    {
+      "name": "cases_by_state",
+      "displayName": "Cases in each state",
+      "query": "SELECT state, COUNT(*) AS cases FROM `main`.`arbiter_analytics`.cases WHERE planted = false GROUP BY state"
+    },
+    {
+      "name": "verdicts_by_week",
+      "displayName": "Verdicts issued per week",
+      "query": "SELECT CAST(created_at AS DATE) AS day, verdict, COUNT(*) AS verdicts FROM `main`.`arbiter_analytics`.verdicts WHERE superseded = false GROUP BY CAST(created_at AS DATE), verdict"
+    },
+    {
+      "name": "satisfaction_by_day",
+      "displayName": "Satisfaction estimate per day",
+      "query": "SELECT CAST(scored_at AS DATE) AS day, AVG(satisfaction) AS satisfaction, COUNT(*) AS turns FROM `main`.`arbiter_analytics`.scores GROUP BY CAST(scored_at AS DATE)"
+    },
+    {
+      "name": "ai_wrong_sub_causes",
+      "displayName": "Why the AI was wrong",
+      "query": "SELECT sub_cause, COUNT(*) AS cases FROM `main`.`arbiter_analytics`.cases WHERE cause = 'ai_wrong' AND planted = false GROUP BY sub_cause"
+    },
+    {
+      "name": "least_trusted_assets",
+      "displayName": "Least trusted assets",
+      "query": "SELECT asset, asset_type, domain, trust, low, high, volume FROM `main`.`arbiter_analytics`.asset_trust ORDER BY trust ASC LIMIT 25"
+    },
+    {
+      "name": "approvals_by_mode",
+      "displayName": "Approvals by mode",
+      "query": "SELECT mode, decision, COUNT(*) AS approvals FROM `main`.`arbiter_analytics`.approvals GROUP BY mode, decision"
+    },
+    {
+      "name": "fixes_by_state",
+      "displayName": "Fixes in each state",
+      "query": "SELECT type, state, COUNT(*) AS fixes FROM `main`.`arbiter_analytics`.fixes GROUP BY type, state"
+    },
+    {
+      "name": "overturned_by_rule",
+      "displayName": "Verdicts reviewed and overturned, by rule",
+      "query": "SELECT rule, COUNT(*) AS reviewed, SUM(CASE WHEN review_outcome = 'overturned' THEN 1 ELSE 0 END) AS overturned FROM `main`.`arbiter_analytics`.verdicts WHERE reviewer IS NOT NULL GROUP BY rule"
+    }
+  ],
+  "pages": [
+    {
+      "name": "overview",
+      "displayName": "Arbiter overview",
+      "layout": [
+        {
+          "widget": {
+            "name": "w_cases_by_state",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "cases_by_state",
+                  "fields": [
+                    {
+                      "name": "state",
+                      "expression": "`state`"
+                    },
+                    {
+                      "name": "cases",
+                      "expression": "`cases`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "state",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "state"
+                },
+                "y": {
+                  "fieldName": "cases",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "cases"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Cases in each state"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "w_verdicts_by_week",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "verdicts_by_week",
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    },
+                    {
+                      "name": "verdict",
+                      "expression": "`verdict`"
+                    },
+                    {
+                      "name": "verdicts",
+                      "expression": "`verdicts`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "day",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "day"
+                },
+                "y": {
+                  "fieldName": "verdicts",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "verdicts"
+                },
+                "color": {
+                  "fieldName": "verdict",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "verdict"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Verdicts issued per week"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 0,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "w_satisfaction_by_day",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "satisfaction_by_day",
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    },
+                    {
+                      "name": "satisfaction",
+                      "expression": "`satisfaction`"
+                    },
+                    {
+                      "name": "turns",
+                      "expression": "`turns`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "day",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "day"
+                },
+                "y": {
+                  "fieldName": "satisfaction",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "satisfaction"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Satisfaction estimate per day"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 6,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "w_ai_wrong_sub_causes",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ai_wrong_sub_causes",
+                  "fields": [
+                    {
+                      "name": "sub_cause",
+                      "expression": "`sub_cause`"
+                    },
+                    {
+                      "name": "cases",
+                      "expression": "`cases`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sub_cause",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "sub cause"
+                },
+                "y": {
+                  "fieldName": "cases",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "cases"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Why the AI was wrong"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 6,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "w_least_trusted_assets",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "least_trusted_assets",
+                  "fields": [
+                    {
+                      "name": "asset",
+                      "expression": "`asset`"
+                    },
+                    {
+                      "name": "asset_type",
+                      "expression": "`asset_type`"
+                    },
+                    {
+                      "name": "domain",
+                      "expression": "`domain`"
+                    },
+                    {
+                      "name": "trust",
+                      "expression": "`trust`"
+                    },
+                    {
+                      "name": "low",
+                      "expression": "`low`"
+                    },
+                    {
+                      "name": "high",
+                      "expression": "`high`"
+                    },
+                    {
+                      "name": "volume",
+                      "expression": "`volume`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "asset",
+                    "displayName": "asset"
+                  },
+                  {
+                    "fieldName": "asset_type",
+                    "displayName": "asset type"
+                  },
+                  {
+                    "fieldName": "domain",
+                    "displayName": "domain"
+                  },
+                  {
+                    "fieldName": "trust",
+                    "displayName": "trust"
+                  },
+                  {
+                    "fieldName": "low",
+                    "displayName": "low"
+                  },
+                  {
+                    "fieldName": "high",
+                    "displayName": "high"
+                  },
+                  {
+                    "fieldName": "volume",
+                    "displayName": "volume"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Least trusted assets"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 12,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "w_approvals_by_mode",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "approvals_by_mode",
+                  "fields": [
+                    {
+                      "name": "mode",
+                      "expression": "`mode`"
+                    },
+                    {
+                      "name": "decision",
+                      "expression": "`decision`"
+                    },
+                    {
+                      "name": "approvals",
+                      "expression": "`approvals`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "mode",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "mode"
+                },
+                "y": {
+                  "fieldName": "approvals",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "approvals"
+                },
+                "color": {
+                  "fieldName": "decision",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "decision"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Approvals by mode"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 12,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "w_fixes_by_state",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "fixes_by_state",
+                  "fields": [
+                    {
+                      "name": "type",
+                      "expression": "`type`"
+                    },
+                    {
+                      "name": "state",
+                      "expression": "`state`"
+                    },
+                    {
+                      "name": "fixes",
+                      "expression": "`fixes`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "type",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "type"
+                },
+                "y": {
+                  "fieldName": "fixes",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "fixes"
+                },
+                "color": {
+                  "fieldName": "state",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "state"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Fixes in each state"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 18,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "w_overturned_by_rule",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "overturned_by_rule",
+                  "fields": [
+                    {
+                      "name": "rule",
+                      "expression": "`rule`"
+                    },
+                    {
+                      "name": "reviewed",
+                      "expression": "`reviewed`"
+                    },
+                    {
+                      "name": "overturned",
+                      "expression": "`overturned`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "rule",
+                    "displayName": "rule"
+                  },
+                  {
+                    "fieldName": "reviewed",
+                    "displayName": "reviewed"
+                  },
+                  {
+                    "fieldName": "overturned",
+                    "displayName": "overturned"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Verdicts reviewed and overturned, by rule"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 18,
+            "width": 3,
+            "height": 6
+          }
+        }
+      ]
+    }
+  ]
+}
