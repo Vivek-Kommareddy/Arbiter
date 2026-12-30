@@ -8,11 +8,13 @@ The source tables (traces, annotations, audit logs) are only ever read.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
 import sqlite3
 import threading
+import time
 from datetime import datetime
 
 from board.schema import TABLES, ddl
@@ -20,6 +22,7 @@ from core import util
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _LOCATION = re.compile(r"^`?[A-Za-z_][\w\-]*`?(\.`?[A-Za-z_][\w\-]*`?){0,2}$")
+_mine = threading.local()
 _OPS = {"=", "!=", "<", "<=", ">", ">=", "in", "like"}
 
 
@@ -104,11 +107,19 @@ class Store:
         return " WHERE " + " AND ".join(parts)
 
     # -- public calls ---------------------------------------------------------
+    @staticmethod
+    def my_statements() -> int:
+        """Statements sent by the calling thread: what one worker spent on one case."""
+        return getattr(_mine, "n", 0)
+
+    statements = 0      # every SQL statement sent, counted: on a warehouse each one is a round trip
+
     def ensure_schema(self) -> None:
         for t in TABLES:
             self._run(ddl(t, self.dialect, self._table(t)), [])
 
     def insert(self, table: str, rows: list[dict] | dict) -> int:
+        self._touched(table)
         rows = [rows] if isinstance(rows, dict) else list(rows)
         if not rows:
             return 0
@@ -130,23 +141,45 @@ class Store:
         return len(rows)
 
     def select(self, table: str, where: dict | None = None, order: str | None = None,
-               limit: int | None = None, columns: list[str] | None = None) -> list[dict]:
+               limit: int | None = None, columns: list[str] | None = None, offset: int | None = None) -> list[dict]:
         cols = TABLES[table]["columns"]
         names = columns or list(cols)
         params: list = []
         sql = f"SELECT {', '.join(names)} FROM {self._table(table)}" + self._where(table, where, params)
         if order:
-            col, _, direction = order.partition(" ")
-            if col not in cols or direction.lower() not in ("", "asc", "desc"):
-                raise StoreError(f"bad order {order!r}")
-            sql += f" ORDER BY {col} {direction}"
+            parts = []
+            for piece in order.split(","):
+                col, _, direction = piece.strip().partition(" ")
+                if col not in cols or direction.lower() not in ("", "asc", "desc"):
+                    raise StoreError(f"bad order {order!r}")
+                parts.append(f"{col} {direction}".strip())
+            sql += " ORDER BY " + ", ".join(parts)
         if limit:
             sql += f" LIMIT {int(limit)}"
+        if offset:
+            sql += f" OFFSET {int(offset)}"
         return [{c: self._dec(cols[c], r.get(c)) for c in names} for r in self._run(sql, params)]
 
+    SETTINGS_TTL = float(os.environ.get("ARBITER_SETTINGS_TTL", "3"))   # seconds a setting read by one process may be reused
+
     def get(self, table: str, key) -> dict | None:
+        if table == "settings":
+            # Settings are read hundreds of times per case (switches, thresholds, budgets) and change rarely.
+            # A write in this process clears the cache at once; another process sees a change within SETTINGS_TTL,
+            # which is also how long the stop switch can take to reach a worker in another job.
+            cache = self.__dict__.setdefault("_settings", {})
+            hit = cache.get(key)
+            if hit and time.time() - hit[0] < self.SETTINGS_TTL:
+                return copy.deepcopy(hit[1])
+            rows = self.select(table, {"key": key}, limit=1)
+            cache[key] = (time.time(), rows[0] if rows else None)
+            return copy.deepcopy(cache[key][1])
         rows = self.select(table, {TABLES[table]["key"]: key}, limit=1)
         return rows[0] if rows else None
+
+    def _touched(self, table: str) -> None:
+        if table == "settings":
+            self.__dict__.setdefault("_settings", {}).clear()
 
     def count(self, table: str, where: dict | None = None) -> int:
         params: list = []
@@ -154,6 +187,7 @@ class Store:
         return int(rows[0]["n"])
 
     def update(self, table: str, where: dict, values: dict) -> None:
+        self._touched(table)
         if TABLES[table].get("append_only"):
             raise StoreError(f"{table} is append-only")
         cols = TABLES[table]["columns"]
@@ -173,7 +207,18 @@ class Store:
         else:
             self.update(table, {key: row[key]}, {k: v for k, v in row.items() if k != key})
 
+    def upsert_many(self, table: str, rows: list[dict]) -> int:
+        """Replace many whole rows in three statements, however many rows there are."""
+        key, rows = TABLES[table]["key"], list(rows)
+        if not rows:
+            return 0
+        latest = {r[key]: r for r in rows}
+        for start in range(0, len(latest), 500):
+            self.delete(table, {key: ("in", list(latest)[start:start + 500])})
+        return self.insert(table, list(latest.values()))
+
     def delete(self, table: str, where: dict) -> None:
+        self._touched(table)
         if TABLES[table].get("append_only"):
             raise StoreError(f"{table} is append-only")
         if not where:
@@ -218,6 +263,8 @@ class SqliteStore(Store):
 
     def _run(self, sql: str, params: list) -> list[dict]:
         with self._lock:
+            self.statements += 1
+            _mine.n = getattr(_mine, "n", 0) + 1
             cur = self._db.execute(sql, params)
             rows = [dict(r) for r in cur.fetchall()] if cur.description else []
             self._db.commit()
@@ -293,6 +340,8 @@ class DatabricksStore(Store):
 
     def _run(self, sql: str, params: list) -> list[dict]:
         with self._lock:
+            self.statements += 1
+            _mine.n = getattr(_mine, "n", 0) + 1
             with self._connect().cursor() as cur:
                 cur.execute(sql, {f"p{i}": v for i, v in enumerate(params)})
                 if not cur.description:

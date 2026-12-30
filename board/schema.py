@@ -54,7 +54,7 @@ TABLES: dict[str, dict] = {
         "pattern_key": "str", "domain": "str", "assets": "json", "cause": "str", "sub_cause": "str",
         "reach": "int", "impact": "int", "priority": "float", "owner": "str", "confidence": "float",
         "related_cases": "json", "planted": "bool", "expected_verdict": "str", "reopened": "int",
-        "note": "str", "opened_at": "ts", "updated_at": "ts", "closed_at": "ts"}},
+        "note": "str", "opened_at": "ts", "updated_at": "ts", "closed_at": "ts", "search": "str"}},
     "verdicts": {"tier": ANALYTICS, "key": "verdict_id", "columns": {
         "verdict_id": "str", "case_id": "str", "verdict": "str", "sub_cause": "str",
         "confidence": "float", "rule": "str", "rules_version": "str", "precedents": "json",
@@ -99,6 +99,20 @@ TABLES: dict[str, dict] = {
     "proposals": {"tier": ANALYTICS, "key": "proposal_id", "columns": {
         "proposal_id": "str", "kind": "str", "target": "str", "change": "json", "evidence": "json", "replay": "json",
         "state": "str", "proposed_by": "str", "decided_by": "str", "reason": "str", "created_at": "ts", "decided_at": "ts"}},
+    # -- running at volume: the work queue, question clusters, evaluation runs --------------------
+    "work": {"tier": ANALYTICS, "key": "work_id", "columns": {
+        "work_id": "str", "kind": "str", "subject": "str", "state": "str", "priority": "float", "attempts": "int",
+        "lease_owner": "str", "lease_until": "ts", "not_before": "ts", "error": "str", "seen": "str",
+        "result": "str", "duration_ms": "int", "statements": "int", "created_at": "ts", "updated_at": "ts"}},
+    "clusters": {"tier": ANALYTICS, "key": "cluster_id", "columns": {
+        "cluster_id": "str", "case_id": "str", "domain": "str", "slots": "str", "tokens": "json", "centroid": "json",
+        "members": "int", "joined_by_similarity": "int", "open": "bool", "updated_at": "ts"}},
+    "eval_set": {"tier": ANALYTICS, "key": "item_id", "columns": {
+        "item_id": "str", "case_id": "str", "label": "str", "source": "str", "findings": "json", "precedents": "json",
+        "domain": "str", "frozen_at": "ts"}},
+    "eval_runs": {"tier": ANALYTICS, "key": "run_id", "columns": {
+        "run_id": "str", "label": "str", "subject": "str", "candidate": "json", "metrics": "json", "baseline": "json",
+        "passed": "bool", "reasons": "json", "by": "str", "time": "ts"}},
     "settings": {"tier": ANALYTICS, "key": "key", "columns": {
         "key": "str", "value": "json", "updated_by": "str", "updated_at": "ts"}},
 }

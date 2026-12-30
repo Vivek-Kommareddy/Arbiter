@@ -201,3 +201,54 @@ def seed(store, cfg, by: str = "fixtures", seed_value: int = 7, attach: bool = T
         set_setting(store, "sources", sources, by)
     set_setting(store, "sim.expected", data["expected"], by)
     return data
+
+
+# -- a stream of invented traffic, for the load test ---------------------------------------------
+FILLER = ["Can you tell me {q}", "{q}", "{q}", "Quick one: {q}", "{q} Thanks", "Hi, {q}", "I need this today: {q}", "{q}", "For my report: {q}"]
+
+
+def stream(n: int, start, end, seed_value: int = 1, tag: str = "ld", down_rate: float = 0.45) -> dict:
+    """`n` invented responses spread between two times, with thumbs and the answer key.
+
+    Popular questions repeat (a few metrics take most of the traffic), wording varies, and
+    people who get a wrong answer complain `down_rate` of the time. Returns traces,
+    annotations and expected verdicts in the same shapes as `build`.
+    """
+    rng = random.Random(seed_value)
+    people = W.people()
+    names = [m for m in W.METRICS if m != "provider_satisfaction"]
+    weights = [9, 3, 6, 3, 1, 2, 6, 2, 3, 2, 3, 2][:len(names)]
+    span = max(1.0, (end - start).total_seconds())
+    out = {"traces": [], "annotations": [], "expected": {}}
+    for i in range(n):
+        person, team = rng.choice(people)
+        when = start + timedelta(seconds=span * (i + rng.random()) / n)
+        metric = rng.choices(names, weights)[0]
+        window = rng.choice(list(W.WINDOWS))
+        segment = rng.choice(W.METRICS[metric]["seg"]) if rng.random() < 0.35 else None
+        if metric == "member_churn":
+            segment = None          # the invented data fault is on the unsegmented figure only
+        q = rng.choice(FILLER).format(q=W.phrase(metric, window, segment, rng.randrange(5)))
+        a = W.genie_answer(q, team)
+        calls = [dict(SQL_TOOL, arguments={"statement": f"SELECT ... FROM {a['cited'][0]}"})] if a.get("cited") else []
+        tid = f"{tag}-{seed_value}-{i:06d}"
+        out["traces"].append({
+            "trace_id": tid, "request_time": util.iso(when), "conversation_id": f"c{tid}", "user": person, "channel": rng.choice(CHANNELS),
+            "request": {"question": q}, "response": {"answer": a["text"]}, "cited_assets": a.get("cited", []), "status": a["status"], "error": a.get("error"),
+            "duration_ms": int(rng.uniform(1800, 14000)), "tool_calls": calls, "agent": a.get("agent"), "sql": a.get("sql")})
+        verdict, sub = W.expected_verdict(W.parse(q), team)
+        r = rng.random()
+        down = (verdict == "ai_wrong" and r < down_rate) or (verdict in ("data_wrong", "org_disagrees", "belief_wrong") and r < down_rate / 3) or r < 0.004
+        if down:
+            out["annotations"].append({"annotation_id": f"an-{tid}", "trace_id": tid, "user": person, "value": "thumbs_down", "created_at": util.iso(when + timedelta(seconds=20))})
+            if metric in W.BELIEF:      # someone who disbelieves a right answer says what they expected, as in the labelled scenarios
+                way, value = W.BELIEF[metric]
+                remark = f"That seems {way}, I expected around {value}." if value else f"That looks {way} to me."
+                out["traces"].append({
+                    "trace_id": tid + "r", "request_time": util.iso(when + timedelta(seconds=45)), "conversation_id": f"c{tid}", "user": person, "channel": "web",
+                    "request": {"question": remark}, "response": {"answer": "I computed this from the cited source for the period you asked about."},
+                    "cited_assets": [], "status": "ok", "error": None, "duration_ms": 2400, "tool_calls": [], "agent": None, "sql": None})
+            out["expected"][tid] = {"verdict": verdict, "sub_cause": sub, "scenario": "load"}
+        elif verdict == "unresolved" and r > 0.75:
+            out["annotations"].append({"annotation_id": f"an-{tid}", "trace_id": tid, "user": person, "value": "thumbs_up", "created_at": util.iso(when + timedelta(seconds=20))})
+    return out

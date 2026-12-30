@@ -20,13 +20,24 @@ def _verdicts(store) -> dict[str, dict]:
 
 
 def _questions(store, turn_ids) -> dict[str, dict]:
-    return {t["turn_id"]: t for t in store.select("turns_redacted", {"turn_id": ("in", list(turn_ids))})}
+    ids, out = list(turn_ids), {}
+    for i in range(0, len(ids), 500):
+        out.update({t["turn_id"]: t for t in store.select("turns_redacted", {"turn_id": ("in", ids[i:i + 500])})})
+    return out
 
 
 def case_rows(store, cases: list[dict]) -> list[dict]:
     qs = _questions(store, {c["turn_id"] for c in cases})
-    verdicts = _verdicts(store)
-    waiting = Counter(f["case_id"] for f in store.select("fixes", {"state": "awaiting_approval"}, columns=["case_id"]))
+    if len(cases) <= 250:       # a page: read only what the page shows
+        ids = [c["case_id"] for c in cases]
+        verdicts = {}
+        for v in store.select("verdicts", {"case_id": ("in", ids)}, order="created_at asc"):
+            if not v["superseded"]:
+                verdicts[v["case_id"]] = v
+        waiting = Counter(f["case_id"] for f in store.select("fixes", {"state": "awaiting_approval", "case_id": ("in", ids)}, columns=["case_id"]))
+    else:
+        verdicts = _verdicts(store)
+        waiting = Counter(f["case_id"] for f in store.select("fixes", {"state": "awaiting_approval"}, columns=["case_id"]))
     out = []
     for c in cases:
         t = qs.get(c["turn_id"]) or {}

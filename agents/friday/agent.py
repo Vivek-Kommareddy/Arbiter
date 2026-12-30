@@ -36,6 +36,7 @@ needed it goes to a person, and only an admin can reinstate it, with a reason.
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import yaml
@@ -61,6 +62,7 @@ SETTLED_SKIPS = ("verifier", "diagnoser", "hunter", "analyst")       # immune me
 CONTRADICTIONS = [("answer_correct", "answer_incorrect"), ("source_healthy", "source_unhealthy"), ("stated_expectation", "no_expectation")]
 BRIEF_SCHEMA = {"summary": "text:600", "risk": "enum:low|medium|high"}
 PROMPT = Path(__file__).with_name("prompt.md")
+_local = threading.local()
 
 
 def charter(agent: str) -> dict:
@@ -147,10 +149,21 @@ def contradictions(findings: list[dict]) -> list[tuple[str, str]]:
 
 # ---- the investigation ------------------------------------------------------------------------
 def supervise(store, cfg, platform, case: dict) -> dict:
-    """Run one case's investigation. Returns {settled, steps, cost, hold}."""
-    case_id, ctx = case["case_id"], Ctx(store, cfg, platform, case)
+    """Run one case's investigation. Returns {settled, known, steps, cost, hold}."""
     for table in ("messages", "beliefs"):          # an investigation that runs again starts a clean thread
-        store.delete(table, {"case_id": case_id})
+        store.delete(table, {"case_id": case["case_id"]})
+    snapshots: list[dict] = []
+    _local.snapshots = snapshots
+    try:
+        with messages.buffered(store, case["case_id"]):
+            return _supervise(store, cfg, platform, case)
+    finally:
+        store.insert("beliefs", snapshots)          # the whole belief trail in one write
+        _local.snapshots = None
+
+
+def _supervise(store, cfg, platform, case: dict) -> dict:
+    case_id, ctx = case["case_id"], Ctx(store, cfg, platform, case)
     turn = store.get("turns", case["turn_id"]) or {}
     binding = [p for p in precedents.for_case(store, case) if p["binding"]]
     from core.pipeline import covering_case
@@ -169,6 +182,7 @@ def supervise(store, cfg, platform, case: dict) -> dict:
     messages.post(store, case_id, NAME, "all", "plan", {"steps": order, "reason": settled or ("playbook" if favourite else "information_gain"), "top": top, "p": round(p, 3),
                                                          "budget": float(cfg.get("budget.case_cost_cap", 8.0))})
     ran: set[str] = set()
+    ran_ok: list[str] = []
     while remaining and step < 12:
         ready = [a for a in remaining if all(d in ran or d not in ROSTER or (settled and d in SETTLED_SKIPS) for d in reasoning.EXPERIMENTS[a]["after"])]
         if not ready:
@@ -196,9 +210,7 @@ def supervise(store, cfg, platform, case: dict) -> dict:
         if agent == "analyst" and ROSTER[agent].last_call.get("status") in ("injection", "off_schema", "unparsed"):
             strike(store, case_id, agent, "model_output_" + ROSTER[agent].last_call["status"], "output_discarded", {"model": ROSTER[agent].last_call.get("model")})
         rows = inspect(store, case_id, agent, rows)
-        row = health(store, agent)
-        row["runs"] += 1
-        _save(store, row)
+        ran_ok.append(agent)
         cost = sum(r["cost"] or 0 for r in rows)
         total_cost += cost
         messages.post(store, case_id, agent, NAME, "report", {"claims": [r["claim"] for r in rows], "detail": _detail(rows)},
@@ -219,9 +231,15 @@ def supervise(store, cfg, platform, case: dict) -> dict:
     _brief(store, cfg, platform, case_id, belief, findings, hold)
     hold = list(dict.fromkeys(hold))
     messages.post(store, case_id, NAME, "rules", "handoff", {"steps": step, "cost": round(total_cost, 3), "next": "a person reviews" if hold else "the rules decide", "hold": hold})
-    row = health(store, NAME)
-    row["runs"] += 1
-    _save(store, row)
+    known_health = {h["agent"]: h for h in store.select("agent_health")}
+    for a in ran_ok + [NAME]:                       # one read, then one small write per agent that ran
+        if a in known_health:
+            store.update("agent_health", {"agent": a}, {"runs": known_health[a]["runs"] + 1, "updated_at": util.iso()})
+        else:
+            try:
+                _save(store, {**health(store, a), "runs": 1})
+            except Exception:                       # another worker recorded this agent's first run a moment ago
+                store.update("agent_health", {"agent": a}, {"runs": 2, "updated_at": util.iso()})
     activity(store, NAME, "investigation.closed", case_id, {"steps": step, "hold": hold, "top": belief.ranked()[0][0], "entropy": round(belief.entropy(), 3)}, total_cost)
     return {"settled": settled, "known": known, "steps": step, "cost": total_cost, "hold": hold}
 
@@ -270,7 +288,7 @@ def _detail(rows: list[dict]) -> str:
 
 
 def _snapshot(store, case_id: str, step: int, after: str, belief) -> None:
-    store.insert("beliefs", {"belief_id": util.new_id("blf"), "case_id": case_id, "step": step, "after": after,
+    _local.snapshots.append({"belief_id": util.new_id("blf"), "case_id": case_id, "step": step, "after": after,
                              "posterior": {h: round(v, 4) for h, v in belief.p.items()}, "entropy": round(belief.entropy(), 4),
                              "top": belief.ranked()[0][0], "time": util.iso()})
 

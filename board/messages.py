@@ -10,6 +10,8 @@ rights may read it, and no agent ever does.
 from __future__ import annotations
 
 import re
+import threading
+from contextlib import contextmanager
 
 from core import util
 
@@ -67,10 +69,35 @@ def post(store, case_id: str | None, sender: str, recipient: str, kind: str, pay
     for k, v in payload.items():
         _check(k, v)
     mid = util.new_id("msg")
-    seq = store.count("messages", {"case_id": case_id}) if case_id else 0
-    store.insert("messages", {"message_id": mid, "case_id": case_id, "seq": seq, "time": util.iso(), "sender": sender, "recipient": recipient,
-                              "kind": kind, "payload": payload, "confidence": confidence, "cost": round(cost, 4), "reply_to": reply_to})
+    buf = getattr(_local, "buffers", {}).get((id(store), case_id))
+    seq = len(buf) if buf is not None else store.count("messages", {"case_id": case_id}) if case_id else 0
+    row = {"message_id": mid, "case_id": case_id, "seq": seq, "time": util.iso(), "sender": sender, "recipient": recipient,
+           "kind": kind, "payload": payload, "confidence": confidence, "cost": round(cost, 4), "reply_to": reply_to}
+    if buf is not None:
+        buf.append(row)
+    else:
+        store.insert("messages", row)
     return mid
+
+
+_local = threading.local()
+
+
+@contextmanager
+def buffered(store, case_id: str):
+    """Hold one investigation's messages in memory and write them in a single statement.
+
+    An investigation posts 20 to 30 messages. Written one at a time that is 50 or more round trips to
+    the warehouse; buffered it is one. The buffer is per thread, so parallel workers do not mix threads.
+    """
+    if not hasattr(_local, "buffers"):
+        _local.buffers = {}
+    key = (id(store), case_id)
+    _local.buffers[key] = []
+    try:
+        yield
+    finally:
+        store.insert("messages", _local.buffers.pop(key))
 
 
 def _w(v) -> str:

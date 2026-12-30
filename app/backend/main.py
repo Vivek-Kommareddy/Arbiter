@@ -65,6 +65,12 @@ def demo_seed() -> None:
     for c in close:
         pipeline.second_look(STORE, cfg(), c["case_id"], "sim-reviewer", False, "Simulated second look on invented data: the definition page exists under another name.")
     learning.sweep(STORE, cfg())
+    from core import evals
+    evals.nightly(STORE, cfg())
+    recorded = ROOT / "docs" / "loadtest-result.json"      # the last load test recorded in this repository, shown on System health
+    if recorded.exists():
+        import json
+        set_setting(STORE, "loadtest.last", json.loads(recorded.read_text()), "demo")
 
 
 @app.exception_handler(ValueError)
@@ -142,8 +148,10 @@ def overview(user=Depends(current_user)):
 
 
 @app.get("/api/cases")
-def cases(state: str | None = None, cause: str | None = None, domain: str | None = None, q: str | None = None, planted: bool = False, user=Depends(current_user)):
-    where = {}
+def cases(state: str | None = None, cause: str | None = None, domain: str | None = None, q: str | None = None, planted: bool = False,
+          page: int = 1, page_size: int = 50, user=Depends(current_user)):
+    """One page of cases, filtered and searched in the store, never in the app: the list stays fast at any size."""
+    where: dict = {"planted": planted}
     if state == "open":
         where["state"] = ("in", list(views.OPEN))
     elif state:
@@ -152,10 +160,16 @@ def cases(state: str | None = None, cause: str | None = None, domain: str | None
         where["cause"] = cause
     if domain:
         where["domain"] = domain
-    rows = views.case_rows(STORE, [c for c in STORE.select("cases", where, order="priority desc") if bool(c["planted"]) == planted])
-    if q:
-        rows = [r for r in rows if q.lower() in (r["question"] or "").lower() or q.lower() in r["case_id"]]
-    return {"cases": rows, "domains": sorted({c["domain"] for c in STORE.select("cases", columns=["domain"]) if c["domain"]})}
+    q = (q or "").strip().lower()
+    if q.startswith("case_") or q.startswith("case-"):
+        where["case_id"] = ("like", q + "%")
+    elif q:
+        where["search"] = ("like", "%" + q.replace("%", "").replace("_", " ") + "%")
+    page, page_size = max(1, page), max(1, min(200, page_size))
+    total = STORE.count("cases", where)
+    rows = STORE.select("cases", where, order="priority desc, opened_at desc", limit=page_size, offset=(page - 1) * page_size)
+    return {"cases": views.case_rows(STORE, rows), "total": total, "page": page, "page_size": page_size, "pages": max(1, -(-total // page_size)),
+            "domains": sorted({c["domain"] for c in STORE.select("cases", columns=["domain"]) if c["domain"]})}
 
 
 @app.get("/api/cases/{case_id}")
@@ -506,6 +520,54 @@ def proposal_decide(proposal_id: str, body: Decision, user=Depends(current_user)
         raise HTTPException(400, "decision must be approved or rejected")
     learning.decide_proposal(STORE, cfg(), proposal_id, user["email"], body.decision == "approved", body.reason)
     return agents_view.learning(STORE, cfg())
+
+
+@app.get("/api/health")
+def system_health(hours: int = 24, user=Depends(current_user)):
+    need(user, "admin", "governance", "approver", "reviewer")
+    from core import health
+    return health.snapshot(STORE, cfg(), max(1, min(72, hours)))
+
+
+@app.post("/api/health/work/{work_id}/retry")
+def retry_work(work_id: str, user=Depends(current_user)):
+    need(user, "admin")
+    from core import queue
+    try:
+        queue.retry(STORE, work_id, user["email"])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"ok": True}
+
+
+@app.get("/api/quality")
+def quality(user=Depends(current_user)):
+    need(user, "admin", "governance", "approver", "reviewer")
+    return agents_view.quality(STORE, cfg())
+
+
+@app.post("/api/quality/run")
+def quality_run(user=Depends(current_user)):
+    need(user, "admin")
+    from core import evals
+    frozen = evals.freeze(STORE, cfg())
+    result = evals.run(STORE, cfg(), "Run from the app", "current", by=user["email"])
+    return {"set": frozen, "passed": result["passed"], "reasons": result["reasons"]}
+
+
+class WhatIf(BaseModel):
+    review_confidence: float
+
+
+@app.post("/api/quality/what-if")
+def quality_what_if(body: WhatIf, user=Depends(current_user)):
+    """Score a different review threshold against the labelled set, without saving or changing anything."""
+    need(user, "admin", "governance")
+    from core import evals
+    if not 0 < body.review_confidence <= 1:
+        raise HTTPException(400, "The threshold must be between 0 and 1.")
+    r = evals.run(STORE, cfg(), "What if", "what_if", threshold=body.review_confidence, by=user["email"], save=False)
+    return {"candidate": r["candidate"], "metrics": {k: v for k, v in r["metrics"].items() if k != "wrong"}, "baseline": r["baseline"], "passed": r["passed"], "reasons": r["reasons"]}
 
 
 @app.post("/api/sim/reset")

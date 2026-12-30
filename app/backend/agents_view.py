@@ -129,3 +129,29 @@ def learning(store, cfg) -> dict:
             "proposals": store.select("proposals", order="created_at desc"),
             "recent": [_msg(m) for m in store.select("messages", {"kind": "learn"}, order="time desc", limit=20)],
             "thresholds": {"review_confidence": cfg.threshold("review_confidence", 0.7)}}
+
+
+def quality(store, cfg) -> dict:
+    """The labelled set, the latest scorecard, the history of runs, and what a different threshold would do."""
+    from core import evals
+    from rules import engine
+    items = store.select("eval_set")
+    runs = store.select("eval_runs", order="time desc", limit=60)
+    current = next((r for r in runs if r["subject"] == "current"), None)
+    threshold = cfg.threshold("review_confidence", 0.7)
+    rules = engine.load_rules()
+    sweep = []
+    for t in (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95):
+        m = evals.score(items, rules, t) if items else None
+        if m:
+            sweep.append({"threshold": t, "review_rate": m["review_rate"], "escaped": m["escaped"], "accuracy": m["accuracy"], "current": abs(t - threshold) < 1e-9})
+    labels, sources = Counter(i["label"] for i in items), Counter(i["source"] for i in items)
+    return {
+        "set": {"size": len(items), "min_items": evals.MIN_ITEMS, "labels": [{"label": k, "n": v} for k, v in labels.most_common()],
+                "sources": [{"source": k, "n": v} for k, v in sources.most_common()], "newest": max((i["frozen_at"] for i in items), default=None)},
+        "current": current and {"time": current["time"], "passed": current["passed"], "reasons": current["reasons"], "metrics": current["metrics"], "candidate": current["candidate"]},
+        "history": [{"run_id": r["run_id"], "time": r["time"], "label": r["label"], "kind": "current" if r["subject"] == "current" else "candidate", "passed": r["passed"], "reasons": r["reasons"],
+                     "n": r["metrics"]["n"], "accuracy": r["metrics"]["accuracy"], "cause_accuracy": r["metrics"]["cause_accuracy"], "escaped": r["metrics"]["escaped"],
+                     "review_rate": r["metrics"]["review_rate"], "calibration_error": r["metrics"]["calibration_error"], "by": r["by"]} for r in runs],
+        "sweep": sweep, "threshold": threshold, "tolerance": evals.TOLERANCE,
+    }

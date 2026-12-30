@@ -129,6 +129,7 @@ features:
   metric_view_verifier: false # second route for the Verifier
   ontology_mcp: false         # draft pages into Ontology Manager
   hosted_models: false        # Databricks-hosted model endpoints only
+  clustering: true            # group near-identical complaints into one case (intake/cluster.py)
   model_judge: false          # a hosted model judges answers that hold no number; off until it has earned it
   managed_memory: false       # else patterns stay in a governed table
   unity_gateway: false
@@ -160,6 +161,7 @@ models:
   default: ""        # for example a Foundation Model API endpoint name from the Serving page
   analyst: ""        # deep-dive hypotheses: use the strongest reasoning model the workspace hosts
   brief: ""          # FRIDAY's brief for the reviewer: a fast, cheap model is enough
+  embedding: ""      # optional embedding endpoint for grouping similar complaints; empty = local vectors
   judge: ""          # the answer-quality judge (off until it agrees with people on labelled turns)
 
 # ---- Thresholds ---------------------------------------------------------------
@@ -176,6 +178,7 @@ thresholds:
   recall_min_tier: 2
   region_similarity: 0.6
   trust_drop: 0.15
+  cluster_similarity: 0.8       # a new complaint joins an open case above this, if its time window and numbers match
   overturn_alarm: 0.2
   earned_autonomy_clean_runs: 20
   watch_days: 14
@@ -191,6 +194,25 @@ budget:
   case_cost_cap: 8.0              # FRIDAY stops paying for experiments on one case past this
   quiet_hours_utc: [1, 5]         # reruns only inside this window; [] means any time
   enforce_quiet_hours: false
+
+# ---- Intake --------------------------------------------------------------------
+intake:
+  lookback_minutes: 30    # each run re-reads this far behind its checkpoint, so rows that land late are not lost
+
+# ---- The work queue ------------------------------------------------------------
+queue:
+  workers: 1              # workers inside one job run; the bundle also runs several worker tasks side by side
+  lease_seconds: 900      # a worker that has not finished a case in this time is presumed dead
+  max_attempts: 4         # then the case is set aside for a person
+  backoff_seconds: 30     # wait before the first retry; doubles each time
+
+# ---- Service targets (System health) --------------------------------------------
+slo:
+  time_to_verdict_p95_minutes: 30     # from a case opening to its first verdict
+  oldest_queued_minutes: 20           # nothing waits in the queue longer than this
+  set_aside_max: 0                    # cases that failed every retry
+  held_for_person_share_max: 0.35     # share of investigations FRIDAY sends to a person
+  design_rate_per_hour: 500           # responses an hour this deployment is sized for
 
 # ---- Approval modes -----------------------------------------------------------
 # Manual is the default for every fix type. A workspace admin turns auto on, one

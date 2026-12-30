@@ -222,6 +222,12 @@ def decide_proposal(store, cfg, proposal_id: str, by: str, approve: bool, reason
     if len((reason or "").strip()) < 10:
         raise ValueError("a written reason of at least 10 characters is required")
     if approve:
+        from core import evals              # no change to how verdicts are reached ships without a scorecard
+        evals.freeze(store, cfg)
+        candidate = evals.run(store, cfg, f"Proposal: {p['kind']} {p['target']}", proposal_id,
+                              threshold=p["change"]["to"] if p["kind"] == "threshold" else None, by=by)
+        if not candidate["passed"]:
+            raise ValueError("this change fails the evaluation and cannot be approved: " + "; ".join(candidate["reasons"]))
         if p["kind"] == "threshold":
             over = setting(store, "thresholds", {}) or {}
             over[p["target"]] = p["change"]["to"]

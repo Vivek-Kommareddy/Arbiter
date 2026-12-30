@@ -257,17 +257,18 @@ def _learn(store, cfg, platform, case) -> None:
 STEPS = {"open": _open, "enrich": _enrich, "investigate": _investigate, "verdict": _verdict, "act": _act, "prove": _prove, "close": _close}
 
 
-def run(store, cfg, platform, limit: int = 200) -> dict:
-    """Work every case that can move, most important first."""
+def run(store, cfg, platform, limit: int = 200, workers: int | None = None) -> dict:
+    """Work every case that can move, most important first, through the queue (core/queue.py)."""
+    from core import queue
     cfg = effective(cfg, store)
     approvals.release_held(store, cfg, platform)
-    cases = [c for c in store.select("cases") if c["state"] in STEPS]
-    cases.sort(key=lambda c: (-(c["priority"] or 0), c["opened_at"]))
-    out: dict[str, int] = {}
-    for case in cases[:limit]:
-        if controls.stopped(store):
-            break
-        state = advance(store, cfg, platform, case["case_id"])
-        out[state] = out.get(state, 0) + 1
-    activity(store, ACTOR, "pipeline.run", "", out)
+    queued = queue.fill(store, STEPS)
+
+    def handle(item):
+        state = advance(store, cfg, platform, item["subject"])
+        case = store.get("cases", item["subject"])
+        return state, f"{case['state']}@{case['updated_at']}"
+
+    out = queue.drain(store, cfg, platform, handle, workers or int(cfg.get("queue.workers", 1)), limit)
+    activity(store, ACTOR, "pipeline.run", "", {**out, "queued": queued})
     return out

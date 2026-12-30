@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PATH = ROOT / "config" / "arbiter.yaml"
 
 # Sections an admin may override at runtime (stored in the `settings` table).
-RUNTIME_SECTIONS = ("sources", "features", "approval", "roles", "thresholds", "budget", "endpoints", "identities", "models")
+RUNTIME_SECTIONS = ("sources", "features", "approval", "roles", "thresholds", "budget", "endpoints", "identities", "models", "queue", "slo", "intake")
 
 
 def _merge(base: dict, over: dict) -> dict:

@@ -2,9 +2,11 @@
 
 Reads the attached source tables (never writes to them), redacts before
 anything enters the analytics tier, and opens cases. Safe to run repeatedly:
-each source has a watermark.
+each source has a checkpoint, re-read with an overlap so late rows are not lost.
 """
 from __future__ import annotations
+
+from datetime import timedelta
 
 from board.cases import domain_of, open_case
 from core import privacy, util
@@ -27,13 +29,18 @@ def _read(store, cfg, kind, limit=None):
         return [], mapping, None
     time_path = mapping.get("time") or ""
     time_col = time_path if time_path and "." not in time_path else None
-    mark = setting(store, f"intake.watermark.{kind}")
+    saved = setting(store, f"intake.watermark.{kind}")
+    # Rows land late: a trace stamped 10:02 can arrive after one stamped 10:05 was read. Reading strictly after
+    # the checkpoint would lose it for good. So each run re-reads a window behind the checkpoint, and everything
+    # downstream ignores what it has already taken (turns by id, thumbs by latest value, shares as a set).
+    back = float(cfg.get("intake.lookback_minutes", 30) or 0)
+    mark = util.iso(util.parse_ts(saved) - timedelta(minutes=back)) if saved and back else saved
     rows = store.read_source(location, time_col, mark, limit)
     out = [mapped(r, mapping) for r in rows]
     if mark and not time_col:      # nested time column: filter here
         out = [r for r in out if r.get("time") and util.iso(r["time"]) > mark]
     newest = max((util.iso(r["time"]) for r in out if r.get("time")), default=None)
-    return out, mapping, newest
+    return out, mapping, max(newest, saved) if newest and saved else newest
 
 
 def run(store, cfg, limit: int | None = None) -> dict:
@@ -118,12 +125,20 @@ def run(store, cfg, limit: int | None = None) -> dict:
 
     # -- signals and scores for every conversation touched --------------------------
     opened = []
-    for conv in sorted(touched):
-        turns = store.select("turns", {"conversation_id": conv}, order="time asc")
+    signal_rows, score_rows = [], []          # written once at the end: two tables, a handful of statements, any volume
+    convs = sorted(touched)
+    by_conv: dict[str, list[dict]] = {}
+    for i in range(0, len(convs), 400):                 # every touched conversation in a few reads, not two reads each
+        for t in store.select("turns", {"conversation_id": ("in", convs[i:i + 400])}, order="time asc"):
+            by_conv.setdefault(t["conversation_id"], []).append(t)
+    all_ids = [t["turn_id"] for ts in by_conv.values() for t in ts]
+    old: dict[str, dict] = {}
+    for i in range(0, len(all_ids), 400):
+        old.update({s["turn_id"]: s for s in store.select("signals", {"turn_id": ("in", all_ids[i:i + 400])})})
+    for conv in convs:
+        turns = by_conv.get(conv)
         if not turns:
             continue
-        ids = [t["turn_id"] for t in turns]
-        old = {s["turn_id"]: s for s in store.select("signals", {"turn_id": ("in", ids)})}
         fresh = conversation_signals(turns, all_shares.get(conv, []), cfg)
         for t in turns:
             s = fresh[t["turn_id"]]
@@ -131,16 +146,21 @@ def run(store, cfg, limit: int | None = None) -> dict:
             s["thumb"], s["thumb_time"] = prev.get("thumb"), prev.get("thumb_time")
             if t["turn_id"] in thumbs and (not s["thumb_time"] or thumbs[t["turn_id"]][1] >= s["thumb_time"]):
                 s["thumb"], s["thumb_time"] = thumbs[t["turn_id"]]
-            store.upsert("signals", {"turn_id": t["turn_id"], **s})
+            signal_rows.append({"turn_id": t["turn_id"], **s})
             score = satisfaction(s, t["status"])
-            store.upsert("scores", {"turn_id": t["turn_id"], **score, "scored_at": util.iso()})
+            score_rows.append({"turn_id": t["turn_id"], **score, "scored_at": util.iso()})
             newly_down = s["thumb"] == "down" and prev.get("thumb") != "down"
             silent = (s["thumb"] is None and score["satisfaction"] < cfg.threshold("silent_failure_score", 0.25)
                       and (not prev or t["turn_id"] in {n["turn_id"] for n in new_turns}))
             if newly_down or silent:
                 opened.append((t, "thumbs_down" if newly_down else "silent_failure", s))
+    if cfg.flag("clustering"):
+        from intake import cluster
+        cluster.learn_words(store, [(t["question"], t.get("domain")) for t in redacted if t.get("question")])
+    store.upsert_many("signals", signal_rows)
+    store.upsert_many("scores", score_rows)
     for turn, trigger, s in sorted(opened, key=lambda x: x[0]["time"]):
-        _, what = open_case(store, turn, trigger, s)
+        _, what = open_case(store, turn, trigger, s, cfg=cfg)
         if what in ("opened", "joined", "reopened"):
             stats[f"cases_{what}"] += 1
 

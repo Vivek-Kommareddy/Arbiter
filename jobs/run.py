@@ -31,8 +31,8 @@ def job(name: str, store, cfg) -> dict:
         return gate.check(store, cfg)
     if name == "intake":
         return intake.run(store, cfg)
-    if name == "investigate":
-        return pipeline.run(store, cfg, platform)
+    if name in ("investigate", "worker"):       # several `worker` tasks may run side by side: the queue's leases keep them apart
+        return pipeline.run(store, cfg, platform, limit=int(os.environ.get("ARBITER_WORK_LIMIT") or 200))
     if name == "benchmark":
         return {"harvest": benchmark.harvest(store, eff, platform), "reverify": benchmark.reverify(store, eff, platform)}
     if name == "sentinel":
@@ -48,6 +48,12 @@ def job(name: str, store, cfg) -> dict:
         if planted:
             pipeline.advance(store, cfg, platform, planted)
         return {"planted": planted, **auditor.run(store, cfg, platform)}
+    if name == "health":
+        from core import health
+        return health.check(store, eff)
+    if name == "evals":
+        from core import evals
+        return evals.nightly(store, eff)
     if name == "learning":
         from core import judge, learning
         out = learning.sweep(store, eff)
@@ -59,7 +65,7 @@ def job(name: str, store, cfg) -> dict:
     if name == "pulse":
         return living.pulse(store, cfg, platform)
     if name == "all":
-        return {n: job(n, store, cfg) for n in ("intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "learning", "pulse")}
+        return {n: job(n, store, cfg) for n in ("intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "learning", "evals", "health", "pulse")}
     raise SystemExit(f"unknown job {name!r}")
 
 
