@@ -91,6 +91,9 @@ def rerun(ctx: Ctx, question: str, expected: float | None, purpose: str, kind: s
     for _ in range(n):
         a = ctx.platform.ask(question, identity, candidate_fix)
         j = judge(a, expected, tol, accept_clarification)
+        if j == "unknown" and expected is not None and a.text:
+            from core import judge as model_judge          # only once it has earned its place (core/judge.py)
+            j = model_judge.read(ctx.store, ctx.cfg, ctx.platform, ctx.case["case_id"], a.text, expected, tol)
         votes.append(j)
         cost += a.cost
         assets.update(a.cited_assets or [])

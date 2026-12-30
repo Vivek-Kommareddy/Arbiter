@@ -198,7 +198,27 @@ def genie_answer(question: str, team: str | None = None, lacks=(), fixed=(), fli
     value = round(value, 1) if is_rate else float(round(value))
     seg = f" for {p['segment']}" if p["segment"] else ""
     text = f"{METRICS[shown_metric]['alias'].capitalize()} {WINDOWS[p['window']][0]}{seg} was {fmt(shown_metric, value)}."
-    return dict(text=text, value=value, cited=cited, agent=agent, status="ok", error=None, clarifying=False)
+    ran_measure = d["as_metric"] if d.get("as_metric") and metric != "?revenue" else real
+    ran_window = d.get("as_window") or p["window"]
+    sql = sql_for(ran_measure, cited[0], ran_window, p["segment"])
+    return dict(text=text, value=value, cited=cited, agent=agent, status="ok", error=None, clarifying=False, sql=sql)
+
+
+def sql_for(measure: str, table: str, window: str, segment: str | None, seg_col: str = "segment") -> str:
+    """SQL shaped like what a Genie agent writes. Invented."""
+    spec = METRICS[measure]
+    agg = "AVG" if spec["unit"] == "%" or spec.get("rate") else "MAX" if spec.get("stock") else "SUM"
+    where = f"t.period = '{window}'" + (f" AND t.{seg_col} = '{segment}'" if segment else "")
+    return f"SELECT {agg}(t.{measure}) AS value\nFROM {table} AS t\nWHERE {where} -- generated"
+
+
+def certified_route(question: str) -> dict | None:
+    p = parse(question)
+    metric = "net_revenue" if p["metric"] == "?revenue" else p["metric"]
+    if metric is None:
+        return None
+    spec = METRICS[metric]
+    return {"source": spec["source"], "measure": metric, "window": p["window"], "segment": p["segment"], "agent": spec["agent"]}
 
 
 def certified_value(question: str) -> float | None:

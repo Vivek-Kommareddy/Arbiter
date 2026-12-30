@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PATH = ROOT / "config" / "arbiter.yaml"
 
 # Sections an admin may override at runtime (stored in the `settings` table).
-RUNTIME_SECTIONS = ("sources", "features", "approval", "roles", "thresholds", "budget", "endpoints", "identities")
+RUNTIME_SECTIONS = ("sources", "features", "approval", "roles", "thresholds", "budget", "endpoints", "identities", "models")
 
 
 def _merge(base: dict, over: dict) -> dict:
@@ -41,6 +41,17 @@ class Config:
                 data.setdefault(section, {})[key] = os.environ[env]
         if os.environ.get("ARBITER_CATALOG"):
             data["catalog"] = os.environ["ARBITER_CATALOG"]
+        # Install-time values: the person installing the app gives the source table locations, the people in
+        # each role and the model endpoints as bundle variables, which reach the app and jobs as these names.
+        for name in ("traces", "annotations", "audit", "table_changes", "directory"):
+            if os.environ.get(f"ARBITER_SOURCE_{name.upper()}"):
+                data.setdefault("sources", {}).setdefault(name, {})["location"] = os.environ[f"ARBITER_SOURCE_{name.upper()}"].strip()
+        for role in ("admins", "approvers", "reviewers", "governance"):
+            if os.environ.get(f"ARBITER_{role.upper()}"):
+                data.setdefault("roles", {})[role] = [x.strip() for x in os.environ[f"ARBITER_{role.upper()}"].split(",") if x.strip()]
+        for purpose in ("default", "analyst", "brief", "judge"):
+            if os.environ.get(f"ARBITER_MODEL_{purpose.upper()}"):
+                data.setdefault("models", {})[purpose] = os.environ[f"ARBITER_MODEL_{purpose.upper()}"].strip()
         if overrides:
             data = _merge(data, overrides)
         return cls(data, p)

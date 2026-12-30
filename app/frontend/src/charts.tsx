@@ -243,3 +243,104 @@ export function HeatGrid({ rows, cols, cell, rowLabel, colLabel }: { rows: strin
     </div>
   );
 }
+
+/* ---------- FRIDAY ---------- */
+const FAMILY: Record<string, string> = { ai_wrong: "var(--s1)", data_wrong: "var(--s2)", belief_wrong: "var(--s3)", org_disagrees: "var(--s4)", no_fault: "var(--s-neutral)" };
+export const hypColor = (h: string) => FAMILY[h.split(":")[0]] || "var(--s-neutral)";
+export const hypName = (h: string) => (h === "no_fault" ? "Nobody at fault" : h.startsWith("ai_wrong:") ? "AI: " + h.slice(9).replace(/_/g, " ") : (VERDICTS[h]?.short || h.replace(/_/g, " ")));
+const DASH = ["", "6 5", "2 5", "10 4 2 4"];
+
+/* How FRIDAY's belief moved, step by step. One axis (probability). Colour is the verdict family, as everywhere
+   else in the app; two causes of the same family are told apart by dash and by their labels. */
+export function BeliefChart({ steps, lead, upto, height = 250 }: { steps: { step: number; after: string; entropy: number; posterior: Record<string, number> }[]; lead: string[]; upto?: number; height?: number }) {
+  const { tip, ref, show, hide } = useTip();
+  const [hover, setHover] = useState<number | null>(null);
+  if (steps.length < 2) return <div className="empty">FRIDAY has not investigated this case yet.</div>;
+  const W = 760, H = height, L = 40, R = 218, T = 26, B = 44;
+  const n = steps.length, shown = upto == null ? n : Math.max(1, Math.min(n, upto));
+  const x = (i: number) => L + (i / (n - 1)) * (W - L - R);
+  const y = (v: number) => T + (1 - v) * (H - T - B);
+  const used: Record<string, number> = {};
+  const series = lead.slice(0, 4).map((h) => { const fam = h.split(":")[0]; used[fam] = (used[fam] ?? -1) + 1; return { h, color: hypColor(h), dash: DASH[used[fam]] }; });
+  const last = shown - 1;
+  const ends = series.map((s) => ({ ...s, v: steps[last].posterior[s.h] ?? 0, ly: y(steps[last].posterior[s.h] ?? 0) })).sort((a, b) => a.ly - b.ly);
+  for (let i = 1; i < ends.length; i++) if (ends[i].ly - ends[i - 1].ly < 15) ends[i].ly = ends[i - 1].ly + 15;
+  const over = ends.length ? ends[ends.length - 1].ly - (H - B) : 0;
+  if (over > 0) ends.forEach((e) => (e.ly -= over));
+  const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const i = Math.max(0, Math.min(shown - 1, Math.round((((e.clientX - r.left) / r.width) * W - L) / ((W - L - R) / (n - 1)))));
+    setHover(i);
+    const s = steps[i];
+    show(e, <div><b>{i === 0 ? "Before any experiment" : `After the ${s.after}`}</b>{series.map((q) => <div className="k" key={q.h}><i className="sw" style={{ background: q.color }} />{hypName(q.h)} {pct(s.posterior[q.h] ?? 0)}</div>)}<div className="faint">{s.entropy.toFixed(2)} bits of uncertainty left</div></div>);
+  };
+  return (
+    <div>
+      <div className="chart" ref={ref}>
+        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="FRIDAY's belief in each candidate cause after every experiment" onMouseMove={onMove} onMouseLeave={() => { hide(); setHover(null); }}>
+          {[0, 0.5, 1].map((g) => (<g key={g}><line className="axis" x1={L} x2={W - R} y1={y(g)} y2={y(g)} /><text x={L - 8} y={y(g) + 4} textAnchor="end">{g * 100}%</text></g>))}
+          {steps.map((s, i) => (<text key={i} x={x(i)} y={H - B + 18} textAnchor="middle" opacity={i < shown ? 1 : 0.35}>{i === 0 ? "prior" : s.after}</text>))}
+          <text x={L} y={H - 6}>experiment run →</text>
+          {series.map((s) => (
+            <path key={s.h} d={steps.slice(0, shown).map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.posterior[s.h] ?? 0).toFixed(1)}`).join(" ")} fill="none" stroke={s.color} strokeWidth="2" strokeDasharray={s.dash} strokeLinejoin="round" strokeLinecap="round" />
+          ))}
+          {series.map((s) => <circle key={s.h} cx={x(last)} cy={y(steps[last].posterior[s.h] ?? 0)} r="4" fill={s.color} stroke="var(--bg1)" strokeWidth="2" />)}
+          {ends.map((s) => <text key={s.h} className="label-strong" x={x(last) + 10} y={s.ly + 4}>{hypName(s.h)} {pct(s.v)}</text>)}
+          {hover != null && <line x1={x(hover)} x2={x(hover)} y1={T} y2={H - B} stroke="var(--ink3)" strokeDasharray="3 4" />}
+        </svg>
+        <Tip tip={tip} />
+      </div>
+      <div className="legend" style={{ marginTop: 6 }}>{series.map((s) => <span key={s.h}><svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke={s.color} strokeWidth="2" strokeDasharray={s.dash} /></svg>{hypName(s.h)}</span>)}</div>
+    </div>
+  );
+}
+
+/* Magnitude by category: one hue, sorted, value at the bar end. */
+export function GainBars({ data }: { data: { agent: string; bits: number; runs: number; cost: number }[] }) {
+  const { tip, ref, show, hide } = useTip();
+  const rows = [...data].sort((a, b) => b.bits - a.bits);
+  if (!rows.length) return <div className="empty">No investigations yet.</div>;
+  const max = Math.max(...rows.map((r) => r.bits), 0.1), W = 720, rowH = 30, L = 92, R = 70, H = rows.length * rowH + 22;
+  return (
+    <div className="chart" ref={ref}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Average uncertainty removed per run, by agent">
+        {rows.map((r, i) => {
+          const w = Math.max(3, (Math.max(0, r.bits) / max) * (W - L - R));
+          return (
+            <g key={r.agent} onMouseMove={(e) => show(e, <div><b style={{ textTransform: "capitalize" }}>{r.agent}</b><div>{r.bits.toFixed(2)} bits removed per run</div><div className="faint">{r.runs} runs · about {r.cost.toFixed(2)} cost units each</div></div>)} onMouseLeave={hide}>
+              <rect x="0" y={i * rowH} width={W} height={rowH} fill="transparent" />
+              <text x={L - 10} y={i * rowH + 19} textAnchor="end" className="label-strong" style={{ textTransform: "capitalize" }}>{r.agent}</text>
+              <rect x={L} y={i * rowH + 7} width={w} height={16} rx="4" fill="var(--s1)" />
+              <text x={L + w + 8} y={i * rowH + 19} className="label-strong">{r.bits.toFixed(2)}</text>
+            </g>
+          );
+        })}
+        <text x={L} y={H - 4}>bits of uncertainty removed per run (average)</text>
+      </svg>
+      <Tip tip={tip} />
+    </div>
+  );
+}
+
+/* Calibration: when an agent says X, how often is it right? Dots on the diagonal are well calibrated. */
+export function Calibration({ bins, size = 210 }: { bins: { confidence: number; n: number; hit_rate: number }[]; size?: number }) {
+  const { tip, ref, show, hide } = useTip();
+  const W = size, L = 36, B = 30, T = 8, R = 10;
+  const x = (v: number) => L + v * (W - L - R), y = (v: number) => T + (1 - v) * (W - T - B);
+  return (
+    <div className="chart" ref={ref} style={{ maxWidth: size }}>
+      <svg viewBox={`0 0 ${W} ${W}`} role="img" aria-label="Stated confidence against how often the agent was right">
+        {[0, 0.5, 1].map((g) => (<g key={g}><line className="axis" x1={L} x2={W - R} y1={y(g)} y2={y(g)} /><text x={L - 6} y={y(g) + 4} textAnchor="end">{g * 100}%</text>{g > 0 && <text x={x(g)} y={W - B + 14} textAnchor="middle">{g * 100}%</text>}</g>))}
+        <line x1={x(0)} y1={y(0)} x2={x(1)} y2={y(1)} stroke="var(--ink3)" strokeDasharray="3 4" />
+        <text x={(L + W - R) / 2} y={W - 2} textAnchor="middle">confidence stated</text>
+        {bins.map((b) => (
+          <g key={b.confidence} onMouseMove={(e) => show(e, <div><b>Said about {pct(b.confidence + 0.05)}</b><div>Right {pct(b.hit_rate)} of the time</div><div className="faint">{b.n} finding{b.n === 1 ? "" : "s"} checked against a person's ruling</div></div>)} onMouseLeave={hide}>
+            <circle cx={x(b.confidence + 0.05)} cy={y(b.hit_rate)} r="12" fill="transparent" />
+            <circle cx={x(b.confidence + 0.05)} cy={y(b.hit_rate)} r={Math.min(8, 4 + Math.sqrt(b.n))} fill="var(--s1)" stroke="var(--bg1)" strokeWidth="2" />
+          </g>
+        ))}
+      </svg>
+      <Tip tip={tip} />
+    </div>
+  );
+}

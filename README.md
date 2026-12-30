@@ -33,12 +33,12 @@ python -m pytest -q        # 84 tests, invented data only
 
 | Folder | What it holds |
 |---|---|
-| `config/` | `arbiter.yaml`, the one configuration file, and a compliance checklist per cloud |
+| `config/` | `arbiter.yaml`, the one configuration file, the agent charters, and a compliance checklist per cloud |
 | `intake/` | Reads the attached trace, annotation and audit tables; redacts; scores; opens cases |
 | `board/` | The table definitions, typed findings, case states and grants |
-| `agents/` | Nine agents, each with `agent.py`, `prompt.md` and `test_agent.py` |
+| `agents/` | FRIDAY the supervisor and eleven agents, each with `agent.py`, `prompt.md` and `test_agent.py` ([docs/agents.md](docs/agents.md)) |
 | `rules/` | The verdict rules (`rules.yaml`), the engine, precedents, the statistical layer |
-| `core/` | Store, privacy, approvals, proof, recalls, ledger, living layer, the platform client |
+| `core/` | Store, privacy, approvals, proof, recalls, ledger, living layer, the platform client; FRIDAY's reasoning (`reasoning.py`), the model gateway (`llm.py`), learning (`learning.py`), the SQL reader (`sqlscan.py`) |
 | `app/` | FastAPI back end and the React front end (a Databricks App) |
 | `jobs/` | One entry point for every scheduled job |
 | `dashboards/` | The AI/BI dashboard, generated from the configuration |

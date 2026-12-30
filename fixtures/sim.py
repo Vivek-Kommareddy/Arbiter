@@ -64,7 +64,40 @@ class SimPlatform(Platform):
         vs += [Variant("neighbor_metric", W.phrase(n, p["window"], p["segment"] if p["segment"] in W.METRICS[n]["seg"] else None)) for n in spec["near"]]
         vs += [Variant("time_window", W.phrase(m, w, s)) for w in ("last_quarter", "last_year") for s in segs[:2] if w != p["window"]]
         asset = W.ASSETS[spec["source"]]
-        return QuestionContext(m, asset["domain"], asset["owner"], False, spec["page"], spec.get("definitions", 1), vs)
+        return QuestionContext(m, asset["domain"], asset["owner"], False, spec["page"], spec.get("definitions", 1), vs,
+                               source=spec["source"], measure=m, window=p["window"], segment=p["segment"], agent=spec["agent"])
+
+    def complete(self, prompt: str, endpoint: str | None = None) -> str | None:
+        """A stand-in for a hosted model: deterministic, and shaped like a real reply (JSON inside prose)."""
+        import json as _json
+        attack = setting(self.store, "sim.model_attack", None)
+        if attack:
+            return _json.dumps(attack) if not isinstance(attack, str) else attack
+        data = {}
+        if "\nDATA (" in prompt:
+            try:
+                data = _json.loads(prompt[prompt.index("{", prompt.rindex("\nDATA (")):])
+            except ValueError:
+                data = {}
+        if "You are a judge" in prompt:
+            from core import util as _util
+            same = _util.same_number(_util.extract_number(str(data.get("ANSWER") or "")), data.get("EXPECTED"), float(data.get("TOLERANCE") or 0.02))
+            return _json.dumps({"states_value": "unsure" if same is None else "yes" if same else "no", "note": "Compared the stated figure with the expected one."})
+        if "reviewer's brief" in prompt:
+            top = (data.get("belief") or [["no_fault", 0]])[0]
+            held = data.get("hold") or []
+            words = str(top[0]).replace("ai_wrong:", "the AI being wrong, sub-cause ").replace("_", " ")
+            return _json.dumps({"summary": f"The evidence points to {words} at about {round(float(top[1]) * 100)}%. "
+                                           f"It rests on {len(data.get('claims') or [])} typed findings and leaves {data.get('entropy', 0)} bits of uncertainty. "
+                                           + ("It is held for a person because: " + ", ".join(h.replace('_', ' ') for h in held) + "." if held else "Nothing on the board contradicts it, so the rules decide."),
+                                "risk": "high" if held else "low"})
+        probes = {"ai_wrong:wrong_time_window": "compare_window", "ai_wrong:wrong_metric_definition": "compare_neighbor", "ai_wrong:wrong_source": "compare_neighbor",
+                  "ai_wrong:missing_knowledge": "definition_lookup", "ai_wrong:should_have_asked": "definition_lookup", "ai_wrong:wrong_agent": "recompute",
+                  "data_wrong": "lineage_freshness", "belief_wrong": "rating_review", "org_disagrees": "definition_lookup"}
+        picks = [h for h, _ in (data.get("belief") or []) if h in probes][:3]
+        return "Here is my analysis.\n" + _json.dumps({"hypotheses": [
+            {"hypothesis": h, "probe": probes[h], "rationale": f"Ranked {i + 1}: the findings so far leave {h.split(':')[-1].replace('_', ' ')} open, and this probe separates it from the alternatives."}
+            for i, h in enumerate(picks)]})
 
     def asset_health(self, asset, at=None) -> Health:
         a = W.ASSETS.get(asset)

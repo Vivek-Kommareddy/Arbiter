@@ -27,6 +27,19 @@ Open the case, **Review verdict**, Overturn, choose the right verdict and give
 the reason. The overturn is counted against the rule that fired (Operations,
 Auditor). If the overturn rate passes its threshold an alarm shows there.
 
+## FRIDAY suspended an agent
+
+An alert shows on Operations and the agent's card on the FRIDAY page turns
+red. The guardrail log on that page says what the agent did. While it is
+suspended, cases that need it go to a person. Fix the cause (usually a prompt
+or a platform change), run the agent's tests, then **Reinstate** with a reason.
+
+## FRIDAY proposed a change
+
+Learning, Proposed changes. Each proposal shows its replay on past verdicts:
+how many wrong verdicts it would have caught and how many extra reviews it
+costs. Approve or reject with a reason. Nothing changes until you approve.
+
 ## Auto mode suspended itself
 
 Admin, Approval modes shows the type as suspended with the reason. Read the

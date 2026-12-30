@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
-from app.backend import views  # noqa: E402
+from app.backend import agents_view, views  # noqa: E402
 from app.backend.auth import current_user, need  # noqa: E402
 from core import approvals, controls, gate, living, pipeline, recalls, util  # noqa: E402
 from core.config import Config, effective  # noqa: E402
@@ -53,9 +53,18 @@ def demo_seed() -> None:
     """Local demo on invented data: reruns on, outbound and auto mode off, as shipped."""
     from fixtures.generate import seed
     seed(STORE, BASE)
-    set_setting(STORE, "features", {"reruns": True}, "demo")
+    set_setting(STORE, "features", {"reruns": True, "hosted_models": True}, "demo")
     set_setting(STORE, "budget", {"rerun_spend_cap_per_day": 5000}, "demo")
     run_job("all", STORE, BASE)
+    # Simulated people, so the learning pages have something real to show: four reviews confirmed, two second looks disagreed.
+    from core import learning, pipeline
+    platform = get_platform(cfg(), STORE)
+    for c in [c for c in STORE.select("cases", {"state": "review"}, order="opened_at asc")][:4]:
+        pipeline.review(STORE, cfg(), platform, c["case_id"], "sim-reviewer", "confirmed", "Simulated review on invented data: the evidence supports this verdict.")
+    close = sorted((c for c in STORE.select("cases", {"state": "prove"}) if c["sub_cause"] == "missing_knowledge"), key=lambda c: c["confidence"] or 0)[:2]
+    for c in close:
+        pipeline.second_look(STORE, cfg(), c["case_id"], "sim-reviewer", False, "Simulated second look on invented data: the definition page exists under another name.")
+    learning.sweep(STORE, cfg())
 
 
 @app.exception_handler(ValueError)
@@ -442,6 +451,61 @@ def gate_update(body: GateUpdate, user=Depends(current_user)):
         over["reviewed_on"] = body.reviewed_on
     set_setting(STORE, "compliance", over, user["email"])
     return gate.check(STORE, BASE)
+
+
+# ---- the agent board, FRIDAY and learning ----------------------------------------------
+@app.get("/api/board")
+def agent_board(case_id: str | None = None, user=Depends(current_user)):
+    need(user, "reviewer", "approver", "governance", "admin")
+    return agents_view.board(STORE, case_id)
+
+
+@app.get("/api/cases/{case_id}/investigation")
+def case_investigation(case_id: str, user=Depends(current_user)):
+    need(user, "reviewer", "approver", "governance", "admin")
+    restricted = None
+    if "reviewer" in user["roles"]:
+        restricted = STORE.with_token(user["token"]) if user.get("token") and hasattr(STORE, "with_token") else STORE if BASE.sim else None
+    return agents_view.investigation(STORE, case_id, restricted)
+
+
+@app.get("/api/friday")
+def friday_console(user=Depends(current_user)):
+    need(user, "reviewer", "approver", "governance", "admin")
+    return agents_view.console(STORE, cfg())
+
+
+@app.post("/api/friday/agents/{agent}/{action}")
+def friday_agent(agent: str, action: str, body: Reason, user=Depends(current_user)):
+    need(user, "admin")
+    from agents.friday import agent as friday
+    if action not in ("suspend", "reinstate"):
+        raise HTTPException(404, "Not found.")
+    (friday.suspend if action == "suspend" else friday.reinstate)(STORE, agent, user["email"], body.reason)
+    return agents_view.console(STORE, cfg())
+
+
+@app.get("/api/learning")
+def learning_view(user=Depends(current_user)):
+    need(user, "reviewer", "approver", "governance", "admin")
+    return agents_view.learning(STORE, cfg())
+
+
+@app.post("/api/learning/sweep")
+def learning_sweep(user=Depends(current_user)):
+    need(user, "admin")
+    from core import learning
+    return learning.sweep(STORE, cfg())
+
+
+@app.post("/api/learning/proposals/{proposal_id}/decide")
+def proposal_decide(proposal_id: str, body: Decision, user=Depends(current_user)):
+    need(user, "admin")
+    from core import learning
+    if body.decision not in ("approved", "rejected"):
+        raise HTTPException(400, "decision must be approved or rejected")
+    learning.decide_proposal(STORE, cfg(), proposal_id, user["email"], body.decision == "approved", body.reason)
+    return agents_view.learning(STORE, cfg())
 
 
 @app.post("/api/sim/reset")

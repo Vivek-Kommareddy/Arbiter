@@ -44,6 +44,12 @@ class QuestionContext:
     has_definition_page: bool | None = None
     certified_definitions: int = 1
     variants: list = field(default_factory=list)  # list[Variant]
+    # The certified route for this question, where the ontology can say: used by SQL forensics.
+    source: str | None = None                    # the certified table or metric view
+    measure: str | None = None                   # the certified measure column
+    window: str | None = None                    # the time window the question names, as the ontology spells it
+    segment: str | None = None
+    agent: str | None = None                     # the agent that should answer it
 
 
 @dataclass
@@ -97,8 +103,13 @@ class Platform:
         wanted = set(assets)
         return [i for i in (self.cfg.get("identities.test") or []) if wanted & set(i.get("lacks", []))]
 
-    def complete(self, prompt: str) -> str | None:
+    def complete(self, prompt: str, endpoint: str | None = None) -> str | None:
+        """One call to a Databricks-hosted model endpoint. None when no model is available."""
         return None
+
+    def investigate(self, question: str, probe: str, at: str | None = None) -> dict:
+        """A deep probe run by Genie Code under the read-only identity. Returns {outcome, cost}."""
+        return {"outcome": "inconclusive", "cost": 0.0}
 
     # Outbound connectors. Called only after an approval is recorded.
     def send(self, fix: dict, case: dict) -> dict:

@@ -37,22 +37,57 @@ test that settles it. The three that the design document says block the build
 
 ## 5. Open questions
 
-1. **Trace table shape.** The column mapping is a guess. Please attach the real
-   table in Admin, Sources and tell me what "Read columns" shows, or send the
-   table's schema.
-2. **Proving a fix before it is live (U7).** Arbiter supplies the candidate
-   text as extra context on the rerun. If Genie One's route does not accept
-   that, proof needs a staging agent or space. Which exists in your workspace?
-3. **Judge model.** The satisfaction estimate uses thumbs and behaviour signals
-   only. The design's judge model is not built, because aligning it needs
-   labelled turns that do not exist yet. Build it once there are ten or more?
-4. **Where handoffs go.** Tickets and notices leave through two webhook
-   addresses read from the environment. Which systems should receive data
-   incidents, access requests and recall notices?
-5. **Who holds each role.** `roles` in the configuration is empty. Until it is
-   filled in, only workspace admins can approve, review or administer.
-6. **Cost units.** A rerun is counted as 0.05 units and a verification as 0.10,
-   with a cap of 25 a day. These are placeholders until real prices are known.
+Answered since the first hand-back:
+
+- **Trace table and roles**: given at install as bundle variables, and still
+  editable in Admin (setup.md, section 4).
+- **Proving a fix before it is live**: decided. The draft travels in the rerun
+  request; a staging route can be configured if that is not honoured.
+- **Judge model**: built (`core/judge.py`), and unused until it has agreed
+  with the code judge on at least 90% of at least 10 answers.
+
+Still open:
+
+1. **Where handoffs go.** Some of what Arbiter produces has to reach a person
+   outside the app: a data incident for a table owner, an access request, a
+   recall notice. Arbiter can post each of these to an address you give it
+   (for example your ticket system and a Teams or Slack channel). Which
+   system should receive which? Until this is answered they stay in the app,
+   in the Owner inbox and the Recall register.
+2. **Model endpoints.** Which serving endpoints should the agents use? One
+   name is enough (`models.default`).
+3. **Cost units.** A rerun is counted as 0.05 units, a verification as 0.10, a
+   model call as 0.02. Placeholders until real prices are known.
+
+## 6. The second pass: FRIDAY, the agent board and learning
+
+Added after the first hand-back, in answer to the review that the agents were
+too thin. Explained in [agents.md](agents.md).
+
+- **FRIDAY**, a supervisor that plans each investigation by expected
+  information gain, keeps a belief over twelve causes, challenges its own
+  leading explanation, and enforces a charter on every agent, with strikes
+  and suspension.
+- **Agent board**: every message between agents, typed, readable and
+  replayable, per investigation and as a live stream.
+- **Forensic** (reads the SQL's shape, no rerun needed) and **Analyst** (a
+  hosted model proposes, fixed probes test).
+- **Learning**: priors, likelihoods, calibration, playbooks and lessons from
+  confirmed cases; threshold and rule changes as proposals an admin decides.
+- **Model gateway**: Databricks endpoints by name only, schema-checked,
+  screened, logged.
+
+Verified: 117 tests pass on invented data, among them a rogue agent being
+stopped and suspended, an injected model reply being discarded, FRIDAY's
+belief matching the rules' verdict on every labelled case, and SQL forensics
+naming the cause with reruns off. The three new screens were opened in a
+browser in both themes with no console errors.
+
+Not verified: anything against a real workspace. No real model has been
+called; the model in tests is a deterministic stand-in. New open points are
+U19 to U24 in [untested.md](untested.md). The likelihood table starts from
+design-time estimates, not from your data, and only becomes yours as people
+confirm cases.
 
 ## Where the build differs from the document
 

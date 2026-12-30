@@ -36,10 +36,16 @@ platform in `fixtures/sim.py`. It says nothing about the real platform.
 | U12 | `DatabricksStore`: SQL dialect, named parameters, JSON columns, `delta.appendOnly` on the activity log | `core/store.py` | Open. The same store API is fully tested on SQLite. | Run the setup job, then the intake job. |
 | U13 | Table health from table history; the change feed the Sentinel reads | `asset_health`, `sources.table_changes` | Open | Run the sentinel job after a table change. |
 | U14 | Databricks-hosted model endpoint for proposing question variants | `complete`, `describe`; `agents/hunter/prompt.md` | Open. Off by default; without it variants come from templates. | One call to the serving endpoint. |
-| U15 | Judge model for satisfaction on the unified trace table | **Not built.** The score uses thumbs and behaviour signals only. | Open | Needs ten or more labelled turns first. |
+| U15 | Model judge for answers the code judge cannot read | `core/judge.py` | Built; settled on invented data only. Off until it agrees with the code judge on 90% of at least 10 answers. | Turn on `hosted_models`, run the learning job, read the agreement on the result. |
 | U16 | Statistical layer (team-level model of rater disagreement) | `rules/statistical.py` | Settled on invented data only. Off by default; needs rating volume. | Compare its output with reviewed verdicts once there are a few hundred ratings. |
 | U17 | Managed agent memory | not used | Patterns are kept in a governed table, which is the documented fallback. | n/a |
 | U18 | Rerun cost after 31 January 2027 | `budget.*` | Open. Costs are counted in configurable units with a daily cap. | Read the price list when it is published. |
+| U19 | Calling a Databricks model serving endpoint by name; its reply shape | `DatabricksPlatform.complete`, `core/llm.py`, `models:` | Open. The gateway (schema check, screening, logging) is tested with a simulated model. | Set `models.default`, turn on `hosted_models`, investigate one case, read Model-written notes on it. |
+| U20 | Deep probes through the Genie Code task (a `probe` parameter, a `PROBE:` reply line) | `DatabricksPlatform.investigate`, [genie-code-task.md](genie-code-task.md) | Open. Without it the Analyst uses its built-in probes only. | Add the probe line to the task's prompt and run one deep dive. |
+| U21 | A staging Genie One route for proof reruns | `endpoints.staging_mcp_path` | Open. Empty by default: the draft is carried in the rerun request (U7). | If U7 fails, create a staging copy and set the path. |
+| U22 | Reading real Genie SQL: dialect features beyond joins, CTEs, quoting and comments | `core/sqlscan.py`, `agents/forensic` | Settled on invented SQL only. Anything unreadable is reported as unreadable, never guessed. | Open ten real cases and read the Forensic finding against the SQL shown. |
+| U23 | Install-time variables reaching the setup job and the settings table | `databricks.yml`, `jobs/run.py install_settings` | Open | Deploy with `--var source_traces=...`, run setup, check Admin, Sources. |
+| U24 | The certified route (source, measure, window) from the ontology for a question | `DatabricksPlatform.describe` | Open. Without it Forensic reports `no definition` and the other agents carry on. | Check one question with a certified metric view. |
 
 ## Not workspace-dependent, and settled by tests
 

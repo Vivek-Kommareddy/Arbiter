@@ -79,7 +79,7 @@ def build(seed: int = 7, days: int = 30) -> dict:
             "status": "cancelled" if cancelled else a["status"], "error": a.get("error"),
             "duration_ms": int(120000 if a.get("error", "") and "TIMEOUT" in a["error"] else rng.uniform(1800, 14000)),
             "tool_calls": calls, "agent": a.get("agent"),
-            "sql": f"SELECT ... FROM {a['cited'][0]}" if a.get("agent") and a.get("cited") else None})
+            "sql": a.get("sql")})
         return tid, conv, a
 
     def thumb(tid, person, when, value):

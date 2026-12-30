@@ -22,7 +22,7 @@ CLAIMS: dict[str, dict[str, str]] = {
     "answer_incorrect": {"verified_value": "num", "answer_value": "num", "route": "enum:genie_code|metric_view|second_agent|sim"},
     "answer_unverifiable": {"reason": "enum:no_route|no_number|route_failed|not_cleared"},
     # Diagnoser
-    "context_cause": {"sub_cause": "enum:" + "|".join(SUB_CAUSES), "asset": "id", "experiment": "enum:access_removed|window_match|metric_match|ambiguity|status|ontology_lookup"},
+    "context_cause": {"sub_cause": "enum:" + "|".join(SUB_CAUSES), "asset": "id", "experiment": "enum:access_removed|window_match|metric_match|ambiguity|status|ontology_lookup|sql_forensics|deep_dive"},
     "no_context_cause": {"experiments": "int"},
     "source_unhealthy": {"asset": "id", "check": "enum:freshness|quality|changed_just_before", "age_hours": "num"},
     "source_healthy": {"assets": "ids"},
@@ -35,8 +35,14 @@ CLAIMS: dict[str, dict[str, str]] = {
     "impact": {"tier": "int", "follow_ups": "int", "shared": "bool", "scheduled": "bool",
                "artifact": "bool", "notified": "bool", "similar_turns": "int"},
     "rating_split": {"teams_up": "ids", "teams_down": "ids", "ratings": "int", "follows_team_lines": "bool"},
+    # Forensic: what the SQL Genie One ran actually did, against the certified definition
+    "sql_diff": {"kind": "enum:source|measure|window|segment|agent|none", "expected": "id", "found": "id", "tables": "ids", "joins": "int"},
+    "sql_unavailable": {"reason": "enum:no_sql|no_definition|unparsed"},
+    # Analyst: a hypothesis proposed by a hosted model and then tested on the platform
+    "deep_dive": {"hypothesis": "id", "probe": "enum:recompute|compare_window|compare_neighbor|lineage_freshness|definition_lookup|rating_review|none",
+                  "outcome": "enum:supports|refutes|inconclusive", "rank": "int", "model": "id"},
     # Any agent that switched itself off
-    "skipped": {"reason": "enum:flag_off|budget|quiet_hours|stopped|no_identity|not_applicable"},
+    "skipped": {"reason": "enum:flag_off|budget|quiet_hours|stopped|no_identity|not_applicable|suspended|settled"},
 }
 
 _ID = re.compile(r"^[A-Za-z0-9_.:\-/ ]{0,160}$")

@@ -38,3 +38,17 @@ under `endpoints.verifier_metric_views`, and otherwise reports
 
 Genie Code approves its own actions, so the read-only identity in step 2 is
 the control that matters. Do not skip the probe.
+
+## Optional: deep probes for the Analyst (untested.md: U20)
+
+The Analyst can ask the same task to test one hypothesis. The job then
+receives a second parameter, `probe`, with one of these fixed values:
+`recompute`, `compare_window`, `compare_neighbor`, `lineage_freshness`,
+`definition_lookup`, `rating_review`. To support it, add this to the end of
+the task's fixed prompt:
+
+> If a parameter named `probe` is given, run that check on the question using
+> certified sources only, and end your reply with one line: `PROBE: SUPPORTS`,
+> `PROBE: REFUTES` or `PROBE: INCONCLUSIVE`.
+
+Without this line the Analyst uses its built-in probes only.

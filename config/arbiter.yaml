@@ -129,6 +129,7 @@ features:
   metric_view_verifier: false # second route for the Verifier
   ontology_mcp: false         # draft pages into Ontology Manager
   hosted_models: false        # Databricks-hosted model endpoints only
+  model_judge: false          # a hosted model judges answers that hold no number; off until it has earned it
   managed_memory: false       # else patterns stay in a governed table
   unity_gateway: false
   statistical_layer: false    # needs rating volume
@@ -139,16 +140,27 @@ features:
 endpoints:
   genie_one_mcp_path: /api/2.0/mcp/genie-one
   genie_one_ask_tool: ask_question
+  staging_mcp_path: ""                # optional: a staging Genie One route for proof reruns; empty = carry the draft in the request
   ontology_mcp_path: /api/2.0/mcp/ontology
   ontology_search_tool: search_context
   ontology_draft_tool: save_draft_page
   genie_agents_api_path: /api/2.0/genie/spaces
   workspace_instructions_path: ""
-  model_endpoint: ""                  # serving endpoint name of a Databricks-hosted model
+  model_endpoint: ""                  # serving endpoint name of a Databricks-hosted model (the fallback for `models:`)
   verifier_job_id: ""                 # the job holding the Genie Code task (docs/genie-code-task.md)
   verifier_metric_views: {}           # metric name → certified metric view
   ticket_webhook_env: ARBITER_TICKET_WEBHOOK
   notify_webhook_env: ARBITER_NOTIFY_WEBHOOK
+
+# ---- Models -------------------------------------------------------------------
+# Databricks model serving endpoints in this workspace, by name, one per purpose.
+# Names only: a URL is refused, so no call can leave Databricks. Leave a purpose
+# empty to use `default`. Needs the `hosted_models` flag.
+models:
+  default: ""        # for example a Foundation Model API endpoint name from the Serving page
+  analyst: ""        # deep-dive hypotheses: use the strongest reasoning model the workspace hosts
+  brief: ""          # FRIDAY's brief for the reviewer: a fast, cheap model is enough
+  judge: ""          # the answer-quality judge (off until it agrees with people on labelled turns)
 
 # ---- Thresholds ---------------------------------------------------------------
 thresholds:
@@ -167,11 +179,16 @@ thresholds:
   overturn_alarm: 0.2
   earned_autonomy_clean_runs: 20
   watch_days: 14
+  deep_dive_below: 0.75         # FRIDAY sends the Analyst when its leading belief is under this
+  deep_dive_entropy: 1.5        # ... or uncertainty is above this many bits
+  dissent_belief: 0.8           # belief this strong against the rules' verdict sends the case to a person
 
 budget:
   rerun_spend_cap_per_day: 25.0   # in cost units; small on purpose for stage 3
   cost_per_rerun: 0.05
   cost_per_verification: 0.10
+  cost_per_model_call: 0.02
+  case_cost_cap: 8.0              # FRIDAY stops paying for experiments on one case past this
   quiet_hours_utc: [1, 5]         # reruns only inside this window; [] means any time
   enforce_quiet_hours: false
 

@@ -70,7 +70,10 @@ class DatabricksPlatform(Platform):
             prompt = f"Use this draft guidance when answering.\n---\n{candidate_fix['draft']}\n---\n{question}"
         cost = self.cfg.get("budget.cost_per_rerun", 0.05)
         try:
-            result = self._mcp(self.cfg.get("endpoints.genie_one_mcp_path"), self.cfg.get("endpoints.genie_one_ask_tool"), {"question": prompt}, identity)
+            # Proof reruns go to a staging route when one is configured (docs/setup.md, "Staging for proofs"):
+            # a copy of the Genie One setup where a draft can be published without touching what people use.
+            staging = self.cfg.get("endpoints.staging_mcp_path") if candidate_fix else None
+            result = self._mcp(staging or self.cfg.get("endpoints.genie_one_mcp_path"), self.cfg.get("endpoints.genie_one_ask_tool"), {"question": prompt}, identity)
         except NotConfigured:
             raise
         except Exception as e:
@@ -107,12 +110,35 @@ class DatabricksPlatform(Platform):
         return Verified(None, "metric_view", "no_route", 0.0)
 
     # -- ontology and hosted models ---------------------------------------------------
-    def complete(self, prompt: str) -> str | None:
-        endpoint = self.cfg.get("endpoints.model_endpoint")
-        if not self.cfg.flag("hosted_models") or not endpoint:
+    def complete(self, prompt: str, endpoint: str | None = None) -> str | None:
+        """UNTESTED (U19). A Databricks model serving endpoint in this workspace, by name. Never a URL."""
+        endpoint = endpoint or self.cfg.get("endpoints.model_endpoint")
+        if not self.cfg.flag("hosted_models") or not endpoint or "/" in endpoint or ":" in endpoint:
             return None
-        out = self._call("POST", f"/serving-endpoints/{endpoint}/invocations", {"messages": [{"role": "user", "content": prompt}], "max_tokens": 1200})
+        out = self._call("POST", f"/serving-endpoints/{endpoint}/invocations",
+                         {"messages": [{"role": "user", "content": prompt}], "max_tokens": 1200, "temperature": 0.0})
         return ((out.get("choices") or [{}])[0].get("message") or {}).get("content")
+
+    def investigate(self, question: str, probe: str, at=None) -> dict:
+        """UNTESTED (U20). A deep probe through the Genie Code task: the fixed prompt answers SUPPORTS, REFUTES or INCONCLUSIVE."""
+        job_id = self.cfg.get("endpoints.verifier_job_id")
+        if not self.cfg.flag("genie_code_task") or not job_id:
+            return {"outcome": "inconclusive", "cost": 0.0}
+        cost = self.cfg.get("budget.cost_per_verification", 0.1)
+        try:
+            run = self._call("POST", "/api/2.2/jobs/run-now", {"job_id": int(job_id), "job_parameters": {"question": question, "probe": probe}})
+            run_id, deadline, state = run["run_id"], time.time() + 900, {}
+            while time.time() < deadline:
+                state = self._call("GET", f"/api/2.2/jobs/runs/get?run_id={run_id}")
+                if ((state.get("status") or {}).get("state") or (state.get("state") or {}).get("life_cycle_state")) in ("TERMINATED", "INTERNAL_ERROR", "SKIPPED"):
+                    break
+                time.sleep(10)
+            task = (state.get("tasks") or [{}])[-1]
+            text = json.dumps(self._call("GET", f"/api/2.2/jobs/runs/get-output?run_id={task.get('run_id', run_id)}"))
+            word = text.split("PROBE:")[-1].strip(" \\\"}").split()[0].lower() if "PROBE:" in text else ""
+            return {"outcome": word if word in ("supports", "refutes") else "inconclusive", "cost": cost}
+        except Exception:
+            return {"outcome": "inconclusive", "cost": cost}
 
     def describe(self, question) -> QuestionContext:
         ctx = QuestionContext()

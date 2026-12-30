@@ -14,12 +14,12 @@ from agents.steward import agent as steward
 from agents.tracer.agent import Tracer
 from agents.verifier.agent import Verifier
 from board.cases import priority, set_state
-from core import approvals, controls, fixes as fixlib, recalls, util
+from core import approvals, controls, fixes as fixlib, learning, recalls, util
 from core.config import effective
-from core.log import activity
+from core.log import activity, setting
 from rules import engine, precedents
 
-CASE_AGENTS = [Reader(), Verifier(), Diagnoser(), Hunter(), Tracer()]
+CASE_AGENTS = [Reader(), Verifier(), Diagnoser(), Hunter(), Tracer()]   # the original five; FRIDAY's roster adds Forensic and Analyst
 ACTOR = "pipeline"
 
 
@@ -72,13 +72,10 @@ def covering_case(store, case) -> dict | None:
 
 
 def _investigate(store, cfg, platform, case) -> bool:
-    binding = [p for p in precedents.for_case(store, case) if p["binding"]]
-    known = None if case["planted"] else covering_case(store, case)
-    ctx = Ctx(store, cfg, platform, case)
-    for agent in CASE_AGENTS:
-        if (binding or known) and agent.name in ("verifier", "diagnoser", "hunter"):
-            continue   # immune memory: a settled pattern is recognised without a new investigation
-        agent.execute(ctx)
+    """FRIDAY runs the investigation: it plans, dispatches the agents, checks them and keeps the board."""
+    from agents.friday import agent as friday
+    result = friday.supervise(store, cfg, platform, case)
+    known = result["known"]
     more = {"note": f"known pattern: already fixed under {known['case_id']}", "related_cases": [known["case_id"]]} if known else {}
     set_state(store, case["case_id"], "verdict", ACTOR, **more)
     return True
@@ -95,6 +92,13 @@ def _verdict(store, cfg, platform, case) -> bool:
             v = {"verdict": earlier["verdict"], "sub_cause": earlier["sub_cause"], "confidence": min(earlier["confidence"], 0.9),
                  "rule": "known_pattern", "rules_version": v["rules_version"], "precedents": v["precedents"],
                  "support": {"for": ["shipped_fix"], "against": []}, "needs_review": False}
+    from agents.friday import agent as friday
+    held = friday.must_review(store, case["case_id"])
+    if held and v["rule"] != "known_pattern":
+        v = {**v, "needs_review": True, "support": {**(v.get("support") or {}), "held_by": held}}
+    extra = [r for r in (setting(store, "rules.always_review", []) or []) if r == v["rule"]]
+    if extra:                                    # an approved proposal put this rule under standing review
+        v = {**v, "needs_review": True}
     _write_verdict(store, case, v)
     board = {f["claim"]: f["value"] for f in findings}
     region, impact = board.get("failure_region") or {}, board.get("impact") or {}
@@ -159,6 +163,7 @@ def review(store, cfg, platform, case_id: str, reviewer: str, outcome: str, reas
     else:
         store.update("verdicts", {"verdict_id": current["verdict_id"]}, {"reviewer": reviewer, "review_outcome": "confirmed", "review_reason": reason, "reviewed_at": util.iso()})
         activity(store, reviewer, "verdict.confirmed", case_id, {"verdict": current["verdict"], "reason": reason})
+    learning.absorb(store, cfg, case_id)         # a person's ruling is what the system learns from
     for fix in store.select("fixes", {"case_id": case_id}):     # an unanswered follow-up question is withdrawn
         if fix["type"] == "follow_up" and fix["state"] in ("drafted", "awaiting_approval"):
             store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "rejected", "reason": "withdrawn: the case was reviewed"})
@@ -182,6 +187,9 @@ def second_look(store, cfg, case_id: str, reviewer: str, agrees: bool, reason: s
     activity(store, reviewer, "verdict.second_look", case_id, {"agrees": agrees, "reason": reason})
     if not agrees:
         approvals.suspend_for_case(store, cfg, case_id, "a verdict was overturned on a second look")
+    else:
+        learning.absorb(store, cfg, case_id)
+    learning.propose(store, cfg)
 
 
 def _act(store, cfg, platform, case) -> bool:

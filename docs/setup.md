@@ -40,7 +40,7 @@ go in a secret scope and reach the jobs as `ARBITER_SP_<NAME>_CLIENT_ID` and
 
 Edit `config/arbiter.yaml`: catalog, schema names, identities, and the people
 or groups under `roles` (admins, approvers, reviewers, governance). Leave the
-source locations empty; they are attached in the app. Then:
+source locations empty if you prefer to attach them in the app. Then:
 
 ```bash
 python -m dashboards.build      # regenerates the dashboard for your catalog
@@ -61,6 +61,22 @@ databricks bundle validate -t azure_dev \
 databricks bundle deploy   -t azure_dev  --var ...   # same variables
 databricks bundle run arbiter_setup -t azure_dev
 ```
+
+Source tables, roles and the model endpoint can be given here, once, as
+variables. The setup job stores them where the app and every job read them;
+anything an admin later changes in the app wins over them.
+
+```bash
+databricks bundle deploy -t azure_dev --var ... \
+  --var source_traces=<catalog.schema.table> --var source_annotations=<catalog.schema.table> \
+  --var source_audit=<catalog.schema.table> \
+  --var admins="ana@example.com,data-platform-admins" --var approvers="..." \
+  --var reviewers="..." --var governance="..." \
+  --var model_default=<serving endpoint name>
+```
+
+The app's service principal still needs `SELECT` on each source table: the
+setup job prints the exact GRANT statements. (untested.md: U23)
 
 The targets are `azure_dev`, `azure_prod`, `aws_dev`, `aws_prod`. The workspace
 host comes from your CLI profile; it is written nowhere in this repository.
@@ -88,6 +104,24 @@ appear, and nothing is rerun or sent.
 | `genie_one_mcp`, then `reruns` | Test identities; the two-identity test (U4); a small spend cap |
 | `ontology_mcp`, then `outbound` | The ontology draft tool confirmed (U6); webhook addresses for tickets and notices |
 | `auto_mode` | Outbound on, a rehearsed rollback per fix type, and a decision by the admin |
+
+## Models (optional)
+
+Agents can call models hosted in this workspace. Open **Serving**, copy the
+name of an endpoint, and set it under `models:` in the configuration (or
+`--var model_default=`). Then turn on **hosted_models** in Admin, Feature
+switches. Only endpoint names are accepted; a URL is refused. Without a model
+everything still runs: the Analyst tests the hypotheses FRIDAY's belief ranks
+highest, and no brief is written. (untested.md: U19)
+
+## Staging for proofs (decision)
+
+A fix is proved by asking Genie One again with the fix in place. The draft is
+not live yet, so by default Arbiter carries the draft text inside the rerun
+request. That needs nothing extra from you. If your Genie One route ignores
+that context (U7), create a staging copy of the Genie One setup, publish
+drafts there, and set `endpoints.staging_mcp_path`. Proof reruns then go to
+the staging copy and never touch what people use. (untested.md: U21)
 
 ## AWS
 

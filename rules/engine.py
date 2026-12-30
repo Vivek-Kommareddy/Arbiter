@@ -16,7 +16,12 @@ def _board(findings: list[dict]) -> dict[str, dict]:
     """The latest finding of each claim type, plus the derived evidence names rules use."""
     b: dict[str, dict] = {}
     for f in findings:
+        if f["claim"] == "context_cause" and "context_cause" in b and b["context_cause"]["_confidence"] > f["confidence"]:
+            continue      # two agents named a cause: the better-evidenced one stands
         b[f["claim"]] = {**(f["value"] or {}), "_confidence": f["confidence"]}
+    diff = b.get("sql_diff")
+    if diff and diff.get("kind") not in (None, "none"):
+        b["sql_diff.found"] = diff
     cause = b.get("context_cause")
     if cause and cause.get("experiment") == "status":
         b["context_cause.status"] = cause
@@ -74,6 +79,8 @@ def decide(findings: list[dict], rules: dict | None = None, precedents: list[dic
                     against.append("failure_region")
             if "source_unhealthy" in b:
                 against.append("source_unhealthy")
+            if "sql_diff.found" in b and b.get("context_cause", {}).get("experiment") != "sql_forensics":
+                support.append("sql_diff")          # the SQL independently shows a defect
         elif verdict == "data_wrong":
             if "stated_expectation" in b:
                 support.append("stated_expectation")

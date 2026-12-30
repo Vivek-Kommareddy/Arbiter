@@ -17,6 +17,17 @@ variables:
   verifier_sp: {description: Application id of the read-only verifier service principal (arbiter-verifier)}
   hash_salt_scope: {description: Secret scope that holds the people-hashing salt, default: arbiter}
   notify: {description: Address that receives job failure mail, default: ""}
+  # Given once, at install. All of them can also be changed later in the app (Admin).
+  source_traces: {description: "Full name (catalog.schema.table) of the Genie One trace table", default: ""}
+  source_annotations: {description: "Full name of the thumbs up / down table", default: ""}
+  source_audit: {description: "Full name of the audit log table", default: ""}
+  source_table_changes: {description: "Optional: full name of a table change feed", default: ""}
+  source_directory: {description: "Optional: full name of a person-to-team table", default: ""}
+  admins: {description: "Comma-separated emails or groups who administer Arbiter", default: ""}
+  approvers: {description: "Comma-separated emails or groups who approve fixes", default: ""}
+  reviewers: {description: "Comma-separated emails or groups who review verdicts", default: ""}
+  governance: {description: "Comma-separated emails or groups who decide contested definitions", default: ""}
+  model_default: {description: "Name of a Databricks model serving endpoint for the agents", default: ""}
 
 sync:
   include:
@@ -41,7 +52,11 @@ resources:
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [setup, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [setup, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}",
+                         "ARBITER_SOURCE_TRACES=${var.source_traces}", "ARBITER_SOURCE_ANNOTATIONS=${var.source_annotations}", "ARBITER_SOURCE_AUDIT=${var.source_audit}",
+                         "ARBITER_SOURCE_TABLE_CHANGES=${var.source_table_changes}", "ARBITER_SOURCE_DIRECTORY=${var.source_directory}",
+                         "ARBITER_ADMINS=${var.admins}", "ARBITER_APPROVERS=${var.approvers}", "ARBITER_REVIEWERS=${var.reviewers}", "ARBITER_GOVERNANCE=${var.governance}",
+                         "ARBITER_MODEL_DEFAULT=${var.model_default}"]
         - task_key: gate
           depends_on: [{task_key: setup}]
           environment_key: arbiter
@@ -99,7 +114,7 @@ resources:
       environments:
         - environment_key: arbiter
           spec: {client: "2", dependencies: ["PyYAML>=6.0", "databricks-sdk>=0.40", "databricks-sql-connector>=3.5"]}
-    arbiter_nightly:   # benchmark, ledger, librarian, auditor, retention
+    arbiter_nightly:   # benchmark, ledger, learning, librarian, auditor, retention
       name: "[${var.environment}] Arbiter nightly"
       max_concurrent_runs: 1
       run_as: {service_principal_name: "${var.intake_sp}"}
@@ -117,6 +132,12 @@ resources:
           spark_python_task:
             python_file: jobs/run.py
             parameters: [ledger, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+        - task_key: learning     # FRIDAY's memory: absorb confirmed cases, recalibrate agents, raise proposals for an admin
+          depends_on: [{task_key: ledger}]
+          environment_key: arbiter
+          spark_python_task:
+            python_file: jobs/run.py
+            parameters: [learning, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: librarian
           depends_on: [{task_key: ledger}]
           environment_key: arbiter

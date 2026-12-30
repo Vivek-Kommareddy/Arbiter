@@ -1,3 +1,4 @@
+import { AgentBoard, Friday, Learning } from "./pages/Agents";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, devRole, setDevRole, useApi } from "./api";
@@ -22,6 +23,7 @@ const NAV = [
   { group: "Pulse", items: [{ to: "/", label: "Overview", icon: "pulse" }] },
   { group: "Work", items: [{ to: "/cases", label: "Cases", icon: "cases", count: "open_cases" }, { to: "/desk", label: "Approval desk", icon: "desk", count: "awaiting_approval" }, { to: "/recalls", label: "Recall register", icon: "recall", count: "recalls_pending" }] },
   { group: "Insight", items: [{ to: "/ledger", label: "Trust ledger", icon: "ledger" }, { to: "/regions", label: "Failure regions", icon: "region" }, { to: "/beliefs", label: "Belief gaps", icon: "belief" }, { to: "/contested", label: "Contested definitions", icon: "scale" }] },
+  { group: "Agents", items: [{ to: "/board", label: "Agent board", icon: "board" }, { to: "/friday", label: "FRIDAY", icon: "friday" }, { to: "/learning", label: "Learning", icon: "learn", count: "proposals_waiting" }] },
   { group: "People", items: [{ to: "/inbox", label: "Owner inbox", icon: "inbox" }, { to: "/my-feedback", label: "My feedback", icon: "me" }] },
   { group: "System", items: [{ to: "/ops", label: "Operations", icon: "ops" }, { to: "/admin", label: "Admin", icon: "admin" }] },
 ];
@@ -120,6 +122,9 @@ export function App() {
                   <Route path="/contested" element={<Contested />} />
                   <Route path="/inbox" element={<Inbox />} />
                   <Route path="/my-feedback" element={<MyFeedback />} />
+                  <Route path="/board" element={<AgentBoard />} />
+                  <Route path="/friday" element={<Friday />} />
+                  <Route path="/learning" element={<Learning />} />
                   <Route path="/ops" element={<Ops />} />
                   <Route path="/admin" element={<Admin />} />
                   <Route path="*" element={<div className="empty">Nothing here.</div>} />

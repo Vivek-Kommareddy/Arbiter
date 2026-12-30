@@ -26,7 +26,7 @@ def job(name: str, store, cfg) -> dict:
     platform = get_platform(eff, store)
     if name == "setup":
         store.ensure_schema()
-        return {"tables": "ready", "grants": grants.statements(eff)}
+        return {"tables": "ready", "installed": install_settings(store, cfg), "grants": grants.statements(eff)}
     if name == "gate":
         return gate.check(store, cfg)
     if name == "intake":
@@ -48,13 +48,43 @@ def job(name: str, store, cfg) -> dict:
         if planted:
             pipeline.advance(store, cfg, platform, planted)
         return {"planted": planted, **auditor.run(store, cfg, platform)}
+    if name == "learning":
+        from core import judge, learning
+        out = learning.sweep(store, eff)
+        if eff.flag("hosted_models"):
+            out["judge"] = judge.calibrate(store, eff, platform)
+        return out
     if name == "retention":
         return intake.retention(store, cfg)
     if name == "pulse":
         return living.pulse(store, cfg, platform)
     if name == "all":
-        return {n: job(n, store, cfg) for n in ("intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "pulse")}
+        return {n: job(n, store, cfg) for n in ("intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "learning", "pulse")}
     raise SystemExit(f"unknown job {name!r}")
+
+
+def install_settings(store, cfg) -> list[str]:
+    """Keep what the installer gave (source tables, roles, model endpoints) where the app and every job read it.
+
+    Values come from bundle variables as ARBITER_* names (see Config.load). A value an admin has since
+    changed in the app is left alone: install never overwrites a later decision.
+    """
+    from core.log import set_setting, setting
+    written = []
+    for section in ("sources", "roles", "models"):
+        given = cfg.get(section) or {}
+        if section == "sources":
+            given = {k: v for k, v in given.items() if (v or {}).get("location")}
+        else:
+            given = {k: v for k, v in given.items() if v}
+        if not given:
+            continue
+        current = setting(store, section, None) or {}
+        merged = {**given, **current} if section != "sources" else {**given, **{k: v for k, v in current.items() if (v or {}).get("location")}}
+        if merged != current:
+            set_setting(store, section, merged, "install")
+            written.append(section)
+    return written
 
 
 def main() -> None:

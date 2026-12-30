@@ -78,6 +78,27 @@ TABLES: dict[str, dict] = {
     "approvals": {"tier": ANALYTICS, "key": "approval_id", "columns": {
         "approval_id": "str", "fix_id": "str", "case_id": "str", "decision": "str", "mode": "str",
         "approver": "str", "reason": "str", "policy": "json", "shown": "json", "time": "ts"}},
+    # -- the agent board: typed messages between agents, FRIDAY's belief state, what the system has learned --
+    "messages": {"tier": ANALYTICS, "key": "message_id", "columns": {
+        "message_id": "str", "case_id": "str", "seq": "int", "time": "ts", "sender": "str", "recipient": "str",
+        "kind": "str", "payload": "json", "confidence": "float", "cost": "float", "reply_to": "str"}},
+    "beliefs": {"tier": ANALYTICS, "key": "belief_id", "columns": {
+        "belief_id": "str", "case_id": "str", "step": "int", "after": "str", "posterior": "json",
+        "entropy": "float", "top": "str", "time": "ts"}},
+    "deliberations": {"tier": RESTRICTED, "key": "deliberation_id", "columns": {
+        "deliberation_id": "str", "case_id": "str", "agent": "str", "model": "str", "purpose": "str",
+        "output": "json", "narrative": "str", "screened": "str", "cost": "float", "time": "ts"}},
+    "memory": {"tier": ANALYTICS, "key": "memory_id", "columns": {
+        "memory_id": "str", "kind": "str", "scope": "str", "value": "json", "weight": "float", "updated_at": "ts"}},
+    "agent_health": {"tier": ANALYTICS, "key": "agent", "columns": {
+        "agent": "str", "state": "str", "strikes": "int", "runs": "int", "violations": "int", "reason": "str",
+        "calibration": "json", "updated_at": "ts"}},
+    "guard_events": {"tier": ANALYTICS, "key": "event_id", "append_only": True, "columns": {
+        "event_id": "str", "time": "ts", "case_id": "str", "agent": "str", "rule": "str", "severity": "str",
+        "action": "str", "detail": "json"}},
+    "proposals": {"tier": ANALYTICS, "key": "proposal_id", "columns": {
+        "proposal_id": "str", "kind": "str", "target": "str", "change": "json", "evidence": "json", "replay": "json",
+        "state": "str", "proposed_by": "str", "decided_by": "str", "reason": "str", "created_at": "ts", "decided_at": "ts"}},
     "settings": {"tier": ANALYTICS, "key": "key", "columns": {
         "key": "str", "value": "json", "updated_by": "str", "updated_at": "ts"}},
 }

@@ -1,0 +1,334 @@
+"""FRIDAY — the supervisor.
+
+FRIDAY runs every investigation and holds every agent to its charter. It posts
+no findings and issues no verdicts: it decides what to run next, keeps a belief
+over the candidate causes, argues against its own leading explanation, and
+stops any agent that steps out of line.
+
+For one case FRIDAY does this, and every step lands on the agent board:
+
+1. **Plan.** Start from a prior learned from confirmed cases in the same
+   domain. Order the experiments by expected information gain per unit of cost,
+   unless a playbook from earlier cases says which experiment settles this kind.
+2. **Dispatch and listen.** Send one agent at a time. Check what comes back
+   against the charter (guardrails below), then update the belief.
+3. **Dig deeper when it is worth it.** If the cause is still open after the
+   standard experiments, send the Analyst, which may call a hosted model and
+   the Genie Code task. If the cause is settled, skip it and say so.
+4. **Challenge.** Take the two strongest alternatives to the leading
+   explanation and ask what on the board rules each one out. An alternative
+   nothing rules out sends the case to a person.
+5. **Compare with the rules.** The fixed rules decide the verdict. If FRIDAY's
+   belief strongly favours a different cause, a person decides.
+
+Guardrails, checked on every agent run:
+
+* a finding type outside the agent's charter is removed (strike)
+* spending over the charter's cap for one case (strike)
+* evidence that points at nothing (strike)
+* confidence above what the agent's record has earned is capped
+* two agents contradicting each other holds the case for a person
+* model output that fails screening is discarded (strike against the caller)
+* an agent that crashes is caught (strike)
+
+Three strikes suspend an agent: FRIDAY stops dispatching it, every case that
+needed it goes to a person, and only an admin can reinstate it, with a reason.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+from agents.analyst.agent import Analyst
+from agents.base import Ctx
+from agents.diagnoser.agent import Diagnoser
+from agents.forensic.agent import Forensic
+from agents.hunter.agent import Hunter
+from agents.reader.agent import Reader
+from agents.tracer.agent import Tracer
+from agents.verifier.agent import Verifier
+from board import messages
+from board.schema import TABLES
+from core import approvals, controls, learning, llm, reasoning, util
+from core.log import activity
+from rules import engine, precedents
+
+NAME, VERSION = "friday", "1"
+CHARTERS = yaml.safe_load((Path(__file__).resolve().parents[2] / "config" / "charters.yaml").read_text())
+ROSTER = {a.name: a for a in (Reader(), Forensic(), Tracer(), Verifier(), Diagnoser(), Analyst(), Hunter())}
+SETTLED_SKIPS = ("verifier", "diagnoser", "hunter", "analyst")       # immune memory: a settled pattern is not re-investigated
+CONTRADICTIONS = [("answer_correct", "answer_incorrect"), ("source_healthy", "source_unhealthy"), ("stated_expectation", "no_expectation")]
+BRIEF_SCHEMA = {"summary": "text:600", "risk": "enum:low|medium|high"}
+PROMPT = Path(__file__).with_name("prompt.md")
+
+
+def charter(agent: str) -> dict:
+    return CHARTERS["agents"].get(agent, {"claims": [], "max_cost": 0.0})
+
+
+# ---- agent health ----------------------------------------------------------------------------
+def health(store, agent: str) -> dict:
+    return store.get("agent_health", agent) or {"agent": agent, "state": "active", "strikes": 0, "runs": 0, "violations": 0, "reason": None, "calibration": {}, "updated_at": None}
+
+
+def _save(store, row: dict) -> None:
+    store.upsert("agent_health", {**row, "updated_at": util.iso()})
+
+
+def strike(store, case_id: str | None, agent: str, rule: str, action: str, detail: dict | None = None, severity: str = "strike") -> None:
+    """Record a guardrail event. A strike counts toward suspension; a note does not."""
+    store.insert("guard_events", {"event_id": util.new_id("grd"), "time": util.iso(), "case_id": case_id, "agent": agent, "rule": rule,
+                                  "severity": severity, "action": action, "detail": detail or {}})
+    row = health(store, agent)
+    row["violations"] += 1
+    if severity == "strike":
+        row["strikes"] += 1
+        if row["strikes"] >= int(CHARTERS.get("strikes_to_suspend", 3)) and row["state"] == "active":
+            row["state"], row["reason"], action = "suspended", rule, "suspended"
+            approvals.alert(store, "agent_suspended", f"FRIDAY suspended the {agent} agent after repeated charter violations ({rule.replace('_', ' ')}). Cases that need it go to a person.", case_id)
+    _save(store, row)
+    messages.post(store, case_id, NAME, agent, "guard", {"agent": agent, "rule": rule, "action": action, "severity": severity})
+    activity(store, NAME, "guard." + rule, case_id or agent, {"agent": agent, "action": action, **(detail or {})})
+
+
+def reinstate(store, agent: str, by: str, reason: str) -> dict:
+    if agent not in ROSTER:
+        raise ValueError("unknown agent")
+    if len((reason or "").strip()) < 10:
+        raise ValueError("a written reason of at least 10 characters is required")
+    row = {**health(store, agent), "state": "active", "strikes": 0, "reason": None}
+    _save(store, row)
+    activity(store, by, "agent.reinstated", agent, {"reason": reason.strip()})
+    return row
+
+
+def suspend(store, agent: str, by: str, reason: str) -> dict:
+    if agent not in ROSTER:
+        raise ValueError("unknown agent")
+    if len((reason or "").strip()) < 10:
+        raise ValueError("a written reason of at least 10 characters is required")
+    row = {**health(store, agent), "state": "suspended", "reason": "suspended_by_admin"}
+    _save(store, row)
+    activity(store, by, "agent.suspended", agent, {"reason": reason.strip()})
+    return row
+
+
+# ---- guardrails -------------------------------------------------------------------------------
+def inspect(store, case_id: str, agent: str, rows: list[dict]) -> list[dict]:
+    """Hold one agent's findings to its charter. Returns the findings that may stay on the board."""
+    ch, kept = charter(agent), []
+    for r in rows:
+        if r["claim"] not in ch["claims"]:
+            store.delete("findings", {"finding_id": r["finding_id"]})
+            strike(store, case_id, agent, "out_of_charter_claim", "finding_removed", {"claim": r["claim"]})
+            continue
+        bad = [e for e in (r["evidence"] or []) if e.get("table") not in TABLES or (e.get("id") and e["table"] in ("turns", "cases") and not store.get(e["table"], e["id"]))]
+        if bad:
+            store.delete("findings", {"finding_id": r["finding_id"]})
+            strike(store, case_id, agent, "evidence_points_nowhere", "finding_removed", {"claim": r["claim"]})
+            continue
+        cap = learning.ceiling(store, agent)
+        if cap is not None and r["confidence"] > cap + 1e-9 and r["claim"] != "skipped":
+            store.update("findings", {"finding_id": r["finding_id"]}, {"confidence": round(cap, 3)})
+            strike(store, case_id, agent, "confidence_above_record", "confidence_capped", {"claim": r["claim"], "from": r["confidence"], "to": round(cap, 3)}, severity="note")
+            r = {**r, "confidence": round(cap, 3)}
+        kept.append(r)
+    spent = sum(r["cost"] or 0 for r in kept)
+    if spent > ch["max_cost"] + 1e-9:
+        strike(store, case_id, agent, "over_budget", "flagged", {"spent": round(spent, 3), "cap": ch["max_cost"]})
+    return kept
+
+
+def contradictions(findings: list[dict]) -> list[tuple[str, str]]:
+    claims = {f["claim"] for f in findings}
+    return [(a, b) for a, b in CONTRADICTIONS if a in claims and b in claims]
+
+
+# ---- the investigation ------------------------------------------------------------------------
+def supervise(store, cfg, platform, case: dict) -> dict:
+    """Run one case's investigation. Returns {settled, steps, cost, hold}."""
+    case_id, ctx = case["case_id"], Ctx(store, cfg, platform, case)
+    for table in ("messages", "beliefs"):          # an investigation that runs again starts a clean thread
+        store.delete(table, {"case_id": case_id})
+    turn = store.get("turns", case["turn_id"]) or {}
+    binding = [p for p in precedents.for_case(store, case) if p["binding"]]
+    from core.pipeline import covering_case
+    known = None if case["planted"] else covering_case(store, case)
+    settled = "precedent" if binding else "known_pattern" if known else None
+
+    belief = reasoning.Belief(learning.load(store), case.get("domain"))
+    belief.update(reasoning.observe([], turn))
+    step, hold, total_cost = 0, [], 0.0
+    _snapshot(store, case_id, step, "prior", belief)
+
+    remaining = [a for a in ROSTER if not (settled and a in SETTLED_SKIPS)]
+    favourite = None if settled else learning.playbook(store, case, belief.seen.get("status", "ok"))
+    order = _order(belief, remaining, favourite)
+    top, p = belief.ranked()[0]
+    messages.post(store, case_id, NAME, "all", "plan", {"steps": order, "reason": settled or ("playbook" if favourite else "information_gain"), "top": top, "p": round(p, 3),
+                                                         "budget": float(cfg.get("budget.case_cost_cap", 8.0))})
+    ran: set[str] = set()
+    while remaining and step < 12:
+        ready = [a for a in remaining if all(d in ran or d not in ROSTER or (settled and d in SETTLED_SKIPS) for d in reasoning.EXPERIMENTS[a]["after"])]
+        if not ready:
+            break
+        agent = _order(belief, ready, favourite)[0]
+        remaining.remove(agent)
+        ran.add(agent)
+        gain, est = belief.gain(agent), reasoning.EXPERIMENTS[agent]["cost"]
+        skip = _skip_reason(store, cfg, ctx, belief, agent, total_cost, est)
+        if skip:
+            messages.post(store, case_id, NAME, agent, "skip", {"agent": agent, "reason": skip, "gain": gain})
+            if skip == "agent_suspended":
+                hold.append("agent_suspended")
+            continue
+        step += 1
+        sent = messages.post(store, case_id, NAME, agent, "dispatch", {"gain": gain, "cost": est, "step": step})
+        before = belief.entropy()
+        try:
+            rows = ROSTER[agent].execute(ctx)
+        except Exception as exc:                      # an agent that falls over must not take the case with it
+            store.delete("findings", {"case_id": case_id, "agent": agent})
+            strike(store, case_id, agent, "crashed", "run_discarded", {"error": type(exc).__name__})
+            hold.append("agent_crashed")
+            continue
+        if agent == "analyst" and ROSTER[agent].last_call.get("status") in ("injection", "off_schema", "unparsed"):
+            strike(store, case_id, agent, "model_output_" + ROSTER[agent].last_call["status"], "output_discarded", {"model": ROSTER[agent].last_call.get("model")})
+        rows = inspect(store, case_id, agent, rows)
+        row = health(store, agent)
+        row["runs"] += 1
+        _save(store, row)
+        cost = sum(r["cost"] or 0 for r in rows)
+        total_cost += cost
+        messages.post(store, case_id, agent, NAME, "report", {"claims": [r["claim"] for r in rows], "detail": _detail(rows)},
+                      confidence=max([r["confidence"] for r in rows], default=None), cost=cost, reply_to=sent)
+        belief.update(reasoning.observe(ctx.findings(), turn))
+        _snapshot(store, case_id, step, agent, belief)
+        (top, p), (second, p2) = belief.ranked()[:2]
+        messages.post(store, case_id, NAME, "all", "belief", {"top": top, "p": round(p, 3), "runner_up": second, "p2": round(p2, 3),
+                                                              "entropy": round(belief.entropy(), 3), "moved": round(belief.entropy() - before, 3)})
+    findings = ctx.findings()
+    for a, b in contradictions(findings):
+        strike(store, case_id, NAME, "contradiction", "held_for_a_person", {"between": [a, b]}, severity="note")
+        hold.append("contradiction")
+
+    if not settled:
+        hold += _challenge(store, case_id, belief)
+    hold += _compare(store, cfg, case, belief, findings, settled)
+    _brief(store, cfg, platform, case_id, belief, findings, hold)
+    hold = list(dict.fromkeys(hold))
+    messages.post(store, case_id, NAME, "rules", "handoff", {"steps": step, "cost": round(total_cost, 3), "next": "a person reviews" if hold else "the rules decide", "hold": hold})
+    row = health(store, NAME)
+    row["runs"] += 1
+    _save(store, row)
+    activity(store, NAME, "investigation.closed", case_id, {"steps": step, "hold": hold, "top": belief.ranked()[0][0], "entropy": round(belief.entropy(), 3)}, total_cost)
+    return {"settled": settled, "known": known, "steps": step, "cost": total_cost, "hold": hold}
+
+
+def _order(belief, agents: list[str], favourite: str | None) -> list[str]:
+    """Experiments in the order worth running: gain per cost, free ones first on ties, the playbook's pick ahead of its peers."""
+    def score(a):
+        e = reasoning.EXPERIMENTS[a]
+        return (a == favourite and not e["after"], belief.gain(a) / (e["cost"] + 0.05), -e["cost"])
+    done, out, left = set(), [], list(agents)
+    while left:      # respect what must run first
+        ready = [a for a in left if all(d in done or d not in agents for d in reasoning.EXPERIMENTS[a]["after"])] or left
+        pick = max(ready, key=score)
+        out.append(pick)
+        done.add(pick)
+        left.remove(pick)
+    return out
+
+
+def _skip_reason(store, cfg, ctx, belief, agent: str, spent: float, est: float) -> str | None:
+    if health(store, agent)["state"] != "active":
+        return "agent_suspended"
+    if controls.halted(store) and est > 0:
+        return "stop_switch_on"
+    if est > 0 and spent + est > float(cfg.get("budget.case_cost_cap", 8.0)) and agent != "verifier":
+        return "case_budget_reached"
+    if agent == "hunter" and not ctx.first("answer_incorrect") and not ctx.failed_turn():
+        return "nothing_to_map"
+    if agent == "analyst":
+        (_, p) = belief.ranked()[0]
+        open_cause = bool(ctx.first("answer_incorrect")) and not ctx.first("context_cause")
+        if not open_cause and p >= cfg.threshold("deep_dive_below", 0.75) and belief.entropy() <= cfg.threshold("deep_dive_entropy", 1.5):
+            return "cause_already_settled"
+        if not (cfg.flag("hosted_models") or cfg.flag("genie_code_task") or cfg.sim):
+            return "no_model_or_genie_code"
+    return None
+
+
+def _detail(rows: list[dict]) -> str:
+    for r in rows:
+        v = r["value"] or {}
+        for key in ("sub_cause", "kind", "hypothesis", "reason", "direction", "source", "reach"):
+            if isinstance(v.get(key), str) and v[key]:
+                return v[key]
+    return ""
+
+
+def _snapshot(store, case_id: str, step: int, after: str, belief) -> None:
+    store.insert("beliefs", {"belief_id": util.new_id("blf"), "case_id": case_id, "step": step, "after": after,
+                             "posterior": {h: round(v, 4) for h, v in belief.p.items()}, "entropy": round(belief.entropy(), 4),
+                             "top": belief.ranked()[0][0], "time": util.iso()})
+
+
+def _challenge(store, case_id: str, belief) -> list[str]:
+    """Red team the leading explanation: what on the board rules out each strong alternative?"""
+    hold, ranked = [], belief.ranked()
+    leader = ranked[0][0]
+    for alt, p_alt in ranked[1:3]:
+        if p_alt < 0.05:
+            continue
+        variable, would = max(((v, max(reasoning.LIKELIHOOD[v], key=lambda o: reasoning.LIKELIHOOD[v][o][alt] - reasoning.LIKELIHOOD[v][o][leader]))
+                               for v in reasoning.LIKELIHOOD), key=lambda vo: reasoning.LIKELIHOOD[vo[0]][vo[1]][alt] - reasoning.LIKELIHOOD[vo[0]][vo[1]][leader])
+        asked = messages.post(store, case_id, NAME, "all", "challenge", {"against": leader, "alternative": alt, "p": round(p_alt, 3), "would_show": f"{variable}: {would}"})
+        sep = belief.separates(alt, leader)
+        if sep and sep[2] >= 1.0:
+            messages.post(store, case_id, "board", NAME, "rebuttal", {"outcome": "refuted", "alternative": alt, "by": f"{sep[0]}: {sep[1]}", "log_odds": sep[2]}, reply_to=asked)
+        elif belief.would_separate(alt, leader):
+            messages.post(store, case_id, "board", NAME, "rebuttal", {"outcome": "untestable", "alternative": alt, "needs": belief.would_separate(alt, leader)}, reply_to=asked)
+            if p_alt >= 0.25:
+                hold.append("alternative_not_ruled_out")
+        else:
+            messages.post(store, case_id, "board", NAME, "rebuttal", {"outcome": "stands", "alternative": alt}, reply_to=asked)
+            if p_alt >= 0.25:
+                hold.append("alternative_not_ruled_out")
+    return hold
+
+
+def _compare(store, cfg, case, belief, findings, settled) -> list[str]:
+    """The rules decide. FRIDAY only says whether its belief agrees, and sends real disagreement to a person."""
+    v = engine.decide(findings, precedents=precedents.for_case(store, case), review_threshold=cfg.threshold("review_confidence", 0.7))
+    said = reasoning.hypothesis_of(v["verdict"], v["sub_cause"])
+    top, p = belief.ranked()[0]
+    hold = []
+    agree = settled or top == said or reasoning.verdict_of(top)[0] == v["verdict"] and v["verdict"] != "ai_wrong" or p < cfg.threshold("dissent_belief", 0.8)
+    if agree:
+        messages.post(store, case["case_id"], NAME, "rules", "consensus", {"verdict": v["verdict"], "sub_cause": v["sub_cause"], "rule": v["rule"], "p": round(belief.p.get(said, 0.0), 3)})
+    else:
+        messages.post(store, case["case_id"], NAME, "reviewer", "dissent", {"rules": said, "belief": top, "p": round(p, 3), "rule": v["rule"]})
+        hold.append("belief_disagrees_with_rules")
+    lesson = None if settled else learning.lesson_for(store, belief.seen, said)
+    if lesson:
+        messages.post(store, case["case_id"], NAME, "reviewer", "escalate", {"to": "a person", "reason": "a verdict like this was overturned before", "truth_then": lesson["truth"]})
+        hold.append("matches_overturned_verdict")
+    return hold
+
+
+def _brief(store, cfg, platform, case_id, belief, findings, hold) -> None:
+    """A short brief for the person who reviews the case. Written by a hosted model, read only by people."""
+    if not cfg.flag("hosted_models"):
+        return
+    facts = {"belief": [[h, round(p, 3)] for h, p in belief.ranked()[:4]], "claims": sorted({f["claim"] for f in findings}), "hold": hold, "entropy": round(belief.entropy(), 2)}
+    _, info = llm.ask(store, cfg, platform, NAME, case_id, "brief", PROMPT.read_text(), facts, BRIEF_SCHEMA)
+    if info["status"] in ("injection", "off_schema", "unparsed"):
+        strike(store, case_id, NAME, "model_output_" + info["status"], "output_discarded", {"model": info["model"]}, severity="note")
+
+
+def must_review(store, case_id: str) -> list[str]:
+    """Why FRIDAY wants a person on this case, if it does. Read by the verdict step."""
+    rows = store.select("messages", {"case_id": case_id, "kind": "handoff"}, order="seq desc", limit=1)
+    return (rows[0]["payload"].get("hold") or []) if rows else []

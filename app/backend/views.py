@@ -78,6 +78,7 @@ def overview(store, cfg, platform) -> dict:
     return {
         "kpis": {"turns": len(turns), "satisfaction": round(sum(scored) / len(scored), 3) if scored else None,
                  "thumbs_down": sum(1 for s in signals.values() if s["thumb"] == "down"), "thumbs_up": sum(1 for s in signals.values() if s["thumb"] == "up"),
+                 "proposals_waiting": store.count("proposals", {"state": "proposed"}),
                  "open_cases": sum(1 for c in real if c["state"] in OPEN), "awaiting_review": sum(1 for c in real if c["state"] == "review"),
                  "awaiting_approval": store.count("fixes", {"state": "awaiting_approval"}), "closed": sum(1 for c in real if c["state"] == "learn"),
                  "recalls_pending": store.count("recalls", {"state": "awaiting_signoff"}), "silent_failures": sum(1 for c in real if c["trigger"] == "silent_failure")},
