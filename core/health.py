@@ -58,7 +58,15 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
     moving = store.select("cases", {"state": ("in", list(MOVING))}, columns=["case_id", "updated_at", "planted"])
     rows = {w["subject"]: w["state"] for w in store.select("work", {"subject": ("in", [c["case_id"] for c in moving])}, columns=["subject", "state"])} if moving else {}
     waiting = [c["updated_at"] for c in moving if rows.get(c["case_id"]) in (None, "queued", "leased") and c["updated_at"]]
+    # A case parked for a person that has changed since it was parked (a fix was sent, a review landed) and has
+    # not been picked up again is waiting too.
+    parked = store.select("cases", {"state": ("in", ["review", "prove"])}, columns=["case_id", "state", "updated_at"])
+    seen = {w["subject"]: w for w in store.select("work", {"subject": ("in", [c["case_id"] for c in parked])}, columns=["subject", "state", "seen"])} if parked else {}
+    waiting += [c["updated_at"] for c in parked if c["updated_at"] and (seen.get(c["case_id"]) is None or
+                (seen[c["case_id"]]["state"] == "done" and seen[c["case_id"]]["seen"] != f"{c['state']}@{c['updated_at']}"))]
     oldest = min(waiting, default=None)
+    last_intake = next((a["time"] for a in store.select("activity_log", {"action": "intake.run"}, columns=["time", "detail"], order="time desc", limit=5)
+                        if not (a["detail"] or {}).get("skipped")), None)
 
     first: dict[str, str] = {}
     for v in store.select("verdicts", {"created_at": (">=", since)}, columns=["case_id", "created_at"], order="created_at asc"):
@@ -77,7 +85,8 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
         "window_hours": hours,
         "intake": {"responses": len(turns), "per_hour_peak": max((s["responses"] for s in series.values()), default=0), "cases_opened": len(recent),
                    "complaints_grouped": members, "grouping_ratio": round(members / len(recent), 2) if recent else None,
-                   "joined_by_similarity": sum(c["joined_by_similarity"] or 0 for c in clusters)},
+                   "joined_by_similarity": sum(c["joined_by_similarity"] or 0 for c in clusters),
+                   "minutes_since_last_run": round(_minutes(last_intake, util.iso()), 1) if last_intake else None, "ever_ran": bool(last_intake)},
         "queue": {"queued": states.get("queued", 0), "leased": states.get("leased", 0), "set_aside": states.get("dead", 0), "done": len(done), "waiting_cases": len(waiting),
                   "oldest_queued_minutes": round(_minutes(oldest, util.iso()), 1) if oldest else 0.0,
                   "retries": len(runs) - len(done),
@@ -98,7 +107,10 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
 
 def targets(cfg, snap: dict) -> list[dict]:
     slo = cfg.get("slo") or {}
+    # No reading is a miss, not a pass: intake that never ran, or is switched off, must not look healthy.
+    age = snap["intake"]["minutes_since_last_run"] if snap["intake"]["ever_ran"] else 10 ** 6
     rows = [
+        ("Minutes since intake last read the sources", "minutes", None if cfg.sim else slo.get("intake_age_minutes"), age, "max"),
         ("Time to a verdict, 95th percentile", "minutes", slo.get("time_to_verdict_p95_minutes"), snap["latency"]["time_to_verdict_p95_minutes"], "max"),
         ("Oldest case waiting to be worked", "minutes", slo.get("oldest_queued_minutes"), snap["queue"]["oldest_queued_minutes"], "max"),
         ("Cases set aside after every retry failed", "cases", slo.get("set_aside_max"), snap["queue"]["set_aside"], "max"),

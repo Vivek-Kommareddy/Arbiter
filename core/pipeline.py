@@ -269,9 +269,35 @@ def _learn(store, cfg, platform, case) -> None:
 STEPS = {"open": _open, "enrich": _enrich, "investigate": _investigate, "verdict": _verdict, "act": _act, "prove": _prove, "close": _close}
 
 
+class Held:
+    """The platform as seen by the worker holding a case: every call first checks the case is still its own.
+
+    One step can make many slow calls (a proof asks Genie a hundred times). Checking only between steps let a
+    step outlast its lease, a second worker start the same step, and the first one write over it."""
+
+    def __init__(self, platform, beat):
+        object.__setattr__(self, "_platform", platform)
+        object.__setattr__(self, "_beat", beat)
+
+    def __getattr__(self, name):
+        target = getattr(self._platform, name)
+        if not callable(target) or name.startswith("_"):
+            return target
+
+        def call(*args, **kwargs):
+            self._beat()
+            return target(*args, **kwargs)
+        return call
+
+    def __setattr__(self, name, value):
+        setattr(self._platform, name, value)
+
+
 def _handle(store, cfg, platform, item) -> tuple[str, str]:
     from core import queue
-    state = advance(store, cfg, platform, item["subject"], beat=lambda: queue.renew(store, cfg, item))
+    beat = queue.heartbeat(store, cfg, item)
+    state = advance(store, cfg, Held(platform, beat), item["subject"], beat=lambda: beat(True))
+    beat(True)                                   # still ours: what is recorded below is this worker's own work
     case = store.get("cases", item["subject"])
     return state, f"{case['state']}@{case['updated_at']}"
 

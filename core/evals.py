@@ -74,7 +74,7 @@ def score(items: list[dict], rules: dict | None = None, threshold: float = 0.7, 
     right = cause_right = escaped = reviewed = 0
     tp, fp, fn = Counter(), Counter(), Counter()
     bins: dict[int, list[int]] = defaultdict(lambda: [0, 0])
-    wrong = []
+    wrong, right_ids, escaped_ids = [], [], []
     for it in items:
         v = engine.decide(it["findings"], rules, precedents=it.get("precedents") or [], review_threshold=threshold)
         if v["rule"] in held:
@@ -85,8 +85,11 @@ def score(items: list[dict], rules: dict | None = None, threshold: float = 0.7, 
         right += ok
         cause_right += got_h == it["label"] or (ok and want_v != "ai_wrong")
         reviewed += bool(v["needs_review"])
+        if ok:
+            right_ids.append(it["item_id"])
         if not ok and not v["needs_review"]:
             escaped += 1
+            escaped_ids.append(it["item_id"])
         if not ok:
             wrong.append({"case_id": it["case_id"], "label": it["label"], "got": got_h, "confidence": v["confidence"], "reviewed": bool(v["needs_review"])})
         (tp if ok else fp)[v["verdict"]] += 1
@@ -106,7 +109,7 @@ def score(items: list[dict], rules: dict | None = None, threshold: float = 0.7, 
     return {"n": n, "accuracy": round(right / n, 4) if n else None, "cause_accuracy": round(cause_right / n, 4) if n else None,
             "escaped": escaped, "escaped_rate": round(escaped / n, 4) if n else None, "review_rate": round(reviewed / n, 4) if n else None,
             "macro_f1": round(sum(v["f1"] for v in per.values()) / len(per), 4) if per else None, "calibration_error": None if ece is None else round(ece, 4),
-            "per_verdict": per, "wrong": wrong[:25]}
+            "per_verdict": per, "wrong": wrong[:25], "right_ids": right_ids, "escaped_ids": escaped_ids, "ids": [it["item_id"] for it in items]}
 
 
 def baseline(store) -> dict | None:
@@ -117,7 +120,13 @@ def baseline(store) -> dict | None:
     if not rows:
         return None
     best = max(rows, key=lambda m: (m["accuracy"], -(m.get("escaped_rate") or 0)))
-    return {**best, "escaped_rate": min((m.get("escaped_rate") or 0) for m in rows)}
+    # Case by case: which cases any accepted run got right, and which it kept from skipping review. Tonight is
+    # judged on those same cases, so a newly labelled hard case lowers the score shown without failing the night.
+    was_right, was_safe = set(), set()
+    for m in rows:
+        was_right |= set(m.get("right_ids") or [])
+        was_safe |= set(m.get("ids") or []) - set(m.get("escaped_ids") or [])
+    return {**best, "escaped_rate": min((m.get("escaped_rate") or 0) for m in rows), "was_right": was_right, "was_safe": was_safe}
 
 
 def current_setup(store, cfg) -> tuple[dict, float, list[str]]:
@@ -141,6 +150,20 @@ def run(store, cfg, label: str, subject: str = "current", rules: dict | None = N
     reasons, passed = [], True
     if m["n"] < MIN_ITEMS:
         reasons.append(f"only {m['n']} labelled cases: too few to judge, so nothing is blocked yet")
+    elif base and base["n"] >= MIN_ITEMS and not candidate and base.get("was_right"):
+        lost = sorted(base["was_right"] & (set(m["ids"]) - set(m["right_ids"])))
+        loose = sorted(base["was_safe"] & set(m["escaped_ids"]))
+        shared = len(base["was_right"] & set(m["ids"])) or 1
+        if len(lost) / shared > TOLERANCE:
+            passed = False
+            reasons.append(f"{len(lost)} of {shared} cases that an accepted run got right are now wrong")
+        if loose:
+            passed = False
+            reasons.append(f"{len(loose)} wrong verdict(s) that used to go to a person now skip review")
+        if passed:
+            new = len(set(m["ids"]) - base["was_right"] - set(m["right_ids"]))
+            reasons.append("no worse than accepted runs on the same cases" + (f"; note: {new} case(s) the rules have never got right" if new else ""))
+        m["regressed"] = lost[:25]
     elif base and base["n"] >= MIN_ITEMS:
         against = "the current rules on the same cases" if candidate else "the best recent run"
         if m["accuracy"] < base["accuracy"] - TOLERANCE:

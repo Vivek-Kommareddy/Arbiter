@@ -12,7 +12,9 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PATH = ROOT / "config" / "arbiter.yaml"
 
 # Sections an admin may override at runtime (stored in the `settings` table).
-RUNTIME_SECTIONS = ("sources", "features", "approval", "roles", "thresholds", "budget", "endpoints", "identities", "models", "queue", "slo", "intake")
+# What a row in the settings table may override. Where Arbiter sends requests (`endpoints`) and which identities it
+# uses are fixed at deploy: someone who can write the settings table must not be able to redirect a token.
+RUNTIME_SECTIONS = ("sources", "features", "approval", "roles", "thresholds", "budget", "models", "queue", "slo", "intake")
 
 
 def _merge(base: dict, over: dict) -> dict:

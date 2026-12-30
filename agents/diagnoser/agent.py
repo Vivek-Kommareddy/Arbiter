@@ -11,7 +11,7 @@ import re
 
 from agents.base import Agent, Ctx, rerun
 from board.findings import Finding
-from core import controls, util
+from core import controls, privacy, util
 
 
 class Diagnoser(Agent):
@@ -83,6 +83,12 @@ class Diagnoser(Agent):
                 r = rerun(ctx, turn["question"], verified, "diagnose", "original", identity, phase="access_removed")
                 cost += r["cost"]
                 if r["judge"] == "pass":
+                    # Genie's answers vary from run to run. One passing set could be chance, and this finding names
+                    # a cause, so it must repeat before it is posted.
+                    again = rerun(ctx, turn["question"], verified, "diagnose", "original", identity, phase="access_removed_repeat")
+                    cost += again["cost"]
+                    if again["judge"] != "pass":
+                        continue
                     lacked = identity["lacks"][0]
                     sub = "wrong_agent" if lacked.startswith("agent:") or lacked == turn.get("agent") else "wrong_source"
                     return Finding(self.name, "context_cause", {"sub_cause": sub, "asset": lacked, "experiment": "access_removed"}, ev, 0.9, cost)
@@ -95,7 +101,7 @@ class Diagnoser(Agent):
         if cfg.sim or cfg.flag("genie_code_task") or cfg.flag("metric_view_verifier"):
             for kind, sub, experiment in (("time_window", "wrong_time_window", "window_match"), ("neighbor_metric", "wrong_metric_definition", "metric_match")):
                 for variant in [v for v in context.variants if v.kind == kind][:4]:
-                    if kind == "time_window" and util.pattern_key(variant.question) == ctx.case["pattern_key"]:
+                    if kind == "time_window" and privacy.key(variant.question) == ctx.case["pattern_key"]:
                         continue
                     experiments += 1
                     v = ctx.platform.verify(variant.question, turn["time"])

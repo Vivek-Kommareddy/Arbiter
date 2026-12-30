@@ -15,6 +15,10 @@ class Unavailable(RuntimeError):
     This is not evidence and not an agent's fault: the work is retried later."""
 
 
+class LostLease(RuntimeError):
+    """The case is no longer this worker's: its lease ran out and another worker may hold it. Stop; write nothing more."""
+
+
 TRANSIENT = (Unavailable, TimeoutError, ConnectionError)
 
 

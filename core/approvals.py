@@ -10,6 +10,8 @@ Two modes, chosen by an admin for each fix type:
 """
 from __future__ import annotations
 
+import time
+
 from datetime import timedelta
 
 from core import controls, util
@@ -145,6 +147,9 @@ def handoff(store, cfg, platform, fix_id: str) -> dict:
         return fix
     if not cfg.flag("outbound") or controls.halted(store):
         return fix    # approved and held: it leaves when outbound is switched on
+    if LEAVE_SENDING_TO_WORKERS:
+        nudge(store, fix["case_id"])
+        return fix    # the workers hold the connector addresses and send it at their next run
     # Claim before sending. Several workers see the same approved fix; only the one whose token lands on the row
     # sends it. Without this, switching outbound on with three workers running sent every held fix three times.
     token = util.new_id("send")
@@ -164,22 +169,51 @@ def handoff(store, cfg, platform, fix_id: str) -> dict:
                                                    "undo": {**(fix.get("undo") or {}), "handoff_tries": tries}})
         activity(store, "outbound", "fix.handoff_failed", fix_id, {"error": type(e).__name__, "tries": tries})
         if tries >= MAX_HANDOFF_TRIES:
-            alert(store, "handoff_failed", f"A fix could not be sent after {tries} tries. Check the target, then retry it from the case.", fix_id)
+            alert(store, "handoff_failed", f"A fix could not be sent after {tries} tries. Check the target, then send it again from the approval desk.", fix_id)
         return store.get("fixes", fix_id)
+    # The target has it. Say so in the append-only log before anything else, so that if the next write fails the
+    # fix is finished from this record and never sent a second time.
+    activity(store, "outbound", "fix.sent", fix_id, {"ref": sent.get("ref"), "undo": sent.get("undo") or {}, "token": token})
+    return _sent(store, cfg, fix, sent)
+
+
+def _sent(store, cfg, fix, sent) -> dict:
+    """Record a delivered fix and let its case move on. Safe to run twice."""
+    fix_id = fix["fix_id"]
     values = {"state": "handed_off", "handoff_ref": sent.get("ref"), "handed_off_at": util.iso(),
               "undo": {**(fix.get("undo") or {}), **(sent.get("undo") or {})}}
     if fix["type"] in PROVABLE:
         values["state"] = "watching"
         values["watch_until"] = util.iso(util.now() + _days(cfg.threshold("watch_days", 14)))
-    store.update("fixes", {"fix_id": fix_id}, values)
+    for attempt in (1, 2, 3):
+        try:
+            store.update("fixes", {"fix_id": fix_id, "state": "sending"}, values)
+            break
+        except Exception:
+            if attempt == 3:
+                raise                   # stays `sending`; release_held finishes it from the `fix.sent` record
+            time.sleep(0.3 * attempt)
     activity(store, "outbound", "fix.handed_off", fix_id, {"type": fix["type"], "target": fix["target"], "ref": sent.get("ref"), "mode": fix["mode"]})
     if fix["type"] == "recall_notice":
         rid = (fix.get("undo") or {}).get("recall_id")
         if rid:
             store.update("recalls", {"recall_id": rid}, {"state": "notified", "signed_off_by": fix["approver"], "notified_at": util.iso()})
+    nudge(store, fix["case_id"])
     return store.get("fixes", fix_id)
 
 
+def nudge(store, case_id: str | None) -> None:
+    """Something outside the case's own worker changed what the case is waiting for: have it worked again."""
+    if not case_id or not store.get("cases", case_id):
+        return
+    store.update("cases", {"case_id": case_id}, {"updated_at": util.iso()})
+    from core import queue
+    queue.enqueue(store, "advance", case_id)
+
+
+# Set by the app in a workspace. The app's identity is given no connector address and no token for the targets, so
+# it never sends: an approval is recorded at once and a worker sends it, once, at its next run (every 15 minutes).
+LEAVE_SENDING_TO_WORKERS = False
 MAX_HANDOFF_TRIES = 3
 SENDING_TIMEOUT_MINUTES = 15
 
@@ -213,6 +247,10 @@ def release_held(store, cfg, platform) -> int:
             if not claimed:
                 store.update("fixes", {"fix_id": fix["fix_id"], "state": "sending"}, {"undo": {**(fix.get("undo") or {}), "sending_since": util.iso()}})
             elif claimed < cutoff:
+                landed = [a for a in store.select("activity_log", {"action": "fix.sent", "subject": fix["fix_id"]}) if (a["detail"] or {}).get("token") == fix["handoff_ref"]]
+                if landed:              # it was delivered and only the bookkeeping was lost: finish it, do not ask anyone to resend
+                    _sent(store, cfg, fix, {"ref": landed[0]["detail"].get("ref"), "undo": landed[0]["detail"].get("undo") or {}})
+                    continue
                 store.update("fixes", {"fix_id": fix["fix_id"], "state": "sending"}, {"state": "failed", "handoff_ref": "interrupted"})
                 activity(store, "outbound", "fix.handoff_interrupted", fix["fix_id"], {"since": claimed})
                 alert(store, "handoff_interrupted", "A fix was being sent when its worker stopped. Check whether the target received it, then retry it from the case.", fix["fix_id"])
@@ -228,10 +266,19 @@ def rollback(store, cfg, platform, fix_id: str, by: str, reason: str) -> dict:
         raise ApprovalError("only a shipped fix can be rolled back")
     if not type_policy(effective(cfg, store), fix["type"]).get("undoable"):
         raise ApprovalError("this fix type cannot be undone once sent")
-    platform.undo(fix)
-    store.update("fixes", {"fix_id": fix_id}, {"state": "reverted"})
-    activity(store, by, "fix.rolled_back", fix_id, {"reason": reason})
-    return store.get("fixes", fix_id)
+    try:
+        undone = bool(platform.undo(fix))
+    except Exception:
+        undone = False
+    # Arbiter can only undo what its connector can undo. Where it cannot, the rollback is still recorded, and the
+    # person is told plainly that the change must be undone at the target by hand.
+    store.update("fixes", {"fix_id": fix_id}, {"state": "reverted", "undo": {**(fix.get("undo") or {}), "undone_at_target": undone}})
+    activity(store, by, "fix.rolled_back", fix_id, {"reason": reason, "undone_at_target": undone})
+    case = store.get("cases", fix["case_id"])
+    if case and case["state"] in ("prove", "close", "learn"):       # the problem is open again: a person decides what follows
+        from board.cases import set_state
+        set_state(store, case["case_id"], "review", by, note="a shipped fix was rolled back", closed_at=None)
+    return {**store.get("fixes", fix_id), "undone_at_target": undone}
 
 
 # ---- admin: modes, thresholds, suspension ----------------------------------------

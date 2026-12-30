@@ -33,8 +33,7 @@ from core.store import WriteConflict
 OPEN = ("queued", "leased")
 
 
-class LostLease(RuntimeError):
-    """Another worker holds this case now. Stop; write nothing more."""
+from core.platform import LostLease  # noqa: E402,F401  (defined there so agents can name it; callers use queue.LostLease)
 
 
 def _cfg(cfg, name, default):
@@ -89,7 +88,8 @@ def fill(store, steps) -> int:
             # The case changed after it was parked or set aside (a person acted, a fix shipped): work it again.
             n += _quietly(store.update, "work", {"work_id": w["work_id"], "state": w["state"]},
                           {"state": "queued", "attempts": 0, "not_before": None, "error": None, "priority": float(c["priority"] or 0), "updated_at": util.iso()})
-    store.insert_absent("work", new)
+    if not _quietly(store.insert_absent, "work", new):
+        return n                # another job was filling at the same moment and will have added them
     return n + len(new)
 
 
@@ -175,6 +175,20 @@ def renew(store, cfg, item: dict) -> None:
     _quietly(store.update, "work", {"work_id": item["work_id"], "lease_owner": item["lease_owner"]}, {"lease_until": until})
 
 
+def heartbeat(store, cfg, item: dict):
+    """A function to call before every step and every platform call. It proves, at most once every sixth of the
+    lease, that the case is still this worker's, and raises LostLease if it is not. A single platform call is
+    capped well under the lease (core/databricks_platform.py), so no write can follow a lost lease."""
+    lease = int(_cfg(cfg, "lease_seconds", 1800))
+    last = [time.time()]
+
+    def beat(force: bool = False):
+        if force or time.time() - last[0] >= lease / 6:
+            renew(store, cfg, item)
+            last[0] = time.time()
+    return beat
+
+
 def _run_row(store, item, result, started, statements) -> None:
     store.insert("work_runs", {"run_id": util.new_id("run"), "work_id": item["work_id"], "subject": item["subject"], "worker": (item["lease_owner"] or "").split(":")[0],
                                "result": result, "attempt": item["attempts"] or 1, "duration_ms": int((time.time() - started) * 1000),
@@ -197,6 +211,11 @@ def complete(store, item: dict, result: str, seen: str | None, started: float, s
     if not after or after["state"] != "done" or after["lease_owner"]:
         return False
     _run_row(store, item, result, started, statements)
+    # Something may have changed the case while this worker was finishing (a review, a fix that was sent). Whoever
+    # did so could not queue it, because the row was still leased. Look once more now that it is free.
+    now = _version(store, item)
+    if seen is not None and now is not None and now != seen:
+        enqueue(store, item["kind"], item["subject"])
     return True
 
 
@@ -269,15 +288,23 @@ def _version(store, item) -> str | None:
 
 def drain(store, cfg, platform, handler, workers: int = 1, limit: int = 200) -> dict:
     """Run several workers side by side and add up what they did."""
+    before = store.count("work", {"state": "dead"})
     reap(store, cfg)
-    if workers <= 1:
-        return work(store, cfg, platform, handler, "worker-1", limit)
     total: dict[str, int] = {}
+    if workers <= 1:
+        total = work(store, cfg, platform, handler, "worker-1", limit)
+        return total | _set_aside_since(store, before, total)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for part in pool.map(lambda i: work(store, cfg, platform, handler, f"worker-{i + 1}", max(1, limit // workers)), range(workers)):
             for k, v in part.items():
                 total[k] = total.get(k, 0) + v
-    return total
+    return total | _set_aside_since(store, before, total)
+
+
+def _set_aside_since(store, before: int, total: dict) -> dict:
+    """Cases the reaper set aside in this run (their worker died), so the job that ran it can say so."""
+    more = store.count("work", {"state": "dead"}) - before - total.get("failed_dead", 0)
+    return {"set_aside_by_reaper": more} if more > 0 else {}
 
 
 def depth(store) -> dict:

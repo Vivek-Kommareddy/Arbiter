@@ -53,7 +53,7 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
         b, a = both(q, "prove")
         failing["before_pass"] += b == "pass"
         failing["after_pass"] += a == "pass"
-        rows.append({"key": util.pattern_key(privacy.redact(q)), "set": "failing", "before": b, "after": a})
+        rows.append({"key": privacy.key(q), "set": "failing", "before": b, "after": a})
 
     bench = {"total": 0, "before_pass": 0, "after_pass": 0, "regressions": 0}
     items = store.select("benchmark", {"state": "active"})
@@ -74,7 +74,7 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
     proof = {"status": "passed" if improved and bench["regressions"] == 0 else "failed", "failing": failing, "benchmark": bench,
              "improved": improved, "cost": round(cost, 3), "questions": rows, "identity": cfg.get("identities.hunter"),
              "caution": "Reruns use a service identity, so answers can differ from the original person's."}
-    store.update("fixes", {"fix_id": fix["fix_id"]}, {"proof": proof, "state": "drafted"})
+    store.update("fixes", {"fix_id": fix["fix_id"], "state": "proving"}, {"proof": proof, "state": "drafted"})   # never over a fix that moved on
     activity(store, "prover", "fix.proved", fix["fix_id"], {"status": proof["status"], "failing": failing, "benchmark": bench}, cost)
     return proof
 

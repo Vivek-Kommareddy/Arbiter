@@ -22,6 +22,8 @@ from core.platform import get_platform  # noqa: E402
 from core.store import StoreError, check_location, open_store  # noqa: E402
 from intake.extract import mapped, suggest_mapping  # noqa: E402
 from jobs.run import job as run_job  # noqa: E402
+
+approvals.LEAVE_SENDING_TO_WORKERS = os.environ.get("ARBITER_MODE", "databricks") != "sim"
 from rules import engine, precedents  # noqa: E402
 
 app = FastAPI(title="Arbiter", docs_url=None, redoc_url=None)
@@ -504,7 +506,10 @@ def gate_update(body: GateUpdate, user=Depends(current_user)):
         over["reviewed_by"] = body.reviewed_by
     if body.reviewed_on is not None:
         over["reviewed_on"] = body.reviewed_on
+    # `reviewed_by` names the compliance owner who did the review. Who recorded it here, and when, is not typed.
+    over["recorded_by"], over["recorded_at"] = user["email"], util.iso()
     set_setting(STORE, "compliance", over, user["email"])
+    activity(STORE, user["email"], "gate.changed", "", {"dependencies": body.dependencies, "other_checks": body.other_checks, "reviewed_by": body.reviewed_by})
     return gate.check(STORE, BASE)
 
 

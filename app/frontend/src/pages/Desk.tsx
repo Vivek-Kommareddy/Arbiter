@@ -18,7 +18,7 @@ function ResendModal({ fix, onClose, done }: { fix: any; onClose: () => void; do
     setBusy(true);
     try {
       const r = await api(`/fixes/${fix.fix_id}/retry-handoff`, { method: "POST" });
-      toast(r.state === "failed" ? "It failed again. Check the connector." : "Sent.", r.state === "failed" ? "critical" : undefined);
+      toast(r.state === "failed" ? "It failed again. Check the connector." : r.state === "approved" ? "Queued. A worker sends it at its next run, within 15 minutes." : "Sent.", r.state === "failed" ? "critical" : undefined);
       done();
     } catch (e: any) { toast(e.message, "critical"); } finally { setBusy(false); }
   };
@@ -40,9 +40,10 @@ function ReasonModal({ fix, decision, onClose, done }: { fix: any; decision: "ap
   const send = async () => {
     setBusy(true);
     try {
-      if (decision === "rollback") await api(`/fixes/${fix.fix_id}/rollback`, { method: "POST", body: { reason } });
+      let undone = true;
+      if (decision === "rollback") undone = (await api(`/fixes/${fix.fix_id}/rollback`, { method: "POST", body: { reason } })).undone_at_target !== false;
       else await api(`/fixes/${fix.fix_id}/decide`, { method: "POST", body: { decision, reason } });
-      toast(decision === "approved" ? "Approved. Your name and reason are on the record." : decision === "rejected" ? "Rejected and recorded." : "Rolled back.");
+      toast(decision === "approved" ? "Approved. Your name and reason are on the record." : decision === "rejected" ? "Rejected and recorded." : undone ? "Rolled back. The case is back with a reviewer." : "Recorded, and the case is back with a reviewer. Arbiter could not undo this at the target: undo it there by hand.", undone ? undefined : "critical");
       done();
     } catch (e: any) { toast(e.message, "critical"); } finally { setBusy(false); }
   };

@@ -270,7 +270,7 @@ def test_sources_roles_and_models_can_be_given_at_install(monkeypatch, store):
     assert set(install_settings(store, cfg)) == {"sources", "roles", "models"}
     set_setting(store, "roles", {"admins": ["someone-else@example.invalid"]}, "admin")
     install_settings(store, cfg)
-    assert setting(store, "roles")["admins"] == ["someone-else@example.invalid"], "install never overwrites a later decision"
+    assert setting(store, "roles")["admins"] == ["ana@example.invalid", "data-platform-admins"], "roles follow the deploy, so a redeploy can take one away"
 
 
 # ---- the API ---------------------------------------------------------------------------------

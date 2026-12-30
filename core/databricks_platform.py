@@ -44,6 +44,8 @@ class DatabricksPlatform(Platform):
         return SdkConfig()
 
     def _call(self, method: str, path: str, body: dict | None = None, identity: dict | None = None, timeout: int = 120) -> dict:
+        if not re.fullmatch(r"/[A-Za-z0-9/_.\-]+(?:\?[A-Za-z0-9_=&.\-]*)?", path) or ".." in path:
+            raise NotConfigured("a request path may only be a plain path on this workspace")
         sdk = self._sdk(identity)
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", **sdk.authenticate()}
         data = json.dumps(body).encode() if body is not None else None

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import random
 import os
 import re
 import sqlite3
@@ -37,7 +38,8 @@ class WriteConflict(StoreError):
 
 _CONFLICTS = ("ConcurrentAppend", "ConcurrentDelete", "ConcurrentWrite", "ConcurrentTransaction", "MetadataChanged", "ProtocolChanged",
               "DELTA_CONCURRENT", "concurrent update", "database is locked")
-_LOST = ("session", "connection", "closed", "expired", "timed out", "timeout", "unavailable", "reset by peer", "broken pipe")
+_LOST = ("invalid session", "session closed", "session expired", "sessionhandle", "connection closed", "connection reset", "connection aborted",
+         "connection refused", "cursor is closed", "operationalerror", "temporarily_unavailable", "reset by peer", "broken pipe")
 
 
 def conflict(exc: Exception) -> bool:
@@ -52,7 +54,7 @@ def _lost_connection(exc: Exception) -> bool:
 
 def check_location(location: str) -> str:
     """A source location must be a plain one-, two- or three-part table name."""
-    if not location or not _LOCATION.match(location):
+    if not location or not _LOCATION.fullmatch(location):
         raise StoreError(f"not a valid table location: {location!r}")
     return location
 
@@ -239,7 +241,7 @@ class Store:
             c, _, direction = piece.partition(" ")
             if c not in TABLES[table]["columns"] or direction.lower() not in ("", "asc", "desc"):
                 raise StoreError(f"bad order {order!r}")
-            out.sort(key=lambda r: (r[c] is None, r[c]), reverse=direction.lower() == "desc")
+            out.sort(key=lambda r: (r[c] is not None, r[c] if r[c] is not None else ""), reverse=direction.lower() == "desc")   # nulls first ascending, as SQL does
         out = out[int(offset or 0):]
         out = out[:int(limit)] if limit else out
         return [{c: r[c] for c in names} for r in out]
@@ -462,6 +464,11 @@ class DatabricksStore(Store):
                         return [dict(zip(names, [self._plain(v) for v in row])) for row in cur.fetchall()]
                 except Exception as exc:
                     if conflict(exc):
+                        # The commit lost a race with another writer and was not applied, so sending it again is
+                        # safe. A conditional update that lost its race will then simply match no row.
+                        if attempt == 1 and not reading:
+                            time.sleep(0.2 + random.random() * 0.6)
+                            continue
                         raise WriteConflict(type(exc).__name__) from exc
                     if not _lost_connection(exc):
                         raise

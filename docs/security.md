@@ -19,23 +19,57 @@ outside party or in a real workspace.
 | A belief cell is shown only when five different people are in it, and never links to a case. A team smaller than five is not named. | `app/backend/views.py`, `core/privacy.py` | `test_hardening.py` |
 | An error kept in the board is the kind of error only, never its text. | `core/queue.py` | `test_scale.py` |
 
+## Redaction: what was measured
+
+Redaction has two stages.
+
+1. **Patterns** (`core/privacy.py`), always on. Emails, phone numbers in
+   national and international forms, card and bank numbers, government and
+   record numbers after a word that announces them, dates of birth, street
+   addresses, UK postcodes, IP addresses, names after a title or role word,
+   runs of capitalised words that contain a given name or two unknown words,
+   and common given names standing alone.
+2. **A second pass by a Databricks-hosted model** (`features.redaction_model`),
+   off until you switch it on. It reads only text that has been through stage
+   1, inside the workspace, and removes what it still finds. It fails closed:
+   text it could not check is withheld from the analytics tier.
+
+On the corpus in `tests/test_hardening.py` (28 questions with identifiers, most
+of them the misses an independent reviewer found in the first version, and 16
+ordinary analytics questions) stage 1 removes every identifier and changes none
+of the ordinary questions. **That corpus was written by the people who wrote
+the patterns. It is a regression test, not a measure of recall on your data.**
+Stage 1 will still miss an uncommon surname standing alone, a lower-case name
+with no cue word, and anything unusual. Stage 2 has never run against a real
+model (U38).
+
+What this means for a deployment with health data:
+
+- Treat the analytics schema as holding personal data until
+  `python -m jobs.run redaction_audit` and a reviewer's sample on real traffic
+  say otherwise. Grant it accordingly.
+- Switch `redaction_model` on before real traffic, or put your own detector in
+  front of `privacy.redact`.
+- Keep `outbound` off until then: a fix draft quotes the redacted question and
+  an outbound ticket or notice carries it out of the workspace.
+
+Grouping does not depend on redaction being gentle. What is removed leaves a
+keyed tag in the grouping key, so "claims for [NAME]" about two people are two
+cases, and nobody can read the name back from the tag without the salt.
+
 ## Limits you should know before approving
 
-1. **Redaction is pattern based.** It removes emails, phone numbers, card and
-   account numbers, ids after a keyword, dates of birth, names after a title or
-   role word, and two capitalised words in a row. It will miss a lone first
-   name, a lower-case name with no cue, an address, and anything unusual. Text
-   that slips through reaches the analytics tables. For health data, put a
-   proper detector in front (a Databricks-hosted model or a library chosen by
-   your privacy team) before production. `privacy.known_terms` lists business
-   terms that look like names so they are kept.
+1. **Redaction can miss.** See the section above. `privacy.known_terms` lists
+   business terms that look like names so they are kept.
 2. **The app's identity reads typed evidence.** Findings, reruns, recalls and
    the labelled set sit in the restricted schema and the app is granted them, so
    it can show them to people with a role. Role checks in the app are what
    protect them. Only raw turns are protected by the reader's own rights.
 3. **Roles can be changed by anyone who can write the `settings` table.** The
    intake and app identities can. Treat write access to the analytics schema as
-   admin access to Arbiter, or move roles to bundle variables only.
+   admin access to Arbiter. The next deploy and setup run put the roles back to
+   the bundle's values. Where Arbiter sends requests, and as whom, cannot be
+   changed from that table.
 4. **Closed-list values are short free text.** Agent messages allow identifiers
    of up to 160 characters. The injection screen is a deny-list. This matters
    only where model output is read by another model; no rule reads it.
@@ -45,3 +79,25 @@ outside party or in a real workspace.
    views. The app relies on the Databricks Apps front door for sign-in.
 7. **Secrets.** None are in the repository. Jobs read a secret scope at start;
    that path is written and untested (U32).
+8. **The raw question leaves the restricted tier in two places.** The verifier
+   job receives it as a job parameter, which is stored in the run's metadata
+   and visible to anyone who can view that job; the ontology lookup receives
+   it too. Both need the real question to do their work. Restrict view rights
+   on the verifier job to the verifier and intake identities.
+9. **Who the caller is comes from the Databricks Apps front door.** The app
+   trusts the `x-forwarded-email` header and assumes nothing reaches it except
+   through that proxy. It does not check the forwarded token against the
+   email. Do not expose the app's port any other way.
+10. **The compliance gate is cleared by an admin in the app.** The name of the
+    compliance owner is typed; the admin who recorded it, and when, is taken
+    from their sign-in and logged. If your policy needs the compliance owner
+    to do it themselves, keep the gate in `config/compliance.*.yaml` and
+    clear it by a reviewed change to that file.
+11. **Retention.** Raw and redacted turns, findings, reruns and model notes are
+    deleted after `privacy.retention_days`, and closed cases lose their
+    question text. Kept without limit: verdicts, fix drafts (which quote the
+    redacted question), recalls, precedents, the labelled set, benchmark
+    questions (raw, restricted tier, harvested only from questions redaction
+    did not change) and the activity log.
+12. **The known-issue lookup** tells any signed-in person whether a question
+    matches an open problem, and that problem's cause. It shows no one's text.

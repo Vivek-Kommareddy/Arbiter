@@ -233,7 +233,7 @@ def test_a_change_that_lets_wrong_verdicts_through_fails_the_gate(world):
             world.store.update("eval_set", {"item_id": item["item_id"]}, {"label": "data_wrong"})
             flipped += 1
     worse = evals.run(world.store, world.cfg, "the next nightly run")
-    assert not worse["passed"] and any("accuracy falls" in r or "skip review rise" in r for r in worse["reasons"])
+    assert not worse["passed"] and any("accuracy falls" in r or "skip review" in r or "are now wrong" in r for r in worse["reasons"])
     assert evals.baseline(world.store)["accuracy"] > worse["metrics"]["accuracy"]      # a failed run never becomes the baseline
 
 

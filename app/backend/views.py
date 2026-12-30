@@ -293,6 +293,10 @@ def my_feedback(store, person_hash: str) -> list[dict]:
         if c:
             sent = [f for f in store.select("fixes", {"case_id": c["case_id"]}) if f["type"] in ("reply", "explanation") and f["state"] in approvals.DONE]
             reply = sent[-1]["draft"] if sent else None
+            if reply and c["turn_id"] != tid:
+                # The reply was written about the first question in the group, and quotes it and its figures.
+                # This person asked something the system judged to be the same problem; they get the outcome only.
+                reply = "A problem covering your question was found and handled. Open the question again in Genie One for the corrected answer."
         v = verdicts.get(c["case_id"]) if c else None
         out.append({"turn_id": tid, "time": mine[tid]["time"], "question": mine[tid]["question"], "thumb": s["thumb"],
                     "case_id": c["case_id"] if c else None, "state": c["state"] if c else None,

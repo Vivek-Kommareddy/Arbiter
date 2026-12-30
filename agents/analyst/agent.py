@@ -23,7 +23,7 @@ from pathlib import Path
 
 from agents.base import Agent, Ctx
 from board.findings import Finding
-from core import llm, reasoning, sqlscan, util
+from core import llm, privacy, reasoning, sqlscan, util
 
 PROBES = {   # hypothesis → the probes that can test it
     "ai_wrong:wrong_time_window": ["compare_window"], "ai_wrong:wrong_metric_definition": ["compare_neighbor", "definition_lookup"],
@@ -83,7 +83,7 @@ class Analyst(Agent):
                 return "inconclusive", 0.0
             kind, cost = ("time_window" if probe == "compare_window" else "neighbor_metric"), 0.0
             for variant in [v for v in context.variants if v.kind == kind][:4]:
-                if util.pattern_key(variant.question) == ctx.case["pattern_key"]:
+                if privacy.key(variant.question) == ctx.case["pattern_key"]:
                     continue
                 v = platform.verify(variant.question, turn.get("time"))
                 cost += v.cost

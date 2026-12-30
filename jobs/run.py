@@ -38,11 +38,32 @@ def load_secrets() -> list[str]:
 
     from databricks.sdk import WorkspaceClient  # type: ignore
     client, loaded = WorkspaceClient(), []
+    # Only the names the configuration says hold a secret. A scope key can never steer the program (mode, catalog, clock).
+    cfg = Config.load()
+    allowed = {str(v).upper() for k, v in (cfg.get("endpoints") or {}).items() if k.endswith("_env") and v}
+    allowed |= {str(cfg.get("privacy.hash_salt_env", "ARBITER_HASH_SALT")).upper()}
+    allowed |= {str(v).upper() for v in (cfg.get("identities") or {}).values() if str(v).upper().startswith("ARBITER_SP_")}
     for item in client.secrets.list_secrets(scope=scope):
-        if item.key.upper().startswith("ARBITER_") and not os.environ.get(item.key.upper()):
+        if (item.key.upper() in allowed or item.key.upper().startswith("ARBITER_SP_")) and not os.environ.get(item.key.upper()):
             os.environ[item.key.upper()] = base64.b64decode(client.secrets.get_secret(scope=scope, key=item.key).value).decode()
             loaded.append(item.key.upper())
     return loaded
+
+
+def redaction_audit(store, cfg, sample: int = 2000) -> dict:
+    """How much text that still looks like an identifier is left after redaction, on the newest stored turns.
+
+    It counts and it names turn ids for a reviewer to open; it never prints the text. Run it on the first day of
+    real data, and again after any change to `core/privacy.py` or `privacy.known_terms`."""
+    from core import privacy
+    rows = store.select("turns_redacted", columns=["turn_id", "question", "answer"], order="time desc", limit=sample)
+    hits = [r["turn_id"] for r in rows if privacy.leftovers(r["question"]) or privacy.leftovers(r["answer"])]
+    withheld = sum(1 for r in rows if privacy.WITHHELD in (r["question"], r["answer"]))
+    share = round(len(hits) / len(rows), 4) if rows else None
+    return {"turns_checked": len(rows), "with_something_left": len(hits), "share": share, "withheld_by_second_pass": withheld,
+            "open_these_as_a_reviewer": hits[:25],
+            "meaning": "capitalised words that are not ordinary words, or long digit runs, survived redaction. Many are harmless "
+                       "(product or place names); a reviewer decides. Add harmless ones to privacy.known_terms."}
 
 
 def failed(name: str, result: dict) -> str | None:
@@ -53,8 +74,10 @@ def failed(name: str, result: dict) -> str | None:
         return "the nightly evaluation is worse than the reference: " + "; ".join(result.get("reasons") or [])
     if name == "health" and result.get("breached"):
         return "service targets missed: " + ", ".join(result["breached"])
-    if name in ("worker", "investigate") and (result.get("failed_dead") or result.get("failed_unrecorded")):
+    if name in ("worker", "investigate") and (result.get("failed_dead") or result.get("failed_unrecorded") or result.get("set_aside_by_reaper")):
         return "a case was set aside after every retry failed"
+    if name == "intake" and result.get("skipped"):
+        return f"intake did not read anything: {result['skipped']}"
     if name == "intake" and result.get("directory_error"):
         return "the directory table could not be read, so every team reads as unknown"
     return None
@@ -101,6 +124,8 @@ def job(name: str, store, cfg) -> dict:
         if eff.flag("hosted_models"):
             out["judge"] = judge.calibrate(store, eff, platform)
         return out
+    if name == "redaction_audit":
+        return redaction_audit(store, eff)
     if name == "retention":
         return intake.retention(store, cfg)
     if name == "pulse":
@@ -127,7 +152,8 @@ def install_settings(store, cfg) -> list[str]:
         if not given:
             continue
         current = setting(store, section, None) or {}
-        merged = {**given, **current} if section != "sources" else {**given, **{k: v for k, v in current.items() if (v or {}).get("location")}}
+        # Roles follow the deploy: taking someone out of a bundle variable and deploying takes the role away.
+        merged = dict(given) if section == "roles" else {**given, **current} if section != "sources" else {**given, **{k: v for k, v in current.items() if (v or {}).get("location")}}
         if merged != current:
             set_setting(store, section, merged, "install")
             written.append(section)
@@ -148,8 +174,11 @@ def main() -> None:
     if cfg.sim:
         store.ensure_schema()
     elif name != "setup":
-        have = (store.get("settings", "schema.version") or {}).get("value") or {}
-        if have.get("version") != SCHEMA_VERSION:
+        try:
+            have = (store.get("settings", "schema.version") or {}).get("value") or {}
+        except Exception as exc:        # no tables yet: the very first deploy
+            raise SystemExit(f"Arbiter's tables are not there yet ({type(exc).__name__}): run the setup job first")
+        if (have.get("version") or 0) < SCHEMA_VERSION:     # older code on a newer schema is fine: nothing is ever removed
             raise SystemExit(f"the tables are at schema version {have.get('version')} and this code needs {SCHEMA_VERSION}: run the setup job first")
     log.info("job %s starting", name)
     try:

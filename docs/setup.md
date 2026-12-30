@@ -64,8 +64,10 @@ databricks secrets put-secret arbiter ARBITER_HASH_SALT   # the same value, read
 ```
 
 Use one long random value for both and never change it (runbook, "Rotating
-secrets"). Connector addresses go in the same scope under the names in
-`endpoints.*_env`, prefixed `ARBITER_`. Grant the intake service principal READ
+secrets"). Connector addresses go in the same scope as `ARBITER_TICKET_WEBHOOK`
+and `ARBITER_NOTIFY_WEBHOOK`. Only the jobs read them: the app records an
+approval and a worker sends the fix at its next run. Only the names listed in
+the configuration are read from the scope. Grant the intake service principal READ
 on the scope. (untested.md: U32)
 
 A catalog owner then gives the intake principal the right to create the two
@@ -95,9 +97,11 @@ right principal. Run them as a catalog owner. They give the app the analytics
 schema and the typed evidence tables, and **not** the raw `turns` table.
 (untested.md: U33, U37)
 
-Source tables, roles and the model endpoint can be given here, once, as
-variables. The setup job stores them where the app and every job read them;
-anything an admin later changes in the app wins over them.
+Source tables, roles and the model endpoint can be given here as variables.
+The setup job stores them where the app and every job read them. Sources and
+models an admin later changes in the app win over them. **Roles follow the
+deploy**: to give or take away a role, change the variable, deploy and run
+setup. No screen edits roles.
 
 ```bash
 databricks bundle deploy -t azure_dev --var ... \
@@ -129,7 +133,9 @@ afterwards if you prefer, since only the intake identity reads sources after
 that. The time column must be a top-level column. Arbiter only ever selects
 from these tables. Then grant the intake principal SELECT on each one (rerun
 the setup job to print the statements). The first intake run reads the last
-45 days (`intake.first_run_days`), not the whole table. (untested.md: U1, U2)
+3 days (`intake.first_run_days`), not the whole table. To take in more history,
+raise it before the first run; at 500 responses an hour each day is about
+12,000 rows and roughly 2,000 write statements. (untested.md: U1, U2)
 
 ## 6. Start
 

@@ -13,7 +13,8 @@ RELATIVE = re.compile(r"\b(last|this|current|previous|past|year to date|ytd|toda
 
 
 def add(store, question: str, value: float, source: str, assets=None) -> str | None:
-    key = util.pattern_key(question)
+    from core import privacy
+    key = privacy.key(question)
     if not key or value is None:
         return None
     existing = store.select("benchmark", {"pattern_key": key}, limit=1)

@@ -58,7 +58,7 @@ _STOP = set(
 
 
 def tokens(text: str) -> list[str]:
-    words = re.findall(r"[a-z][a-z0-9_]+", (text or "").lower())
+    words = re.findall(r"[a-z][a-z0-9_]+", re.sub(r"\[[A-Z]+\]", " ", text or "").lower())      # a redaction label is not a word
     return [w[:-1] if w.endswith("s") and len(w) > 4 and not w.endswith("ss") else w for w in words if w not in _STOP]
 
 

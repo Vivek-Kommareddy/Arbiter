@@ -176,7 +176,7 @@ function Gate() {
         <div className="divider" style={{ margin: "16px 0" }} />
         <div className="row wrap"><div className="field grow" style={{ flex: 1, minWidth: 220 }}><label htmlFor="rev">Reviewed by (compliance owner)</label><input id="rev" className="input" value={by} onChange={(e) => setBy(e.target.value)} placeholder="Name or team" /></div>
           <Button kind="primary" icon="check" disabled={!by.trim()} onClick={async () => { await put({ reviewed_by: by.trim(), reviewed_on: new Date().toISOString().slice(0, 10) }); toast("Review recorded."); }}>Record review</Button></div>
-        {data.reviewed_on && <p className="faint" style={{ fontSize: 12, marginTop: 8 }}>Last reviewed {data.reviewed_on} by {data.reviewed_by}.</p>}
+        {data.reviewed_on && <p className="faint" style={{ fontSize: 12, marginTop: 8 }}>Last reviewed {data.reviewed_on} by {data.reviewed_by}.{data.recorded_by ? ` Recorded by ${data.recorded_by}.` : ""}</p>}
       </Glass>
     </div>
   );

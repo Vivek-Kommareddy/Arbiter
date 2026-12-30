@@ -101,7 +101,7 @@ def rerun(ctx: Ctx, question: str, expected: float | None, purpose: str, kind: s
             assets.add(a.agent)
         last = a
         rows.append({"rerun_id": util.new_id("rr"), "case_id": ctx.case["case_id"], "fix_id": fix_id, "purpose": purpose,
-                     "variant_kind": kind, "question": question, "pattern_key": util.pattern_key(privacy.redact(question)),
+                     "variant_kind": kind, "question": question, "pattern_key": privacy.key(question),
                      "identity": identity.get("name"), "phase": phase, "answer": a.text or a.error or "",
                      "answer_value": a.value, "expected_value": expected, "judge": j, "cost": a.cost, "created_at": util.iso()})
     ctx.store.insert("reruns", rows)
@@ -109,4 +109,4 @@ def rerun(ctx: Ctx, question: str, expected: float | None, purpose: str, kind: s
     tally = Counter(votes)
     majority = tally.most_common(1)[0][0]
     return {"judge": majority, "votes": dict(tally), "cost": cost, "assets": sorted(assets), "answer": last,
-            "pattern_key": util.pattern_key(privacy.redact(question)), "question": question, "kind": kind}
+            "pattern_key": privacy.key(question), "question": question, "kind": kind}

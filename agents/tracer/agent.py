@@ -6,6 +6,7 @@ different teams.
 """
 from __future__ import annotations
 
+from core import privacy
 from agents.base import Agent, Ctx
 from board.findings import Finding
 
@@ -29,6 +30,9 @@ class Tracer(Agent):
         rated = [s for s in store.select("signals", {"turn_id": ("in", list(team_of))}) if s["thumb"]] if team_of else []
         up = {team_of[s["turn_id"]] for s in rated if s["thumb"] == "up"} - {"unknown", None}
         down = {team_of[s["turn_id"]] for s in rated if s["thumb"] == "down"} - {"unknown", None}
+        floor = int(ctx.cfg.get("privacy.min_group_size", 5))
+        up = {privacy.safe_team(store, t, floor) for t in up}
+        down = {privacy.safe_team(store, t, floor) for t in down}
         if up and down:
             lines = not (up & down) and len(rated) >= ctx.cfg.threshold("split_rating_min", 4)
             out.append(Finding(self.name, "rating_split", {"teams_up": sorted(up), "teams_down": sorted(down),

@@ -40,7 +40,8 @@ def _read(store, cfg, kind):
     mark = util.iso(util.parse_ts(saved) - timedelta(minutes=back)) if saved and back else saved
     if not mark:
         # The first run never reads the whole history of a large table: it starts a fixed number of days back.
-        mark = util.ago(days=float(cfg.get("intake.first_run_days", 45) or 45))
+        # The invented company on the simulator has a month of history; a real first run is kept short on purpose.
+        mark = util.ago(days=45.0 if cfg.sim else float(cfg.get("intake.first_run_days", 3) or 3))
     rows = store.read_source(location, time_col, mark)
     out = [mapped(r, mapping) for r in rows]
     if mark and not time_col:      # nested time column: filter here
@@ -99,13 +100,22 @@ def run(store, cfg) -> dict:
             "question": question, "answer": answer, "cited_assets": assets, "tools": tools, "agent": t.get("agent"),
             "sql": as_text(t.get("sql")), "status": str(t.get("status") or "ok").lower(), "error": as_text(t.get("error")),
             "duration_ms": int(float(t["duration_ms"])) if t.get("duration_ms") not in (None, "") else None,
-            "pattern_key": util.pattern_key(clean_q), "ingested_at": util.iso()}
+            "pattern_key": privacy.key(question), "ingested_at": util.iso()}
         if tid not in have["turns"]:
             new_turns.append(row)
         if tid not in have["turns_redacted"]:
             redacted.append({k: row[k] for k in ("turn_id", "time", "conversation_id", "channel", "person_hash", "team", "cited_assets", "agent", "status", "duration_ms", "pattern_key")}
                             | {"question": clean_q, "answer": privacy.redact(answer), "domain": domain_of(assets)})
         touched.add(row["conversation_id"])
+    if redacted and cfg.flag("redaction_model"):
+        from core.platform import get_platform
+        platform = get_platform(cfg, store)
+        for field in ("question", "answer"):
+            checked, seen = privacy.second_pass([r[field] or "" for r in redacted], cfg, store, platform)
+            for r, text in zip(redacted, checked):
+                r[field] = text if r[field] else r[field]
+            stats["redaction_withheld"] = stats.get("redaction_withheld", 0) + seen["withheld"]
+            stats["redaction_second_pass_changed"] = stats.get("redaction_second_pass_changed", 0) + seen["changed"]
     store.insert("turns", new_turns)
     store.insert("turns_redacted", redacted)
     stats["turns"] = len(new_turns)
@@ -186,8 +196,8 @@ def run(store, cfg) -> dict:
         _, what = open_case(store, turn, trigger, s, cfg=cfg)
         if what in ("opened", "joined", "reopened"):
             stats[f"cases_{what}"] += 1
+    store.upsert_many("scores", score_rows)        # scores before signals: a turn counts as done only once its signal is stored
     store.upsert_many("signals", signal_rows)
-    store.upsert_many("scores", score_rows)
 
     for kind, newest in (("traces", newest_trace), ("annotations", newest_ann), ("audit", newest_audit)):
         if newest:
@@ -212,7 +222,9 @@ def retention(store, cfg) -> dict:
     days = cfg.get("privacy.retention_days", 90)
     cutoff = util.ago(days=days)
     removed = {}
-    for table, col in (("turns", "time"), ("findings", "created_at"), ("reruns", "created_at")):
+    # Everything that holds question or answer text, raw or redacted. Redaction can miss an identifier, so the
+    # redacted copies are not kept longer than the raw ones.
+    for table, col in (("turns", "time"), ("turns_redacted", "time"), ("findings", "created_at"), ("reruns", "created_at"), ("deliberations", "time")):
         removed[table] = store.count(table, {col: ("<", cutoff)})
         if removed[table]:
             store.delete(table, {col: ("<", cutoff)})
@@ -222,5 +234,10 @@ def retention(store, cfg) -> dict:
         removed[table] = store.count(table, cond)
         if removed[table]:
             store.delete(table, cond)
+    old = store.select("cases", {"opened_at": ("<", cutoff), "state": ("in", ["learn", "close"])}, columns=["case_id", "search"])
+    old = [c["case_id"] for c in old if c["search"]]
+    if old:                                     # a closed case keeps its verdict and its record, not the question text
+        store.update("cases", {"case_id": ("in", old)}, {"search": None})
+    removed["case_text"] = len(old)
     activity(store, ACTOR, "retention.run", "", {"cutoff": cutoff, "removed": removed})
     return removed

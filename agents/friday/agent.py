@@ -36,7 +36,7 @@ needed it goes to a person, and only an admin can reinstate it, with a reason.
 """
 from __future__ import annotations
 
-from core.platform import TRANSIENT
+from core.platform import TRANSIENT, LostLease
 from core.store import WriteConflict
 
 import threading
@@ -208,6 +208,8 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
         except TRANSIENT:
             # The platform did not answer. That says nothing about the agent or the case: no strike, no verdict
             # on partial evidence. The whole attempt is retried later by the queue, with a growing wait.
+            raise
+        except LostLease:                             # not ours any more: stop at once, and never call it the agent's fault
             raise
         except WriteConflict:
             raise

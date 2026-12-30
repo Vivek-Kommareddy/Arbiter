@@ -2,8 +2,10 @@
 
 ## Every day
 
-- **Operations** shows the pulse. All checks green means intake is fresh and
-  every dependency answered. A failing critical check puts Arbiter in safe
+- **Operations** shows the pulse. Green means the warehouse answered and
+  intake is fresh. Genie One, the verifier and the model endpoints read
+  "switched on, not checked": the pulse does not call them. **System health**
+  is the screen that tells you whether work is flowing. A failing critical check puts Arbiter in safe
   mode by itself: reruns and outbound actions pause, intake continues.
 - **Approval desk**: fixes wait here. Approve or reject each with a reason.
 - **Cases, Needs review**: belief verdicts, unresolved cases and low-confidence
@@ -17,9 +19,11 @@ the same way; held fixes then go out if outbound is on.
 
 ## A fix made things worse
 
-Approval desk, Decided, **Roll back** (with a reason). If the fix type was in
-auto mode it has already returned to manual by itself and raised an alert. The
-case reopens.
+Approval desk, Decided, **Roll back** (with a reason). The fix is marked
+reverted and its case goes back to a reviewer. Arbiter can undo at the target
+only what its connector can undo; when it cannot, the message says so and you
+undo the change at the target by hand. If the fix type was in auto mode it has
+already returned to manual by itself and raised an alert.
 
 ## A verdict was wrong
 
@@ -53,7 +57,10 @@ re-enables itself.
 | setup | by hand, after each deploy | setup (creates tables, adds new columns, records the schema version), gate |
 | intake | every 15 minutes | intake, then `worker_1`, `worker_2`, `worker_3` side by side |
 | hourly | hourly | pulse, sentinel, watch, health |
-| nightly | 02:20 UTC | benchmark, ledger, librarian, auditor, learning, evals, retention |
+| nightly | 02:20 UTC | benchmark, ledger, then two branches: learning, evals; and librarian, auditor, retention |
+
+Workers run even when intake failed, health runs even when the pulse failed,
+and retention runs even when the tasks before it failed (`run_if: ALL_DONE`).
 
 Every schedule ships paused. `python -m jobs.run <name>` runs one job by hand.
 Intake is safe to run twice and safe to run again after it failed half-way.
@@ -118,12 +125,16 @@ caught, and a failed night never becomes the new reference.
 ## A fix could not be sent
 
 The fix shows `failed`. Arbiter tries three times by itself, then raises an
-alert and stops. Fix the connector, then call
-`POST /api/fixes/<fix_id>/retry-handoff` as an approver or admin.
+alert and stops. Fix the connector, then press **Send again** on the fix
+(Approval desk, Decided) as an approver or admin. A worker sends it at its next
+run and its case then moves on by itself.
 
 `interrupted` means the worker stopped in the middle of sending. Arbiter does
 **not** send it again by itself, because the target may already have it. Look
-at the target first; then retry, or reject the fix with a reason.
+at the target first. If it is not there, press **Send again**. If it is there,
+leave the fix as it is and review the case by hand. (When Arbiter knows the
+send was delivered and only its own record failed, it finishes the record by
+itself and you see none of this.)
 
 ## The warehouse is down or restarting
 
@@ -141,8 +152,8 @@ aside; retry them when the platform is back.
 3. Unpause.
 
 Tables are never dropped and columns are never removed, so older code runs on a
-newer schema. The reverse is refused: a job that finds an older schema version
-than it needs stops with "run the setup job first". The one schema change that
+newer schema, and the jobs allow it. The reverse is refused: a job that finds an
+older schema version than it needs stops with "run the setup job first". The one schema change that
 cannot be undone by redeploying is a new column, and it is harmless.
 
 ## Upgrading
@@ -153,7 +164,8 @@ new tables, adds new columns and reports what it added. It never rewrites data.
 ## Rotating secrets and identities
 
 - **Connector addresses, service principal secrets:** put the new value in the
-  secret scope. Jobs read the scope at start; restart the app.
+  secret scope. Jobs read the scope at start, so the next run uses it. The app
+  holds none of these: it never sends anything itself.
 - **The hashing salt must not be rotated.** People are stored as salted hashes;
   a new salt unlinks every person from their history, their recalls and "My
   feedback". If the salt leaks, treat it as a privacy incident and plan a
@@ -163,8 +175,15 @@ new tables, adds new columns and reports what it added. It never rewrites data.
 
 ## Housekeeping
 
-- The retention job trims the restricted tier, the attempt log, read alerts,
-  the spend ledger and old agent threads to `privacy.retention_days`.
+- The retention job deletes raw and redacted turns, findings, reruns and model
+  notes older than `privacy.retention_days`, blanks the question text on closed
+  cases of that age, and trims the attempt log, read alerts, the spend ledger
+  and old agent threads. Kept: verdicts, fixes and their drafts, recalls,
+  precedents, the labelled set, the benchmark and the activity log
+  (`docs/security.md`).
+- `python -m jobs.run redaction_audit` counts stored text that still looks
+  like an identifier and lists turn ids for a reviewer to open. Run it on the
+  first day of real data.
 - **Not automated:** `OPTIMIZE` and `VACUUM`. The `work` table is updated
   several times per case and will collect small files. Schedule a weekly
   `OPTIMIZE` on `work`, `cases`, `fixes` and `settings`, or enable predictive

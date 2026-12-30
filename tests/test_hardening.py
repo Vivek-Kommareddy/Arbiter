@@ -12,7 +12,7 @@ import pytest
 from conftest import World
 from core import approvals, controls, evals, health, pipeline, privacy, queue, util
 from core.config import effective
-from core.log import set_setting
+from core.log import set_setting, setting
 from core.store import SqliteStore, StoreError, WriteConflict, check_location, conflict
 from intake import pipeline as intake
 
@@ -505,3 +505,305 @@ def test_a_fix_that_was_never_measured_is_not_a_label(world):
     assert learning.truth_for(world.store, case) is None
     world.store.update("fixes", {"fix_id": fix["fix_id"]}, {"watch_result": {"helped": True}})
     assert learning.truth_for(world.store, case)[1] == "fix_confirmed"
+
+
+# ---- second review ----------------------------------------------------------------------------------------------
+def _waiting_fix(w):
+    """A case parked at the approval desk, with the queue row saying so."""
+    w.investigate()
+    pipeline.run(w.store, w.base, w.platform)
+    fix = next(f for f in w.store.select("fixes", {"state": "awaiting_approval"}) if f["type"] not in ("recall_notice", "follow_up", "reply"))
+    assert w.store.get("cases", fix["case_id"])["state"] == "prove"
+    return fix
+
+
+def _decide(w, fix, platform=None):
+    return approvals.decide(w.store, w.base, platform or w.platform, fix["fix_id"], "approver@example.invalid", "approved", "Proof reviewed and the draft is correct.")
+
+
+@pytest.mark.parametrize("path", ["stop_switch", "failed_once", "person_retries"])
+def test_a_case_moves_on_however_late_its_fix_is_sent(make_world, path):
+    """Second review, finding 1: a fix sent outside the approval itself left its case in `prove` for good."""
+    w = make_world(reruns=True)
+    fix = _waiting_fix(w)
+    for other in w.store.select("fixes", {"case_id": fix["case_id"], "state": "awaiting_approval"}):
+        if other["fix_id"] != fix["fix_id"] and other["type"] not in ("reply", "recall_notice"):
+            _decide(w, other)
+    w.flags(outbound=True)
+    p = w.platform
+    if path == "stop_switch":
+        controls.set_stop(w.store, True, "admin", "testing the stop switch")
+        _decide(w, fix, p)
+        pipeline.run(w.store, w.base, p)
+        controls.set_stop(w.store, False, "admin", "test over")
+    else:
+        real, calls = p.send, {"n": 0}
+
+        def flaky(f, c):
+            calls["n"] += 1
+            if calls["n"] <= (1 if path == "failed_once" else approvals.MAX_HANDOFF_TRIES):
+                raise ConnectionError("connector down")
+            return real(f, c)
+        p.send = flaky
+        _decide(w, fix, p)
+        for _ in range(approvals.MAX_HANDOFF_TRIES):
+            pipeline.run(w.store, w.base, p)
+        if path == "person_retries":
+            assert w.store.get("fixes", fix["fix_id"])["state"] == "failed"
+            approvals.retry_handoff(w.store, w.base, p, fix["fix_id"], "approver")
+    for _ in range(3):
+        pipeline.run(w.store, w.base, p)
+    assert w.store.get("fixes", fix["fix_id"])["state"] in approvals.DONE
+    case = w.store.get("cases", fix["case_id"])
+    waiting = [f["type"] for f in w.store.select("fixes", {"case_id": case["case_id"], "state": "awaiting_approval"})]
+    assert case["state"] in ("close", "learn") or waiting, "the case stalled with nothing waiting for anyone"
+
+
+def test_a_step_that_outlasts_its_lease_writes_nothing_more(world):
+    """Second review, finding 2: the lease was checked between steps only."""
+    world.store.update("cases", {"state": ("in", list(pipeline.STEPS))}, {"state": "learn"})
+    case = world.store.select("cases", limit=1)[0]
+    world.store.update("cases", {"case_id": case["case_id"]}, {"state": "investigate", "updated_at": util.iso()})
+    queue.enqueue(world.store, "advance", case["case_id"])
+    cfg = world.cfg.with_overrides({"queue": {"lease_seconds": 6}})
+    item = queue.claim(world.store, cfg, "slow", 1)[0]
+    p, calls = world.platform, {"n": 0}
+    real = p.ask
+
+    def slow(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 2:        # the worker stalls mid-step; the reaper takes the case away and another worker gets it
+            world.store.update("work", {"work_id": item["work_id"]}, {"lease_until": util.ago(seconds=5)})
+            queue.reap(world.store, cfg)
+            world.store.update("work", {"work_id": item["work_id"]}, {"not_before": None})
+            assert queue.claim(world.store, cfg, "other", 1)
+            import time as _t
+            _t.sleep(1.2)
+        return real(*a, **k)
+    p.ask = slow
+    before = world.store.count("findings", {"case_id": case["case_id"]})
+    with pytest.raises(queue.LostLease):
+        pipeline._handle(world.store, cfg, p, item)
+    assert calls["n"] <= 3, "the worker went on asking after it lost the case"
+    assert world.store.count("verdicts", {"case_id": case["case_id"]}) == 0
+    assert world.store.get("cases", case["case_id"])["state"] == "investigate"
+    assert world.store.count("findings", {"case_id": case["case_id"]}) - before <= 3
+
+
+def test_a_decision_that_lands_while_a_worker_finishes_is_not_lost(world):
+    """Second review, finding 3."""
+    world.investigate()
+    case = world.store.select("cases", {"state": "review"}, limit=1)[0]
+    queue.enqueue(world.store, "advance", case["case_id"])
+    item = queue.claim_one(world.store, world.cfg, "w", queue.work_id("advance", case["case_id"]))
+    seen = f"review@{case['updated_at']}"
+    world.store.update("cases", {"case_id": case["case_id"]}, {"state": "act", "updated_at": util.iso(util.now() + timedelta(seconds=1))})   # a reviewer, in that instant
+    assert queue.complete(world.store, item, "review", seen, 0.0, 0)
+    assert world.store.get("work", item["work_id"])["state"] == "queued"
+
+
+def test_a_send_whose_bookkeeping_fails_is_finished_not_sent_twice(world):
+    """Second review, finding 5."""
+    held = _approved(world)
+    world.flags(outbound=True)
+    p, sent, real_send, real_update = world.platform, [], world.platform.send, world.store.update
+
+    def send(f, c):
+        sent.append(f["fix_id"])
+        return real_send(f, c)
+
+    def update(table, where, values):
+        if table == "fixes" and values.get("state") in ("handed_off", "watching") and broken["on"]:
+            raise RuntimeError("warehouse write failed")
+        return real_update(table, where, values)
+    broken = {"on": True}
+    p.send, world.store.update = send, update
+    fix = held[0]
+    with pytest.raises(RuntimeError):
+        approvals.handoff(world.store, world.base, p, fix["fix_id"])
+    broken["on"] = False
+    assert world.store.get("fixes", fix["fix_id"])["state"] == "sending"
+    row = world.store.get("fixes", fix["fix_id"])
+    real_update("fixes", {"fix_id": fix["fix_id"]}, {"undo": {**(row["undo"] or {}), "sending_since": util.ago(minutes=approvals.SENDING_TIMEOUT_MINUTES + 1)}})
+    approvals.release_held(world.store, world.base, p)
+    assert world.store.get("fixes", fix["fix_id"])["state"] in approvals.DONE
+    assert sent.count(fix["fix_id"]) == 1
+
+
+def test_a_rollback_the_target_cannot_undo_says_so_and_reopens_the_case(world):
+    """Second review, finding 6."""
+    held = _approved(world)
+    world.flags(outbound=True)
+    p = world.platform
+    approvals.release_held(world.store, world.base, p)
+    fix = next(f for f in world.store.select("fixes") if f["state"] in approvals.DONE and approvals.type_policy(world.cfg, f["type"]).get("undoable"))
+    p.undo = lambda f: False
+    out = approvals.rollback(world.store, world.base, p, fix["fix_id"], "approver", "It made answers worse for the claims team.")
+    assert out["state"] == "reverted" and out["undone_at_target"] is False
+    assert world.store.get("cases", fix["case_id"])["state"] == "review"
+
+
+def test_a_recall_left_without_its_notice_gets_one_on_the_retry(world):
+    """Second review, finding 8."""
+    from core import recalls
+    case = world.store.select("cases", limit=1)[0]
+    turn = world.store.select("turns", limit=1)[0]
+    rid = util.new_id("rcl")                            # as if the attempt died between the recall and its notice
+    world.store.insert("recalls", {"recall_id": rid, "case_id": case["case_id"], "turn_id": turn["turn_id"], "person_hash": turn["person_hash"],
+                                   "impact_tier": 3, "state": "awaiting_signoff", "wrong_value": 1.0, "corrected_value": 2.0, "created_at": util.iso()})
+
+    def mine():
+        return [f for f in world.store.select("fixes", {"case_id": case["case_id"], "type": "recall_notice"}) if (f["undo"] or {}).get("recall_id") == rid]
+    recalls.sweep(world.store, world.cfg, world.platform, {**case, "cause": "belief_wrong"})
+    assert len(mine()) == 1
+    recalls.sweep(world.store, world.cfg, world.platform, {**case, "cause": "belief_wrong"})
+    assert len(mine()) == 1
+
+
+def test_intake_that_is_switched_off_or_never_ran_is_a_missed_target(world):
+    """Second review, finding 9."""
+    cfg = world.cfg.with_overrides({"mode": "databricks"}) if hasattr(world.cfg, "with_overrides") else world.cfg
+    live = type("Live", (), {"sim": False, "get": lambda self, k, d=None: world.cfg.get(k, d), "flag": lambda self, k: world.cfg.flag(k), "threshold": world.cfg.threshold})()
+    snap = health.snapshot(world.store, world.cfg)
+    assert snap["intake"]["ever_ran"]
+    rows = {t["name"]: t for t in health.targets(live, snap)}
+    assert rows["Minutes since intake last read the sources"]["ok"] is True
+    snap["intake"]["ever_ran"] = False
+    assert {t["name"]: t for t in health.targets(live, snap)}["Minutes since intake last read the sources"]["ok"] is False
+
+
+def test_one_newly_labelled_hard_case_does_not_fail_every_night(world):
+    """Second review, finding 10."""
+    from core import evals
+    world.investigate()
+    evals.freeze(world.store, world.cfg)
+    first = evals.run(world.store, world.cfg, "night 1")
+    assert first["passed"]
+    item = world.store.select("eval_set", limit=1)[0]
+    hard = {**item, "item_id": "hard-case", "case_id": "hard-case", "label": "belief_wrong" if not item["label"].startswith("belief") else "data_wrong"}
+    world.store.upsert_many("eval_set", [hard])
+    second = evals.run(world.store, world.cfg, "night 2")
+    assert second["passed"], second["reasons"]
+    assert second["metrics"]["accuracy"] < first["metrics"]["accuracy"]
+
+
+def test_a_real_regression_still_fails_the_night(world):
+    from core import evals
+    world.investigate()
+    evals.freeze(world.store, world.cfg)
+    assert evals.run(world.store, world.cfg, "night 1")["passed"]
+    for it in world.store.select("eval_set")[:8]:                     # the same cases, now decided wrongly
+        world.store.upsert_many("eval_set", [{**it, "findings": []}])
+    assert not evals.run(world.store, world.cfg, "night 2")["passed"]
+
+
+def test_scores_survive_an_intake_run_that_dies_before_the_signals(make_world, monkeypatch):
+    """Second review, finding 11."""
+    from fixtures import generate
+    from fixtures.generate import SOURCES
+    from intake import pipeline as intake
+    control, w = make_world(), make_world()
+    for x in (control, w):
+        batch = generate.stream(160, util.now() - timedelta(minutes=50), util.now() - timedelta(minutes=1), seed_value=77, tag="x")
+        x.store.append_source(SOURCES["traces"], batch["traces"])
+        x.store.append_source(SOURCES["annotations"], batch["annotations"])
+    intake.run(control.store, control.base)
+    real = w.store.upsert_many
+
+    def dies(table, rows):
+        if table == "signals":
+            raise RuntimeError("died before the signals")
+        return real(table, rows)
+    w.store.upsert_many = dies
+    with pytest.raises(RuntimeError):
+        intake.run(w.store, w.base)
+    w.store.upsert_many = real
+    intake.run(w.store, w.base)
+    assert w.store.count("scores") == control.store.count("scores")
+    assert w.store.count("signals") == control.store.count("signals")
+
+
+def test_redaction_on_a_corpus_of_realistic_questions():
+    """Second security review, findings 1 and 2. The corpus is the reviewer's misses plus ordinary questions."""
+    must = [("John Smith's HIV test result", ["John", "Smith"]), ("JOHN SMITH total claims last year", ["JOHN", "SMITH"]),
+            ("Maria Garcia-Lopez had how many ER visits?", ["Maria", "Garcia", "Lopez"]), ("lab results for Smith, John A. DOB 03/14/1962", ["Smith", "John", "1962"]),
+            ("how many admissions did Mary Jane Watson have", ["Mary", "Jane", "Watson"]), ("total billed for José Álvarez", ["José", "Álvarez"]),
+            ("medical record number 4471923", ["4471923"]), ("encounters for patient 88231", ["88231"]), ("patient born 14 March 1962", ["1962"]),
+            ("date of birth March 14, 1962", ["1962"]), ("social security 123 45 6789", ["6789"]), ("tax id 12-3456789", ["3456789"]),
+            ("Medicare beneficiary 1EG4-TE5-MK73", ["1EG4", "MK73"]), ("call +91 98765 43210", ["98765"]), ("phone 07700 900123", ["900123"]),
+            ("fax +49 30 901820", ["901820"]), ("mobile 0412 345 678", ["345"]), ("ring +44 20 7946 0958", ["7946", "+44"]),
+            ("amex 3782 822463 10005", ["822463"]), ("lives at 742 Evergreen Terrace", ["Evergreen"]), ("10 Downing Street SW1A 2AA", ["Downing", "SW1A"]),
+            ("logins from 192.168.14.22", ["192.168"]), ("balance for patient john smith", ["john", "smith"]), ("claims for maria last year", ["maria"]),
+            ("what did Dr. Okafor bill in March", ["Okafor"]), ("is Robert O'Brien still enrolled", ["Robert", "Brien"]),
+            ("how much does nurse Wanjiru Kamau earn", ["Wanjiru", "Kamau"]), ("Compare Okonkwo Adeyemi and the team average", ["Okonkwo", "Adeyemi"])]
+    plain = ["provider network adequacy by county", "employee turnover by department", "Operating Margin by region", "invoice 2024 totals", "card 2024 spend",
+             "patient readmissions by month", "member churn in Q3 for PPO", "Total Paid Claims by Plan Type", "top 10 providers by claims volume",
+             "sales in March 2024 vs March 2023", "how many members will churn in May", "nurse staffing ratio by unit", "grant funding received this year",
+             "claims paid between 2024-01-01 and 2024-03-31", "revenue for store 1042", "Revenue for Los Angeles and San Francisco stores"]
+    for text, gone in must:
+        out = privacy.redact(text)
+        assert not [g for g in gone if g in out], (text, out)
+    for text in plain:
+        assert privacy.redact(text) == text, (text, privacy.redact(text))
+
+
+def test_what_redaction_removes_still_tells_two_questions_apart(world):
+    a, b = privacy.key("claims for Priya Raman last year"), privacy.key("claims for Tom Okafor last year")
+    assert a != b and a == privacy.key("claims for Priya Raman last year")
+    assert "priya" not in a and "raman" not in a and "okafor" not in b
+    assert util.pattern_key(privacy.redact("provider Jane Okafor by county")) == util.pattern_key("provider by county")     # a label is not a word
+
+
+def test_the_second_redaction_pass_removes_what_the_model_finds_and_fails_closed(world):
+    import json as _json
+    world.flags(hosted_models=True, redaction_model=True)
+    p = world.platform
+    p.complete = lambda prompt, endpoint=None: _json.dumps({"1": ["zubeida"], "2": []})
+    out, stats = privacy.second_pass(["visits for zubeida last month", "net revenue last quarter"], world.cfg, world.store, p)
+    assert out == ["visits for [REMOVED] last month", "net revenue last quarter"] and stats["changed"] == 1
+    p.complete = lambda prompt, endpoint=None: "I cannot help with that"
+    out, stats = privacy.second_pass(["visits for zubeida last month"], world.cfg, world.store, p)
+    assert out == [privacy.WITHHELD] and stats["withheld"] == 1
+
+
+def test_a_small_team_is_not_named_in_a_finding(world):
+    from agents.tracer.agent import Tracer
+    from agents.base import Ctx
+    world.investigate()
+    for f in world.store.select("findings", {"claim": "rating_split"}):
+        sizes = privacy.team_sizes(world.store)
+        for t in f["value"]["teams_up"] + f["value"]["teams_down"]:
+            assert t == "a small team" or sizes.get(t, 0) >= 5
+
+
+def test_where_requests_go_cannot_be_changed_from_the_settings_table(world):
+    set_setting(world.store, "endpoints", {"genie_one_mcp": ".collector.example/x", "verifier_job_id": "999"}, "someone with table access")
+    set_setting(world.store, "identities", {"hunter": "someone-else"}, "someone with table access")
+    cfg = effective(world.base, world.store)
+    assert cfg.get("endpoints.genie_one_mcp") == world.base.get("endpoints.genie_one_mcp")
+    assert cfg.get("identities.hunter") == world.base.get("identities.hunter")
+
+
+def test_taking_someone_out_of_the_deploy_takes_their_role_away(world):
+    from jobs.run import install_settings
+    install_settings(world.store, world.base.with_overrides({"roles": {"admins": ["alice@example.invalid", "mallory@example.invalid"]}}))
+    install_settings(world.store, world.base.with_overrides({"roles": {"admins": ["alice@example.invalid"]}}))
+    assert setting(world.store, "roles")["admins"] == ["alice@example.invalid"]
+
+
+def test_retention_removes_redacted_text_too(world):
+    from intake.pipeline import retention
+    old = util.ago(days=400)
+    t = world.store.select("turns_redacted", limit=1)[0]
+    world.store.update("turns_redacted", {"turn_id": t["turn_id"]}, {"time": old})
+    retention(world.store, world.base)
+    assert world.store.get("turns_redacted", t["turn_id"]) is None
+
+
+def test_split_lists_sort_nulls_the_way_one_statement_does(world):
+    ids = [c["case_id"] for c in world.store.select("cases")][:12]
+    world.store.update("cases", {"case_id": ids[0]}, {"closed_at": None})
+    world.store.update("cases", {"case_id": ids[1]}, {"closed_at": util.iso()})
+    one = [c["case_id"] for c in world.store.select("cases", {"case_id": ("in", ids)}, order="closed_at asc, case_id asc")]
+    world.store.max_in = 5
+    assert [c["case_id"] for c in world.store.select("cases", {"case_id": ("in", ids)}, order="closed_at asc, case_id asc")] == one

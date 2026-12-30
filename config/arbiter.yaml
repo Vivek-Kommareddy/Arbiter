@@ -133,6 +133,7 @@ features:
   metric_view_verifier: false # second route for the Verifier
   ontology_mcp: false         # draft pages into Ontology Manager
   hosted_models: false        # Databricks-hosted model endpoints only
+  redaction_model: false      # a hosted model re-checks redacted text for names the patterns missed; needs hosted_models (docs/security.md)
   clustering: true            # group near-identical complaints into one case (intake/cluster.py)
   model_judge: false          # a hosted model judges answers that hold no number; off until it has earned it
   managed_memory: false       # else patterns stay in a governed table
@@ -201,7 +202,7 @@ budget:
 # ---- Intake --------------------------------------------------------------------
 intake:
   lookback_minutes: 30    # each run re-reads this far behind its checkpoint, so rows that land late are not lost
-  first_run_days: 45        # the first run starts this many days back, never at the beginning of the table
+  first_run_days: 3        # the first run starts this many days back, never at the beginning of the table
 
 # ---- The work queue ------------------------------------------------------------
 queue:
@@ -213,6 +214,7 @@ queue:
 # ---- Service targets (System health) --------------------------------------------
 slo:
   time_to_verdict_p95_minutes: 30     # from a case opening to its first verdict
+  intake_age_minutes: 45              # intake runs every 15 minutes; three missed runs is a miss
   oldest_queued_minutes: 20           # nothing waits in the queue longer than this
   set_aside_max: 0                    # cases that failed every retry
   held_for_person_share_max: 0.35     # share of investigations FRIDAY sends to a person

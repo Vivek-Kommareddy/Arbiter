@@ -45,7 +45,7 @@ export function Ops() {
       {p.stopped && <Banner tone="critical" icon="stop"><b>Stopped.</b> Nothing leaves Arbiter until the stop switch is released.</Banner>}
       {p.safe_mode && <Banner tone="warning"><b>Safe mode.</b> A critical check failed. Reruns and outbound actions are paused until it passes again.</Banner>}
       {data.alerts.filter((x: any) => !x.seen).map((x: any) => <Banner key={x.id} tone="warning"><b>{words(x.kind)}.</b> {x.message} <span className="faint">{when(x.time)}</span></Banner>)}
-      {data.alerts.some((x: any) => !x.seen) && <div><Button size="sm" onClick={async () => { await api("/ops/alerts/seen", { method: "POST" }); reload(); }}>Mark alerts as seen</Button></div>}
+      {can(me, "admin") && data.alerts.some((x: any) => !x.seen) && <div><Button size="sm" onClick={async () => { await api("/ops/alerts/seen", { method: "POST" }); reload(); }}>Mark alerts as seen</Button></div>}
 
       <div className="grid cols-4">
         <Stat label="Pulse" value={p.ok ? "Healthy" : "Degraded"} sub={`${checks.filter(([, c]) => c.ok).length} of ${checks.length} checks pass`} color={p.ok ? "var(--good)" : "var(--critical)"} icon="pulse" />

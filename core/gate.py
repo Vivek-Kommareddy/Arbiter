@@ -35,6 +35,7 @@ def check(store, cfg) -> dict:
         others.append({"check": name, "done": bool(done)})
     return {"cloud": cfg.cloud, "region": cfg.get("deployment.region"), "handles_phi": phi, "dependencies": rows, "other_checks": others,
             "reviewed_by": over.get("reviewed_by") or sheet.get("reviewed_by") or None, "reviewed_on": over.get("reviewed_on") or sheet.get("reviewed_on") or None,
+            "recorded_by": over.get("recorded_by"), "recorded_at": over.get("recorded_at"),
             "blocked": blocked, "passed": not blocked and all(o["done"] for o in others),
             "summary": "Every dependency is cleared or has a fallback." if not blocked and all(o["done"] for o in others)
             else "Not passed: " + ", ".join(blocked + [o["check"] for o in others if not o["done"]])}

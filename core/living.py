@@ -118,7 +118,8 @@ def pulse(store, cfg, platform) -> dict:
 # ---- known-issue lookup ----------------------------------------------------------
 def known_issue(store, cfg, question: str) -> dict:
     """Does a question match an open problem? A small tool Genie One may call; its use is measured in traces."""
-    key = util.pattern_key(question)
+    from core import privacy
+    key = privacy.key(question)
     best, score = None, 0.0
     for c in store.select("cases"):
         if c["planted"] or c["cause"] not in ("ai_wrong", "data_wrong", "org_disagrees"):

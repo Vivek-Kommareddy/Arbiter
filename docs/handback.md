@@ -10,7 +10,7 @@ One repository, one configuration file (`config/arbiter.yaml`), one bundle
 
 ## 2. Tests on invented data
 
-`python -m pytest -q` : **178 passed** (84 at the first hand-back). No production data was used; the
+`python -m pytest -q` : **198 passed** (84 at the first hand-back). No production data was used; the
 invented company is in `fixtures/`.
 
 ## 3. Exit tests

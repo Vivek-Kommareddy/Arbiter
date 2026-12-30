@@ -19,7 +19,7 @@ variables:
   app_sp: {description: "Application id of the app's own service principal. Databricks creates it with the app: deploy once, read it from the app's page, deploy again.", default: ""}
   hash_salt_scope: {description: "Secret scope with the hashing salt (key hash_salt, and ARBITER_HASH_SALT for jobs) and any connector addresses", default: arbiter}
   notify: {description: "Address that receives job failure mail. No default: until notices are wired, this mail is the only push channel."}
-  # Given once, at install. All of them can also be changed later in the app (Admin).
+  # Given at install. Sources and models can also be changed later in the app (Admin). Roles follow the deploy.
   source_traces: {description: "Full name (catalog.schema.table) of the Genie One trace table", default: ""}
   source_annotations: {description: "Full name of the thumbs up / down table", default: ""}
   source_audit: {description: "Full name of the audit log table", default: ""}
@@ -83,18 +83,21 @@ resources:
             parameters: [intake, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: worker_1   # workers run side by side; the queue's leases keep them off each other's cases
           depends_on: [{task_key: intake}]
+          run_if: ALL_DONE      # a failed intake must not stop cases, reviews and approved fixes from moving
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
             parameters: [worker, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: worker_2   # workers run side by side; the queue's leases keep them off each other's cases
           depends_on: [{task_key: intake}]
+          run_if: ALL_DONE      # a failed intake must not stop cases, reviews and approved fixes from moving
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
             parameters: [worker, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: worker_3   # workers run side by side; the queue's leases keep them off each other's cases
           depends_on: [{task_key: intake}]
+          run_if: ALL_DONE      # a failed intake must not stop cases, reviews and approved fixes from moving
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
@@ -122,12 +125,14 @@ resources:
             parameters: [sentinel, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: watch
           depends_on: [{task_key: sentinel}]
+          run_if: ALL_DONE
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
             parameters: [watch, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: health       # compare queue, latency and cost with the service targets; alert on a miss
           depends_on: [{task_key: watch}]
+          run_if: ALL_DONE
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
@@ -179,6 +184,7 @@ resources:
             parameters: [auditor, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: retention
           depends_on: [{task_key: auditor}]
+          run_if: ALL_DONE
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py

@@ -13,7 +13,7 @@ least 10 such answers. Until then an unreadable answer stays `unknown`.
 """
 from __future__ import annotations
 
-from core import llm, util
+from core import llm, privacy, util
 from core.log import set_setting, setting
 
 SCHEMA = {"states_value": "enum:yes|no|unsure", "note": "text:200"}
@@ -35,7 +35,7 @@ def read(store, cfg, platform, case_id: str | None, answer_text: str, expected: 
 
 
 def _ask(store, cfg, platform, case_id, answer_text, expected, tolerance) -> str:
-    reply, _ = llm.ask(store, cfg, platform, "judge", case_id, "judge", INSTRUCTIONS, {"ANSWER": answer_text[:2000], "EXPECTED": expected, "TOLERANCE": tolerance}, SCHEMA)
+    reply, _ = llm.ask(store, cfg, platform, "judge", case_id, "judge", INSTRUCTIONS, {"ANSWER": privacy.redact(answer_text[:2000]), "EXPECTED": expected, "TOLERANCE": tolerance}, SCHEMA)
     return {"yes": "pass", "no": "fail"}.get((reply or {}).get("states_value"), "unknown")
 
 
