@@ -104,16 +104,17 @@ export function TrustMap({ data, height = 300 }: { data: any[]; height?: number 
   const x = (v: number) => L + (v / maxD) * (W - L - R);
   const y = (v: number) => T + (1 - (v - lo) / (1 - lo)) * (H - T - B);
   const ticks = [lo, lo + (1 - lo) / 2, 1];
-  // Name every point; when two names would collide, the later one goes under its range instead of over it.
+  // Name every point. Try above its range, below it, then beside it; take the first place that hits no other name or mark.
   const placed: { x: number; y: number }[] = [];
-  const labelY: Record<string, number> = {};
-  [...data].sort((a, b) => b.demand - a.demand).forEach((d) => {
-    const px = x(d.demand), clash = (yy: number) => placed.some((p) => Math.abs(p.x - px) < 78 && Math.abs(p.y - yy) < 15) ||
-      data.some((o) => o !== d && Math.abs(x(o.demand) - px) < 46 && yy > y(o.high) - 4 && yy < y(o.low) + 14);
-    let yy = y(d.high) - 8;
-    if (clash(yy)) yy = y(d.low) + 16;
-    while (clash(yy)) yy += 15;
-    placed.push({ x: px, y: yy }); labelY[d.domain] = yy;
+  const label: Record<string, { x: number; y: number; anchor: "middle" | "start" | "end" }> = {};
+  [...data].sort((p, q) => q.demand - p.demand).forEach((d) => {
+    const px = x(d.demand), r = 10 + Math.min(14, d.open_cases * 1.6);
+    const clash = (lx: number, ly: number) => ly < T + 8 || ly > H - B - 2 || placed.some((p) => Math.abs(p.x - lx) < 76 && Math.abs(p.y - ly) < 14) ||
+      data.some((o) => o !== d && Math.abs(x(o.demand) - lx) < 44 && ly > y(o.high) - 6 && ly < y(o.low) + 14);
+    const options = [{ x: px, y: y(d.high) - 8, anchor: "middle" as const }, { x: px, y: y(d.low) + 16, anchor: "middle" as const },
+      { x: px + r + 6, y: y(d.trust) + 4, anchor: "start" as const }, { x: px - r - 6, y: y(d.trust) + 4, anchor: "end" as const }];
+    const pick = options.find((o) => !clash(o.anchor === "middle" ? o.x : o.anchor === "start" ? o.x + 30 : o.x - 30, o.y)) || options[0];
+    placed.push({ x: pick.anchor === "middle" ? pick.x : pick.anchor === "start" ? pick.x + 30 : pick.x - 30, y: pick.y }); label[d.domain] = pick;
   });
   return (
     <div className="chart" ref={ref}>
@@ -127,7 +128,7 @@ export function TrustMap({ data, height = 300 }: { data: any[]; height?: number 
             <line x1={x(d.demand)} x2={x(d.demand)} y1={y(d.high)} y2={y(d.low)} stroke="var(--s1)" strokeWidth="2" strokeLinecap="round" opacity="0.5" />
             <circle cx={x(d.demand)} cy={y(d.trust)} r={8 + Math.min(14, d.open_cases * 1.6)} fill="var(--s1)" fillOpacity="0.28" stroke="var(--bg1)" strokeWidth="2" />
             <circle cx={x(d.demand)} cy={y(d.trust)} r="5" fill="var(--s1)" stroke="var(--bg1)" strokeWidth="2" />
-            <text className="label-strong" x={x(d.demand)} y={labelY[d.domain]} textAnchor="middle">{d.domain}</text>
+            <text className="label-strong" x={label[d.domain].x} y={label[d.domain].y} textAnchor={label[d.domain].anchor}>{d.domain}</text>
           </g>
         ))}
       </svg>
@@ -152,7 +153,7 @@ export function DayBars({ data, height = 140, label }: { data: { date: string; c
             <g key={d.date} onMouseMove={(e) => show(e, <div><b>{shortDate(d.date)}</b><div>{d.cost.toFixed(2)} cost units</div></div>)} onMouseLeave={hide}>
               <rect x={L + band * i} y={T} width={band} height={H - T - B} fill="transparent" />
               <rect x={L + band * i + 2} y={H - B - h} width={Math.max(2, band - 4)} height={Math.max(d.cost ? 2 : 0, h)} rx="4" fill="var(--s1)" />
-              {(i % 3 === 0 || i === data.length - 1) && <text x={L + band * i + band / 2} y={H - 6} textAnchor="middle">{shortDate(d.date)}</text>}
+              {((i % 3 === 0 && data.length - 1 - i > 1) || i === data.length - 1) && <text x={L + band * i + band / 2} y={H - 6} textAnchor="middle">{shortDate(d.date)}</text>}
             </g>
           );
         })}
