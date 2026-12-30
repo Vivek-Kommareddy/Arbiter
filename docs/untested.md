@@ -46,6 +46,13 @@ platform in `fixtures/sim.py`. It says nothing about the real platform.
 | U22 | Reading real Genie SQL: dialect features beyond joins, CTEs, quoting and comments | `core/sqlscan.py`, `agents/forensic` | Settled on invented SQL only. Anything unreadable is reported as unreadable, never guessed. | Open ten real cases and read the Forensic finding against the SQL shown. |
 | U23 | Install-time variables reaching the setup job and the settings table | `databricks.yml`, `jobs/run.py install_settings` | Open | Deploy with `--var source_traces=...`, run setup, check Admin, Sources. |
 | U24 | The certified route (source, measure, window) from the ontology for a question | `DatabricksPlatform.describe` | Open. Without it Forensic reports `no definition` and the other agents carry on. | Check one question with a certified metric view. |
+| U25 | The work queue's claim on Delta: two workers updating the same row at the same moment | `core/queue.py claim` | Open. The claim writes a token and reads it back, which is safe on SQLite and on any store with row-level conflict detection. On Delta a concurrent update raises a conflict that is treated as "the other worker won". Not run on a warehouse. | Run the three worker tasks against a backlog of 200 cases; check no case has two live verdicts and no item is leased twice. |
+| U26 | Statements per investigation on a SQL warehouse (about 260 on the simulator) and what each costs in time | `core/store.py`, `core/health.py` | Open. The load test adds a fixed delay per statement to stand in for it. If real latency is much higher, move the live board to Lakebase and keep Delta for history. | Read "SQL statements sent for one investigation" and the working time on System health after a day. |
+| U27 | Hosted embedding endpoint for grouping (`models.embedding`) | `intake/cluster.py`, `DatabricksPlatform.embed` | Open. Not wired on the real platform: grouping uses local vectors until it is. The time-window, number and distinctive-word guards apply either way. | Set the endpoint, replay a day of complaints, compare the groups with the local ones. |
+| U28 | Grouping quality on real wording | `intake/cluster.py` | Settled on invented data only (no two different problems merged in the test set or the load test). Real questions are messier. | Review "joined by similarity" cases for a week; lower or raise `thresholds.cluster_similarity`, or switch `features.clustering` off. |
+| U29 | Rows landing later than the 30 minute overlap | `intake/pipeline.py _read` | Open. Rows that land later than `intake.lookback_minutes` behind the checkpoint are missed. | Measure how late trace and annotation rows land in the system tables; set the overlap above it. |
+| U30 | Load at 500 responses an hour on a real workspace | `jobs/loadtest.py` | Settled on the simulator only, with added delays. Real Genie rate limits, warehouse queueing and rerun latency are not in it. | Run for a day at real volume with reruns on; read System health. |
+| U31 | Settings cache: a worker in another job sees a changed setting, including the stop switch, up to 3 seconds late | `core/store.py get` | By design. Set `ARBITER_SETTINGS_TTL=0` to turn the cache off. | None needed. |
 
 ## Not workspace-dependent, and settled by tests
 
@@ -55,3 +62,7 @@ platform in `fixtures/sim.py`. It says nothing about the real platform.
 - The five-person floor, people hashed, redaction before the analytics tier, retention.
 - The activity log cannot be updated or deleted through the store.
 - Reruns, outbound and auto mode are off as shipped; unsendable fix types need a separate unlock.
+- A case is never held by two workers; a failed case is retried with a growing wait and then set aside with an alert.
+- A late row behind the intake checkpoint is still taken, and nothing is taken twice.
+- Different time windows, numbers or measures are never grouped into one case.
+- A rule or threshold proposal that fails the evaluation cannot be approved.

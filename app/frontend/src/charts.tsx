@@ -170,30 +170,81 @@ export function Spark({ values, color = "var(--s1)" }: { values: number[]; color
   return <svg width={W} height={H} role="img" aria-label="trend"><path d={d} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }
 
-/* A liquid gauge: the level is the value, and the surface moves. */
+/* A compact ring gauge for a share between 0 and 1. The number is written in the middle. */
 export function LiquidGauge({ value, size = 92, color = "var(--accent)", label, caption }: { value: number | null | undefined; size?: number; color?: string; label?: string; caption?: string }) {
-  const id = useId();
-  const v = Math.max(0, Math.min(1, value ?? 0));
-  const level = 100 - v * 100;
-  const wave = (amp: number) => { let d = `M0,${amp}`; for (let i = 0; i < 8; i++) d += ` q12.5,${i % 2 ? amp * 2 : -amp * 2} 25,0`; return d + " V120 H0 Z"; };
+  const v = Math.max(0, Math.min(1, value ?? 0)), r = 40, c = 2 * Math.PI * r;
   return (
     <div style={{ display: "grid", justifyItems: "center", gap: 4 }} role="img" aria-label={`${label || "Level"} ${value == null ? "not available" : Math.round(v * 100) + " percent"}`}>
       <svg width={size} height={size} viewBox="0 0 100 100">
-        <defs>
-          <clipPath id={id}><circle cx="50" cy="50" r="44" /></clipPath>
-          <radialGradient id={id + "g"} cx="0.32" cy="0.25" r="0.9"><stop offset="0" stopColor="#fff" stopOpacity="0.35" /><stop offset="0.5" stopColor="#fff" stopOpacity="0" /></radialGradient>
-        </defs>
-        <circle cx="50" cy="50" r="46" fill="var(--field)" stroke="var(--stroke-strong)" strokeWidth="1.2" />
-        <g clipPath={`url(#${id})`}>
-          <g style={{ transform: `translateY(${level}px)`, transition: "transform 1.4s cubic-bezier(0.22,1,0.36,1)" }}>
-            <path className="wave slow" d={wave(2.6)} fill={color} opacity="0.4" style={{ width: 200 }} />
-            <path className="wave" d={wave(3.4)} fill={color} opacity="0.85" />
-          </g>
-          <circle cx="50" cy="50" r="44" fill={`url(#${id}g)`} />
+        <g transform="rotate(-90 50 50)" fill="none" strokeWidth="9" strokeLinecap="round">
+          <circle cx="50" cy="50" r={r} stroke="var(--grid)" />
+          {value != null && <circle cx="50" cy="50" r={r} stroke={color} strokeDasharray={`${Math.max(0.01, c * v)} ${c}`} style={{ transition: "stroke-dasharray 0.9s cubic-bezier(0.22,1,0.36,1)" }} />}
         </g>
-        <text x="50" y="56" textAnchor="middle" style={{ fill: "var(--ink)", fontSize: 22, fontWeight: 600, fontFamily: "var(--font)" }}>{value == null ? "–" : Math.round(v * 100)}</text>
+        <text x="50" y="57" textAnchor="middle" style={{ fill: "var(--ink)", fontSize: 21, fontWeight: 680, fontFamily: "var(--display)" }}>{value == null ? "–" : Math.round(v * 100)}</text>
       </svg>
       {caption && <div className="faint" style={{ fontSize: 11 }}>{caption}</div>}
+    </div>
+  );
+}
+
+/* One number per slot (hour, threshold, run), as bars, with an optional reference line in the same unit. */
+export function SlotBars({ data, height = 170, label, unit, reference, color = "var(--s1)", format }: { data: { key: string; tick?: string; value: number; mark?: boolean }[]; height?: number; label: string; unit: string; reference?: { value: number; label: string }; color?: string; format?: (v: number) => string }) {
+  const { tip, ref, show, hide } = useTip();
+  const W = 720, H = height, L = 40, R = reference ? 96 : 10, T = 14, B = 24;
+  const f = format || ((v: number) => Math.round(v).toLocaleString());
+  const max = Math.max(...data.map((d) => d.value), reference?.value || 0, 1e-9) * 1.08;
+  const band = (W - L - R) / Math.max(1, data.length), y = (v: number) => T + (1 - v / max) * (H - T - B);
+  return (
+    <div className="chart" ref={ref}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
+        {[0, 0.5, 1].map((g) => (<g key={g}><line className="axis" x1={L} x2={W - R} y1={y(max * g / 1.08)} y2={y(max * g / 1.08)} /><text x={L - 6} y={y(max * g / 1.08) + 4} textAnchor="end">{f(max * g / 1.08)}</text></g>))}
+        {data.map((d, i) => {
+          const h = H - B - y(d.value);
+          return (
+            <g key={d.key} onMouseMove={(e) => show(e, <div><b>{d.key}</b><div>{f(d.value)} {unit}</div></div>)} onMouseLeave={hide}>
+              <rect x={L + band * i} y={T} width={band} height={H - T - B} fill="transparent" />
+              <rect x={L + band * i + 2} y={H - B - h} width={Math.max(2, band - 4)} height={Math.max(d.value ? 2 : 0, h)} rx="4" fill={color} opacity={d.mark === false ? 0.45 : 1} />
+              {d.tick && <text x={L + band * i + band / 2} y={H - 6} textAnchor="middle" className={d.mark ? "label-strong" : undefined}>{d.tick}</text>}
+            </g>
+          );
+        })}
+        {reference && (<g><line x1={L} x2={W - R + 6} y1={y(reference.value)} y2={y(reference.value)} stroke="var(--ink2)" strokeWidth="1.5" strokeDasharray="5 4" />
+          <text x={W - R + 10} y={y(reference.value) + 4} className="label-strong">{reference.label}</text></g>)}
+      </svg>
+      <Tip tip={tip} />
+    </div>
+  );
+}
+
+/* Up to three series over the same slots and the same unit. Legend above, names again at the line ends. */
+export function SlotLines({ slots, series, height = 190, label, unit, format }: { slots: string[]; series: { name: string; color: string; values: (number | null)[] }[]; height?: number; label: string; unit: string; format?: (v: number) => string }) {
+  const { tip, ref, show, hide } = useTip();
+  const W = 720, H = height, L = 40, R = 16, T = 12, B = 24;
+  const f = format || ((v: number) => Math.round(v).toLocaleString());
+  const max = Math.max(...series.flatMap((s) => s.values.map((v) => v ?? 0)), 1e-9) * 1.1;
+  const x = (i: number) => L + (slots.length > 1 ? (i / (slots.length - 1)) * (W - L - R) : 0), y = (v: number) => T + (1 - v / max) * (H - T - B);
+  const [hover, setHover] = useState<number | null>(null);
+  const every = Math.max(1, Math.ceil(slots.length / 8));
+  return (
+    <div>
+      <div className="legend" style={{ marginBottom: 6 }}>{series.map((s) => <span key={s.name}><i style={{ background: s.color }} />{s.name}</span>)}</div>
+      <div className="chart" ref={ref}>
+        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}
+          onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); const i = Math.max(0, Math.min(slots.length - 1, Math.round((((e.clientX - r.left) / r.width) * W - L) / ((W - L - R) / Math.max(1, slots.length - 1))))); setHover(i);
+            show(e, <div><b>{slots[i]}</b>{series.map((s) => <div key={s.name} className="k"><i className="sw" style={{ background: s.color }} />{s.name}: {s.values[i] == null ? "–" : f(s.values[i]!)} {unit}</div>)}</div>); }}
+          onMouseLeave={() => { setHover(null); hide(); }}>
+          {[0, 0.5, 1].map((g) => (<g key={g}><line className="axis" x1={L} x2={W - R} y1={y(max * g / 1.1)} y2={y(max * g / 1.1)} /><text x={L - 6} y={y(max * g / 1.1) + 4} textAnchor="end">{f(max * g / 1.1)}</text></g>))}
+          {hover != null && <line x1={x(hover)} x2={x(hover)} y1={T} y2={H - B} stroke="var(--ink3)" strokeWidth="1" />}
+          {series.map((s) => (
+            <g key={s.name}>
+              <path d={s.values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v ?? 0).toFixed(1)}`).join(" ")} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+              {hover != null && s.values[hover] != null && <circle cx={x(hover)} cy={y(s.values[hover]!)} r="4.5" fill={s.color} stroke="var(--surface)" strokeWidth="2" />}
+            </g>
+          ))}
+          {slots.map((k, i) => (i % every === 0 || i === slots.length - 1) && (slots.length - 1 - i >= every / 2 || i === slots.length - 1) ? <text key={k + i} x={x(i)} y={H - 6} textAnchor={i === slots.length - 1 ? "end" : "middle"}>{k}</text> : null)}
+        </svg>
+        <Tip tip={tip} />
+      </div>
     </div>
   );
 }

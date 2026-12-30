@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApi, VERDICTS, VERDICT_ORDER } from "../api";
-import { Empty, Glass, Loading, Problem, Segmented, Switch } from "../ui";
+import { Empty, Glass, Loading, Pager, Problem, Segmented, Switch } from "../ui";
 import { CaseItem, PageHead } from "./common";
 
 export function Cases() {
@@ -9,7 +9,11 @@ export function Cases() {
   const [domain, setDomain] = useState("");
   const [q, setQ] = useState("");
   const [planted, setPlanted] = useState(false);
-  const qs = new URLSearchParams();
+  const [page, setPage] = useState(1);
+  const [typed, setTyped] = useState("");
+  useEffect(() => { const t = setTimeout(() => setQ(typed), 250); return () => clearTimeout(t); }, [typed]);   // search runs in the store: wait for a pause in typing
+  useEffect(() => setPage(1), [state, cause, domain, q, planted]);
+  const qs = new URLSearchParams({ page: String(page), page_size: "50" });
   if (state !== "all") qs.set("state", state);
   if (cause) qs.set("cause", cause);
   if (domain) qs.set("domain", domain);
@@ -28,13 +32,14 @@ export function Cases() {
           <select className="select" style={{ width: 170 }} value={domain} onChange={(e) => setDomain(e.target.value)} aria-label="Domain">
             <option value="">Any domain</option>{(data?.domains || []).map((d: string) => <option key={d}>{d}</option>)}
           </select>
-          <input className="input grow" style={{ minWidth: 180, flex: 1 }} placeholder="Search questions or a case id" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+          <input className="input grow" style={{ minWidth: 180, flex: 1 }} placeholder="Search questions or a case id" value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Search" />
           <label className="row faint" style={{ fontSize: 12.5 }}><Switch on={planted} onChange={setPlanted} label="Show planted test cases" />Planted tests</label>
         </div>
       </Glass>
       {error && !data ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : data.cases.length ? (
-        <><div className="faint" style={{ fontSize: 12.5, paddingLeft: 4 }}>{data.cases.length} case{data.cases.length === 1 ? "" : "s"}, highest priority first</div>
-          <div className="list">{data.cases.map((c: any) => <CaseItem key={c.case_id} c={c} />)}</div></>
+        <><Pager page={data.page} pages={data.pages} total={data.total} size={data.page_size} onPage={setPage} />
+          <div className="list">{data.cases.map((c: any) => <CaseItem key={c.case_id} c={c} />)}</div>
+          {data.pages > 1 && <Pager page={data.page} pages={data.pages} total={data.total} size={data.page_size} onPage={setPage} />}</>
       ) : <Empty>No case matches these filters.</Empty>}
     </div>
   );

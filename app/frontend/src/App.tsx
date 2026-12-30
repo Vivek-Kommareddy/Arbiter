@@ -2,8 +2,7 @@ import { AgentBoard, Friday, Learning } from "./pages/Agents";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, devRole, setDevRole, useApi } from "./api";
-import { Fluid } from "./Fluid";
-import { Banner, Button, Chip, Icon, Loading, Problem, Toasts, trackPointer } from "./ui";
+import { Banner, Button, Chip, Icon, Loading, Problem, Toasts } from "./ui";
 import { Overview } from "./pages/Overview";
 import { Cases } from "./pages/Cases";
 import { CaseDetail } from "./pages/CaseDetail";
@@ -14,6 +13,7 @@ import { Beliefs, Contested } from "./pages/Governance";
 import { Inbox, MyFeedback } from "./pages/People";
 import { Ops } from "./pages/Ops";
 import { Admin } from "./pages/Admin";
+import { Health, Quality } from "./pages/Scale";
 
 export const MeCtx = createContext<any>(null);
 export const useMe = () => useContext(MeCtx);
@@ -25,7 +25,7 @@ const NAV = [
   { group: "Insight", items: [{ to: "/ledger", label: "Trust ledger", icon: "ledger" }, { to: "/regions", label: "Failure regions", icon: "region" }, { to: "/beliefs", label: "Belief gaps", icon: "belief" }, { to: "/contested", label: "Contested definitions", icon: "scale" }] },
   { group: "Agents", items: [{ to: "/board", label: "Agent board", icon: "board" }, { to: "/friday", label: "FRIDAY", icon: "friday" }, { to: "/learning", label: "Learning", icon: "learn", count: "proposals_waiting" }] },
   { group: "People", items: [{ to: "/inbox", label: "Owner inbox", icon: "inbox" }, { to: "/my-feedback", label: "My feedback", icon: "me" }] },
-  { group: "System", items: [{ to: "/ops", label: "Operations", icon: "ops" }, { to: "/admin", label: "Admin", icon: "admin" }] },
+  { group: "System", items: [{ to: "/health", label: "System health", icon: "gauge" }, { to: "/quality", label: "Quality", icon: "quality" }, { to: "/ops", label: "Operations", icon: "ops" }, { to: "/admin", label: "Admin", icon: "admin" }] },
 ];
 
 function Sidebar({ me, counts }: { me: any; counts: any }) {
@@ -40,7 +40,7 @@ function Sidebar({ me, counts }: { me: any; counts: any }) {
     return () => clearTimeout(t);
   }, [loc.pathname]);
   return (
-    <aside className="glass side" onPointerMove={trackPointer}>
+    <aside className="glass side">
       <div className="brand">
         <div className="brand-mark"><svg viewBox="0 0 38 38"><path d="M19 9l8.5 20h-4l-1.7-4.2h-5.6L14.5 29h-4z M17.6 21.4h2.8L19 17.6z" fill="#fff" fillRule="evenodd" /></svg></div>
         <div><div className="brand-name">Arbiter</div><div className="brand-sub">Feedback system for Genie One</div></div>
@@ -82,7 +82,6 @@ export function App() {
 
   return (
     <Toasts>
-      <Fluid theme={theme} />
       {me.error && !me.data ? <div className="shell" style={{ gridTemplateColumns: "1fr" }}><Problem error={me.error} retry={me.reload} /></div> : !me.data ? <div className="shell" style={{ gridTemplateColumns: "1fr" }}><Loading /></div> : (
         <MeCtx.Provider value={me.data}>
           <div className="shell">
@@ -94,7 +93,7 @@ export function App() {
                 {me.data.sim && (
                   <>
                     <Chip tone="accent" icon="info">Invented data · simulated workspace</Chip>
-                    <select className="select" style={{ width: "auto", padding: "6px 32px 6px 12px", borderRadius: 11 }} aria-label="Preview as role" value={devRole()}
+                    <select className="select" style={{ width: "auto", padding: "6px 32px 6px 12px", borderRadius: 11, fontSize: 12.5 }} aria-label="Preview as role" value={devRole()}
                       onChange={(e) => { setDevRole(e.target.value); me.reload(); overview.reload(); go(0); }}>
                       <option value="admin">View as: admin (all roles)</option><option value="approver">View as: approver</option><option value="reviewer">View as: reviewer</option>
                       <option value="governance">View as: governance</option><option value="none">View as: feedback giver</option>
@@ -125,6 +124,8 @@ export function App() {
                   <Route path="/board" element={<AgentBoard />} />
                   <Route path="/friday" element={<Friday />} />
                   <Route path="/learning" element={<Learning />} />
+                  <Route path="/health" element={<Health />} />
+                  <Route path="/quality" element={<Quality />} />
                   <Route path="/ops" element={<Ops />} />
                   <Route path="/admin" element={<Admin />} />
                   <Route path="*" element={<div className="empty">Nothing here.</div>} />

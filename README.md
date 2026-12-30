@@ -48,6 +48,17 @@ python -m pytest -q        # 84 tests, invented data only
 
 `core/`, `jobs/` and `tests/` are additions to the folder list in the build brief.
 
+## Running at volume
+
+Sized for 500 responses an hour. Cases are worked through a leased work queue by parallel workers,
+similar complaints are grouped into one case, service targets are checked hourly, and no rule or
+threshold change ships without passing an evaluation over a labelled set. What was built, the load
+test and its limits are in [docs/scale.md](docs/scale.md).
+
+```
+python -m jobs.loadtest --rate 500 --hours 3 --workers 4 --statement-ms 25 --call-ms 300
+```
+
 ## The two ways a fix is approved
 
 - **Manual (the default for every fix type).** A named approver reads the draft

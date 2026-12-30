@@ -265,6 +265,10 @@ def run(store, cfg, platform, limit: int = 200, workers: int | None = None) -> d
     queued = queue.fill(store, STEPS)
 
     def handle(item):
+        # Two jobs filling the queue at the same moment can queue one case twice. Only one item works it.
+        others = store.select("work", {"kind": "advance", "subject": item["subject"], "state": "leased"}, columns=["work_id"])
+        if any(o["work_id"] < item["work_id"] for o in others):
+            return "duplicate", None
         state = advance(store, cfg, platform, item["subject"])
         case = store.get("cases", item["subject"])
         return state, f"{case['state']}@{case['updated_at']}"

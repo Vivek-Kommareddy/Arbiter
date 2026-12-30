@@ -78,12 +78,24 @@ resources:
           spark_python_task:
             python_file: jobs/run.py
             parameters: [intake, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
-        - task_key: investigate
+        - task_key: worker_1   # workers run side by side; the queue's leases keep them off each other's cases
           depends_on: [{task_key: intake}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [investigate, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [worker, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+        - task_key: worker_2   # workers run side by side; the queue's leases keep them off each other's cases
+          depends_on: [{task_key: intake}]
+          environment_key: arbiter
+          spark_python_task:
+            python_file: jobs/run.py
+            parameters: [worker, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+        - task_key: worker_3   # workers run side by side; the queue's leases keep them off each other's cases
+          depends_on: [{task_key: intake}]
+          environment_key: arbiter
+          spark_python_task:
+            python_file: jobs/run.py
+            parameters: [worker, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
       environments:
         - environment_key: arbiter
           spec: {client: "2", dependencies: ["PyYAML>=6.0", "databricks-sdk>=0.40", "databricks-sql-connector>=3.5"]}
@@ -111,6 +123,12 @@ resources:
           spark_python_task:
             python_file: jobs/run.py
             parameters: [watch, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+        - task_key: health       # compare queue, latency and cost with the service targets; alert on a miss
+          depends_on: [{task_key: watch}]
+          environment_key: arbiter
+          spark_python_task:
+            python_file: jobs/run.py
+            parameters: [health, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
       environments:
         - environment_key: arbiter
           spec: {client: "2", dependencies: ["PyYAML>=6.0", "databricks-sdk>=0.40", "databricks-sql-connector>=3.5"]}
@@ -138,6 +156,12 @@ resources:
           spark_python_task:
             python_file: jobs/run.py
             parameters: [learning, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+        - task_key: evals        # freeze newly confirmed cases, score the current rules, alert on a regression
+          depends_on: [{task_key: learning}]
+          environment_key: arbiter
+          spark_python_task:
+            python_file: jobs/run.py
+            parameters: [evals, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: librarian
           depends_on: [{task_key: ledger}]
           environment_key: arbiter

@@ -64,7 +64,7 @@ export function CaseDetail() {
       <Glass><Lifecycle state={c.state} /></Glass>
 
       <div className="grid cols-4">
-        <Glass className="stat" style={{ "--c": color } as any}><i className="orb" /><div className="label">Cause</div><div><div style={{ fontSize: 19, fontWeight: 600 }}>{c.cause ? VERDICTS[c.cause].label : "Not decided yet"}</div><div className="sub">{c.sub_cause ? words(c.sub_cause) : verdict ? `rule: ${words(verdict.rule)}` : "under investigation"}</div></div></Glass>
+        <Glass className="stat" style={{ "--c": color } as any}><div className="label">Cause</div><div><div style={{ fontSize: 19, fontWeight: 600 }}>{c.cause ? VERDICTS[c.cause].label : "Not decided yet"}</div><div className="sub">{c.sub_cause ? words(c.sub_cause) : verdict ? `rule: ${words(verdict.rule)}` : "under investigation"}</div></div></Glass>
         <Glass className="stat"><div className="label">Reach</div><div><div className="value num">{c.reach}</div><div className="sub">related questions that also fail · {c.members} report{c.members === 1 ? "" : "s"} joined</div></div></Glass>
         <Glass className="stat"><div className="label">Impact</div><div><div className="row"><div className="value num">{c.impact}</div><Pips value={c.impact} /></div><div className="sub">how far the answer travelled (shared, scheduled, saved)</div></div></Glass>
         <Glass className="stat"><div className="label">Priority</div><div><div className="value num">{c.priority?.toFixed(1)}</div><div className="sub">cause × reach × impact</div></div></Glass>

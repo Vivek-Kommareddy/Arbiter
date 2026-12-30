@@ -14,6 +14,7 @@ const P: Record<string, string> = {
   play: "M7 5l12 7-12 7z", stop: "M6 6h12v12H6z", bolt: "M13 2L4 14h7l-1 8 9-12h-7z", user: "M12 12a4 4 0 100-8 4 4 0 000 8zM5 20a7 7 0 0114 0", db: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
   flag: "M5 21V4M5 4h11l-2 4 2 4H5", gate: "M4 21V8l8-5 8 5v13M9 21v-7h6v7", search: "M11 18a7 7 0 100-14 7 7 0 000 14zM20 20l-4-4", thumbDown: "M7 13V4h10l3 7v2h-6l1 5-2 2-4-7zM7 13H4V4h3",
   undo: "M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3",
+  gauge: "M4 17a8 8 0 1116 0M12 17l4-6M7 21h10", quality: "M9 4h6l1 2h3v15H5V6h3zM9 13l2 2 4-5", queue: "M4 6h12M4 12h16M4 18h8M19 5v4M17 7h4",
   board: "M4 5h11a2 2 0 012 2v5a2 2 0 01-2 2H9l-4 3v-3H4a2 2 0 01-2-2V7a2 2 0 012-2zM19 9h1a2 2 0 012 2v5a2 2 0 01-2 2h-1v3l-4-3h-3",
   friday: "M12 3l7 3v5c0 4.6-2.9 8.2-7 10-4.1-1.8-7-5.4-7-10V6zM12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z",
   learn: "M12 4a4 4 0 00-4 4 3.5 3.5 0 00-2 6.3A3.5 3.5 0 009 20h1V4.5M12 4a4 4 0 014 4 3.5 3.5 0 012 6.3A3.5 3.5 0 0115 20h-1V4.5M10 10h4M10 15h4",
@@ -27,25 +28,17 @@ export function Icon({ name, size }: { name: string; size?: number }) {
   );
 }
 
-/* ---------- glass: tracks the pointer so the light on the surface follows it ---------- */
-export function trackPointer(e: React.PointerEvent<HTMLElement>) {
-  const el = e.currentTarget, r = el.getBoundingClientRect();
-  el.style.setProperty("--mx", `${e.clientX - r.left}px`);
-  el.style.setProperty("--my", `${e.clientY - r.top}px`);
-}
+/* ---------- surfaces. A plain <Glass> is a flat plate; the stylesheet turns stat tiles and agent cards into clay,
+   and dialogs and toasts into real glass. See the top of styles.css for what each style is for. ---------- */
+export function trackPointer(_e: React.PointerEvent<HTMLElement>) { /* kept for older callers; surfaces no longer follow the pointer */ }
 export function Glass({ children, className = "", pad = true, lift = false, style, onClick, as }: { children: ReactNode; className?: string; pad?: boolean; lift?: boolean; style?: React.CSSProperties; onClick?: () => void; as?: "section" | "div" | "aside" }) {
   const Tag: any = as || "section";
-  return <Tag className={`glass ${pad ? "pad" : ""} ${lift ? "lift" : ""} ${className}`} style={style} onPointerMove={trackPointer} onClick={onClick}>{children}</Tag>;
+  return <Tag className={`glass ${pad ? "pad" : ""} ${lift ? "lift" : ""} ${className}`} style={style} onClick={onClick}>{children}</Tag>;
 }
 
 export function Button({ children, kind = "", size, icon, onClick, disabled, type = "button", title }: { children?: ReactNode; kind?: "" | "primary" | "good" | "danger" | "ghost"; size?: "sm"; icon?: string; onClick?: () => void; disabled?: boolean; type?: "button" | "submit"; title?: string }) {
-  const move = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    e.currentTarget.style.setProperty("--bx", `${((e.clientX - r.left) / r.width) * 100}%`);
-    e.currentTarget.style.setProperty("--by", `${((e.clientY - r.top) / r.height) * 100}%`);
-  };
   return (
-    <button type={type} className={`btn ${kind} ${size || ""}`} onClick={onClick} disabled={disabled} onPointerMove={move} title={title}>
+    <button type={type} className={`btn ${kind} ${size || ""}`} onClick={onClick} disabled={disabled} title={title} aria-label={children ? undefined : title}>
       {icon && <Icon name={icon} />}{children && <span>{children}</span>}
     </button>
   );
@@ -89,7 +82,6 @@ export function StateChip({ state, label }: { state?: string | null; label?: str
 export function Stat({ label, value, sub, color, icon, children }: { label: string; value: ReactNode; sub?: ReactNode; color?: string; icon?: string; children?: ReactNode }) {
   return (
     <Glass className="stat" lift style={{ "--c": color } as any}>
-      <i className="orb" />
       <div className="label">{icon && <Icon name={icon} size={16} />}{label}</div>
       <div className="row between" style={{ alignItems: "flex-end" }}>
         <div><div className="value num">{value}</div>{sub && <div className="sub">{sub}</div>}</div>
@@ -124,7 +116,7 @@ export function Modal({ title, children, onClose, footer }: { title: string; chi
   }, [onClose]);
   return (
     <div className="veil" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="glass pad modal deep" role="dialog" aria-modal="true" aria-label={title} onPointerMove={trackPointer}>
+      <div className="glass pad modal" role="dialog" aria-modal="true" aria-label={title}>
         <div className="row between" style={{ marginBottom: 14 }}><h2>{title}</h2><Button kind="ghost" size="sm" icon="x" onClick={onClose} title="Close" /></div>
         <div className="stack" style={{ gap: 14 }}>{children}</div>
         {footer && <div className="row" style={{ justifyContent: "flex-end", marginTop: 18 }}>{footer}</div>}
@@ -149,7 +141,7 @@ export function Toasts({ children }: { children: ReactNode }) {
       {children}
       <div className="toasts" aria-live="polite">
         {list.map((t) => (
-          <div key={t.id} className="glass deep toast" style={{ borderColor: t.tone === "critical" ? "var(--critical)" : t.tone === "good" ? "var(--good)" : "var(--stroke-strong)" }}>
+          <div key={t.id} className="glass toast" style={{ borderColor: t.tone === "critical" ? "var(--critical)" : t.tone === "good" ? "var(--good)" : "var(--stroke-strong)" }}>
             <span style={{ color: t.tone === "critical" ? "var(--critical-ink)" : t.tone === "good" ? "var(--good-ink)" : "var(--accent)" }}><Icon name={t.tone === "critical" ? "warn" : t.tone === "good" ? "check" : "info"} /></span>
             <span>{t.text}</span>
           </div>
@@ -166,6 +158,37 @@ export function ReasonBox({ value, onChange, label = "Written reason", min = 10,
     <div className="field">
       <label>{label} <span className="faint">(required{left ? `, ${left} more character${left === 1 ? "" : "s"}` : ""})</span></label>
       <textarea className="textarea" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder || "What you checked and why you decided this. It is kept in the approval record."} />
+    </div>
+  );
+}
+
+/* A dial: an instrument sunk into the panel. `value` is 0 to 1 along a 270 degree arc; the reading and its
+   state are always written out, so the colour never carries the meaning alone. */
+export function Dial({ value, reading, unit, label, sub, tone }: { value: number | null | undefined; reading: ReactNode; unit?: string; label: string; sub?: ReactNode; tone?: "good" | "warning" | "critical" | "" }) {
+  const v = Math.max(0, Math.min(1, value ?? 0)), r = 44, arc = 2 * Math.PI * r * 0.75;
+  const color = tone === "good" ? "var(--good)" : tone === "warning" ? "var(--warning)" : tone === "critical" ? "var(--critical)" : "var(--accent)";
+  return (
+    <div className="dial" role="img" aria-label={`${label}: ${typeof reading === "string" || typeof reading === "number" ? reading : ""} ${unit || ""}`}>
+      <div className="face">
+        <svg viewBox="0 0 100 100">
+          <g transform="rotate(135 50 50)" fill="none" strokeWidth="5" strokeLinecap="round">
+            <circle cx="50" cy="50" r={r} stroke="var(--grid)" strokeDasharray={`${arc} ${2 * Math.PI * r}`} />
+            {value != null && <circle cx="50" cy="50" r={r} stroke={color} strokeDasharray={`${Math.max(0.01, arc * v)} ${2 * Math.PI * r}`} style={{ transition: "stroke-dasharray 0.9s cubic-bezier(0.22,1,0.36,1)" }} />}
+          </g>
+        </svg>
+        <div className="hub"><b className="num">{reading}</b>{unit && <small>{unit}</small>}</div>
+      </div>
+      <div className="cap">{label}{sub && <small>{sub}</small>}</div>
+    </div>
+  );
+}
+
+export function Pager({ page, pages, total, size, onPage, noun = "case" }: { page: number; pages: number; total: number; size: number; onPage: (p: number) => void; noun?: string }) {
+  const from = total ? (page - 1) * size + 1 : 0, to = Math.min(total, page * size);
+  return (
+    <div className="pager">
+      <span className="num">{from.toLocaleString()} to {to.toLocaleString()} of {total.toLocaleString()} {noun}{total === 1 ? "" : "s"}, highest priority first</span>
+      <span className="row"><Button size="sm" icon="back" disabled={page <= 1} onClick={() => onPage(page - 1)} title="Previous page" /><span className="num">Page {page} of {pages}</span><Button size="sm" icon="arrow" disabled={page >= pages} onClick={() => onPage(page + 1)} title="Next page" /></span>
     </div>
   );
 }

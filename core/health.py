@@ -31,10 +31,10 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
     buckets = [util.iso(now - timedelta(hours=h))[:13] for h in range(hours - 1, -1, -1)]
     series = {b: {"hour": b, "responses": 0, "cases": 0, "worked": 0} for b in buckets}
 
-    turns = store.select("turns", {"ingested_at": (">=", since)}, columns=["ingested_at"])
+    turns = store.select("turns_redacted", {"time": (">=", since)}, columns=["time"])      # by when the response was given
     for t in turns:
-        if hour(t["ingested_at"]) in series:
-            series[hour(t["ingested_at"])]["responses"] += 1
+        if hour(t["time"]) in series:
+            series[hour(t["time"])]["responses"] += 1
     cases = store.select("cases", columns=["case_id", "state", "opened_at", "turn_ids", "planted"])
     recent = [c for c in cases if (c["opened_at"] or "") >= since and not c["planted"]]
     for c in recent:

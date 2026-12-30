@@ -89,6 +89,25 @@ U19 to U24 in [untested.md](untested.md). The likelihood table starts from
 design-time estimates, not from your data, and only becomes yours as people
 confirm cases.
 
+## 7. The third pass: volume and the interface
+
+Asked for: an interface that does not look generic, and a system fit for hundreds of responses an
+hour. Built, on the simulator only:
+
+- A work queue with leases, retries, a set-aside list and parallel workers (`core/queue.py`).
+- Grouping of reworded complaints, with hard guards on time windows, numbers and measures (`intake/cluster.py`).
+- An overlap behind the intake checkpoint so late rows are not lost. The load test found that bug.
+- Batched writes and a settings cache: about 560 statements per investigation down to about 260.
+- Service targets, hourly checks and a System health screen (`core/health.py`).
+- A labelled set, a scorecard and a gate on proposals, with a Quality screen (`core/evals.py`).
+- A load generator (`jobs/loadtest.py`); the recorded result is in `docs/loadtest-result.json`.
+- Server-side paging and search for the case list.
+- The interface redone so each surface style has one job: flat plates for tables and charts, clay
+  for headline numbers and agents, raised and sunk controls, glass only for the top bar, dialogs,
+  tooltips and toasts. One accent colour. The animated background is gone.
+
+Not verified: everything in `docs/untested.md` U25 to U30. Nothing has run on a real workspace.
+
 ## Where the build differs from the document
 
 - **All stages in one run**, at the owner's request, instead of one stage per run.
