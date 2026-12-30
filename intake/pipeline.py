@@ -1,0 +1,175 @@
+"""Intake: sources → turns, signals, scores, cases.
+
+Reads the attached source tables (never writes to them), redacts before
+anything enters the analytics tier, and opens cases. Safe to run repeatedly:
+each source has a watermark.
+"""
+from __future__ import annotations
+
+from board.cases import domain_of, open_case
+from core import privacy, util
+from core.config import effective
+from core.log import activity, set_setting, setting
+from intake.extract import as_list, as_text, mapped
+from intake.signals import conversation_signals, satisfaction
+
+ACTOR = "intake"
+
+
+def _source(cfg, kind):
+    s = cfg.get(f"sources.{kind}") or {}
+    return (s.get("location") or "").strip(), s.get("mapping") or {}
+
+
+def _read(store, cfg, kind, limit=None):
+    location, mapping = _source(cfg, kind)
+    if not location:
+        return [], mapping, None
+    time_path = mapping.get("time") or ""
+    time_col = time_path if time_path and "." not in time_path else None
+    mark = setting(store, f"intake.watermark.{kind}")
+    rows = store.read_source(location, time_col, mark, limit)
+    out = [mapped(r, mapping) for r in rows]
+    if mark and not time_col:      # nested time column: filter here
+        out = [r for r in out if r.get("time") and util.iso(r["time"]) > mark]
+    newest = max((util.iso(r["time"]) for r in out if r.get("time")), default=None)
+    return out, mapping, newest
+
+
+def run(store, cfg, limit: int | None = None) -> dict:
+    cfg = effective(cfg, store)
+    stats = dict(turns=0, annotations=0, shares=0, cases_opened=0, cases_joined=0, cases_reopened=0, skipped=None)
+    if not cfg.flag("genie_one_tracing"):
+        stats["skipped"] = "the Genie One tracing flag is off"
+        activity(store, ACTOR, "intake.skipped", "", stats)
+        return stats
+    if not _source(cfg, "traces")[0]:
+        stats["skipped"] = "no trace table is attached (Admin → Sources)"
+        activity(store, ACTOR, "intake.skipped", "", stats)
+        return stats
+
+    teams = {}
+    for r in _read_all(store, cfg, "directory"):
+        if r.get("person"):
+            teams[str(r["person"]).strip().lower()] = r.get("team")
+
+    # -- turns -----------------------------------------------------------------
+    traces, _, newest_trace = _read(store, cfg, "traces", limit)
+    touched: set[str] = set()
+    new_turns, redacted = [], []
+    seen = {r["turn_id"] for r in store.select("turns", {"turn_id": ("in", [str(t["trace_id"]) for t in traces if t.get("trace_id")])}, columns=["turn_id"])} if traces else set()
+    for t in traces:
+        if not t.get("trace_id") or str(t["trace_id"]) in seen:
+            continue
+        seen.add(str(t["trace_id"]))
+        person = str(t.get("person") or "").strip().lower()
+        question, answer = as_text(t.get("question")) or "", as_text(t.get("answer")) or ""
+        assets = [a if isinstance(a, str) else str(a.get("name") or a.get("full_name") or a) for a in as_list(t.get("cited_assets"))]
+        tools = [{"name": c.get("name"), "type": c.get("type")} if isinstance(c, dict) else {"name": str(c)} for c in as_list(t.get("tool_calls"))]
+        clean_q = privacy.redact(question)
+        row = {
+            "turn_id": str(t["trace_id"]), "time": util.iso(t["time"]), "conversation_id": str(t.get("conversation_id") or t["trace_id"]),
+            "channel": t.get("channel"), "person_hash": privacy.hash_person(person, cfg), "team": teams.get(person) or "unknown",
+            "question": question, "answer": answer, "cited_assets": assets, "tools": tools, "agent": t.get("agent"),
+            "sql": as_text(t.get("sql")), "status": str(t.get("status") or "ok").lower(), "error": as_text(t.get("error")),
+            "duration_ms": int(float(t["duration_ms"])) if t.get("duration_ms") not in (None, "") else None,
+            "pattern_key": util.pattern_key(clean_q), "ingested_at": util.iso()}
+        new_turns.append(row)
+        redacted.append({k: row[k] for k in ("turn_id", "time", "conversation_id", "channel", "person_hash", "team", "cited_assets", "agent", "status", "duration_ms", "pattern_key")}
+                        | {"question": clean_q, "answer": privacy.redact(answer), "domain": domain_of(assets)})
+        touched.add(row["conversation_id"])
+    store.insert("turns", new_turns)
+    store.insert("turns_redacted", redacted)
+    stats["turns"] = len(new_turns)
+
+    # -- thumbs: one row per change, the latest wins --------------------------------
+    annotations, _, newest_ann = _read(store, cfg, "annotations")
+    ups = {str(v).lower() for v in cfg.get("annotation_values.up", [])}
+    downs = {str(v).lower() for v in cfg.get("annotation_values.down", [])}
+    thumbs: dict[str, tuple[str, str]] = {}
+    for a in sorted(annotations, key=lambda r: util.iso(r["time"]) if r.get("time") else ""):
+        raw = a.get("value")
+        raw = raw.get("value") if isinstance(raw, dict) else raw
+        value = "up" if str(raw).lower() in ups else "down" if str(raw).lower() in downs else None
+        if value and a.get("trace_id"):
+            thumbs[str(a["trace_id"])] = (value, util.iso(a["time"]) if a.get("time") else util.iso())
+    stats["annotations"] = len(annotations)
+    if thumbs:
+        for t in store.select("turns", {"turn_id": ("in", list(thumbs))}, columns=["turn_id", "conversation_id"]):
+            touched.add(t["conversation_id"])
+
+    # -- shares, from the audit log -----------------------------------------------
+    share_pattern = cfg.get("signals.audit_patterns.share", "share")
+    new_shares: dict[str, list[str]] = {}
+    newest_audit = None
+    if cfg.flag("audit_logs"):
+        import re
+        audit, _, newest_audit = _read(store, cfg, "audit")
+        for e in audit:
+            if e.get("conversation_id") and re.search(share_pattern, str(e.get("action") or ""), re.I):
+                new_shares.setdefault(str(e["conversation_id"]), []).append(util.iso(e["time"]))
+        touched.update(new_shares)
+        stats["shares"] = sum(len(v) for v in new_shares.values())
+    all_shares = setting(store, "intake.shares", {}) or {}
+    for conv, times in new_shares.items():
+        all_shares[conv] = sorted(set(all_shares.get(conv, []) + times))
+    if new_shares:
+        store.upsert("settings", {"key": "intake.shares", "value": all_shares, "updated_by": ACTOR, "updated_at": util.iso()})
+
+    # -- signals and scores for every conversation touched --------------------------
+    opened = []
+    for conv in sorted(touched):
+        turns = store.select("turns", {"conversation_id": conv}, order="time asc")
+        if not turns:
+            continue
+        ids = [t["turn_id"] for t in turns]
+        old = {s["turn_id"]: s for s in store.select("signals", {"turn_id": ("in", ids)})}
+        fresh = conversation_signals(turns, all_shares.get(conv, []), cfg)
+        for t in turns:
+            s = fresh[t["turn_id"]]
+            prev = old.get(t["turn_id"]) or {}
+            s["thumb"], s["thumb_time"] = prev.get("thumb"), prev.get("thumb_time")
+            if t["turn_id"] in thumbs and (not s["thumb_time"] or thumbs[t["turn_id"]][1] >= s["thumb_time"]):
+                s["thumb"], s["thumb_time"] = thumbs[t["turn_id"]]
+            store.upsert("signals", {"turn_id": t["turn_id"], **s})
+            score = satisfaction(s, t["status"])
+            store.upsert("scores", {"turn_id": t["turn_id"], **score, "scored_at": util.iso()})
+            newly_down = s["thumb"] == "down" and prev.get("thumb") != "down"
+            silent = (s["thumb"] is None and score["satisfaction"] < cfg.threshold("silent_failure_score", 0.25)
+                      and (not prev or t["turn_id"] in {n["turn_id"] for n in new_turns}))
+            if newly_down or silent:
+                opened.append((t, "thumbs_down" if newly_down else "silent_failure", s))
+    for turn, trigger, s in sorted(opened, key=lambda x: x[0]["time"]):
+        _, what = open_case(store, turn, trigger, s)
+        if what in ("opened", "joined", "reopened"):
+            stats[f"cases_{what}"] += 1
+
+    for kind, newest in (("traces", newest_trace), ("annotations", newest_ann), ("audit", newest_audit)):
+        if newest:
+            store.upsert("settings", {"key": f"intake.watermark.{kind}", "value": newest, "updated_by": ACTOR, "updated_at": util.iso()})
+    activity(store, ACTOR, "intake.run", "", stats)
+    return stats
+
+
+def _read_all(store, cfg, kind):
+    location, mapping = _source(cfg, kind)
+    if not location:
+        return []
+    try:
+        return [mapped(r, mapping) for r in store.read_source(location)]
+    except Exception:
+        return []
+
+
+def retention(store, cfg) -> dict:
+    """Time-to-live of the restricted tier. Deleting a conversation does not delete its trace, so Arbiter must."""
+    cfg = effective(cfg, store)
+    days = cfg.get("privacy.retention_days", 90)
+    cutoff = util.ago(days=days)
+    removed = {}
+    for table, col in (("turns", "time"), ("findings", "created_at"), ("reruns", "created_at")):
+        removed[table] = store.count(table, {col: ("<", cutoff)})
+        if removed[table]:
+            store.delete(table, {col: ("<", cutoff)})
+    activity(store, ACTOR, "retention.run", "", {"cutoff": cutoff, "removed": removed})
+    return removed

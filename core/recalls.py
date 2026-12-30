@@ -1,0 +1,76 @@
+"""Recalls: wrong answers that nobody complained about and that already shaped work."""
+from __future__ import annotations
+
+from datetime import timedelta
+
+from agents.steward import agent as steward
+from core import approvals, util
+from core.log import activity
+
+
+def sweep(store, cfg, platform, case: dict) -> list[dict]:
+    """Find past answers in the failing region, recheck each, and register the recalls."""
+    min_tier = int(cfg.threshold("recall_min_tier", 2))
+    board = {f["claim"]: f["value"] for f in store.select("findings", {"case_id": case["case_id"]}, order="created_at asc")}
+    members = set(case["turn_ids"] or [])
+    already = {r["turn_id"] for r in store.select("recalls", {"case_id": case["case_id"]})}
+    candidates: list[tuple[dict, float | None, float | None]] = []
+    cost = 0.0
+
+    if case["cause"] == "ai_wrong":
+        keys = set((board.get("failure_region") or {}).get("failing_keys") or []) | {case["pattern_key"]}
+        tol = cfg.threshold("judge_tolerance", 0.02)
+        for key in sorted(keys):
+            for turn in store.select("turns", {"pattern_key": key}):
+                if turn["turn_id"] in members or turn["turn_id"] in already:
+                    continue
+                answer = util.extract_number(turn["answer"])
+                if answer is None:
+                    continue
+                # Recheck: a past answer may have been right when it was given.
+                v = platform.verify(turn["question"], turn["time"])
+                cost += v.cost
+                if v.value is not None and not util.same_number(v.value, answer, tol):
+                    candidates.append((turn, answer, v.value))
+    elif case["cause"] == "data_wrong":
+        sick = board.get("source_unhealthy") or {}
+        asset, hours = sick.get("asset"), sick.get("age_hours") or 0
+        origin = store.get("turns", case["turn_id"]) or {}
+        if asset and origin:
+            anchor = util.parse_ts(origin["time"]) if sick.get("check") == "changed_just_before" else util.now()
+            since = util.iso(anchor - timedelta(hours=float(hours)))
+            for turn in store.select("turns", {"time": (">=", since)}):
+                if asset in (turn["cited_assets"] or []) and turn["turn_id"] not in members and turn["turn_id"] not in already:
+                    candidates.append((turn, util.extract_number(turn["answer"]), None))
+
+    signals = {s["turn_id"]: s for s in store.select("signals", {"turn_id": ("in", [c[0]["turn_id"] for c in candidates])})}
+    out = []
+    for turn, wrong, corrected in candidates:
+        sig = signals.get(turn["turn_id"]) or {}
+        if sig.get("thumb") == "down":
+            continue   # that person already told us
+        tier = int(sig.get("impact_tier") or 0)
+        recall = {"recall_id": util.new_id("rcl"), "case_id": case["case_id"], "turn_id": turn["turn_id"], "person_hash": turn["person_hash"],
+                  "impact_tier": tier, "state": "awaiting_signoff" if tier >= min_tier else "corrected", "wrong_value": wrong,
+                  "corrected_value": corrected, "created_at": util.iso()}
+        store.insert("recalls", recall)
+        if tier >= min_tier:
+            # A notice names the answer, what was wrong and the corrected figure. It waits for an owner's sign-off.
+            notice = steward.draft_recall_notice(store, case, recall, turn["question"])
+            store.update("fixes", {"fix_id": notice["fix_id"]}, {"undo": {"recall_id": recall["recall_id"]}, "handoff_ref": None})
+            approvals.submit(store, cfg, platform, notice["fix_id"])
+        out.append(recall)
+    activity(store, "tracer", "recall.sweep", case["case_id"],
+             {"found": len(out), "to_notify": sum(r["state"] == "awaiting_signoff" for r in out)}, cost)
+    return out
+
+
+def acknowledge(store, recall_id: str, person_hash: str) -> dict:
+    recall = store.get("recalls", recall_id)
+    if not recall or recall["person_hash"] != person_hash:
+        raise ValueError("this recall is not addressed to you")
+    if recall["state"] != "notified":
+        raise ValueError("this recall has not been sent yet")
+    store.update("recalls", {"recall_id": recall_id}, {"state": "acknowledged", "acknowledged_at": util.iso()})
+    activity(store, "recall", "recall.acknowledged", recall_id, {})
+    return store.get("recalls", recall_id)

@@ -1,0 +1,224 @@
+"""Stage 5 exit test: a planted bad case is caught without help. Plus auto mode."""
+import pytest
+
+from agents.auditor import agent as auditor
+from agents.librarian import agent as librarian
+from core import approvals, controls, living, pipeline
+from core.log import set_setting, setting
+from rules import engine, precedents
+
+ADMIN = "admin@example.invalid"
+
+
+def auto_fixed(w, ftype="ontology_page"):
+    """The case whose fix auto mode shipped, and that fix."""
+    fix = next(f for f in w.store.select("fixes", {"type": ftype}, order="created_at asc") if f["mode"] == "auto")
+    return w.store.get("cases", fix["case_id"]), fix
+
+
+def test_exit_a_planted_bad_case_is_caught_without_help(make_world):
+    w = make_world(reruns=True, investigate=True)
+    case_id = auditor.plant(w.store, w.base, w.platform)
+    assert case_id and w.store.get("cases", case_id)["planted"]
+    pipeline.advance(w.store, w.base, w.platform, case_id)                 # no hint, no human
+    case = w.store.get("cases", case_id)
+    assert case["state"] == "close" and "caught" in case["note"]
+    assert w.store.select("findings", {"case_id": case_id, "claim": "answer_incorrect"})
+    assert not w.store.select("fixes", {"case_id": case_id})                # a planted case never produces an outbound action
+    report = auditor.report(w.store, w.base)
+    assert report["planted_caught"] == 1 and report["planted_missed"] == 0
+
+
+def test_a_missed_planted_case_is_an_alarm(make_world, monkeypatch):
+    w = make_world(reruns=True, investigate=True)
+    from agents.verifier.agent import Verifier
+    from board.findings import Finding
+    monkeypatch.setattr(Verifier, "run", lambda self, ctx: [Finding("verifier", "answer_correct", {"verified_value": 1.0, "answer_value": 1.0, "route": "sim"})])
+    case_id = auditor.plant(w.store, w.base, w.platform)
+    pipeline.advance(w.store, w.base, w.platform, case_id)
+    assert "MISSED" in w.store.get("cases", case_id)["note"]
+    assert any(a["kind"] == "planted_missed" for a in setting(w.store, "alerts", []))
+
+
+# ---- auto mode: an admin turns it on, one fix type at a time -------------------------------
+def _auto(w, ftype, rehearse=True):
+    w.flags(auto_mode=True, outbound=True)
+    if rehearse:
+        assert approvals.rehearse_rollback(w.store, w.base, w.platform, ftype, ADMIN)
+    approvals.set_mode(w.store, w.base, ftype, ADMIN, mode="auto")
+
+
+def test_auto_mode_ships_off_and_manual_is_the_default(cfg):
+    assert cfg.flag("auto_mode") is False and cfg.flag("outbound") is False and cfg.flag("reruns") is False
+    assert {t["mode"] for t in cfg.get("approval.types").values()} == {"manual"}
+
+
+def test_auto_mode_passes_a_proven_fix_and_logs_it_like_a_person(make_world):
+    w = make_world(reruns=True)
+    _auto(w, "ontology_page")
+    w.investigate()
+    case, fix = auto_fixed(w)
+    assert fix["mode"] == "auto" and fix["approver"] == "policy" and fix["state"] == "watching"
+    assert all(c["ok"] for c in fix["auto_checks"]) and [c["name"] for c in fix["auto_checks"]] == ["policy", "proof_passed", "confidence_met", "undo_exists", "logged_like_a_person"]
+    record = w.store.select("approvals", {"fix_id": fix["fix_id"]})[0]
+    assert record["mode"] == "auto" and record["policy"]["thresholds"]["min_confidence"] == 0.85 and record["shown"]["proof"]["status"] == "passed"
+    # The reply is a different fix type and is still manual: it waits for a person.
+    reply = next(f for f in w.store.select("fixes", {"case_id": case["case_id"]}) if f["type"] == "reply")
+    assert reply["state"] == "awaiting_approval" and reply["mode"] == "manual"
+
+
+def test_auto_mode_holds_each_condition(make_world):
+    # No rehearsed rollback: undo does not exist, so a person decides.
+    w = make_world(reruns=True)
+    _auto(w, "ontology_page", rehearse=False)
+    w.investigate()
+    fix = next(f for f in w.store.select("fixes", {"type": "ontology_page"}))
+    assert fix["state"] == "awaiting_approval" and not next(c for c in fix["auto_checks"] if c["name"] == "undo_exists")["ok"]
+    # Threshold above the verdict's confidence: a person decides.
+    w = make_world(reruns=True)
+    _auto(w, "ontology_page")
+    approvals.set_mode(w.store, w.base, "ontology_page", ADMIN, min_confidence=0.99)
+    w.investigate()
+    assert all(f["state"] == "awaiting_approval" for f in w.store.select("fixes", {"type": "ontology_page"}))
+    # No proof (reruns off): a person decides.
+    w = make_world()
+    _auto(w, "ontology_page")
+    w.investigate()
+    fixes = w.store.select("fixes", {"type": "ontology_page"})
+    assert fixes and all(f["state"] == "awaiting_approval" and not f["auto_checks"][1]["ok"] for f in fixes)
+    # Master switch off: every type is manual, whatever its own setting.
+    w = make_world(reruns=True)
+    _auto(w, "ontology_page")
+    w.flags(auto_mode=False)
+    w.investigate()
+    assert all(f["mode"] == "manual" for f in w.store.select("fixes", {"type": "ontology_page"}))
+
+
+def test_one_overturned_verdict_returns_the_fix_type_to_manual(make_world):
+    w = make_world(reruns=True)
+    _auto(w, "ontology_page")
+    w.investigate()
+    case, _ = auto_fixed(w)
+    pipeline.second_look(w.store, w.base, case["case_id"], "rev@example.invalid", False, "The certified view was itself wrong that week.")
+    policy = approvals.type_policy(w.cfg, "ontology_page")
+    assert policy["mode"] == "manual" and policy["suspended"]["reason"]
+    assert any(a["kind"] == "auto_suspended" for a in setting(w.store, "alerts", []))
+
+
+def test_a_fix_that_did_not_help_reopens_the_case_and_suspends_auto(make_world):
+    from core import fixes as fixlib, util
+    w = make_world(reruns=True)
+    _auto(w, "ontology_page")
+    w.investigate()
+    case, fix = auto_fixed(w)
+    w.store.update("fixes", {"fix_id": fix["fix_id"]}, {"watch_until": util.ago(hours=1), "handed_off_at": util.ago(days=20)})
+    shipped = w.store.get("fixes", fix["fix_id"])["handed_off_at"]
+    keys = next(f["value"]["failing_keys"] for f in w.store.select("findings", {"case_id": case["case_id"], "claim": "failure_region"}))
+    for key in keys:                                           # satisfaction in the region did not recover after the fix
+        for t in w.store.select("turns_redacted", {"pattern_key": key}):
+            w.store.update("scores", {"turn_id": t["turn_id"]}, {"satisfaction": 0.05 if t["time"] >= shipped else 0.6})
+    out = fixlib.watch(w.store, w.cfg, w.platform)
+    assert out and out[0]["helped"] is False
+    assert w.store.get("cases", case["case_id"])["reopened"] == 1
+    assert approvals.type_policy(w.cfg, "ontology_page")["mode"] == "manual"
+
+
+def test_earned_autonomy_recommends_and_the_admin_decides(make_world):
+    w = make_world(reruns=True, outbound=True, investigate=True)
+    set_setting(w.store, "thresholds", {"earned_autonomy_clean_runs": 3}, "test")
+    for case in [c for c in w.store.select("cases") if c["cause"] == "data_wrong"]:
+        w.approve_all(case["case_id"])
+    rows = {r["type"]: r for r in approvals.earned_autonomy(w.store, w.base)}
+    assert rows["data_incident"]["recommended"] and rows["data_incident"]["mode"] == "manual"     # recommended, not switched
+    assert not rows["ontology_page"]["recommended"]
+
+
+def test_stop_switch_halts_reruns_and_outbound_at_once(make_world):
+    w = make_world(reruns=True, outbound=True, investigate=True)
+    controls.set_stop(w.store, True, ADMIN, "investigating a fault")
+    assert controls.reruns_allowed(w.store, w.cfg) == "stopped"
+    fix = w.store.select("fixes", {"state": "awaiting_approval", "type": "data_incident"})[0]
+    held = approvals.decide(w.store, w.base, w.platform, fix["fix_id"], "approver@example.invalid", "approved", "Approved while the switch is on.")
+    assert held["state"] == "approved"                      # recorded, not sent
+    controls.set_stop(w.store, False, ADMIN)
+    assert approvals.release_held(w.store, w.base, w.platform) == 1
+
+
+def test_pulse_falls_back_to_safe_mode_when_a_dependency_breaks(make_world):
+    w = make_world(reruns=True)
+    assert living.pulse(w.store, w.base, w.platform)["ok"]
+    w.store._run("DROP TABLE src_genie_one_traces", [])
+    out = living.pulse(w.store, w.base, w.platform)
+    assert not out["ok"] and out["safe_mode"] and controls.reruns_allowed(w.store, w.cfg) == "stopped"
+
+
+def test_immune_memory_a_binding_decision_settles_the_same_dispute_once(make_world):
+    w = make_world(investigate=True)
+    case = w.case_for("O1")
+    precedents.record(w.store, case, {"verdict": "org_disagrees", "sub_cause": None}, "Finance's definition is the organisation's.", binding=True, actor="gov@example.invalid")
+    v = engine.decide([], precedents=precedents.for_case(w.store, case))
+    assert v["rule"] == "binding_precedent" and v["verdict"] == "org_disagrees" and v["confidence"] >= 0.95
+
+
+def test_a_closed_case_reopens_when_the_pattern_fails_again_after_its_fix(make_world):
+    from board.cases import open_case
+    from core import util
+    w = make_world(reruns=True, outbound=True, investigate=True)
+    case = w.approve_all(w.case_for("D1")["case_id"])
+    turn = dict(w.store.get("turns", case["turn_id"]), turn_id="tr-again", time=util.iso())
+    w.store.insert("turns", turn)
+    case_id, what = open_case(w.store, turn, "thumbs_down")
+    assert (case_id, what) == (case["case_id"], "reopened") and w.store.get("cases", case_id)["state"] == "investigate"
+
+
+def test_librarian_digest_and_patterns_hold_no_raw_data(make_world):
+    w = make_world(reruns=True, outbound=True, investigate=True)
+    for scenario in ("D1", "D2", "S1"):
+        w.approve_all(w.case_for(scenario)["case_id"])
+    out = librarian.run(w.store, w.base)
+    assert out["patterns"] >= 3 and out["owners"]
+    patterns = setting(w.store, "memory.patterns")
+    assert all(set(p) == {"domain", "verdict", "sub_cause", "signatures", "cases", "last_seen"} for p in patterns)
+
+
+def test_champion_and_challenger_run_silently_on_known_cases(make_world):
+    w = make_world(investigate=True)
+    for case in w.store.select("cases", {"state": "review"}):
+        pipeline.review(w.store, w.base, w.platform, case["case_id"], "rev@example.invalid", "confirmed", "Agreed after reading the evidence.")
+    champion = engine.load_rules()
+    challenger = dict(champion, version="challenger-test", order=[r for r in champion["order"] if r != "belief_wrong"])
+    before = w.store.count("verdicts")
+    out = living.champion_challenger(w.store, challenger)
+    assert out["cases"] >= 3 and out["champion"]["rate"] == 1.0 and out["challenger"]["rate"] < 1.0 and not out["promote"]
+    assert w.store.count("verdicts") == before                 # silent: nothing was changed
+
+
+def test_known_issue_lookup(stage3):
+    hit = living.known_issue(stage3.store, stage3.cfg, "what was net revenue last quarter")
+    assert hit["known_issue"] and hit["kind"] == "ai_wrong"
+    assert not living.known_issue(stage3.store, stage3.cfg, "how many parking spaces do we have")["known_issue"]
+
+
+def test_statistical_layer_separates_a_wrong_answer_from_a_team_that_disagrees():
+    from rules.statistical import team_level
+    ratings = []
+    for i in range(12):                                       # good answers: everyone approves except one team
+        ratings += [(f"good{i}", "a", True), (f"good{i}", "b", True), (f"good{i}", "c", False)]
+    for i in range(4):                                        # bad answers: a and b object
+        ratings += [(f"bad{i}", "a", False), (f"bad{i}", "b", False), (f"bad{i}", "c", False)]
+    out = team_level(ratings)
+    assert out["items"]["good0"] > 0.8 and out["items"]["bad0"] < 0.2
+    assert out["teams"]["c"]["agrees_when_right"] < 0.3 < out["teams"]["a"]["agrees_when_right"]
+
+
+def test_a_known_pattern_is_closed_in_one_step_once_its_fix_has_shipped(make_world):
+    w = make_world(reruns=True)
+    _auto(w, "ontology_page")
+    w.investigate()
+    known = [c for c in w.store.select("cases") if (c["note"] or "").startswith("known pattern")]
+    assert known
+    for c in known:
+        v = w.verdict(c["case_id"])
+        assert v["rule"] == "known_pattern" and v["verdict"] == "ai_wrong"
+        assert {f["type"] for f in w.store.select("fixes", {"case_id": c["case_id"]})} == {"reply"}      # no second fix is drafted
+        assert not w.store.select("findings", {"case_id": c["case_id"], "agent": "hunter"})

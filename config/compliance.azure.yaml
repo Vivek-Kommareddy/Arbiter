@@ -1,0 +1,22 @@
+# Compliance checklist — Azure Databricks. Read by the gate (core/gate.py).
+# `cleared` is set by the compliance owner after reading the CURRENT Azure HIPAA
+# feature list for the workspace's region. Shipped values reflect the design
+# document's reading of the mid-November 2026 list and are NOT a clearance.
+cloud: azure
+handles_phi: true
+reviewed_by: ""
+reviewed_on: ""
+dependencies:
+  genie_one:            {cleared: null, feature_flag: null,                 fallback: none,  note: "On the mid-November Azure list."}
+  genie_one_mcp:        {cleared: null, feature_flag: genie_one_mcp,        fallback: "Reruns wait.", note: "On the mid-November Azure list."}
+  genie_code_task:      {cleared: null, feature_flag: genie_code_task,      fallback: "The Verifier uses a certified metric view as its only second route.", note: "On the mid-November Azure list."}
+  genie_one_tracing:    {cleared: null, feature_flag: genie_one_tracing,    fallback: none,  note: "NOT named on the mid-November Azure list. Blocks the build: verdicts need the text of the turn."}
+  genie_agents_tracing: {cleared: null, feature_flag: genie_agents_tracing, fallback: "Verdicts work without agent SQL, with less precision.", note: "Not named."}
+  managed_memory:       {cleared: null, feature_flag: managed_memory,       fallback: "Patterns are kept in a governed table.", note: "Not named."}
+  ontology_mcp:         {cleared: null, feature_flag: ontology_mcp,         fallback: "Drafts stay on the board for a curator to copy.", note: "Check."}
+  hosted_models:        {cleared: null, feature_flag: hosted_models,        fallback: "Rules and templates only; no model is called.", note: "Check the model endpoint."}
+other_checks:
+  annotations_table_grants_inspected: false   # its access rules are not documented
+  trace_table_grants_inspected: false
+  retention_policy_agreed: false
+  genie_code_run_identity_tested_read_only: false   # the Azure page read was older than the AWS page

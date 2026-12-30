@@ -1,0 +1,32 @@
+# The verdict rules. Fixed rules turn findings into a verdict; a model never issues one.
+# This file is the champion. A challenger (rules/challenger.yaml) runs silently on
+# past cases with known verdicts before it may replace this one.
+version: "2026.12-1"
+# Rules are tried in this order; the first whose evidence is on the board fires.
+order: [ai_wrong_failed_turn, ai_wrong, data_wrong, org_disagrees, belief_wrong]
+rules:
+  ai_wrong_failed_turn:
+    verdict: ai_wrong
+    needs: [context_cause.status]          # the turn failed outright: access gap, tool error or timeout
+  ai_wrong:
+    verdict: ai_wrong
+    needs: [answer_incorrect, context_cause]
+  data_wrong:
+    verdict: data_wrong
+    needs: [answer_correct, source_unhealthy]
+  org_disagrees:
+    verdict: org_disagrees
+    needs_any: [rating_split.team_lines, dual_definition]
+    not: [answer_incorrect]
+  belief_wrong:
+    verdict: belief_wrong
+    needs: [answer_correct, source_healthy, stated_expectation]
+    not: [source_unhealthy]
+confidence:
+  corroboration_bonus: 0.04     # each further finding that agrees
+  contradiction_penalty: 0.15   # each finding that disagrees
+  max_bonus: 0.08
+  precedent_bonus: 0.03
+  binding_precedent: 0.95
+# Verdicts a person always reviews, whatever the confidence.
+always_review: [belief_wrong, unresolved]

@@ -1,0 +1,105 @@
+"""Diagnoser — if it is wrong, what caused it?
+
+Proves a cause by experiment where it can: it reruns the question under test
+identities that each lack one table or agent, and checks whether the answer
+matches a different time window or a neighbouring metric. It also checks every
+cited source for freshness, quality and a change just before the turn.
+"""
+from __future__ import annotations
+
+import re
+
+from agents.base import Agent, Ctx, rerun
+from board.findings import Finding
+from core import controls, util
+
+
+class Diagnoser(Agent):
+    name, version = "diagnoser", "1"
+    question = "If it is wrong, what caused it?"
+
+    def run(self, ctx: Ctx) -> list[Finding]:
+        out: list[Finding] = []
+        turn, cfg = ctx.turn, ctx.cfg
+        ev = [{"table": "turns", "id": turn["turn_id"]}]
+        context = ctx.context()
+
+        # -- source health: every cited table --------------------------------------
+        healthy, unhealthy = [], False
+        for asset in turn.get("cited_assets") or []:
+            h = ctx.platform.asset_health(asset, turn["time"])
+            if not h.known or h.asset_type == "agent":
+                continue
+            if h.fresh is False:
+                out.append(Finding(self.name, "source_unhealthy", {"asset": asset, "check": "freshness", "age_hours": h.age_hours}, ev, 0.9))
+            elif h.quality_ok is False:
+                out.append(Finding(self.name, "source_unhealthy", {"asset": asset, "check": "quality", "age_hours": h.age_hours}, ev, 0.85))
+            elif h.changed_hours_before is not None and h.changed_hours_before <= cfg.threshold("changed_just_before_hours", 24):
+                out.append(Finding(self.name, "source_unhealthy", {"asset": asset, "check": "changed_just_before", "age_hours": h.changed_hours_before}, ev, 0.8))
+            else:
+                healthy.append(asset)
+                continue
+            unhealthy = True
+        if healthy and not unhealthy:
+            out.append(Finding(self.name, "source_healthy", {"assets": healthy}, ev, 0.85))
+        if (context.certified_definitions or 1) >= 2 and context.metric:
+            out.append(Finding(self.name, "dual_definition", {"metric": context.metric, "definitions": context.certified_definitions}, ev, 0.9))
+
+        # -- context cause: only when there is a failure to explain -------------------
+        incorrect = ctx.first("answer_incorrect")
+        if not incorrect and not ctx.failed_turn():
+            return out
+        cause = self._cause(ctx, context, incorrect, ev, out)
+        out.append(cause)
+        return out
+
+    def _cause(self, ctx: Ctx, context, incorrect, ev, out) -> Finding:
+        turn, cfg, experiments = ctx.turn, ctx.cfg, 0
+        target = (turn.get("cited_assets") or [""])[0]
+        if ctx.failed_turn():
+            error = (turn.get("error") or "").lower()
+            access = re.search(r"permission|denied|not authori[sz]ed|access|forbidden|privilege", error)
+            asset = (re.search(r"\b([a-z_][\w]*\.[a-z_][\w]*\.[a-z_][\w]*)\b", error) or [None, ""])[1] if access else ""
+            return Finding(self.name, "context_cause", {"sub_cause": "access_gap" if access else "tool_error", "asset": asset or target, "experiment": "status"}, ev, 0.9)
+        if context.ambiguous and not ctx.signals.get("clarifying_question"):
+            return Finding(self.name, "context_cause", {"sub_cause": "should_have_asked", "asset": target, "experiment": "ambiguity"}, ev, 0.85)
+
+        verified, answer, tol = incorrect["verified_value"], incorrect["answer_value"], cfg.threshold("judge_tolerance", 0.02)
+        cost = 0.0
+        # Experiment 1: remove access to one table or agent at a time.
+        blocked = controls.reruns_allowed(ctx.store, cfg)
+        suspects = list(turn.get("cited_assets") or []) + ([turn["agent"]] if turn.get("agent") else [])
+        reproduced = True
+        if blocked is None and suspects:
+            base = rerun(ctx, turn["question"], verified, "diagnose", "original", phase="baseline")
+            cost += base["cost"]
+            if base["judge"] == "pass":
+                # The failure does not reproduce under a service identity. No access experiment can be read.
+                reproduced = False
+                out.append(Finding(self.name, "identity_differs", {"identity": cfg.get("identities.hunter", "test")}, ev, 1.0))
+        if blocked is None and suspects and reproduced:
+            for identity in ctx.platform.test_identities(suspects):
+                experiments += 1
+                r = rerun(ctx, turn["question"], verified, "diagnose", "original", identity, phase="access_removed")
+                cost += r["cost"]
+                if r["judge"] == "pass":
+                    lacked = identity["lacks"][0]
+                    sub = "wrong_agent" if lacked.startswith("agent:") or lacked == turn.get("agent") else "wrong_source"
+                    return Finding(self.name, "context_cause", {"sub_cause": sub, "asset": lacked, "experiment": "access_removed"}, ev, 0.9, cost)
+        # Experiments 2 and 3: does the answer match another window, or a neighbouring metric?
+        if cfg.sim or cfg.flag("genie_code_task") or cfg.flag("metric_view_verifier"):
+            for kind, sub, experiment in (("time_window", "wrong_time_window", "window_match"), ("neighbor_metric", "wrong_metric_definition", "metric_match")):
+                for variant in [v for v in context.variants if v.kind == kind][:4]:
+                    if kind == "time_window" and util.pattern_key(variant.question) == ctx.case["pattern_key"]:
+                        continue
+                    experiments += 1
+                    v = ctx.platform.verify(variant.question, turn["time"])
+                    cost += v.cost
+                    if util.same_number(v.value, answer, tol):
+                        return Finding(self.name, "context_cause", {"sub_cause": sub, "asset": target, "experiment": experiment}, ev, 0.85, cost)
+        # Experiment 4: does the ontology hold a definition at all?
+        if context.has_definition_page is False:
+            return Finding(self.name, "context_cause", {"sub_cause": "missing_knowledge", "asset": target, "experiment": "ontology_lookup"}, ev, 0.75, cost)
+        if context.has_definition_page:
+            return Finding(self.name, "context_cause", {"sub_cause": "wrong_metric_definition", "asset": target, "experiment": "ontology_lookup"}, ev, 0.6, cost)
+        return Finding(self.name, "no_context_cause", {"experiments": experiments}, ev, 0.7, cost)

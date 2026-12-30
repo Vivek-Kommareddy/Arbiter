@@ -1,0 +1,194 @@
+# Arbiter — the one configuration file.
+# Cloud, region, catalog, schemas, source tables, identities, thresholds, approval
+# modes and feature flags all live here. No workspace name or host appears in code:
+# the host is taken from the workspace the code runs in.
+#
+# Values an admin changes at runtime in the app (source table locations, feature
+# flags, approval modes, the stop switch) are stored in the `settings` table and
+# override this file. This file is the shipped default.
+
+deployment:
+  cloud: azure            # azure | aws. Azure is the main target.
+  region: eastus2
+  environment: dev
+  mode: databricks        # databricks | sim. `sim` runs on invented data only.
+
+catalog: main
+schemas:
+  restricted: arbiter_restricted   # raw questions, answers, SQL and results
+  analytics: arbiter_analytics     # redacted text, hashed people, team-level counts
+warehouse_id_env: DATABRICKS_WAREHOUSE_ID
+
+# ---- Sources -----------------------------------------------------------------
+# Read-only. Arbiter never alters, renames or deletes these tables.
+# Leave `location` empty here and attach the tables in the app: Admin → Sources.
+# `mapping` maps an Arbiter field to a column, or a dotted path inside a
+# struct / JSON column (for example `request.question`).
+# UNTESTED: the default mapping is a guess at the unified trace table's shape.
+# The Sources screen reads the real columns and lets an admin correct it.
+sources:
+  traces:
+    location: ""
+    mapping:
+      trace_id: trace_id
+      time: request_time
+      conversation_id: conversation_id
+      person: user
+      channel: channel
+      question: request.question
+      answer: response.answer
+      cited_assets: cited_assets
+      status: status
+      error: error
+      duration_ms: duration_ms
+      tool_calls: tool_calls
+      agent: agent
+      sql: sql
+  annotations:
+    location: ""
+    mapping:
+      annotation_id: annotation_id
+      trace_id: trace_id
+      person: user
+      value: value
+      time: created_at
+  audit:
+    location: ""
+    mapping:
+      time: event_time
+      action: action_name
+      person: user
+      conversation_id: request_params.conversation_id
+  table_changes:              # optional: change feed for the Sentinel
+    location: ""
+    mapping:
+      asset: asset
+      time: event_time
+      change_type: change_type
+      detail: detail
+  directory:                  # optional: person → team, for team-level analytics
+    location: ""
+    mapping:
+      person: user
+      team: team
+
+# Values that mean thumbs up / down in the annotations table.
+annotation_values:
+  up: [thumbs_up, up, like, positive, "1", "true"]
+  down: [thumbs_down, down, dislike, negative, "0", "false", "-1"]
+
+# Tool-call names in a trace → behaviour and impact signals (regular expressions).
+signals:
+  tool_patterns:
+    clarifying_question: "ask_user|clarif"
+    schedule: "schedule|create_task|recurring"
+    artifact: "create_(dashboard|artifact|notebook|page|chart)|publish"
+    notification: "notify|send_(message|email|notification)|post_to|slack|teams"
+    sql: "execute_sql|run_sql|query"
+  audit_patterns:
+    share: "share"
+  rephrase_window_minutes: 10
+  rephrase_similarity: 0.6
+
+# ---- Identities (one per agent; names only — created by the deploying account) --
+# On Azure these may be Microsoft Entra ID or Databricks-managed service
+# principals; on AWS they are Databricks-managed. TO VERIFY per workspace.
+identities:
+  intake: arbiter-intake
+  verifier: arbiter-verifier          # read-only, no connectors, runs the Genie Code task
+  app: arbiter-app
+  hunter: arbiter-test-full           # read-only test identity with normal access
+  test:                               # Diagnoser: each lacks exactly one asset
+    # - name: arbiter-test-no-bookings
+    #   lacks: [main.finance.bookings_raw]
+    []
+
+# Who may do what in the app. Emails or group names. Workspace admins are always admins.
+roles:
+  admins: []
+  approvers: []
+  reviewers: []
+  governance: []
+
+privacy:
+  min_group_size: 5          # belief and disagreement reports hide smaller groups
+  retention_days: 90         # time-to-live of the restricted tier
+  hash_salt_env: ARBITER_HASH_SALT
+
+# ---- Feature flags ------------------------------------------------------------
+# One flag per dependency. An agent whose dependency is missing switches itself
+# off. Reruns, outbound actions and auto mode ship switched OFF.
+features:
+  reruns: false               # Hunter, Diagnoser experiments, proof reruns
+  outbound: false             # anything leaving the system
+  auto_mode: false            # master switch; each fix type is also set separately
+  genie_one_tracing: true     # the trace table (Gate: check the HIPAA list first)
+  genie_agents_tracing: false # SQL-level evidence when Genie One delegates
+  genie_one_mcp: false        # the route for reruns
+  genie_code_task: false      # the independent checker (manual setup step)
+  metric_view_verifier: false # second route for the Verifier
+  ontology_mcp: false         # draft pages into Ontology Manager
+  hosted_models: false        # Databricks-hosted model endpoints only
+  managed_memory: false       # else patterns stay in a governed table
+  unity_gateway: false
+  statistical_layer: false    # needs rating volume
+  audit_logs: true
+
+# ---- Platform addresses (paths only; the host comes from the workspace) --------
+# UNTESTED: every path and tool name below must be checked in a workspace.
+endpoints:
+  genie_one_mcp_path: /api/2.0/mcp/genie-one
+  genie_one_ask_tool: ask_question
+  ontology_mcp_path: /api/2.0/mcp/ontology
+  ontology_search_tool: search_context
+  ontology_draft_tool: save_draft_page
+  genie_agents_api_path: /api/2.0/genie/spaces
+  workspace_instructions_path: ""
+  model_endpoint: ""                  # serving endpoint name of a Databricks-hosted model
+  verifier_job_id: ""                 # the job holding the Genie Code task (docs/genie-code-task.md)
+  verifier_metric_views: {}           # metric name → certified metric view
+  ticket_webhook_env: ARBITER_TICKET_WEBHOOK
+  notify_webhook_env: ARBITER_NOTIFY_WEBHOOK
+
+# ---- Thresholds ---------------------------------------------------------------
+thresholds:
+  silent_failure_score: 0.25    # a turn scoring below this opens a case without a thumb
+  review_confidence: 0.7        # verdicts below this go to a person
+  judge_tolerance: 0.02         # relative difference that still counts as the same number
+  freshness_grace: 1.5          # stale when age > expected interval × this
+  changed_just_before_hours: 24
+  split_rating_min: 4           # ratings needed before a team split is read
+  reruns_per_variant: 3
+  hunter_max_variants: 24
+  hunter_stable_rounds: 2       # stop when the boundary has not moved for this many rounds
+  recall_min_tier: 2
+  region_similarity: 0.6
+  trust_drop: 0.15
+  overturn_alarm: 0.2
+  earned_autonomy_clean_runs: 20
+  watch_days: 14
+
+budget:
+  rerun_spend_cap_per_day: 25.0   # in cost units; small on purpose for stage 3
+  cost_per_rerun: 0.05
+  cost_per_verification: 0.10
+  quiet_hours_utc: [1, 5]         # reruns only inside this window; [] means any time
+  enforce_quiet_hours: false
+
+# ---- Approval modes -----------------------------------------------------------
+# Manual is the default for every fix type. A workspace admin turns auto on, one
+# fix type at a time, in the app. `unlock` types cannot be unsent and need a
+# separate admin unlock before auto can be chosen.
+approval:
+  default_mode: manual
+  types:
+    ontology_page:        {mode: manual, min_confidence: 0.85, needs_proof: true,  undoable: true}
+    agent_instruction:    {mode: manual, min_confidence: 0.85, needs_proof: true,  undoable: true}
+    clarification_rule:   {mode: manual, min_confidence: 0.95, needs_proof: true,  undoable: true}
+    access_request:       {mode: manual, min_confidence: 0.85, needs_proof: false, undoable: true}
+    data_incident:        {mode: manual, min_confidence: 0.80, needs_proof: false, undoable: true}
+    reply:                {mode: manual, min_confidence: 0.80, needs_proof: false, undoable: false}
+    decision_brief:       {mode: manual, min_confidence: 0.80, needs_proof: false, undoable: false}
+    follow_up:            {mode: manual, min_confidence: 0.00, needs_proof: false, undoable: false}
+    explanation:          {mode: manual, min_confidence: 0.95, needs_proof: false, undoable: false, unlock: true}
+    recall_notice:        {mode: manual, min_confidence: 0.95, needs_proof: false, undoable: false, unlock: true}

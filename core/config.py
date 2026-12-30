@@ -1,0 +1,81 @@
+"""The one configuration file, plus the runtime overrides an admin sets in the app."""
+from __future__ import annotations
+
+import copy
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_PATH = ROOT / "config" / "arbiter.yaml"
+
+# Sections an admin may override at runtime (stored in the `settings` table).
+RUNTIME_SECTIONS = ("sources", "features", "approval", "roles", "thresholds", "budget", "endpoints", "identities")
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+class Config:
+    def __init__(self, data: dict, path: Path | None = None):
+        self.data = data
+        self.path = path
+
+    @classmethod
+    def load(cls, path: str | os.PathLike | None = None, overrides: dict | None = None) -> "Config":
+        p = Path(path or os.environ.get("ARBITER_CONFIG") or DEFAULT_PATH)
+        data = yaml.safe_load(p.read_text()) or {}
+        if os.environ.get("ARBITER_MODE"):
+            data.setdefault("deployment", {})["mode"] = os.environ["ARBITER_MODE"]
+        if overrides:
+            data = _merge(data, overrides)
+        return cls(data, p)
+
+    def get(self, dotted: str, default: Any = None) -> Any:
+        node: Any = self.data
+        for part in dotted.split("."):
+            if not isinstance(node, dict) or part not in node:
+                return default
+            node = node[part]
+        return node
+
+    def with_overrides(self, overrides: dict) -> "Config":
+        return Config(_merge(self.data, overrides), self.path)
+
+    # -- conveniences ---------------------------------------------------------
+    @property
+    def sim(self) -> bool:
+        return self.get("deployment.mode") == "sim"
+
+    @property
+    def cloud(self) -> str:
+        return self.get("deployment.cloud", "azure")
+
+    def flag(self, name: str) -> bool:
+        return bool(self.get(f"features.{name}", False))
+
+    def threshold(self, name: str, default: float = 0.0) -> float:
+        return self.get(f"thresholds.{name}", default)
+
+    def compliance(self) -> dict:
+        p = ROOT / "config" / f"compliance.{self.cloud}.yaml"
+        return yaml.safe_load(p.read_text()) if p.exists() else {}
+
+
+def effective(cfg: Config, store) -> Config:
+    """Configuration with the admin's runtime settings applied on top of the file."""
+    over = {}
+    for row in store.select("settings"):
+        key = row["key"]
+        if key in RUNTIME_SECTIONS and isinstance(row["value"], dict):
+            over[key] = row["value"]
+    return cfg.with_overrides(over) if over else cfg
