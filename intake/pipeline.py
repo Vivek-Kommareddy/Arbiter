@@ -23,19 +23,25 @@ def _source(cfg, kind):
     return (s.get("location") or "").strip(), s.get("mapping") or {}
 
 
-def _read(store, cfg, kind, limit=None):
+def _read(store, cfg, kind):
     location, mapping = _source(cfg, kind)
     if not location:
         return [], mapping, None
     time_path = mapping.get("time") or ""
     time_col = time_path if time_path and "." not in time_path else None
+    if not time_col and not cfg.sim:
+        # Without a top-level time column every run would read the whole source table.
+        raise RuntimeError(f"the {kind} table needs a top-level time column mapped (Admin, Sources); a nested one cannot be read incrementally")
     saved = setting(store, f"intake.watermark.{kind}")
     # Rows land late: a trace stamped 10:02 can arrive after one stamped 10:05 was read. Reading strictly after
     # the checkpoint would lose it for good. So each run re-reads a window behind the checkpoint, and everything
     # downstream ignores what it has already taken (turns by id, thumbs by latest value, shares as a set).
     back = float(cfg.get("intake.lookback_minutes", 30) or 0)
     mark = util.iso(util.parse_ts(saved) - timedelta(minutes=back)) if saved and back else saved
-    rows = store.read_source(location, time_col, mark, limit)
+    if not mark:
+        # The first run never reads the whole history of a large table: it starts a fixed number of days back.
+        mark = util.ago(days=float(cfg.get("intake.first_run_days", 45) or 45))
+    rows = store.read_source(location, time_col, mark)
     out = [mapped(r, mapping) for r in rows]
     if mark and not time_col:      # nested time column: filter here
         out = [r for r in out if r.get("time") and util.iso(r["time"]) > mark]
@@ -43,7 +49,7 @@ def _read(store, cfg, kind, limit=None):
     return out, mapping, max(newest, saved) if newest and saved else newest
 
 
-def run(store, cfg, limit: int | None = None) -> dict:
+def run(store, cfg) -> dict:
     cfg = effective(cfg, store)
     stats = dict(turns=0, annotations=0, shares=0, cases_opened=0, cases_joined=0, cases_reopened=0, skipped=None)
     if not cfg.flag("genie_one_tracing"):
@@ -56,19 +62,32 @@ def run(store, cfg, limit: int | None = None) -> dict:
         return stats
 
     teams = {}
-    for r in _read_all(store, cfg, "directory"):
+    directory, directory_error = _read_all(store, cfg, "directory")
+    if directory_error:
+        stats["directory_error"] = directory_error      # every team reads "unknown" this run: say so, do not hide it
+    for r in directory:
         if r.get("person"):
             teams[str(r["person"]).strip().lower()] = r.get("team")
 
     # -- turns -----------------------------------------------------------------
-    traces, _, newest_trace = _read(store, cfg, "traces", limit)
+    traces, _, newest_trace = _read(store, cfg, "traces")
     touched: set[str] = set()
     new_turns, redacted = [], []
-    seen = {r["turn_id"] for r in store.select("turns", {"turn_id": ("in", [str(t["trace_id"]) for t in traces if t.get("trace_id")])}, columns=["turn_id"])} if traces else set()
+    ids = list(dict.fromkeys(str(t["trace_id"]) for t in traces if t.get("trace_id")))
+    # What an earlier run already finished is read from each table on its own. A run that died half-way left
+    # turns without a redacted copy, or without signals; this run completes them instead of skipping them.
+    have = {name: {r["turn_id"] for r in store.select(name, {"turn_id": ("in", ids)}, columns=["turn_id"])} if ids else set()
+            for name in ("turns", "turns_redacted", "signals")}
+    done: set[str] = set()
     for t in traces:
-        if not t.get("trace_id") or str(t["trace_id"]) in seen:
+        tid = str(t.get("trace_id") or "")
+        if not tid or tid in done:
             continue
-        seen.add(str(t["trace_id"]))
+        done.add(tid)
+        if tid in have["turns"] and tid in have["turns_redacted"]:
+            if tid not in have["signals"]:
+                touched.add(str(t.get("conversation_id") or tid))
+            continue
         person = str(t.get("person") or "").strip().lower()
         question, answer = as_text(t.get("question")) or "", as_text(t.get("answer")) or ""
         assets = [a if isinstance(a, str) else str(a.get("name") or a.get("full_name") or a) for a in as_list(t.get("cited_assets"))]
@@ -81,9 +100,11 @@ def run(store, cfg, limit: int | None = None) -> dict:
             "sql": as_text(t.get("sql")), "status": str(t.get("status") or "ok").lower(), "error": as_text(t.get("error")),
             "duration_ms": int(float(t["duration_ms"])) if t.get("duration_ms") not in (None, "") else None,
             "pattern_key": util.pattern_key(clean_q), "ingested_at": util.iso()}
-        new_turns.append(row)
-        redacted.append({k: row[k] for k in ("turn_id", "time", "conversation_id", "channel", "person_hash", "team", "cited_assets", "agent", "status", "duration_ms", "pattern_key")}
-                        | {"question": clean_q, "answer": privacy.redact(answer), "domain": domain_of(assets)})
+        if tid not in have["turns"]:
+            new_turns.append(row)
+        if tid not in have["turns_redacted"]:
+            redacted.append({k: row[k] for k in ("turn_id", "time", "conversation_id", "channel", "person_hash", "team", "cited_assets", "agent", "status", "duration_ms", "pattern_key")}
+                            | {"question": clean_q, "answer": privacy.redact(answer), "domain": domain_of(assets)})
         touched.add(row["conversation_id"])
     store.insert("turns", new_turns)
     store.insert("turns_redacted", redacted)
@@ -135,6 +156,7 @@ def run(store, cfg, limit: int | None = None) -> dict:
     old: dict[str, dict] = {}
     for i in range(0, len(all_ids), 400):
         old.update({s["turn_id"]: s for s in store.select("signals", {"turn_id": ("in", all_ids[i:i + 400])})})
+    fresh_ids = {n["turn_id"] for n in new_turns}
     for conv in convs:
         turns = by_conv.get(conv)
         if not turns:
@@ -151,18 +173,21 @@ def run(store, cfg, limit: int | None = None) -> dict:
             score_rows.append({"turn_id": t["turn_id"], **score, "scored_at": util.iso()})
             newly_down = s["thumb"] == "down" and prev.get("thumb") != "down"
             silent = (s["thumb"] is None and score["satisfaction"] < cfg.threshold("silent_failure_score", 0.25)
-                      and (not prev or t["turn_id"] in {n["turn_id"] for n in new_turns}))
+                      and (not prev or t["turn_id"] in fresh_ids))
             if newly_down or silent:
                 opened.append((t, "thumbs_down" if newly_down else "silent_failure", s))
     if cfg.flag("clustering"):
         from intake import cluster
         cluster.learn_words(store, [(t["question"], t.get("domain")) for t in redacted if t.get("question")])
-    store.upsert_many("signals", signal_rows)
-    store.upsert_many("scores", score_rows)
+    # Cases first, signals second, checkpoint last. "This thumb is new" is judged against the stored signals, so
+    # the signals must not be stored until the case exists: a run that dies here is simply done again, and
+    # opening a case for a turn that already has one changes nothing.
     for turn, trigger, s in sorted(opened, key=lambda x: x[0]["time"]):
         _, what = open_case(store, turn, trigger, s, cfg=cfg)
         if what in ("opened", "joined", "reopened"):
             stats[f"cases_{what}"] += 1
+    store.upsert_many("signals", signal_rows)
+    store.upsert_many("scores", score_rows)
 
     for kind, newest in (("traces", newest_trace), ("annotations", newest_ann), ("audit", newest_audit)):
         if newest:
@@ -174,11 +199,11 @@ def run(store, cfg, limit: int | None = None) -> dict:
 def _read_all(store, cfg, kind):
     location, mapping = _source(cfg, kind)
     if not location:
-        return []
+        return [], None
     try:
-        return [mapped(r, mapping) for r in store.read_source(location)]
-    except Exception:
-        return []
+        return [mapped(r, mapping) for r in store.read_source(location)], None
+    except Exception as exc:
+        return [], type(exc).__name__
 
 
 def retention(store, cfg) -> dict:
@@ -191,5 +216,11 @@ def retention(store, cfg) -> dict:
         removed[table] = store.count(table, {col: ("<", cutoff)})
         if removed[table]:
             store.delete(table, {col: ("<", cutoff)})
+    # Operational history that only grows: attempts, read alerts, the spend ledger and finished agent threads.
+    for table, col, where in (("work_runs", "finished_at", {}), ("alerts", "time", {"seen": True}), ("spend", "time", {}), ("messages", "time", {})):
+        cond = {col: ("<", cutoff), **where}
+        removed[table] = store.count(table, cond)
+        if removed[table]:
+            store.delete(table, cond)
     activity(store, ACTOR, "retention.run", "", {"cutoff": cutoff, "removed": removed})
     return removed

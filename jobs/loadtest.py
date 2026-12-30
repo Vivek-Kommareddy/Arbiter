@@ -109,7 +109,7 @@ def run(rate: int = 500, hours: int = 3, workers: int = 4, statement_ms: float =
             right += v["verdict"] == e["verdict"]
     cfg = effective(base, store)
     snap = health.snapshot(store, cfg)
-    moved = [w for w in store.select("work", {"state": "done"}, columns=["duration_ms", "statements"]) if (w["statements"] or 0) > 50]
+    moved = [w for w in store.select("work_runs", columns=["duration_ms", "statements"]) if (w["statements"] or 0) > 50]
     per_case = sorted(w["duration_ms"] / 1000 for w in moved)
     secs = sum(r["intake_seconds"] + r["queue_seconds"] for r in rows)
     steady = rows[1:] or rows

@@ -23,9 +23,13 @@ CASE_AGENTS = [Reader(), Verifier(), Diagnoser(), Hunter(), Tracer()]   # the or
 ACTOR = "pipeline"
 
 
-def advance(store, cfg, platform, case_id: str, max_steps: int = 12) -> str:
-    cfg = effective(cfg, store)
+def advance(store, cfg, platform, case_id: str, max_steps: int = 12, beat=None) -> str:
+    """Move a case as far as it can go. `beat` is called before each step: it renews the worker's lease, or raises
+    if the case is no longer this worker's, so a worker that was presumed dead writes nothing more."""
     for _ in range(max_steps):
+        if beat:
+            beat()
+        cfg = effective(cfg, store)      # switches, budgets and thresholds are read again at every step
         case = store.get("cases", case_id)
         step = STEPS.get(case["state"])
         if step is None or controls.stopped(store):
@@ -114,7 +118,8 @@ def _verdict(store, cfg, platform, case) -> bool:
             approvals.alert(store, "planted_missed", "A planted bad case was not caught. Check the rules and the Verifier.", case["case_id"])
         return False
     if v["needs_review"]:
-        if v["verdict"] == "unresolved" and engine.follow_up_would_decide(findings):
+        asked = [f for f in store.select("fixes", {"case_id": case["case_id"], "type": "follow_up"}) if f["state"] not in ("rejected", "failed", "reverted")]
+        if v["verdict"] == "unresolved" and engine.follow_up_would_decide(findings) and not asked:     # a retried step asks once
             fu = steward.draft_follow_up(ctx)
             approvals.submit(store, cfg, platform, fu["fix_id"])
         set_state(store, case["case_id"], "review", ACTOR, **more)
@@ -171,7 +176,7 @@ def review(store, cfg, platform, case_id: str, reviewer: str, outcome: str, reas
         set_state(store, case_id, "close", reviewer, note="closed by a reviewer without further action")
     else:
         set_state(store, case_id, "act", reviewer)
-    return advance(store, cfg, platform, case_id)
+    return carry_on(store, cfg, platform, case_id)
 
 
 def second_look(store, cfg, case_id: str, reviewer: str, agrees: bool, reason: str) -> None:
@@ -208,6 +213,11 @@ def _prove(store, cfg, platform, case) -> bool:
     primaries = [f for f in all_fixes if f["type"] not in steward.REPLY_TYPES or f["type"] == "explanation"]
     replies = [f for f in all_fixes if f["type"] == "reply"]
     for fix in primaries:
+        if fix["state"] == "proving":
+            # Only the worker holding this case can be proving its fixes, and that is this worker. So a fix found
+            # in `proving` was left by an attempt that died. Start its proof again.
+            store.update("fixes", {"fix_id": fix["fix_id"], "state": "proving"}, {"state": "drafted", "proof": None})
+            fix = store.get("fixes", fix["fix_id"])
         if fix["state"] == "drafted":
             if approvals.type_policy(cfg, fix["type"]).get("needs_proof") and not fix.get("proof"):
                 fixlib.prove(ctx, fix, verdict)
@@ -232,8 +242,10 @@ def _close(store, cfg, platform, case) -> bool:
         return False
     if case["cause"] in ("ai_wrong", "data_wrong"):
         recalls.sweep(store, cfg, platform, case)
+    # Learn first, then mark the case learned: an attempt that dies in between repeats the learning (which
+    # only strengthens what is already recorded) instead of skipping it for good.
+    _learn(store, cfg, platform, case)
     set_state(store, case["case_id"], "learn", ACTOR, closed_at=case["closed_at"] or util.iso())
-    _learn(store, cfg, platform, store.get("cases", case["case_id"]))
     return False
 
 
@@ -257,6 +269,41 @@ def _learn(store, cfg, platform, case) -> None:
 STEPS = {"open": _open, "enrich": _enrich, "investigate": _investigate, "verdict": _verdict, "act": _act, "prove": _prove, "close": _close}
 
 
+def _handle(store, cfg, platform, item) -> tuple[str, str]:
+    from core import queue
+    state = advance(store, cfg, platform, item["subject"], beat=lambda: queue.renew(store, cfg, item))
+    case = store.get("cases", item["subject"])
+    return state, f"{case['state']}@{case['updated_at']}"
+
+
+def carry_on(store, cfg, platform, case_id: str) -> str:
+    """After a person's decision: put the case back in the queue.
+
+    A case is only ever moved by whoever holds its row in the queue. In a workspace that is a worker, under the
+    worker's identity, at its next run; the app never does agent work itself. On the simulator the case is
+    carried on at once, through the same queue row, so the demo answers immediately."""
+    import time
+
+    from core import queue
+    case = store.get("cases", case_id)
+    queue.enqueue(store, "advance", case_id, case["priority"] or 0)
+    if not cfg.sim:
+        return case["state"]
+    item = queue.claim_one(store, cfg, "inline", queue.work_id("advance", case_id))
+    if item is None:
+        return case["state"]            # a worker holds it and will see the change
+    started, before = time.time(), store.my_statements()
+    try:
+        state, seen = _handle(store, effective(cfg, store), platform, item)
+        queue.complete(store, item, state, seen, started, store.my_statements() - before)
+        return state
+    except queue.LostLease:
+        return store.get("cases", case_id)["state"]
+    except Exception as exc:
+        queue.fail(store, cfg, item, type(exc).__name__, started)
+        raise
+
+
 def run(store, cfg, platform, limit: int = 200, workers: int | None = None) -> dict:
     """Work every case that can move, most important first, through the queue (core/queue.py)."""
     from core import queue
@@ -265,13 +312,7 @@ def run(store, cfg, platform, limit: int = 200, workers: int | None = None) -> d
     queued = queue.fill(store, STEPS)
 
     def handle(item):
-        # Two jobs filling the queue at the same moment can queue one case twice. Only one item works it.
-        others = store.select("work", {"kind": "advance", "subject": item["subject"], "state": "leased"}, columns=["work_id"])
-        if any(o["work_id"] < item["work_id"] for o in others):
-            return "duplicate", None
-        state = advance(store, cfg, platform, item["subject"])
-        case = store.get("cases", item["subject"])
-        return state, f"{case['state']}@{case['updated_at']}"
+        return _handle(store, cfg, platform, item)
 
     out = queue.drain(store, cfg, platform, handle, workers or int(cfg.get("queue.workers", 1)), limit)
     activity(store, ACTOR, "pipeline.run", "", {**out, "queued": queued})

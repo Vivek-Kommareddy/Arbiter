@@ -81,8 +81,8 @@ def draft(ctx: Ctx, verdict: dict, reply_only: bool = False) -> list[dict]:
         dual = b.get("dual_definition") or {}
         fixes.append(("decision_brief", "Data governance", f"Decision brief: {context.metric or case['pattern_key']}",
                       f"# Contested definition: {context.metric or 'this metric'}\n\nThe answer to \"{q}\" is rated up by some teams and down by others.\n\n"
-                      f"- Teams that accept the answer: {', '.join(split.get('teams_up') or ['not enough ratings'])}\n"
-                      f"- Teams that reject it: {', '.join(split.get('teams_down') or ['not enough ratings'])}\n"
+                      f"- Teams that accept the answer: {', '.join(_teams(ctx, split.get('teams_up')))}\n"
+                      f"- Teams that reject it: {', '.join(_teams(ctx, split.get('teams_down')))}\n"
                       f"- Certified definitions on record: {dual.get('definitions', 1)}\n\n"
                       f"Figure under the definition Genie One used: {_num(correct.get('verified_value') or correct.get('answer_value'))}.\n\n"
                       "Decision needed: which definition is the organisation's. The decision binds later cases."))
@@ -124,3 +124,10 @@ def draft_recall_notice(store, case: dict, recall: dict, question: str) -> dict:
 def _row(case, ftype, target, title, body) -> dict:
     return {"fix_id": util.new_id("fix"), "case_id": case["case_id"], "type": ftype, "target": target, "title": title,
             "draft": body, "proof": None, "state": "drafted", "mode": None, "created_at": util.iso()}
+
+
+def _teams(ctx, names) -> list[str]:
+    """Team names for a brief that leaves Arbiter: a team too small to hide one person is not named."""
+    from core import privacy
+    floor = int(ctx.cfg.get("privacy.min_group_size", 5))
+    return sorted({privacy.safe_team(ctx.store, n, floor) for n in names or []}) or ["not enough ratings"]

@@ -9,6 +9,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 
+class Unavailable(RuntimeError):
+    """The platform did not answer (throttled, timed out, restarting). Nothing was learned about the case.
+
+    This is not evidence and not an agent's fault: the work is retried later."""
+
+
+TRANSIENT = (Unavailable, TimeoutError, ConnectionError)
+
+
 @dataclass
 class Answer:
     text: str = ""

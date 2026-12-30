@@ -27,8 +27,17 @@ def test_every_surface_loads_for_an_admin(client):
 def test_a_feedback_giver_sees_no_admin_or_desk(client):
     for path in ("/desk", "/ops", "/admin/sources", "/admin/features", "/admin/gate"):
         assert client.get("/api" + path, headers=as_("none")).status_code == 403, path
-    case = client.get("/api/cases", headers=as_("none")).json()["cases"][0]["case_id"]
-    assert client.get(f"/api/cases/{case}", headers=as_("none")).json()["restricted"] is None
+    case = client.get("/api/cases", headers=as_("admin")).json()["cases"][0]["case_id"]
+    # Someone with no role sees their own feedback and nothing about anyone else's cases.
+    for path in ("/overview", "/cases", f"/cases/{case}", f"/cases/{case}/investigation", "/ledger", "/regions", "/recalls", "/beliefs", "/contested",
+                 "/inbox", "/board", "/friday", "/learning", "/health", "/quality", "/approval-modes"):
+        assert client.get("/api" + path, headers=as_("none")).status_code == 403, path
+    assert client.post("/api/ops/alerts/seen", headers=as_("none")).status_code == 403
+    assert client.post("/api/ops/alerts/seen", headers=as_("reviewer")).status_code == 403
+    assert client.get("/api/my-feedback", headers=as_("none")).status_code == 200
+    assert client.get("/api/me", headers=as_("none")).json()["roles"] == []
+    assert client.get("/api/livez").status_code == 200
+    assert client.get(f"/api/cases/{case}", headers=as_("approver")).json()["restricted"] is None       # only a reviewer reads the raw turn
 
 
 def test_only_an_approver_decides_and_a_reason_is_required(client):

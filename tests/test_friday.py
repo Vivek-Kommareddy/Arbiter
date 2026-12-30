@@ -7,6 +7,7 @@ The promises tested here:
   * agents learn freely; rules and thresholds change only when an admin approves
   * an agent that steps outside its charter is stopped, and three strikes suspend it
 """
+from core import approvals
 import math
 import os
 
@@ -134,7 +135,7 @@ def test_a_rogue_agent_is_stopped_suspended_and_its_cases_go_to_a_person(make_wo
     third = w.store.select("cases", order="opened_at asc")[2]
     out = friday.supervise(w.store, w.cfg, w.platform, third)
     assert "agent_suspended" in out["hold"] and friday.must_review(w.store, third["case_id"])
-    assert any(a["kind"] == "agent_suspended" for a in setting(w.store, "alerts", []))
+    assert any(a["kind"] == "agent_suspended" for a in approvals.alerts(w.store))
     assert w.store.count("findings", {"case_id": third["case_id"], "agent": "reader"}) == 0
     with pytest.raises(ValueError):
         friday.reinstate(w.store, "reader", "admin@example.invalid", "ok")

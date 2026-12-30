@@ -10,7 +10,9 @@ from __future__ import annotations
 from collections import Counter
 from datetime import timedelta
 
-from core import approvals, util
+from core import approvals, queue, util
+
+MOVING = ("open", "enrich", "investigate", "verdict", "act", "close")     # states a worker moves on without a person
 from core.log import setting
 
 
@@ -35,50 +37,59 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
     for t in turns:
         if hour(t["time"]) in series:
             series[hour(t["time"])]["responses"] += 1
-    cases = store.select("cases", columns=["case_id", "state", "opened_at", "turn_ids", "planted"])
-    recent = [c for c in cases if (c["opened_at"] or "") >= since and not c["planted"]]
+    recent = [c for c in store.select("cases", {"opened_at": (">=", since)}, columns=["case_id", "opened_at", "turn_ids", "planted"]) if not c["planted"]]
     for c in recent:
         if hour(c["opened_at"]) in series:
             series[hour(c["opened_at"])]["cases"] += 1
 
-    work = store.select("work", columns=["state", "attempts", "duration_ms", "statements", "created_at", "updated_at", "not_before", "error", "subject", "work_id", "result"])
-    states = Counter(w["state"] for w in work)
-    done = [w for w in work if w["state"] == "done" and (w["updated_at"] or "") >= since]
-    for w in done:
-        if hour(w["updated_at"]) in series:
-            series[hour(w["updated_at"])]["worked"] += 1
-    queued = [w for w in work if w["state"] == "queued"]
-    oldest = min((w["created_at"] for w in queued), default=None)
-    moved = [w for w in done if w["statements"]]
+    # Every attempt is one row in work_runs; the queue itself is one row per case.
+    runs = store.select("work_runs", {"finished_at": (">=", since)}, columns=["result", "duration_ms", "statements", "finished_at"])
+    done = [r for r in runs if r["result"] != "failed"]
+    for r in done:
+        if hour(r["finished_at"]) in series:
+            series[hour(r["finished_at"])]["worked"] += 1
+    moved = [r for r in done if (r["statements"] or 0) > 0]
+    states = queue.depth(store)
+    queued = store.select("work", {"state": "queued"}, columns=["not_before"])
+    dead = store.select("work", {"state": "dead"}, order="updated_at desc", limit=50)
+
+    # The oldest case that should be moving and is not. Measured on the cases, not on the queue, so cases that
+    # were never queued (the workers are not running) and cases held by a dead worker both count.
+    moving = store.select("cases", {"state": ("in", list(MOVING))}, columns=["case_id", "updated_at", "planted"])
+    rows = {w["subject"]: w["state"] for w in store.select("work", {"subject": ("in", [c["case_id"] for c in moving])}, columns=["subject", "state"])} if moving else {}
+    waiting = [c["updated_at"] for c in moving if rows.get(c["case_id"]) in (None, "queued", "leased") and c["updated_at"]]
+    oldest = min(waiting, default=None)
 
     first: dict[str, str] = {}
     for v in store.select("verdicts", {"created_at": (">=", since)}, columns=["case_id", "created_at"], order="created_at asc"):
         first.setdefault(v["case_id"], v["created_at"])
-    opened = {c["case_id"]: c["opened_at"] for c in cases}
-    to_verdict = [_minutes(opened[cid], at) for cid, at in first.items() if cid in opened and opened[cid]]
+    earlier = {v["case_id"] for v in store.select("verdicts", {"case_id": ("in", list(first)), "created_at": ("<", since)}, columns=["case_id"])} if first else set()
+    opened = {c["case_id"]: c["opened_at"] for c in store.select("cases", {"case_id": ("in", list(first))}, columns=["case_id", "opened_at"])} if first else {}
+    to_verdict = [_minutes(opened[cid], at) for cid, at in first.items() if cid not in earlier and opened.get(cid)]
 
     handoffs = store.select("messages", {"kind": "handoff", "time": (">=", since)}, columns=["payload"])
     held = sum(1 for m in handoffs if m["payload"].get("hold"))
     costs = [m["payload"].get("cost") or 0 for m in handoffs]
     members = sum(len(c["turn_ids"] or []) for c in recent)
-    clusters = store.select("clusters", columns=["joined_by_similarity"])
+    clusters = store.select("clusters", {"updated_at": (">=", since)}, columns=["joined_by_similarity"])
 
     out = {
         "window_hours": hours,
         "intake": {"responses": len(turns), "per_hour_peak": max((s["responses"] for s in series.values()), default=0), "cases_opened": len(recent),
                    "complaints_grouped": members, "grouping_ratio": round(members / len(recent), 2) if recent else None,
                    "joined_by_similarity": sum(c["joined_by_similarity"] or 0 for c in clusters)},
-        "queue": {"queued": states.get("queued", 0), "leased": states.get("leased", 0), "set_aside": states.get("dead", 0), "done": len(done),
+        "queue": {"queued": states.get("queued", 0), "leased": states.get("leased", 0), "set_aside": states.get("dead", 0), "done": len(done), "waiting_cases": len(waiting),
                   "oldest_queued_minutes": round(_minutes(oldest, util.iso()), 1) if oldest else 0.0,
-                  "retries": sum(max(0, (w["attempts"] or 1) - 1) for w in work if (w["updated_at"] or "") >= since),
+                  "retries": len(runs) - len(done),
                   "waiting_to_retry": sum(1 for w in queued if w["not_before"] and w["not_before"] > util.iso())},
         "latency": {"time_to_verdict_p50_minutes": _pct(to_verdict, 0.5), "time_to_verdict_p95_minutes": _pct(to_verdict, 0.95),
-                    "work_p50_ms": _pct([w["duration_ms"] or 0 for w in moved], 0.5), "work_p95_ms": _pct([w["duration_ms"] or 0 for w in moved], 0.95)},
+                    "work_p50_ms": _pct([w["duration_ms"] or 0 for w in moved if (w["statements"] or 0) > 50], 0.5),
+                    "work_p95_ms": _pct([w["duration_ms"] or 0 for w in moved if (w["statements"] or 0) > 50], 0.95)},
         "cost": {"investigations": len(handoffs), "per_investigation": round(sum(costs) / len(costs), 2) if costs else None, "total": round(sum(costs), 2),
-                 "statements_p50": _pct([w["statements"] for w in moved], 0.5), "statements_p95": _pct([w["statements"] for w in moved], 0.95),
+                 "statements_p50": _pct([w["statements"] for w in moved if w["statements"] > 50], 0.5), "statements_p95": _pct([w["statements"] for w in moved if w["statements"] > 50], 0.95),
                  "held_for_person_share": round(held / len(handoffs), 3) if handoffs else None},
         "series": list(series.values()),
-        "set_aside": [{"work_id": w["work_id"], "case_id": w["subject"], "attempts": w["attempts"], "error": w["error"], "since": w["updated_at"]} for w in work if w["state"] == "dead"][:50],
+        "set_aside": [{"work_id": w["work_id"], "case_id": w["subject"], "attempts": w["attempts"], "error": w["error"], "since": w["updated_at"]} for w in dead],
         "loadtest": setting(store, "loadtest.last", None),
     }
     out["targets"] = targets(cfg, out)
@@ -89,7 +100,7 @@ def targets(cfg, snap: dict) -> list[dict]:
     slo = cfg.get("slo") or {}
     rows = [
         ("Time to a verdict, 95th percentile", "minutes", slo.get("time_to_verdict_p95_minutes"), snap["latency"]["time_to_verdict_p95_minutes"], "max"),
-        ("Oldest case waiting in the queue", "minutes", slo.get("oldest_queued_minutes"), snap["queue"]["oldest_queued_minutes"], "max"),
+        ("Oldest case waiting to be worked", "minutes", slo.get("oldest_queued_minutes"), snap["queue"]["oldest_queued_minutes"], "max"),
         ("Cases set aside after every retry failed", "cases", slo.get("set_aside_max"), snap["queue"]["set_aside"], "max"),
         ("Share of investigations held for a person", "share", slo.get("held_for_person_share_max"), snap["cost"]["held_for_person_share"], "max"),
         ("Peak responses in one hour, against the design rate", "per hour", slo.get("design_rate_per_hour"), snap["intake"]["per_hour_peak"], "max"),

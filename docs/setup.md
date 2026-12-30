@@ -55,12 +55,45 @@ cd app/frontend && npm ci && npm run build
 
 ## 4. Deploy
 
+Before the first deploy, create the secret scope and put two keys in it:
+
+```bash
+databricks secrets create-scope arbiter
+databricks secrets put-secret arbiter hash_salt           # read by the app
+databricks secrets put-secret arbiter ARBITER_HASH_SALT   # the same value, read by the jobs
+```
+
+Use one long random value for both and never change it (runbook, "Rotating
+secrets"). Connector addresses go in the same scope under the names in
+`endpoints.*_env`, prefixed `ARBITER_`. Grant the intake service principal READ
+on the scope. (untested.md: U32)
+
+A catalog owner then gives the intake principal the right to create the two
+schemas (the setup job prints this line too):
+
+```sql
+GRANT USE CATALOG, CREATE SCHEMA ON CATALOG <catalog> TO `<intake application id>`;
+```
+
 ```bash
 databricks bundle validate -t azure_dev \
-  --var warehouse_id=<id> --var intake_sp=<application id> --var verifier_sp=<application id>
-databricks bundle deploy   -t azure_dev  --var ...   # same variables
-databricks bundle run arbiter_setup -t azure_dev
+  --var catalog=<catalog> --var warehouse_id=<id> --var notify=<address for failure mail> \
+  --var intake_sp=<application id> --var verifier_sp=<application id>
+databricks bundle deploy -t azure_dev --var ...   # same variables
+databricks bundle run arbiter_setup -t azure_dev  # creates the tables, prints the grants, runs the gate
+databricks bundle run arbiter -t azure_dev        # starts the app
 ```
+
+`catalog` and `notify` have no default on purpose: the app and the jobs must
+name the same catalog, and failure mail is the only push channel until notices
+are wired.
+
+The app runs as its own service principal, which Databricks creates with the
+app. Read its application id from the app's page, then deploy again with
+`--var app_sp=<that id>` and run setup again: the grants it prints now name the
+right principal. Run them as a catalog owner. They give the app the analytics
+schema and the typed evidence tables, and **not** the raw `turns` table.
+(untested.md: U33, U37)
 
 Source tables, roles and the model endpoint can be given here, once, as
 variables. The setup job stores them where the app and every job read them;
@@ -75,21 +108,28 @@ databricks bundle deploy -t azure_dev --var ... \
   --var model_default=<serving endpoint name>
 ```
 
-The app's service principal still needs `SELECT` on each source table: the
-setup job prints the exact GRANT statements. (untested.md: U23)
+Check it started: `GET <app address>/api/livez` answers `{"ok": true}` once the
+app can reach its tables, and 503 with the reason if it cannot.
 
 The targets are `azure_dev`, `azure_prod`, `aws_dev`, `aws_prod`. The workspace
 host comes from your CLI profile; it is written nowhere in this repository.
-The setup job creates the tables, prints the GRANT statements for a catalog
-owner to run, and runs the gate. (untested.md: U8, U9)
+(untested.md: U8, U9)
+
+**Upgrading later:** deploy, run `arbiter_setup` again, carry on. Setup adds new
+tables and columns and never rewrites data. A job refuses to run against an
+older schema than it needs and says so.
 
 ## 5. Attach the sources
 
 Open the app as an admin. Admin, Sources: for each table give its location
 (`catalog.schema.table`), press **Read columns**, check the suggested mapping,
-and attach. Arbiter reads column names and a 50-row sample to show coverage. It
-only ever selects from these tables. Then grant `arbiter-intake` SELECT on each
-one (rerun the setup job to print the statements). (untested.md: U1, U2)
+and attach. Arbiter reads column names and a 50-row sample to show coverage, as
+the app's identity, so the app needs SELECT on a table for this step; revoke it
+afterwards if you prefer, since only the intake identity reads sources after
+that. The time column must be a top-level column. Arbiter only ever selects
+from these tables. Then grant the intake principal SELECT on each one (rerun
+the setup job to print the statements). The first intake run reads the last
+45 days (`intake.first_run_days`), not the whole table. (untested.md: U1, U2)
 
 ## 6. Start
 

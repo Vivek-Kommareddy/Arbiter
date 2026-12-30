@@ -5,7 +5,7 @@ No fix ships without a measured before and after.
 from __future__ import annotations
 
 from agents.base import Ctx, rerun
-from core import approvals, controls, util
+from core import privacy, approvals, controls, util
 from core.log import activity
 
 
@@ -18,6 +18,16 @@ def prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
         store.update("fixes", {"fix_id": fix["fix_id"]}, {"proof": proof})
         return proof
     store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "proving"})
+    try:
+        return _prove(ctx, fix, verdict)
+    except BaseException:
+        # A proof that could not finish leaves the fix as it was, so the retry proves it again.
+        store.update("fixes", {"fix_id": fix["fix_id"], "state": "proving"}, {"state": "drafted"})
+        raise
+
+
+def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
+    store, cfg = ctx.store, ctx.cfg
     candidate = {"type": fix["type"], "sub_cause": verdict.get("sub_cause"), "question": ctx.turn.get("question"), "draft": fix["draft"]}
     asks = verdict.get("sub_cause") == "should_have_asked"
 
@@ -43,7 +53,7 @@ def prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
         b, a = both(q, "prove")
         failing["before_pass"] += b == "pass"
         failing["after_pass"] += a == "pass"
-        rows.append({"key": util.pattern_key(q), "set": "failing", "before": b, "after": a})
+        rows.append({"key": util.pattern_key(privacy.redact(q)), "set": "failing", "before": b, "after": a})
 
     bench = {"total": 0, "before_pass": 0, "after_pass": 0, "regressions": 0}
     items = store.select("benchmark", {"state": "active"})

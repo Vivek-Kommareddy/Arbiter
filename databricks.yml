@@ -8,15 +8,17 @@ bundle:
   name: arbiter
 
 variables:
-  catalog: {description: Unity Catalog catalog that holds Arbiter's two schemas, default: main}
+  catalog: {description: "Unity Catalog catalog that holds Arbiter's two schemas. No default: name it at deploy."}
   warehouse_id: {description: SQL warehouse the app and jobs use}
   cloud: {description: azure or aws, default: azure}
   region: {description: Workspace region, used by the compliance gate, default: eastus2}
   environment: {description: dev or prod, default: dev}
   intake_sp: {description: Application id of the intake service principal (arbiter-intake)}
-  verifier_sp: {description: Application id of the read-only verifier service principal (arbiter-verifier)}
-  hash_salt_scope: {description: Secret scope that holds the people-hashing salt, default: arbiter}
-  notify: {description: Address that receives job failure mail, default: ""}
+  verifier_sp: {description: "Application id of the read-only verifier service principal. Used in the printed grants; the verifier job itself is made by hand.", default: ""}
+  verifier_job_id: {description: "Id of the hand-made verifier job (docs/genie-code-task.md). Empty until that job exists.", default: ""}
+  app_sp: {description: "Application id of the app's own service principal. Databricks creates it with the app: deploy once, read it from the app's page, deploy again.", default: ""}
+  hash_salt_scope: {description: "Secret scope with the hashing salt (key hash_salt, and ARBITER_HASH_SALT for jobs) and any connector addresses", default: arbiter}
+  notify: {description: "Address that receives job failure mail. No default: until notices are wired, this mail is the only push channel."}
   # Given once, at install. All of them can also be changed later in the app (Admin).
   source_traces: {description: "Full name (catalog.schema.table) of the Genie One trace table", default: ""}
   source_annotations: {description: "Full name of the thumbs up / down table", default: ""}
@@ -52,20 +54,21 @@ resources:
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [setup, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}",
+            parameters: [setup, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}",
                          "ARBITER_SOURCE_TRACES=${var.source_traces}", "ARBITER_SOURCE_ANNOTATIONS=${var.source_annotations}", "ARBITER_SOURCE_AUDIT=${var.source_audit}",
                          "ARBITER_SOURCE_TABLE_CHANGES=${var.source_table_changes}", "ARBITER_SOURCE_DIRECTORY=${var.source_directory}",
                          "ARBITER_ADMINS=${var.admins}", "ARBITER_APPROVERS=${var.approvers}", "ARBITER_REVIEWERS=${var.reviewers}", "ARBITER_GOVERNANCE=${var.governance}",
-                         "ARBITER_MODEL_DEFAULT=${var.model_default}"]
+                         "ARBITER_MODEL_DEFAULT=${var.model_default}",
+                         "ARBITER_INTAKE_SP=${var.intake_sp}", "ARBITER_APP_SP=${var.app_sp}", "ARBITER_VERIFIER_SP=${var.verifier_sp}"]
         - task_key: gate
           depends_on: [{task_key: setup}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [gate, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [gate, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
       environments:
         - environment_key: arbiter
-          spec: {client: "2", dependencies: ["PyYAML>=6.0", "databricks-sdk>=0.40", "databricks-sql-connector>=3.5"]}
+          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0"]}
     arbiter_intake:   # every 15 minutes: read new turns, score them, open cases, investigate
       name: "[${var.environment}] Arbiter intake"
       max_concurrent_runs: 1
@@ -77,28 +80,28 @@ resources:
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [intake, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [intake, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: worker_1   # workers run side by side; the queue's leases keep them off each other's cases
           depends_on: [{task_key: intake}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [worker, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [worker, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: worker_2   # workers run side by side; the queue's leases keep them off each other's cases
           depends_on: [{task_key: intake}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [worker, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [worker, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: worker_3   # workers run side by side; the queue's leases keep them off each other's cases
           depends_on: [{task_key: intake}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [worker, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [worker, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
       environments:
         - environment_key: arbiter
-          spec: {client: "2", dependencies: ["PyYAML>=6.0", "databricks-sdk>=0.40", "databricks-sql-connector>=3.5"]}
+          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0"]}
     arbiter_hourly:   # pulse, sentinel, fixes on watch
       name: "[${var.environment}] Arbiter hourly"
       max_concurrent_runs: 1
@@ -110,28 +113,28 @@ resources:
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [pulse, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [pulse, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: sentinel
           depends_on: [{task_key: pulse}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [sentinel, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [sentinel, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: watch
           depends_on: [{task_key: sentinel}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [watch, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [watch, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: health       # compare queue, latency and cost with the service targets; alert on a miss
           depends_on: [{task_key: watch}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [health, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [health, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
       environments:
         - environment_key: arbiter
-          spec: {client: "2", dependencies: ["PyYAML>=6.0", "databricks-sdk>=0.40", "databricks-sql-connector>=3.5"]}
+          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0"]}
     arbiter_nightly:   # benchmark, ledger, learning, librarian, auditor, retention
       name: "[${var.environment}] Arbiter nightly"
       max_concurrent_runs: 1
@@ -143,59 +146,48 @@ resources:
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [benchmark, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [benchmark, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: ledger
           depends_on: [{task_key: benchmark}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [ledger, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [ledger, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: learning     # FRIDAY's memory: absorb confirmed cases, recalibrate agents, raise proposals for an admin
           depends_on: [{task_key: ledger}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [learning, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [learning, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: evals        # freeze newly confirmed cases, score the current rules, alert on a regression
           depends_on: [{task_key: learning}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [evals, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [evals, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: librarian
           depends_on: [{task_key: ledger}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [librarian, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [librarian, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: auditor
           depends_on: [{task_key: librarian}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [auditor, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [auditor, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
         - task_key: retention
           depends_on: [{task_key: auditor}]
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [retention, "ARBITER_MODE=databricks", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
+            parameters: [retention, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
       environments:
         - environment_key: arbiter
-          spec: {client: "2", dependencies: ["PyYAML>=6.0", "databricks-sdk>=0.40", "databricks-sql-connector>=3.5"]}
-    arbiter_verifier:   # holds the Genie Code task. The task itself is added by hand: docs/genie-code-task.md
-      name: "[${var.environment}] Arbiter verifier"
-      max_concurrent_runs: 4
-      run_as: {service_principal_name: "${var.verifier_sp}"}
-      parameters:
-        - {name: question, default: ""}
-      tasks:
-        - task_key: placeholder
-          environment_key: arbiter
-          spark_python_task: {python_file: jobs/verifier_placeholder.py}
-      environments:
-        - environment_key: arbiter
-          spec: {client: "2"}
+          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0"]}
+    # The verifier job (the Genie Code task) is NOT in this bundle. That task type can only be made in the Jobs
+    # screen, and a bundle deploy would overwrite a hand-edited job. Create it by hand once: docs/genie-code-task.md.
 
   apps:
     arbiter:
@@ -203,6 +195,18 @@ resources:
       description: Arbiter, the feedback system for Genie One
       source_code_path: .
       user_api_scopes: [sql]    # reviewers read restricted evidence with their own rights
+      # The app must point at the same catalog and compliance sheet as the jobs. UNTESTED (U33): if your CLI
+      # version does not accept `config.env` here, set the same four values in app.yaml before deploying.
+      config:
+        command: ["python", "-m", "uvicorn", "app.backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
+        env:
+          - {name: ARBITER_MODE, value: databricks}
+          - {name: ARBITER_CATALOG, value: "${var.catalog}"}
+          - {name: ARBITER_CLOUD, value: "${var.cloud}"}
+          - {name: ARBITER_REGION, value: "${var.region}"}
+          - {name: ARBITER_ENVIRONMENT, value: "${var.environment}"}
+          - {name: DATABRICKS_WAREHOUSE_ID, valueFrom: sql-warehouse}
+          - {name: ARBITER_HASH_SALT, valueFrom: hash-salt}
       resources:
         - name: sql-warehouse
           sql_warehouse: {id: "${var.warehouse_id}", permission: CAN_USE}

@@ -104,10 +104,18 @@ TABLES: dict[str, dict] = {
         "work_id": "str", "kind": "str", "subject": "str", "state": "str", "priority": "float", "attempts": "int",
         "lease_owner": "str", "lease_until": "ts", "not_before": "ts", "error": "str", "seen": "str",
         "result": "str", "duration_ms": "int", "statements": "int", "created_at": "ts", "updated_at": "ts"}},
+    "work_runs": {"tier": ANALYTICS, "key": "run_id", "columns": {       # one row per attempt: what health and the load test measure
+        "run_id": "str", "work_id": "str", "subject": "str", "worker": "str", "result": "str", "attempt": "int",
+        "duration_ms": "int", "statements": "int", "finished_at": "ts"}},
+    "alerts": {"tier": ANALYTICS, "key": "alert_id", "columns": {          # one row per alert: parallel writers never overwrite each other
+        "alert_id": "str", "kind": "str", "message": "str", "subject": "str", "time": "ts", "seen": "bool", "seen_by": "str"}},
+    "spend": {"tier": ANALYTICS, "key": "spend_id", "columns": {           # the rerun and model budget as a ledger, summed on read
+        "spend_id": "str", "day": "str", "amount": "float", "time": "ts"}},
     "clusters": {"tier": ANALYTICS, "key": "cluster_id", "columns": {
         "cluster_id": "str", "case_id": "str", "domain": "str", "slots": "str", "tokens": "json", "centroid": "json",
         "members": "int", "joined_by_similarity": "int", "open": "bool", "updated_at": "ts"}},
-    "eval_set": {"tier": ANALYTICS, "key": "item_id", "columns": {
+    "eval_set": {"tier": RESTRICTED,      # frozen findings are evidence, so the set lives with the evidence
+     "key": "item_id", "columns": {
         "item_id": "str", "case_id": "str", "label": "str", "source": "str", "findings": "json", "precedents": "json",
         "domain": "str", "frozen_at": "ts"}},
     "eval_runs": {"tier": ANALYTICS, "key": "run_id", "columns": {
@@ -126,7 +134,7 @@ SUB_CAUSES = ["wrong_source", "wrong_metric_definition", "wrong_time_window", "w
               "missing_knowledge", "should_have_asked", "access_gap", "tool_error"]
 FIX_TYPES = ["ontology_page", "agent_instruction", "clarification_rule", "access_request",
              "data_incident", "reply", "decision_brief", "follow_up", "explanation", "recall_notice"]
-FIX_STATES = ["drafted", "proving", "awaiting_approval", "held", "approved", "rejected",
+FIX_STATES = ["drafted", "proving", "awaiting_approval", "held", "approved", "sending", "rejected",
               "handed_off", "watching", "confirmed", "reverted", "failed"]
 
 

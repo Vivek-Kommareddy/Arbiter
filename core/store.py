@@ -21,13 +21,33 @@ from board.schema import TABLES, ddl
 from core import util
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_LOCATION = re.compile(r"^`?[A-Za-z_][\w\-]*`?(\.`?[A-Za-z_][\w\-]*`?){0,2}$")
+_PART = r"(?:[A-Za-z_][A-Za-z0-9_]*|`[A-Za-z0-9_][A-Za-z0-9_\- ]*`)"
+_LOCATION = re.compile(rf"^{_PART}(?:\.{_PART}){{0,2}}$")
 _mine = threading.local()
 _OPS = {"=", "!=", "<", "<=", ">", ">=", "in", "like"}
 
 
 class StoreError(RuntimeError):
     pass
+
+
+class WriteConflict(StoreError):
+    """Another writer changed the same rows first. Nothing was written by this statement."""
+
+
+_CONFLICTS = ("ConcurrentAppend", "ConcurrentDelete", "ConcurrentWrite", "ConcurrentTransaction", "MetadataChanged", "ProtocolChanged",
+              "DELTA_CONCURRENT", "concurrent update", "database is locked")
+_LOST = ("session", "connection", "closed", "expired", "timed out", "timeout", "unavailable", "reset by peer", "broken pipe")
+
+
+def conflict(exc: Exception) -> bool:
+    text = f"{type(exc).__name__} {exc}"
+    return isinstance(exc, WriteConflict) or any(m.lower() in text.lower() for m in _CONFLICTS)
+
+
+def _lost_connection(exc: Exception) -> bool:
+    text = f"{type(exc).__name__} {exc}".lower()
+    return any(m in text for m in _LOST)
 
 
 def check_location(location: str) -> str:
@@ -39,6 +59,8 @@ def check_location(location: str) -> str:
 
 class Store:
     dialect = "sqlite"
+    max_params = 30000      # parameter markers one statement may carry
+    max_in = 500            # values one IN list may carry before the read is split
 
     # -- backend hooks --------------------------------------------------------
     def _run(self, sql: str, params: list) -> list[dict]:
@@ -114,9 +136,23 @@ class Store:
 
     statements = 0      # every SQL statement sent, counted: on a warehouse each one is a round trip
 
-    def ensure_schema(self) -> None:
+    def ensure_schema(self) -> list[str]:
+        """Create what is missing and add columns that newer code expects. Never drops or rewrites anything.
+
+        Returns the changes made, so an upgrade says what it did."""
+        from board.schema import DELTA_TYPES, SQLITE_TYPES
+        types, changes = (SQLITE_TYPES if self.dialect == "sqlite" else DELTA_TYPES), []
         for t in TABLES:
             self._run(ddl(t, self.dialect, self._table(t)), [])
+            have = {c.lower() for c in self._columns(t)}
+            for col, kind in TABLES[t]["columns"].items():
+                if have and col.lower() not in have:
+                    self._run(f"ALTER TABLE {self._table(t)} ADD COLUMN {col} {types[kind]}", [])
+                    changes.append(f"{t}.{col}")
+        return changes
+
+    def _columns(self, table: str) -> list[str]:
+        return []
 
     def insert(self, table: str, rows: list[dict] | dict) -> int:
         self._touched(table)
@@ -125,10 +161,11 @@ class Store:
             return 0
         cols = TABLES[table]["columns"]
         names = list(cols)
-        for start in range(0, len(rows), 200):
+        step = max(1, min(200, self.max_params // len(names)))
+        for start in range(0, len(rows), step):
             params: list = []
             groups = []
-            for r in rows[start:start + 200]:
+            for r in rows[start:start + step]:
                 unknown = set(r) - set(cols)
                 if unknown:
                     raise StoreError(f"{table}: unknown columns {sorted(unknown)}")
@@ -140,10 +177,42 @@ class Store:
             self._run(f"INSERT INTO {self._table(table)} ({', '.join(names)}) VALUES {', '.join(groups)}", params)
         return len(rows)
 
+    def insert_absent(self, table: str, rows: list[dict]) -> None:
+        """Insert rows whose key is not there yet, in one statement per batch. Safe when two writers try the same key."""
+        rows = list(rows)
+        if not rows:
+            return
+        self._touched(table)
+        cols, key = TABLES[table]["columns"], TABLES[table]["key"]
+        names = list(cols)
+        step = max(1, min(200, self.max_params // len(names)))
+        for start in range(0, len(rows), step):
+            self._insert_absent(table, names, key, rows[start:start + step])
+
+    def _insert_absent(self, table, names, key, rows) -> None:
+        cols, params, groups = TABLES[table]["columns"], [], []
+        for r in rows:
+            marks = []
+            for c in names:
+                params.append(self._enc(cols[c], r.get(c)))
+                marks.append(self._ph(len(params) - 1))
+            groups.append("(" + ", ".join(marks) + ")")
+        self._run(f"INSERT OR IGNORE INTO {self._table(table)} ({', '.join(names)}) VALUES {', '.join(groups)}", params)
+
+    def total(self, table: str, column: str, where: dict | None = None) -> float:
+        if TABLES[table]["columns"].get(column) not in ("int", "float"):
+            raise StoreError(f"{table}.{column} is not a number")
+        params: list = []
+        rows = self._run(f"SELECT SUM({column}) AS n FROM {self._table(table)}" + self._where(table, where, params), params)
+        return float(rows[0]["n"] or 0)
+
     def select(self, table: str, where: dict | None = None, order: str | None = None,
                limit: int | None = None, columns: list[str] | None = None, offset: int | None = None) -> list[dict]:
         cols = TABLES[table]["columns"]
         names = columns or list(cols)
+        long = next((c for c, cond in (where or {}).items() if isinstance(cond, tuple) and cond[0] == "in" and len(list(cond[1])) > self.max_in), None)
+        if long:
+            return self._select_split(table, where, long, order, limit, names, offset)
         params: list = []
         sql = f"SELECT {', '.join(names)} FROM {self._table(table)}" + self._where(table, where, params)
         if order:
@@ -159,6 +228,21 @@ class Store:
         if offset:
             sql += f" OFFSET {int(offset)}"
         return [{c: self._dec(cols[c], r.get(c)) for c in names} for r in self._run(sql, params)]
+
+    def _select_split(self, table, where, col, order, limit, names, offset) -> list[dict]:
+        """A long IN list is read in pieces, then ordered and cut here: no statement outgrows its parameter limit."""
+        values, out = list(dict.fromkeys(where[col][1])), []
+        need = list(dict.fromkeys(names + [p.strip().split(" ")[0] for p in (order or "").split(",") if p.strip()]))
+        for i in range(0, len(values), self.max_in):
+            out += self.select(table, dict(where, **{col: ("in", values[i:i + self.max_in])}), columns=need)
+        for piece in reversed([p.strip() for p in (order or "").split(",") if p.strip()]):
+            c, _, direction = piece.partition(" ")
+            if c not in TABLES[table]["columns"] or direction.lower() not in ("", "asc", "desc"):
+                raise StoreError(f"bad order {order!r}")
+            out.sort(key=lambda r: (r[c] is None, r[c]), reverse=direction.lower() == "desc")
+        out = out[int(offset or 0):]
+        out = out[:int(limit)] if limit else out
+        return [{c: r[c] for c in names} for r in out]
 
     SETTINGS_TTL = float(os.environ.get("ARBITER_SETTINGS_TTL", "3"))   # seconds a setting read by one process may be reused
 
@@ -213,8 +297,7 @@ class Store:
         if not rows:
             return 0
         latest = {r[key]: r for r in rows}
-        for start in range(0, len(latest), 500):
-            self.delete(table, {key: ("in", list(latest)[start:start + 500])})
+        self.delete(table, {key: ("in", list(latest))})
         return self.insert(table, list(latest.values()))
 
     def delete(self, table: str, where: dict) -> None:
@@ -223,6 +306,12 @@ class Store:
             raise StoreError(f"{table} is append-only")
         if not where:
             raise StoreError("refusing to delete without a condition")
+        long = next((c for c, cond in where.items() if isinstance(cond, tuple) and cond[0] == "in" and len(list(cond[1])) > self.max_in), None)
+        if long:
+            values = list(dict.fromkeys(where[long][1]))
+            for i in range(0, len(values), self.max_in):
+                self.delete(table, dict(where, **{long: ("in", values[i:i + self.max_in])}))
+            return
         params: list = []
         self._run(f"DELETE FROM {self._table(table)}" + self._where(table, where, params), params)
 
@@ -270,6 +359,9 @@ class SqliteStore(Store):
             self._db.commit()
             return rows
 
+    def _columns(self, table: str) -> list[str]:
+        return [r["name"] for r in self._run(f"PRAGMA table_info({table})", [])]
+
     def describe_source(self, location: str) -> list[dict]:
         check_location(location)
         rows = self._run(f"PRAGMA table_info({location})", [])
@@ -303,6 +395,8 @@ class DatabricksStore(Store):
     written anywhere in this repository.
     """
     dialect = "databricks"
+    max_params = 240        # the SQL connector allows about 255 parameter markers in one statement
+    max_in = 200
 
     def __init__(self, cfg, access_token: str | None = None):
         self.cfg = cfg
@@ -315,6 +409,21 @@ class DatabricksStore(Store):
     def with_token(self, access_token: str) -> "DatabricksStore":
         """A store that reads with the signed-in person's own rights (restricted tier)."""
         return DatabricksStore(self.cfg, access_token)
+
+    def close(self) -> None:
+        with self._lock:
+            conn, self._conn = self._conn, None
+        try:
+            if conn is not None:
+                conn.close()
+        except Exception:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
     def _connect(self):
         if self._conn is None:
@@ -339,15 +448,81 @@ class DatabricksStore(Store):
         return f":p{i}"
 
     def _run(self, sql: str, params: list) -> list[dict]:
-        with self._lock:
-            self.statements += 1
-            _mine.n = getattr(_mine, "n", 0) + 1
-            with self._connect().cursor() as cur:
-                cur.execute(sql, {f"p{i}": v for i, v in enumerate(params)})
-                if not cur.description:
-                    return []
-                names = [d[0] for d in cur.description]
-                return [dict(zip(names, [self._plain(v) for v in row])) for row in cur.fetchall()]
+        reading = sql.lstrip()[:8].upper().startswith(("SELECT", "DESCRIBE", "SHOW"))
+        for attempt in (1, 2):
+            with self._lock:
+                self.statements += 1
+                _mine.n = getattr(_mine, "n", 0) + 1
+                try:
+                    with self._connect().cursor() as cur:
+                        cur.execute(sql, {f"p{i}": v for i, v in enumerate(params)})
+                        if not cur.description:
+                            return []
+                        names = [d[0] for d in cur.description]
+                        return [dict(zip(names, [self._plain(v) for v in row])) for row in cur.fetchall()]
+                except Exception as exc:
+                    if conflict(exc):
+                        raise WriteConflict(type(exc).__name__) from exc
+                    if not _lost_connection(exc):
+                        raise
+                    # The warehouse restarted or the session expired. Open a new connection next time.
+                    # A read is tried once more; a write is not, because it may already have been applied.
+                    self._conn = None
+                    if not reading or attempt == 2:
+                        raise
+        return []
+
+    def _columns(self, table: str) -> list[str]:
+        out = []
+        for r in self._run(f"DESCRIBE TABLE {self._table(table)}", []):
+            name = r.get("col_name") or ""
+            if not name or name.startswith("#"):
+                break
+            out.append(name)
+        return out
+
+    def _typed(self, table: str, names: list[str], row: dict, params: list) -> str:
+        from board.schema import DELTA_TYPES
+        cols, parts = TABLES[table]["columns"], []
+        for c in names:
+            params.append(self._enc(cols[c], row.get(c)))
+            parts.append(f"CAST({self._ph(len(params) - 1)} AS {DELTA_TYPES[cols[c]]}) AS {c}")
+        return "SELECT " + ", ".join(parts)
+
+    def _merge(self, table: str, names: list[str], rows: list[dict]) -> None:
+        """One atomic statement: Delta has no primary keys, so insert-or-update must be a MERGE."""
+        key, params = TABLES[table]["key"], []
+        rows_sql = " UNION ALL ".join(self._typed(table, names, r, params) for r in rows)
+        sets = ", ".join(f"t.{c} = s.{c}" for c in names if c != key)
+        self._run(f"MERGE INTO {self._table(table)} t USING ({rows_sql}) s ON t.{key} = s.{key} "
+                  + (f"WHEN MATCHED THEN UPDATE SET {sets} " if sets else "")
+                  + f"WHEN NOT MATCHED THEN INSERT ({', '.join(names)}) VALUES ({', '.join('s.' + c for c in names)})", params)
+
+    def _insert_absent(self, table, names, key, rows) -> None:
+        params: list = []
+        picked = " UNION ALL ".join(self._typed(table, names, r, params) for r in rows)
+        self._run(f"MERGE INTO {self._table(table)} t USING ({picked}) s ON t.{key} = s.{key} "
+                  f"WHEN NOT MATCHED THEN INSERT ({', '.join(names)}) VALUES ({', '.join('s.' + c for c in names)})", params)
+
+    def upsert(self, table: str, row: dict) -> None:
+        self._touched(table)
+        if TABLES[table].get("append_only"):
+            raise StoreError(f"{table} is append-only")
+        unknown = set(row) - set(TABLES[table]["columns"])
+        if unknown:
+            raise StoreError(f"{table}: unknown columns {sorted(unknown)}")
+        self._merge(table, list(row), [row])
+
+    def upsert_many(self, table: str, rows: list[dict]) -> int:
+        self._touched(table)
+        if TABLES[table].get("append_only"):
+            raise StoreError(f"{table} is append-only")
+        key, names = TABLES[table]["key"], list(TABLES[table]["columns"])
+        latest = list({r[key]: r for r in rows}.values())
+        step = max(1, self.max_params // len(names))
+        for i in range(0, len(latest), step):
+            self._merge(table, names, latest[i:i + step])
+        return len(latest)
 
     @staticmethod
     def _plain(v):
@@ -357,10 +532,10 @@ class DatabricksStore(Store):
             return util.iso(v)
         return v
 
-    def ensure_schema(self) -> None:
+    def ensure_schema(self) -> list[str]:
         for schema in self.schemas.values():
             self._run(f"CREATE SCHEMA IF NOT EXISTS `{self.catalog}`.`{schema}`", [])
-        super().ensure_schema()
+        return super().ensure_schema()
 
     def describe_source(self, location: str) -> list[dict]:
         check_location(location)

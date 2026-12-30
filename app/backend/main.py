@@ -26,6 +26,7 @@ from rules import engine, precedents  # noqa: E402
 
 app = FastAPI(title="Arbiter", docs_url=None, redoc_url=None)
 BASE = Config.load()
+views.FLOOR = int(BASE.get("privacy.min_group_size", 5) or 5)
 STORE = open_store(BASE)
 app.state.cfg = lambda: effective(BASE, STORE)
 SOURCE_KINDS = ("traces", "annotations", "audit", "table_changes", "directory")
@@ -134,6 +135,21 @@ class Ruling(BaseModel):
 
 
 # ---- everyone ---------------------------------------------------------------------
+STAFF = ("reviewer", "approver", "governance", "admin")      # a signed-in person with none of these sees only their own feedback
+
+
+@app.get("/api/livez", include_in_schema=False)
+def livez():
+    """Liveness only: no data, no sign-in. Says the process is up and whether its store answers."""
+    try:
+        version = (STORE.get("settings", "schema.version") or {}).get("value") or {}
+    except Exception as exc:
+        raise HTTPException(503, type(exc).__name__)
+    if not BASE.sim and not version:
+        raise HTTPException(503, "no Arbiter tables in this catalog: run the setup job, and check the app points at the same catalog as the jobs")
+    return {"ok": True}
+
+
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     c = cfg()
@@ -144,12 +160,14 @@ def me(user=Depends(current_user)):
 
 @app.get("/api/overview")
 def overview(user=Depends(current_user)):
+    need(user, *STAFF)
     return views.overview(STORE, cfg(), platform())
 
 
 @app.get("/api/cases")
 def cases(state: str | None = None, cause: str | None = None, domain: str | None = None, q: str | None = None, planted: bool = False,
           page: int = 1, page_size: int = 50, user=Depends(current_user)):
+    need(user, *STAFF)
     """One page of cases, filtered and searched in the store, never in the app: the list stays fast at any size."""
     where: dict = {"planted": planted}
     if state == "open":
@@ -174,16 +192,21 @@ def cases(state: str | None = None, cause: str | None = None, domain: str | None
 
 @app.get("/api/cases/{case_id}")
 def case(case_id: str, request: Request, user=Depends(current_user)):
-    restricted = None
-    if "reviewer" in user["roles"]:
-        # Restricted evidence is read with the reviewer's own rights, not the app's.
-        restricted = STORE.with_token(user["token"]) if user.get("token") and hasattr(STORE, "with_token") else STORE if BASE.sim else None
-        if restricted is not None:
-            activity(STORE, user["email"], "restricted.viewed", case_id, {})
-    out = views.case_detail(STORE, cfg(), case_id, restricted, bool(user["roles"]))
-    if out is None:
+    need(user, *STAFF)
+    if STORE.get("cases", case_id) is None:
         raise HTTPException(404, "No such case.")
-    return out
+    restricted = None
+    try:
+        if "reviewer" in user["roles"]:
+            # The raw question and answer are read with the reviewer's own rights, not the app's.
+            restricted = STORE.with_token(user["token"]) if user.get("token") and hasattr(STORE, "with_token") else STORE if BASE.sim else None
+        out = views.case_detail(STORE, cfg(), case_id, restricted, True)
+        if restricted is not None:
+            activity(STORE, user["email"], "restricted.viewed", case_id, {})      # logged once the read has succeeded
+        return out
+    finally:
+        if restricted is not None and restricted is not STORE and hasattr(restricted, "close"):
+            restricted.close()
 
 
 @app.get("/api/my-feedback")
@@ -203,31 +226,37 @@ def known_issue(q: str, user=Depends(current_user)):
 
 @app.get("/api/ledger")
 def ledger_view(user=Depends(current_user)):
+    need(user, *STAFF)
     return views.ledger_view(STORE, cfg(), platform())
 
 
 @app.get("/api/regions")
 def regions(user=Depends(current_user)):
+    need(user, *STAFF)
     return {"regions": views.regions(STORE)}
 
 
 @app.get("/api/recalls")
 def recall_register(user=Depends(current_user)):
+    need(user, *STAFF)
     return views.recall_register(STORE)
 
 
 @app.get("/api/beliefs")
 def beliefs(user=Depends(current_user)):
+    need(user, *STAFF)
     return views.beliefs(STORE, cfg())
 
 
 @app.get("/api/contested")
 def contested(user=Depends(current_user)):
+    need(user, *STAFF)
     return views.contested(STORE, cfg())
 
 
 @app.get("/api/inbox")
 def inbox(user=Depends(current_user)):
+    need(user, *STAFF)
     return views.inbox(STORE, cfg(), platform())
 
 
@@ -261,8 +290,17 @@ def decide(fix_id: str, body: Decision, user=Depends(current_user)):
         fix = approvals.decide(STORE, BASE, platform(), fix_id, user["email"], body.decision, body.reason)
     except approvals.ApprovalError as e:
         raise HTTPException(400, str(e))
-    state = pipeline.advance(STORE, BASE, platform(), fix["case_id"])
+    state = pipeline.carry_on(STORE, BASE, platform(), fix["case_id"])
     return {"fix": fix, "case_state": state}
+
+
+@app.post("/api/fixes/{fix_id}/retry-handoff")
+def retry_handoff(fix_id: str, user=Depends(current_user)):
+    need(user, "approver", "admin")
+    try:
+        return approvals.retry_handoff(STORE, cfg(), platform(), fix_id, user["email"])
+    except ValueError as e:
+        raise HTTPException(409, str(e))
 
 
 @app.post("/api/fixes/{fix_id}/rollback")
@@ -311,6 +349,9 @@ def run_one(name: str, user=Depends(current_user)):
     need(user, "admin")
     if name not in ("intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "retention", "pulse", "all"):
         raise HTTPException(404, "No such job.")
+    if not BASE.sim and name in ("intake", "investigate", "retention", "benchmark", "all"):
+        # These read the restricted tier or run for minutes. They belong to the job identities, not to the app.
+        raise HTTPException(409, "Run this job from the workspace's Jobs screen. The app's own identity is not allowed to do this work.")
     activity(STORE, user["email"], "job.started", name, {})
     return {"job": name, "result": run_job(name, STORE, BASE)}
 
@@ -326,14 +367,14 @@ def challenger(user=Depends(current_user)):
 
 @app.post("/api/ops/alerts/seen")
 def alerts_seen(user=Depends(current_user)):
-    alerts = [dict(a, seen=True) for a in (setting(STORE, "alerts", []) or [])]
-    STORE.upsert("settings", {"key": "alerts", "value": alerts, "updated_by": user["email"], "updated_at": util.iso()})
-    return {"ok": True}
+    need(user, "admin")
+    return {"ok": True, "marked": approvals.alerts_seen(STORE, user["email"])}
 
 
 # ---- admin: approval modes -------------------------------------------------------------
 @app.get("/api/approval-modes")
 def approval_modes(user=Depends(current_user)):
+    need(user, *STAFF)
     c = cfg()
     return {"master": c.flag("auto_mode"), "outbound": c.flag("outbound"), "reruns": c.flag("reruns"), "types": approvals.earned_autonomy(STORE, BASE),
             "can_edit": "admin" in user["roles"]}
@@ -442,7 +483,7 @@ def set_features(body: Flags, user=Depends(current_user)):
     if body.flags.get("outbound"):
         approvals.release_held(STORE, BASE, platform())
         for c2 in STORE.select("cases", {"state": "prove"}):
-            pipeline.advance(STORE, BASE, platform(), c2["case_id"])
+            pipeline.carry_on(STORE, BASE, platform(), c2["case_id"])
     return features(user)
 
 
@@ -480,7 +521,14 @@ def case_investigation(case_id: str, user=Depends(current_user)):
     restricted = None
     if "reviewer" in user["roles"]:
         restricted = STORE.with_token(user["token"]) if user.get("token") and hasattr(STORE, "with_token") else STORE if BASE.sim else None
-    return agents_view.investigation(STORE, case_id, restricted)
+    try:
+        out = agents_view.investigation(STORE, case_id, restricted)
+        if restricted is not None:
+            activity(STORE, user["email"], "restricted.viewed", case_id, {"what": "model notes"})
+        return out
+    finally:
+        if restricted is not None and restricted is not STORE and hasattr(restricted, "close"):
+            restricted.close()
 
 
 @app.get("/api/friday")
@@ -587,6 +635,9 @@ def sim_reset(user=Depends(current_user)):
 
 # ---- the interface --------------------------------------------------------------------
 DIST = ROOT / "app" / "frontend" / "dist"
+if not DIST.exists() and not BASE.sim:
+    # Deployed without the interface: fail loudly at start instead of serving an API nobody can see.
+    raise RuntimeError("app/frontend/dist is missing: run `npm ci && npm run build` in app/frontend before `databricks bundle deploy`")
 if DIST.exists():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
 

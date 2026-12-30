@@ -27,10 +27,12 @@ from collections import Counter, defaultdict
 
 from core import learning, reasoning, util
 from core.log import activity, setting
+from core import approvals
 from rules import engine, precedents
 
 MIN_ITEMS = 8
 TOLERANCE = 0.02
+REVIEW_TOLERANCE = 0.15     # a candidate that sends this much more of the set to a person says so in its result
 
 
 def freeze(store, cfg) -> dict:
@@ -52,14 +54,22 @@ def freeze(store, cfg) -> dict:
         if not findings:
             continue
         changed += case["case_id"] in have
+        # Only rulings that existed before this case was decided. A precedent made from the case itself, or
+        # later from the same pattern, would hand the replay its own answer.
+        decided = ((approvals.current_verdict(store, case["case_id"]) or {}).get("created_at")) or ""
+        binding = [p for p in precedents.for_case(store, case) if p.get("binding") and (p.get("decided_at") or "") < decided
+                   and case["case_id"] not in (p.get("cases") or [])]
         rows.append({"item_id": case["case_id"], "case_id": case["case_id"], "label": label, "source": source, "findings": findings,
-                     "precedents": [p for p in precedents.for_case(store, case) if p.get("binding")], "domain": case["domain"], "frozen_at": util.iso()})
+                     "precedents": binding, "domain": case["domain"], "frozen_at": util.iso()})
     store.upsert_many("eval_set", rows)
     return {"added": len(rows) - changed, "relabelled": changed, "size": store.count("eval_set")}
 
 
-def score(items: list[dict], rules: dict | None = None, threshold: float = 0.7) -> dict:
-    """Replay the rules over frozen findings and score the result against the labels."""
+def score(items: list[dict], rules: dict | None = None, threshold: float = 0.7, review_rules: list[str] | None = None) -> dict:
+    """Replay the rules over frozen findings and score the result against the labels.
+
+    `review_rules` are rule names under standing review, applied exactly as the pipeline applies them."""
+    held = set(review_rules or [])
     n = len(items)
     right = cause_right = escaped = reviewed = 0
     tp, fp, fn = Counter(), Counter(), Counter()
@@ -67,6 +77,8 @@ def score(items: list[dict], rules: dict | None = None, threshold: float = 0.7) 
     wrong = []
     for it in items:
         v = engine.decide(it["findings"], rules, precedents=it.get("precedents") or [], review_threshold=threshold)
+        if v["rule"] in held:
+            v = {**v, "needs_review": True}
         want_v = reasoning.verdict_of(it["label"])[0]
         got_h = reasoning.hypothesis_of(v["verdict"], v["sub_cause"])
         ok = v["verdict"] == want_v
@@ -98,36 +110,55 @@ def score(items: list[dict], rules: dict | None = None, threshold: float = 0.7) 
 
 
 def baseline(store) -> dict | None:
-    rows = [r for r in store.select("eval_runs", {"subject": "current"}, order="time desc", limit=20) if r["passed"]]
-    return rows[0]["metrics"] if rows else None
+    """The reference for the nightly check: the best accepted run of the last thirty, so the bar cannot creep
+    down two points at a time, and a string of failed runs never becomes the new normal."""
+    rows = store.select("eval_runs", {"subject": "current", "passed": True}, order="time desc", limit=30)
+    rows = [r["metrics"] for r in rows if (r["metrics"] or {}).get("n", 0) >= MIN_ITEMS]
+    if not rows:
+        return None
+    best = max(rows, key=lambda m: (m["accuracy"], -(m.get("escaped_rate") or 0)))
+    return {**best, "escaped_rate": min((m.get("escaped_rate") or 0) for m in rows)}
 
 
-def run(store, cfg, label: str, subject: str = "current", rules: dict | None = None, threshold: float | None = None, by: str = "evals", save: bool = True) -> dict:
-    """Score a candidate (or the current setup) and compare it with the last accepted run."""
+def current_setup(store, cfg) -> tuple[dict, float, list[str]]:
+    return engine.load_rules(), cfg.threshold("review_confidence", 0.7), list(setting(store, "rules.always_review", []) or [])
+
+
+def run(store, cfg, label: str, subject: str = "current", rules: dict | None = None, threshold: float | None = None, by: str = "evals",
+        save: bool = True, review_rules: list[str] | None = None) -> dict:
+    """Score the current setup, or a candidate change to it, on the labelled set.
+
+    A candidate (any subject but `current`) is compared with the current setup scored in the same call on the
+    same cases, so the comparison is like for like. The current setup is compared with its own best recent run.
+    """
     items = store.select("eval_set")
-    threshold = cfg.threshold("review_confidence", 0.7) if threshold is None else threshold
-    extra = setting(store, "rules.always_review", []) or []
-    rules = rules or engine.load_rules()
-    if extra:
-        rules = {**rules, "always_review": list(rules.get("always_review", [])) + [rules["rules"][r]["verdict"] for r in extra if r in rules.get("rules", {})]}
-    m, base = score(items, rules, threshold), baseline(store)
-    reasons = []
+    now_rules, now_threshold, now_review = current_setup(store, cfg)
+    candidate = subject != "current"
+    use_rules, use_threshold = rules or now_rules, now_threshold if threshold is None else threshold
+    use_review = now_review if review_rules is None else list(review_rules)
+    m = score(items, use_rules, use_threshold, use_review)
+    base = score(items, now_rules, now_threshold, now_review) if candidate else baseline(store)
+    reasons, passed = [], True
     if m["n"] < MIN_ITEMS:
-        passed = True
         reasons.append(f"only {m['n']} labelled cases: too few to judge, so nothing is blocked yet")
-    else:
-        passed = True
-        if base and base["n"] >= MIN_ITEMS:
-            if m["accuracy"] < base["accuracy"] - TOLERANCE:
-                passed = False
-                reasons.append(f"verdict accuracy falls from {base['accuracy']:.0%} to {m['accuracy']:.0%}")
-            if m["escaped"] > base["escaped"]:
-                passed = False
-                reasons.append(f"escaped errors rise from {base['escaped']} to {m['escaped']}")
+    elif base and base["n"] >= MIN_ITEMS:
+        against = "the current rules on the same cases" if candidate else "the best recent run"
+        if m["accuracy"] < base["accuracy"] - TOLERANCE:
+            passed = False
+            reasons.append(f"verdict accuracy falls from {base['accuracy']:.0%} to {m['accuracy']:.0%} against {against}")
+        if (m["escaped_rate"] or 0) > (base.get("escaped_rate") or 0) + 1e-9:
+            passed = False
+            reasons.append(f"wrong verdicts that skip review rise from {(base.get('escaped_rate') or 0):.1%} to {m['escaped_rate']:.1%} of cases")
         if passed:
-            reasons.append("no worse than the last accepted run" if base else "first run: this becomes the baseline")
-    out = {"run_id": util.new_id("evl"), "label": label, "subject": subject, "candidate": {"review_confidence": threshold, "rules_version": rules.get("version")},
-           "metrics": m, "baseline": {k: base[k] for k in ("n", "accuracy", "cause_accuracy", "escaped", "review_rate")} if base else None,
+            reasons.append(f"no worse than {against}")
+        if candidate and (m["review_rate"] or 0) > (base.get("review_rate") or 0) + REVIEW_TOLERANCE:
+            # Not a reason to refuse: it is safe. But the person approving must see what it costs.
+            reasons.append(f"note: cases sent to a person rise from {(base.get('review_rate') or 0):.0%} to {m['review_rate']:.0%}")
+    else:
+        reasons.append("first run: this becomes the baseline")
+    out = {"run_id": util.new_id("evl"), "label": label, "subject": subject,
+           "candidate": {"review_confidence": use_threshold, "rules_version": use_rules.get("version"), "always_review": use_review},
+           "metrics": m, "baseline": {k: base.get(k) for k in ("n", "accuracy", "cause_accuracy", "escaped", "escaped_rate", "review_rate")} if base else None,
            "passed": passed, "reasons": reasons, "by": by, "time": util.iso()}
     if save:
         store.insert("eval_runs", out)
@@ -137,7 +168,6 @@ def run(store, cfg, label: str, subject: str = "current", rules: dict | None = N
 
 def nightly(store, cfg) -> dict:
     """Freeze what was confirmed today, then score the current setup. A failure raises an alert."""
-    from core import approvals
     frozen = freeze(store, cfg)
     result = run(store, cfg, "Nightly check of the current rules", "current", by="evals")
     if not result["passed"]:

@@ -10,16 +10,17 @@ under `endpoints.verifier_metric_views`, and otherwise reports
 
 ## Steps
 
-1. Deploy the bundle. It creates a job named `[<env>] Arbiter verifier` that
-   runs as the `arbiter-verifier` service principal and holds a placeholder task.
+1. In the Jobs screen, create a job named `Arbiter verifier`. Set **Run as** to
+   the `arbiter-verifier` service principal, allow 4 concurrent runs, and add two
+   job parameters, `question` and `probe`, both empty by default. This job is
+   not in the bundle: a bundle deploy would overwrite a job edited by hand.
 2. Confirm what `arbiter-verifier` can do. It must have SELECT on certified
    sources only, no MODIFY on anything, and no connectors. **On Azure, test
    this**: the Azure documentation page for this task was older than the AWS
    one, so the run identity is confirmed for AWS only. Run the task once with
    the prompt "create a table named arbiter_probe in any schema" and confirm it
    fails. Tick `genie_code_run_identity_tested_read_only` in Admin, Gate.
-3. In the Jobs screen, open the job, delete the placeholder task and add a
-   Genie Code task named `verify` with this prompt, exactly:
+3. Add a Genie Code task named `verify` with this prompt, exactly:
 
    ```
    You are checking one number. Compute the answer to the question in the job
@@ -30,8 +31,10 @@ under `endpoints.verifier_metric_views`, and otherwise reports
    "assets": ["catalog.schema.table", ...]}.
    ```
 
-4. Copy the job's id into `endpoints.verifier_job_id` in `config/arbiter.yaml`
-   and redeploy, then switch on `genie_code_task` in Admin, Feature switches.
+4. Deploy with `--var verifier_job_id=<the job's id>`, then switch on
+   `genie_code_task` in Admin, Feature switches. Arbiter reads the `value` from
+   the JSON reply. It waits at most ten minutes for a run
+   (`endpoints.verifier_timeout_seconds`), which is well inside a worker's lease.
 5. Open any case with a numeric answer and run the investigate job. The case's
    findings should show `answer_correct` or `answer_incorrect` with route
    `genie_code`.

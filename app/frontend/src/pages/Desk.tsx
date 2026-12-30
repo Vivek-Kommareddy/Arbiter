@@ -5,7 +5,34 @@ import { can, useMe } from "../App";
 import { Banner, Button, Chip, Empty, Glass, Loading, Modal, Problem, ReasonBox, Segmented, Stat, StateChip, useToast, VerdictChip } from "../ui";
 import { AutoChecks, PageHead, Proof } from "./common";
 
-function DecideModal({ fix, decision, onClose, done }: { fix: any; decision: "approved" | "rejected" | "rollback"; onClose: () => void; done: () => void }) {
+function DecideModal({ fix, decision, onClose, done }: { fix: any; decision: "approved" | "rejected" | "rollback" | "resend"; onClose: () => void; done: () => void }) {
+  return decision === "resend" ? <ResendModal fix={fix} onClose={onClose} done={done} /> : <ReasonModal fix={fix} decision={decision} onClose={onClose} done={done} />;
+}
+
+// A send that failed, or stopped half-way, is sent again only by a person who has looked at the target first.
+function ResendModal({ fix, onClose, done }: { fix: any; onClose: () => void; done: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const interrupted = fix.handoff_ref === "interrupted";
+  const send = async () => {
+    setBusy(true);
+    try {
+      const r = await api(`/fixes/${fix.fix_id}/retry-handoff`, { method: "POST" });
+      toast(r.state === "failed" ? "It failed again. Check the connector." : "Sent.", r.state === "failed" ? "critical" : undefined);
+      done();
+    } catch (e: any) { toast(e.message, "critical"); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title="Send this fix again" onClose={onClose} footer={<><Button kind="ghost" onClick={onClose}>Cancel</Button><Button kind="primary" icon="check" disabled={busy} onClick={send}>Send again</Button></>}>
+      <p>{interrupted
+        ? "This fix was being sent when its worker stopped, so the target may already have it. Check the target first. Sending again could create a second ticket or message."
+        : "Arbiter tried to send this fix three times and the connector failed each time. Fix the connector, then send it again."}</p>
+      <div className="faint" style={{ marginTop: 10, fontSize: 12.5 }}>{fix.title} → {fix.target}</div>
+    </Modal>
+  );
+}
+
+function ReasonModal({ fix, decision, onClose, done }: { fix: any; decision: "approved" | "rejected" | "rollback"; onClose: () => void; done: () => void }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const toast = useToast();
@@ -56,6 +83,7 @@ function FixCard({ f, onDecide, canDecide }: { f: any; onDecide: (d: any) => voi
       <div className="row between wrap" style={{ marginTop: 14 }}>
         <Button size="sm" kind="ghost" onClick={() => setOpen(!open)}>{open ? "Hide the draft" : "Read the draft"}</Button>
         {canDecide && f.state === "awaiting_approval" && <div className="row"><Button kind="danger" icon="x" onClick={() => onDecide({ fix: f, decision: "rejected" })}>Reject</Button><Button kind="good" icon="check" onClick={() => onDecide({ fix: f, decision: "approved" })}>Approve with a reason</Button></div>}
+        {canDecide && f.state === "failed" && <Button size="sm" icon="undo" onClick={() => onDecide({ fix: f, decision: "resend" })}>Send again</Button>}
         {canDecide && ["handed_off", "watching", "confirmed"].includes(f.state) && f.policy?.undoable && <Button size="sm" icon="undo" onClick={() => onDecide({ fix: f, decision: "rollback" })}>Roll back</Button>}
       </div>
     </Glass>

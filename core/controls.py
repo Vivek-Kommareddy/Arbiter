@@ -51,9 +51,10 @@ def _key() -> str:
 
 
 def spent_today(store) -> float:
-    return float(setting(store, _key(), 0.0) or 0.0)
+    """The day's spend, added up from the ledger. Any number of workers can spend at once and none is lost."""
+    return round(store.total("spend", "amount", {"day": util.iso()[:10]}), 4)
 
 
 def spend(store, amount: float) -> None:
     if amount:
-        store.upsert("settings", {"key": _key(), "value": round(spent_today(store) + amount, 4), "updated_by": "budget", "updated_at": util.iso()})
+        store.insert("spend", {"spend_id": util.new_id("sp"), "day": util.iso()[:10], "amount": float(amount), "time": util.iso()})

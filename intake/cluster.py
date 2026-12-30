@@ -14,10 +14,9 @@ A new complaint joins an open case only when all three hold:
 3. **Close in meaning.** Cosine similarity of the two question vectors is at
    least `thresholds.cluster_similarity`.
 
-Vectors come from a Databricks-hosted embedding endpoint when `models.embedding`
-is set, and otherwise from a local hashed bag of words and character trigrams.
-Rules 1 and 2 hold either way, because embedding models rate "net revenue" and
-"gross revenue" as near-identical and must not be trusted on that alone.
+Vectors are local: hashed words and character trigrams, with filler words
+weighted down. Rules 1 and 2 carry the safety, because even a good embedding
+model rates "net revenue" and "gross revenue" as near-identical.
 
 Only redacted text is read. Vectors and word counts hold no person.
 """
@@ -71,15 +70,8 @@ def local_vector(text: str, df: dict | None = None) -> list[float]:
 
 
 def vector(text: str, cfg=None, platform=None, df: dict | None = None) -> list[float]:
-    endpoint = (cfg.get("models.embedding") if cfg else None) or ""
-    if endpoint and platform is not None and cfg.flag("hosted_models") and hasattr(platform, "embed"):
-        try:
-            got = platform.embed([text], endpoint)
-            if got and got[0]:
-                norm = math.sqrt(sum(x * x for x in got[0])) or 1.0
-                return [round(x / norm, 5) for x in got[0]]
-        except Exception:
-            pass                      # the local vector is always available
+    """Local vectors only. A hosted embedding model would have to replace every stored centroid at once: mixing
+    the two silently breaks every comparison, so it is not offered as a setting."""
     return local_vector(text, df)
 
 

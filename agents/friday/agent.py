@@ -36,6 +36,9 @@ needed it goes to a person, and only an admin can reinstate it, with a reason.
 """
 from __future__ import annotations
 
+from core.platform import TRANSIENT
+from core.store import WriteConflict
+
 import threading
 from pathlib import Path
 
@@ -202,6 +205,12 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
         before = belief.entropy()
         try:
             rows = ROSTER[agent].execute(ctx)
+        except TRANSIENT:
+            # The platform did not answer. That says nothing about the agent or the case: no strike, no verdict
+            # on partial evidence. The whole attempt is retried later by the queue, with a growing wait.
+            raise
+        except WriteConflict:
+            raise
         except Exception as exc:                      # an agent that falls over must not take the case with it
             store.delete("findings", {"case_id": case_id, "agent": agent})
             strike(store, case_id, agent, "crashed", "run_discarded", {"error": type(exc).__name__})

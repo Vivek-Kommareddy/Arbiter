@@ -112,6 +112,10 @@ roles:
 
 privacy:
   min_group_size: 5          # belief and disagreement reports hide smaller groups
+  # Redaction is pattern based. It removes emails, phone, card and account numbers, ids, dates of birth, names after a
+  # title or role word, and two capitalised words in a row. It cannot recognise every name. Business terms written
+  # like names are listed here so they are kept.
+  known_terms: ["Medicare Advantage", "Net Revenue", "Gross Revenue", "Paid Claims", "Claim Denial", "Member Churn", "Active Members"]
   retention_days: 90         # time-to-live of the restricted tier
   hash_salt_env: ARBITER_HASH_SALT
 
@@ -161,7 +165,6 @@ models:
   default: ""        # for example a Foundation Model API endpoint name from the Serving page
   analyst: ""        # deep-dive hypotheses: use the strongest reasoning model the workspace hosts
   brief: ""          # FRIDAY's brief for the reviewer: a fast, cheap model is enough
-  embedding: ""      # optional embedding endpoint for grouping similar complaints; empty = local vectors
   judge: ""          # the answer-quality judge (off until it agrees with people on labelled turns)
 
 # ---- Thresholds ---------------------------------------------------------------
@@ -198,11 +201,12 @@ budget:
 # ---- Intake --------------------------------------------------------------------
 intake:
   lookback_minutes: 30    # each run re-reads this far behind its checkpoint, so rows that land late are not lost
+  first_run_days: 45        # the first run starts this many days back, never at the beginning of the table
 
 # ---- The work queue ------------------------------------------------------------
 queue:
   workers: 1              # workers inside one job run; the bundle also runs several worker tasks side by side
-  lease_seconds: 900      # a worker that has not finished a case in this time is presumed dead
+  lease_seconds: 1800     # a worker that has not finished a case in this time is presumed dead
   max_attempts: 4         # then the case is set aside for a person
   backoff_seconds: 30     # wait before the first retry; doubles each time
 

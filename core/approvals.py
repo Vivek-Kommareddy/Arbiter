@@ -10,8 +10,11 @@ Two modes, chosen by an admin for each fix type:
 """
 from __future__ import annotations
 
+from datetime import timedelta
+
 from core import controls, util
 from core.config import effective
+from core.store import WriteConflict
 from core.log import activity, set_setting, setting
 
 PROVABLE = ("ontology_page", "agent_instruction", "clarification_rule")
@@ -142,12 +145,26 @@ def handoff(store, cfg, platform, fix_id: str) -> dict:
         return fix
     if not cfg.flag("outbound") or controls.halted(store):
         return fix    # approved and held: it leaves when outbound is switched on
+    # Claim before sending. Several workers see the same approved fix; only the one whose token lands on the row
+    # sends it. Without this, switching outbound on with three workers running sent every held fix three times.
+    token = util.new_id("send")
+    tries = int((fix.get("undo") or {}).get("handoff_tries") or 0) + 1
+    try:
+        store.update("fixes", {"fix_id": fix_id, "state": "approved"}, {"state": "sending", "handoff_ref": token})
+    except WriteConflict:
+        return store.get("fixes", fix_id)
+    fix = store.get("fixes", fix_id)
+    if fix["state"] != "sending" or fix["handoff_ref"] != token:
+        return fix
     case = store.get("cases", fix["case_id"])
     try:
         sent = platform.send(fix, case)
     except Exception as e:  # the connector failed: keep the approval, report the failure
-        store.update("fixes", {"fix_id": fix_id}, {"state": "failed", "handoff_ref": f"error: {type(e).__name__}"})
-        activity(store, "outbound", "fix.handoff_failed", fix_id, {"error": type(e).__name__})
+        store.update("fixes", {"fix_id": fix_id}, {"state": "failed", "handoff_ref": f"error: {type(e).__name__}",
+                                                   "undo": {**(fix.get("undo") or {}), "handoff_tries": tries}})
+        activity(store, "outbound", "fix.handoff_failed", fix_id, {"error": type(e).__name__, "tries": tries})
+        if tries >= MAX_HANDOFF_TRIES:
+            alert(store, "handoff_failed", f"A fix could not be sent after {tries} tries. Check the target, then retry it from the case.", fix_id)
         return store.get("fixes", fix_id)
     values = {"state": "handed_off", "handoff_ref": sent.get("ref"), "handed_off_at": util.iso(),
               "undo": {**(fix.get("undo") or {}), **(sent.get("undo") or {})}}
@@ -163,9 +180,42 @@ def handoff(store, cfg, platform, fix_id: str) -> dict:
     return store.get("fixes", fix_id)
 
 
+MAX_HANDOFF_TRIES = 3
+SENDING_TIMEOUT_MINUTES = 15
+
+
+def retry_handoff(store, cfg, platform, fix_id: str, by: str) -> dict:
+    """A person sends a failed or interrupted fix again."""
+    fix = store.get("fixes", fix_id)
+    if not fix or fix["state"] != "failed":
+        raise ValueError("only a fix whose hand-off failed can be sent again")
+    store.update("fixes", {"fix_id": fix_id, "state": "failed"}, {"state": "approved", "undo": {**(fix.get("undo") or {}), "handoff_tries": 0}})
+    activity(store, by, "fix.handoff_retried", fix_id, {})
+    return handoff(store, cfg, platform, fix_id)
+
+
 def release_held(store, cfg, platform) -> int:
-    """Approved fixes that waited for outbound to be switched on."""
-    n = 0
+    """Approved fixes that waited for outbound to be switched on, and failed sends that may be tried again."""
+    n, cfg = 0, effective(cfg, store)
+    if cfg.flag("outbound") and not controls.halted(store):
+        for fix in store.select("fixes", {"state": "failed"}):
+            tries = int((fix.get("undo") or {}).get("handoff_tries") or 0)
+            if str(fix["handoff_ref"] or "").startswith("error:") and 0 < tries < MAX_HANDOFF_TRIES:
+                try:
+                    store.update("fixes", {"fix_id": fix["fix_id"], "state": "failed"}, {"state": "approved"})
+                except WriteConflict:
+                    pass
+        # A send that was claimed and never finished: the worker died in the middle. Whether the target received
+        # it is unknown, so it is not sent again automatically. A person checks the target and retries.
+        cutoff = util.iso(util.now() - timedelta(minutes=SENDING_TIMEOUT_MINUTES))
+        for fix in store.select("fixes", {"state": "sending"}):
+            claimed = (fix.get("undo") or {}).get("sending_since")
+            if not claimed:
+                store.update("fixes", {"fix_id": fix["fix_id"], "state": "sending"}, {"undo": {**(fix.get("undo") or {}), "sending_since": util.iso()}})
+            elif claimed < cutoff:
+                store.update("fixes", {"fix_id": fix["fix_id"], "state": "sending"}, {"state": "failed", "handoff_ref": "interrupted"})
+                activity(store, "outbound", "fix.handoff_interrupted", fix["fix_id"], {"since": claimed})
+                alert(store, "handoff_interrupted", "A fix was being sent when its worker stopped. Check whether the target received it, then retry it from the case.", fix["fix_id"])
     for fix in store.select("fixes", {"state": "approved"}):
         if handoff(store, cfg, platform, fix["fix_id"])["state"] != "approved":
             n += 1
@@ -242,9 +292,23 @@ def suspend_for_case(store, cfg, case_id: str, reason: str) -> list[str]:
 
 
 def alert(store, kind: str, message: str, subject: str = "") -> None:
-    alerts = setting(store, "alerts", []) or []
-    alerts.insert(0, {"id": util.new_id("alert"), "kind": kind, "message": message, "subject": subject, "time": util.iso(), "seen": False})
-    store.upsert("settings", {"key": "alerts", "value": alerts[:100], "updated_by": "arbiter", "updated_at": util.iso()})
+    """One row per alert, so alerts raised at the same moment by different workers are all kept."""
+    store.insert("alerts", {"alert_id": util.new_id("alert"), "kind": kind, "message": message, "subject": subject, "time": util.iso(), "seen": False, "seen_by": None})
+    import logging
+    logging.getLogger("arbiter").warning("alert %s: %s [%s]", kind, message, subject)
+
+
+def alerts(store, limit: int = 100, unseen: bool = False) -> list[dict]:
+    rows = store.select("alerts", {"seen": False} if unseen else None, order="time desc", limit=limit)
+    return [{"id": a["alert_id"], **{k: a[k] for k in ("kind", "message", "subject", "time", "seen")}} for a in rows]
+
+
+def alerts_seen(store, by: str) -> int:
+    rows = store.select("alerts", {"seen": False}, columns=["alert_id"])
+    if rows:
+        store.update("alerts", {"seen": False}, {"seen": True, "seen_by": by})
+        activity(store, by, "alerts.seen", "", {"count": len(rows)})
+    return len(rows)
 
 
 def rehearse_rollback(store, cfg, platform, ftype: str, by: str) -> bool:

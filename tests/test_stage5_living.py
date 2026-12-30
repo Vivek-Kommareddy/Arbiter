@@ -37,7 +37,7 @@ def test_a_missed_planted_case_is_an_alarm(make_world, monkeypatch):
     case_id = auditor.plant(w.store, w.base, w.platform)
     pipeline.advance(w.store, w.base, w.platform, case_id)
     assert "MISSED" in w.store.get("cases", case_id)["note"]
-    assert any(a["kind"] == "planted_missed" for a in setting(w.store, "alerts", []))
+    assert any(a["kind"] == "planted_missed" for a in approvals.alerts(w.store))
 
 
 # ---- auto mode: an admin turns it on, one fix type at a time -------------------------------
@@ -102,7 +102,7 @@ def test_one_overturned_verdict_returns_the_fix_type_to_manual(make_world):
     pipeline.second_look(w.store, w.base, case["case_id"], "rev@example.invalid", False, "The certified view was itself wrong that week.")
     policy = approvals.type_policy(w.cfg, "ontology_page")
     assert policy["mode"] == "manual" and policy["suspended"]["reason"]
-    assert any(a["kind"] == "auto_suspended" for a in setting(w.store, "alerts", []))
+    assert any(a["kind"] == "auto_suspended" for a in approvals.alerts(w.store))
 
 
 def test_a_fix_that_did_not_help_reopens_the_case_and_suspends_auto(make_world):

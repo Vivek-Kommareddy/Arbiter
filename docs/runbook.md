@@ -48,14 +48,127 @@ re-enables itself.
 
 ## Jobs
 
-| Job | Schedule | Does |
+| Job | Schedule | Tasks, in order |
 |---|---|---|
-| intake | every 15 minutes | intake, then investigate |
-| hourly | hourly | pulse, sentinel, watch |
-| nightly | 02:20 UTC | benchmark, ledger, librarian, auditor, retention |
+| setup | by hand, after each deploy | setup (creates tables, adds new columns, records the schema version), gate |
+| intake | every 15 minutes | intake, then `worker_1`, `worker_2`, `worker_3` side by side |
+| hourly | hourly | pulse, sentinel, watch, health |
+| nightly | 02:20 UTC | benchmark, ledger, librarian, auditor, learning, evals, retention |
 
-Any job can be run by hand from Operations or with `python -m jobs.run <name>`.
-Intake is idempotent: it reads from a watermark and running it twice adds nothing.
+Every schedule ships paused. `python -m jobs.run <name>` runs one job by hand.
+Intake is safe to run twice and safe to run again after it failed half-way.
+
+A job that finishes but needs a person **shows red on purpose**, so its failure
+mail goes out: the gate is not passed, a service target is missed, the nightly
+evaluation is worse than its reference, a case was set aside, or the directory
+table could not be read. Until notices are wired to a channel, this mail (bundle
+variable `notify`) is the only thing that reaches you without opening the app.
+
+## What you are told, and what you are not
+
+| Event | In the app | Pushed to you |
+|---|---|---|
+| A job crashed | Jobs screen | failure mail |
+| A case was set aside after every retry | System health, Set aside; alert | failure mail from the worker task |
+| A service target was missed | System health; alert, once a day per target | failure mail from the hourly job |
+| The nightly evaluation got worse | Quality; alert | failure mail from the nightly job |
+| A fix could not be sent, or a send was interrupted | alert; the fix shows `failed` | **nothing** |
+| An agent or an auto mode was suspended | alert; FRIDAY, Approval modes | **nothing** |
+| A fix is waiting for approval, a verdict for review | Approval desk, Cases | **nothing** |
+
+Rows marked **nothing** need someone to open the app. Where notices should go
+was left open on purpose and is the first thing to settle before production.
+
+## A case was set aside
+
+System health, Set aside. A case lands here after four failed attempts, or
+after its worker died four times while holding it. The row shows the kind of
+error only (its text is in the job's log, because it can quote a question).
+
+1. Open the worker task's log in the Jobs screen and search for the case id.
+2. If the cause was outside Arbiter (warehouse down, Genie throttling), press
+   **Retry**. The case starts again with a clean count.
+3. If the same case fails again, leave it set aside and open it: a person can
+   still review and close it by hand. Report the error; it is a bug.
+
+Nothing is lost while a case is set aside. It is simply not being worked.
+
+## A service target was missed
+
+| Target | Usual cause | What to do |
+|---|---|---|
+| Oldest case waiting to be worked | The intake job is paused or failing; or more distinct problems than three workers can clear | Check the intake job's last runs. If it is healthy and the queue keeps growing, add `worker_4`, `worker_5` in `databricks.yml` and deploy. |
+| Time to a verdict | Slow reruns or a slow warehouse | System health, "Working time of one investigation". If one investigation takes minutes, see `docs/scale.md`, "If the warehouse is too slow". |
+| Cases set aside | See above | |
+| Share held for a person | Evidence is missing (reruns off, an agent suspended) or the review threshold is high | FRIDAY page for suspensions; Admin, Feature switches for reruns. |
+| Peak responses in one hour | Real volume passed the design rate | Nothing breaks at once. Re-run the load test at the new rate before trusting the targets. |
+
+## The nightly evaluation got worse
+
+Quality shows the run, what it was compared with, and the cases it got wrong.
+The reference is the best accepted run of the last thirty, so a slow slide is
+caught, and a failed night never becomes the new reference.
+
+1. Look at "Cases the rules got wrong". New labels that disagree with the rules
+   mean people are overturning a kind of verdict: that is the signal.
+2. If one rule is behind it, put it under standing review (Learning proposes
+   this by itself) or change `rules/challenger.yaml` and compare.
+3. Do not relax the reference. It moves only when a better run is accepted.
+
+## A fix could not be sent
+
+The fix shows `failed`. Arbiter tries three times by itself, then raises an
+alert and stops. Fix the connector, then call
+`POST /api/fixes/<fix_id>/retry-handoff` as an approver or admin.
+
+`interrupted` means the worker stopped in the middle of sending. Arbiter does
+**not** send it again by itself, because the target may already have it. Look
+at the target first; then retry, or reject the fix with a reason.
+
+## The warehouse is down or restarting
+
+Reads are tried once more on a new connection. Writes are not repeated, because
+the first try may have been applied; the work item fails and the queue retries
+it later with a growing wait. An outage of Genie One or of a model endpoint is
+treated the same way: the case waits and is retried. No agent is struck and no
+verdict is reached on half the evidence. A long outage ends with cases set
+aside; retry them when the platform is back.
+
+## Rolling back a deploy
+
+1. Pause the three schedules.
+2. `git checkout <previous tag> && databricks bundle deploy -t <target>`.
+3. Unpause.
+
+Tables are never dropped and columns are never removed, so older code runs on a
+newer schema. The reverse is refused: a job that finds an older schema version
+than it needs stops with "run the setup job first". The one schema change that
+cannot be undone by redeploying is a new column, and it is harmless.
+
+## Upgrading
+
+Deploy, run the **setup** job, then let the schedules continue. Setup creates
+new tables, adds new columns and reports what it added. It never rewrites data.
+
+## Rotating secrets and identities
+
+- **Connector addresses, service principal secrets:** put the new value in the
+  secret scope. Jobs read the scope at start; restart the app.
+- **The hashing salt must not be rotated.** People are stored as salted hashes;
+  a new salt unlinks every person from their history, their recalls and "My
+  feedback". If the salt leaks, treat it as a privacy incident and plan a
+  re-hash from the source tables instead.
+- **A service principal:** create the new one, run the grants the setup job
+  prints for it, change the bundle variable, deploy, then remove the old one.
+
+## Housekeeping
+
+- The retention job trims the restricted tier, the attempt log, read alerts,
+  the spend ledger and old agent threads to `privacy.retention_days`.
+- **Not automated:** `OPTIMIZE` and `VACUUM`. The `work` table is updated
+  several times per case and will collect small files. Schedule a weekly
+  `OPTIMIZE` on `work`, `cases`, `fixes` and `settings`, or enable predictive
+  optimisation on the two schemas.
 
 ## Changing the rules
 
@@ -66,8 +179,13 @@ often than the champion.
 
 ## Privacy
 
-- Raw questions, answers and SQL live in the restricted schema. Only named
-  reviewers read it, with their own rights, and each view is logged.
+- Raw questions, answers and SQL live in the restricted schema (`turns`). Only
+  named reviewers read them, with their own rights, and each view is logged.
+  The app's own identity is never granted that table.
+- Typed evidence (findings, reruns) is shown to people who hold a role in
+  Arbiter. Someone with no role sees their own feedback and nothing else.
+- Redaction is pattern based and cannot recognise every name. See
+  `docs/security.md`.
 - People are stored as salted hashes. Changing the salt unlinks all history.
 - No screen shows a group smaller than `privacy.min_group_size` (5).
 - Belief verdicts are shown by team and topic only. There is no per-person view

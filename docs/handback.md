@@ -10,7 +10,7 @@ One repository, one configuration file (`config/arbiter.yaml`), one bundle
 
 ## 2. Tests on invented data
 
-`python -m pytest -q` : **84 passed**. No production data was used; the
+`python -m pytest -q` : **178 passed** (84 at the first hand-back). No production data was used; the
 invented company is in `fixtures/`.
 
 ## 3. Exit tests
@@ -77,7 +77,7 @@ too thin. Explained in [agents.md](agents.md).
 - **Model gateway**: Databricks endpoints by name only, schema-checked,
   screened, logged.
 
-Verified: 117 tests pass on invented data, among them a rogue agent being
+Verified: 117 tests passed on invented data at that point, among them a rogue agent being
 stopped and suspended, an injected model reply being discarded, FRIDAY's
 belief matching the rules' verdict on every labelled case, and SQL forensics
 naming the cause with reruns off. The three new screens were opened in a

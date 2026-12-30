@@ -41,6 +41,10 @@ class Config:
                 data.setdefault(section, {})[key] = os.environ[env]
         if os.environ.get("ARBITER_CATALOG"):
             data["catalog"] = os.environ["ARBITER_CATALOG"]
+        elif (data.get("deployment") or {}).get("mode") != "sim" and not overrides:
+            # In a workspace the catalog is always named by the deployment. A silent default would let the app
+            # and the jobs read and write different catalogs.
+            raise RuntimeError("ARBITER_CATALOG is not set: the deployment must name the catalog (bundle variable `catalog`)")
         # Install-time values: the person installing the app gives the source table locations, the people in
         # each role and the model endpoints as bundle variables, which reach the app and jobs as these names.
         for name in ("traces", "annotations", "audit", "table_changes", "directory"):
@@ -49,6 +53,11 @@ class Config:
         for role in ("admins", "approvers", "reviewers", "governance"):
             if os.environ.get(f"ARBITER_{role.upper()}"):
                 data.setdefault("roles", {})[role] = [x.strip() for x in os.environ[f"ARBITER_{role.upper()}"].split(",") if x.strip()]
+        for who in ("intake", "app", "verifier"):       # the real principals, named at deploy; the file holds placeholders
+            if os.environ.get(f"ARBITER_{who.upper()}_SP"):
+                data.setdefault("identities", {})[who] = os.environ[f"ARBITER_{who.upper()}_SP"].strip()
+        if os.environ.get("ARBITER_VERIFIER_JOB_ID"):
+            data.setdefault("endpoints", {})["verifier_job_id"] = os.environ["ARBITER_VERIFIER_JOB_ID"].strip()
         for purpose in ("default", "analyst", "brief", "judge"):
             if os.environ.get(f"ARBITER_MODEL_{purpose.upper()}"):
                 data.setdefault("models", {})[purpose] = os.environ[f"ARBITER_MODEL_{purpose.upper()}"].strip()
@@ -90,7 +99,7 @@ class Config:
 def effective(cfg: Config, store) -> Config:
     """Configuration with the admin's runtime settings applied on top of the file."""
     over = {}
-    for row in store.select("settings"):
+    for row in store.select("settings", {"key": ("in", list(RUNTIME_SECTIONS))}):      # only the override rows, not every setting
         key = row["key"]
         if key in RUNTIME_SECTIONS and isinstance(row["value"], dict):
             over[key] = row["value"]

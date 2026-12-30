@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from agents.friday import agent as friday
 from board import messages
 from core import llm, reasoning
+from core.log import setting
 
 AGENT_ORDER = ["friday", "reader", "forensic", "verifier", "diagnoser", "analyst", "hunter", "tracer"]
 
@@ -142,7 +143,7 @@ def quality(store, cfg) -> dict:
     rules = engine.load_rules()
     sweep = []
     for t in (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95):
-        m = evals.score(items, rules, t) if items else None
+        m = evals.score(items, rules, t, setting(store, "rules.always_review", []) or []) if items else None
         if m:
             sweep.append({"threshold": t, "review_rate": m["review_rate"], "escaped": m["escaped"], "accuracy": m["accuracy"], "current": abs(t - threshold) < 1e-9})
     labels, sources = Counter(i["label"] for i in items), Counter(i["source"] for i in items)

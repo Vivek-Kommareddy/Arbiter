@@ -5,7 +5,9 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 
 from agents.auditor import agent as auditor
-from core import approvals, controls, ledger, living, util
+from core import approvals, controls, ledger, living, privacy, util
+
+FLOOR = 5       # set from privacy.min_group_size when the app starts
 from core.log import setting
 
 OPEN = ("open", "enrich", "investigate", "verdict", "review", "act", "prove")
@@ -44,7 +46,7 @@ def case_rows(store, cases: list[dict]) -> list[dict]:
         v = verdicts.get(c["case_id"]) or {}
         out.append({**{k: c[k] for k in ("case_id", "trigger", "state", "domain", "cause", "sub_cause", "reach", "impact", "priority", "owner",
                                          "confidence", "planted", "reopened", "note", "opened_at", "updated_at", "closed_at")},
-                    "question": t.get("question") or "(source turn past retention)", "team": t.get("team"), "channel": t.get("channel"),
+                    "question": t.get("question") or "(source turn past retention)", "team": privacy.safe_team(store, t.get("team"), FLOOR), "channel": t.get("channel"),
                     "members": len(c["turn_ids"] or []), "reviewed": bool(v.get("reviewer")), "awaiting_approval": waiting.get(c["case_id"], 0)})
     return out
 
@@ -95,7 +97,7 @@ def overview(store, cfg, platform) -> dict:
                  "recalls_pending": store.count("recalls", {"state": "awaiting_signoff"}), "silent_failures": sum(1 for c in real if c["trigger"] == "silent_failure")},
         "trend": trend, "verdict_mix": mix, "verdict_totals": dict(totals),
         "states": [{"state": s, "count": sum(1 for c in real if c["state"] == s)} for s in ("open", "enrich", "investigate", "verdict", "review", "act", "prove", "close", "learn")],
-        "recent": case_rows(store, recent), "alerts": (setting(store, "alerts", []) or [])[:8],
+        "recent": case_rows(store, recent), "alerts": approvals.alerts(store, 8),
         "controls": {"stopped": controls.stopped(store), "safe_mode": controls.safe_mode(store), "reruns": cfg.flag("reruns"),
                      "outbound": cfg.flag("outbound"), "auto_mode": cfg.flag("auto_mode")},
         "value": living.value(store, cfg), "demand": ledger.demand_map(store, cfg)}
@@ -112,6 +114,7 @@ def case_detail(store, cfg, case_id: str, restricted_store=None, can_see_finding
     turns = [{**members[t], "signals": signals.get(t), "score": scores.get(t)} for t in (case["turn_ids"] or []) if t in members]
     for t in turns:
         t.pop("person_hash", None)
+        t["team"] = privacy.safe_team(store, t.get("team"), FLOOR)
     verdicts = store.select("verdicts", {"case_id": case_id}, order="created_at asc")
     fixes = store.select("fixes", {"case_id": case_id}, order="created_at asc")
     findings = store.select("findings", {"case_id": case_id}, order="created_at asc") if can_see_findings else []
@@ -133,7 +136,10 @@ def case_detail(store, cfg, case_id: str, restricted_store=None, can_see_finding
 
 
 def desk(store, cfg) -> dict:
-    fixes = store.select("fixes", order="created_at desc")
+    # Three bounded reads, not the whole table: what waits, what is held, and the latest decisions.
+    fixes = (store.select("fixes", {"state": "awaiting_approval"}, order="created_at desc", limit=500)
+             + store.select("fixes", {"state": "approved"}, order="created_at desc", limit=500)
+             + store.select("fixes", {"decided_at": (">", "1970-01-01T00:00:00Z"), "state": ("!=", "approved")}, order="decided_at desc", limit=40))
     cases = {c["case_id"]: c for c in case_rows(store, store.select("cases", {"case_id": ("in", list({f["case_id"] for f in fixes}))}))}
     verdicts = _verdicts(store)
     def shape(f):
@@ -187,16 +193,13 @@ def recall_register(store) -> dict:
     rows = store.select("recalls", order="created_at desc")
     qs = _questions(store, {r["turn_id"] for r in rows})
     out = [{**{k: r[k] for k in ("recall_id", "case_id", "impact_tier", "state", "wrong_value", "corrected_value", "signed_off_by", "notified_at", "acknowledged_at", "created_at")},
-            "question": (qs.get(r["turn_id"]) or {}).get("question"), "team": (qs.get(r["turn_id"]) or {}).get("team"),
+            "question": (qs.get(r["turn_id"]) or {}).get("question"), "team": privacy.safe_team(store, (qs.get(r["turn_id"]) or {}).get("team"), FLOOR),
             "answered_at": (qs.get(r["turn_id"]) or {}).get("time"), "cause": (cases.get(r["case_id"]) or {}).get("cause")} for r in rows]
     return {"recalls": out, "counts": dict(Counter(r["state"] for r in rows))}
 
 
 def _team_sizes(store) -> dict[str, int]:
-    people: dict[str, set] = defaultdict(set)
-    for t in store.select("turns_redacted", columns=["team", "person_hash"]):
-        people[t["team"] or "unknown"].add(t["person_hash"])
-    return {k: len(v) for k, v in people.items()}
+    return privacy.team_sizes(store)
 
 
 def beliefs(store, cfg) -> dict:
@@ -217,11 +220,18 @@ def beliefs(store, cfg) -> dict:
             if sizes.get(t["team"], 0) < floor:
                 hidden += 1
                 continue
-            cell = cells.setdefault((t["team"], c["domain"]), {"team": t["team"], "topic": c["domain"], "count": 0, "confirmed": 0, "cases": []})
+            cell = cells.setdefault((t["team"], c["domain"]), {"team": t["team"], "topic": c["domain"], "count": 0, "confirmed": 0, "cases": [], "_people": set()})
             cell["count"] += 1
             cell["confirmed"] += v.get("review_outcome") == "confirmed"
+            cell["_people"].add(t.get("person_hash"))
             if c["case_id"] not in cell["cases"]:
                 cell["cases"].append(c["case_id"])
+    # The floor applies to the cell, not to the team: five different people must hold the belief before it is shown.
+    for key in [k for k, cell in cells.items() if len(cell["_people"]) < floor]:
+        hidden += cells.pop(key)["count"]
+    for cell in cells.values():
+        cell["people"] = len(cell.pop("_people"))
+        cell.pop("cases")               # a cell is a count; it does not lead back to anyone's case
     return {"cells": sorted(cells.values(), key=lambda x: -x["count"]), "hidden_small_groups": hidden, "floor": floor,
             "teams": sorted({c["team"] for c in cells.values()}), "topics": sorted({c["topic"] for c in cells.values()}),
             "note": "A belief verdict describes a gap in shared knowledge. It must never be used to assess an employee."}
@@ -306,7 +316,7 @@ def ops(store, cfg, platform) -> dict:
     days = [(util.now() - timedelta(days=d)).strftime("%Y-%m-%d") for d in range(13, -1, -1)]
     return {"pulse": living.pulse(store, cfg, platform), "audit": auditor.report(store, cfg),
             "agents": sorted(runs.values(), key=lambda r: -r["runs"]), "cost": [{"date": d, "cost": round(cost_by_day.get(d, 0.0), 2)} for d in days],
-            "alerts": setting(store, "alerts", []) or [], "activity": log[:80], "value": living.value(store, cfg),
+            "alerts": approvals.alerts(store, 100), "activity": log[:80], "value": living.value(store, cfg),
             "patterns": setting(store, "memory.patterns", []) or [], "benchmark": {"active": store.count("benchmark", {"state": "active"}), "retired": store.count("benchmark", {"state": "retired"})},
             "stop_switch": setting(store, "stop_switch", {"on": False}), "safe_mode": setting(store, "safe_mode", {"on": False}),
             "jobs": ["intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "retention"]}

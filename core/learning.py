@@ -57,7 +57,7 @@ def truth_for(store, case: dict) -> tuple[str, str] | None:
     if v["reviewer"] and v["review_outcome"] == "confirmed":
         return h, "reviewer"
     for f in store.select("fixes", {"case_id": case["case_id"]}):
-        if f["state"] == "confirmed" and (f.get("watch_result") or {}).get("helped") is not False and f["type"] not in ("reply", "follow_up"):
+        if f["state"] == "confirmed" and (f.get("watch_result") or {}).get("helped") is True and f["type"] not in ("reply", "follow_up"):
             return h, "fix_confirmed"
     return None
 
@@ -224,8 +224,10 @@ def decide_proposal(store, cfg, proposal_id: str, by: str, approve: bool, reason
     if approve:
         from core import evals              # no change to how verdicts are reached ships without a scorecard
         evals.freeze(store, cfg)
+        held = list(setting(store, "rules.always_review", []) or [])
         candidate = evals.run(store, cfg, f"Proposal: {p['kind']} {p['target']}", proposal_id,
-                              threshold=p["change"]["to"] if p["kind"] == "threshold" else None, by=by)
+                              threshold=p["change"]["to"] if p["kind"] == "threshold" and p["target"] == "review_confidence" else None,
+                              review_rules=sorted(set(held) | {p["target"]}) if p["kind"] == "rule_review" else None, by=by)
         if not candidate["passed"]:
             raise ValueError("this change fails the evaluation and cannot be approved: " + "; ".join(candidate["reasons"]))
         if p["kind"] == "threshold":

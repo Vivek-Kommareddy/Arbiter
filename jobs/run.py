@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 
@@ -21,12 +22,52 @@ from core.store import open_store  # noqa: E402
 from intake import pipeline as intake  # noqa: E402
 
 
+SCHEMA_VERSION = 3      # raise when board/schema.py changes; the setup job must run before the new code does
+log = logging.getLogger("arbiter")
+
+
+def load_secrets() -> list[str]:
+    """Jobs get their secrets from a secret scope, by name, at start. Nothing secret is ever a job parameter.
+
+    UNTESTED in a workspace (docs/untested.md U32). `ARBITER_SECRET_SCOPE` names the scope; each key in it whose
+    name starts with `ARBITER_` becomes an environment variable for this process only."""
+    scope = os.environ.get("ARBITER_SECRET_SCOPE", "")
+    if not scope:
+        return []
+    import base64
+
+    from databricks.sdk import WorkspaceClient  # type: ignore
+    client, loaded = WorkspaceClient(), []
+    for item in client.secrets.list_secrets(scope=scope):
+        if item.key.upper().startswith("ARBITER_") and not os.environ.get(item.key.upper()):
+            os.environ[item.key.upper()] = base64.b64decode(client.secrets.get_secret(scope=scope, key=item.key).value).decode()
+            loaded.append(item.key.upper())
+    return loaded
+
+
+def failed(name: str, result: dict) -> str | None:
+    """Why a job that ran to the end should still show red in the Jobs screen, so its failure notice goes out."""
+    if name == "gate" and result.get("passed") is False:
+        return "the compliance gate is not passed"
+    if name == "evals" and result.get("passed") is False:
+        return "the nightly evaluation is worse than the reference: " + "; ".join(result.get("reasons") or [])
+    if name == "health" and result.get("breached"):
+        return "service targets missed: " + ", ".join(result["breached"])
+    if name in ("worker", "investigate") and (result.get("failed_dead") or result.get("failed_unrecorded")):
+        return "a case was set aside after every retry failed"
+    if name == "intake" and result.get("directory_error"):
+        return "the directory table could not be read, so every team reads as unknown"
+    return None
+
+
 def job(name: str, store, cfg) -> dict:
     eff = effective(cfg, store)
     platform = get_platform(eff, store)
     if name == "setup":
-        store.ensure_schema()
-        return {"tables": "ready", "installed": install_settings(store, cfg), "grants": grants.statements(eff)}
+        added = store.ensure_schema()       # creates what is missing and adds new columns; never drops or rewrites
+        from core.log import set_setting
+        set_setting(store, "schema.version", {"version": SCHEMA_VERSION, "columns_added": added}, "install")
+        return {"tables": "ready", "schema_version": SCHEMA_VERSION, "columns_added": added, "installed": install_settings(store, cfg), "grants": grants.statements(eff)}
     if name == "gate":
         return gate.check(store, cfg)
     if name == "intake":
@@ -46,7 +87,7 @@ def job(name: str, store, cfg) -> dict:
     if name == "auditor":
         planted = auditor.plant(store, cfg, platform)
         if planted:
-            pipeline.advance(store, cfg, platform, planted)
+            pipeline.carry_on(store, cfg, platform, planted)
         return {"planted": planted, **auditor.run(store, cfg, platform)}
     if name == "health":
         from core import health
@@ -99,11 +140,28 @@ def main() -> None:
         key, _, value = pair.partition("=")
         if key.startswith(("ARBITER_", "DATABRICKS_WAREHOUSE_ID")) and value:
             os.environ[key] = value
+    logging.basicConfig(level=os.environ.get("ARBITER_LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s %(message)s")
     cfg = Config.load()
+    if not cfg.sim:
+        log.info("secrets loaded from the scope: %s", ", ".join(load_secrets()) or "none")
     store = open_store(cfg)
     if cfg.sim:
         store.ensure_schema()
-    print(json.dumps(job(name, store, cfg), indent=2, default=str))
+    elif name != "setup":
+        have = (store.get("settings", "schema.version") or {}).get("value") or {}
+        if have.get("version") != SCHEMA_VERSION:
+            raise SystemExit(f"the tables are at schema version {have.get('version')} and this code needs {SCHEMA_VERSION}: run the setup job first")
+    log.info("job %s starting", name)
+    try:
+        result = job(name, store, cfg)
+    except Exception:
+        log.exception("job %s failed", name)
+        raise
+    print(json.dumps(result, indent=2, default=str))
+    why = failed(name, result) if not cfg.sim or os.environ.get("ARBITER_STRICT") else None
+    if why:
+        log.error("job %s finished but needs attention: %s", name, why)
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

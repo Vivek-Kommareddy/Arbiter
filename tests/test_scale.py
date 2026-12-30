@@ -2,6 +2,7 @@
 
 Invented data only.
 """
+from core import approvals
 import os
 import threading
 from datetime import timedelta
@@ -63,8 +64,8 @@ def test_a_failing_case_is_retried_with_a_growing_wait_then_set_aside(world):
             waits.append(util.parse_ts(w["not_before"]) - util.now())
             world.store.update("work", {"work_id": w["work_id"]}, {"not_before": util.ago(minutes=1)})
     assert waits[0] < waits[1] < waits[2]
-    assert w["state"] == "dead" and "warehouse timed out" in w["error"]
-    assert any(a["kind"] == "work_dead" for a in setting(world.store, "alerts", []))
+    assert w["state"] == "dead" and w["error"] == "RuntimeError"        # the kind of error only: its text can quote a question
+    assert any(a["kind"] == "work_dead" for a in approvals.alerts(world.store))
     assert queue.fill(world.store, pipeline.STEPS) >= 0 and world.store.count("work", {"subject": case, "state": "queued"}) == 0   # not re-queued behind a person's back
     queue.retry(world.store, w["work_id"], "admin@example.invalid")
     assert world.store.get("work", w["work_id"])["state"] == "queued"
@@ -73,14 +74,16 @@ def test_a_failing_case_is_retried_with_a_growing_wait_then_set_aside(world):
 def test_a_worker_that_dies_gives_its_case_back(world):
     queue.fill(world.store, pipeline.STEPS)
     item = queue.claim(world.store, world.cfg, "doomed", 1)[0]
-    assert queue.reap(world.store) == 0
+    assert queue.reap(world.store, world.cfg) == 0
     world.store.update("work", {"work_id": item["work_id"]}, {"lease_until": util.ago(minutes=1)})
-    assert queue.reap(world.store) == 1
+    assert queue.reap(world.store, world.cfg) == 1
     again = world.store.get("work", item["work_id"])
     assert again["state"] == "queued" and again["lease_owner"] is None
     # the dead worker's late result is ignored: it no longer holds the lease
-    queue.complete(world.store, item, "verdict", "x", 0, 1)
+    assert queue.complete(world.store, item, "verdict", "x", 0, 1) is False
     assert world.store.get("work", item["work_id"])["state"] == "queued"
+    with pytest.raises(queue.LostLease):
+        queue.renew(world.store, world.cfg, item)
 
 
 def test_parallel_workers_reach_the_same_verdicts_as_one():
@@ -200,9 +203,9 @@ def test_health_reports_the_queue_and_checks_the_targets(world):
     world.store.update("work", {"work_id": w["work_id"]}, {"state": "dead", "error": "boom"})
     out = health.check(world.store, world.cfg)
     assert "Cases set aside after every retry failed" in out["breached"]
-    alerts = [a for a in setting(world.store, "alerts", []) if a["kind"] == "service_target"]
+    alerts = [a for a in approvals.alerts(world.store) if a["kind"] == "service_target"]
     health.check(world.store, world.cfg)
-    assert len([a for a in setting(world.store, "alerts", []) if a["kind"] == "service_target"]) == len(alerts)   # once a day, not every run
+    assert len([a for a in approvals.alerts(world.store) if a["kind"] == "service_target"]) == len(alerts)   # once a day, not every run
 
 
 # ---- the evaluation gate -------------------------------------------------------------------------
@@ -229,8 +232,8 @@ def test_a_change_that_lets_wrong_verdicts_through_fails_the_gate(world):
         if item["label"].startswith("ai_wrong") and flipped < 4:
             world.store.update("eval_set", {"item_id": item["item_id"]}, {"label": "data_wrong"})
             flipped += 1
-    worse = evals.run(world.store, world.cfg, "candidate", subject="candidate-1")
-    assert not worse["passed"] and any("accuracy falls" in r or "escaped errors rise" in r for r in worse["reasons"])
+    worse = evals.run(world.store, world.cfg, "the next nightly run")
+    assert not worse["passed"] and any("accuracy falls" in r or "skip review rise" in r for r in worse["reasons"])
     assert evals.baseline(world.store)["accuracy"] > worse["metrics"]["accuracy"]      # a failed run never becomes the baseline
 
 

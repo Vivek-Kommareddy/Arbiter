@@ -26,7 +26,7 @@ Open http://localhost:8000. The first start builds an invented company (about
 see the app as an admin, approver, reviewer, governance member or feedback giver.
 
 ```bash
-python -m pytest -q        # 84 tests, invented data only
+python -m pytest -q        # 178 tests, invented data only
 ```
 
 ## Where things are

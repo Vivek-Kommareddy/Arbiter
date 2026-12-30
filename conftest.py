@@ -20,11 +20,11 @@ from core.store import SqliteStore  # noqa: E402
 class World:
     """A fresh invented workspace: sources loaded, intake run."""
 
-    def __init__(self, reruns=False, outbound=False, investigate=False):
+    def __init__(self, reruns=False, outbound=False, investigate=False, path=":memory:"):
         from fixtures.generate import seed
         from intake import pipeline as intake
         self.base = Config.load()
-        self.store = SqliteStore(":memory:")
+        self.store = SqliteStore(path)
         self.store.ensure_schema()
         self.data = seed(self.store, self.base)
         self.intake = intake.run(self.store, self.base)
@@ -80,7 +80,7 @@ class World:
                 break
             for f in waiting:
                 approvals.decide(self.store, self.base, self.platform, f["fix_id"], who, "approved", reason)
-            pipeline.advance(self.store, self.base, self.platform, case_id)
+            pipeline.carry_on(self.store, self.base, self.platform, case_id)
         return self.store.get("cases", case_id)
 
 

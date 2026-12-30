@@ -1,6 +1,6 @@
 import { AgentBoard, Friday, Learning } from "./pages/Agents";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, devRole, setDevRole, useApi } from "./api";
 import { Banner, Button, Chip, Icon, Loading, Problem, Toasts } from "./ui";
 import { Overview } from "./pages/Overview";
@@ -28,6 +28,9 @@ const NAV = [
   { group: "System", items: [{ to: "/health", label: "System health", icon: "gauge" }, { to: "/quality", label: "Quality", icon: "quality" }, { to: "/ops", label: "Operations", icon: "ops" }, { to: "/admin", label: "Admin", icon: "admin" }] },
 ];
 
+// Someone with no role in Arbiter gave feedback and nothing more: they see their own feedback only.
+const MINE = [{ group: "People", items: [{ to: "/my-feedback", label: "My feedback", icon: "me" }] }];
+
 function Sidebar({ me, counts }: { me: any; counts: any }) {
   const nav = useRef<HTMLElement>(null);
   const loc = useLocation();
@@ -47,7 +50,7 @@ function Sidebar({ me, counts }: { me: any; counts: any }) {
       </div>
       <nav className="nav" ref={nav} aria-label="Main">
         <span className={`nav-blob ${blob.moving ? "moving" : ""}`} style={{ top: blob.top, opacity: blob.on ? 1 : 0 }} />
-        {NAV.map((g) => (
+        {(me.roles.length ? NAV : MINE).map((g) => (
           <div key={g.group}>
             <div className="nav-group">{g.group}</div>
             {g.items.map((i: any) => (
@@ -110,7 +113,7 @@ export function App() {
                   <div style={{ marginBottom: 16 }}><Banner tone="warning"><b>No trace table is attached yet.</b> Arbiter reads nothing until an admin attaches the Genie One trace and annotations tables. <NavLink to="/admin" style={{ textDecoration: "underline" }}>Open Admin → Sources</NavLink></Banner></div>
                 )}
                 <Routes>
-                  <Route path="/" element={<Overview data={overview} />} />
+                  <Route path="/" element={me.data.roles.length ? <Overview data={overview} /> : <Navigate to="/my-feedback" replace />} />
                   <Route path="/cases" element={<Cases />} />
                   <Route path="/cases/:id" element={<CaseDetail />} />
                   <Route path="/desk" element={<Desk />} />

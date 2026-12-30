@@ -3,18 +3,23 @@
 Arbiter is sized for 500 responses an hour (about 12,000 a day). This page says what was built for
 that, what was measured, and what the measurement does not cover.
 
-## What changed
+## What was built
 
 | Piece | Where | What it does |
 |---|---|---|
-| Work queue | `core/queue.py`, table `work` | One work item per case that can move. Workers claim items by lease, so any number can run side by side. A failed item waits 30 s, 1 min, 2 min, then is set aside for a person and raises an alert. A worker that dies loses its lease and the case returns to the queue. A case waiting for a person is not polled. |
+| Work queue | `core/queue.py`, tables `work`, `work_runs` | One row per case; holding the row is holding the case, so no two workers, in one job or in three, work the same case. Workers claim by lease and renew it between steps; a worker whose lease is gone stops before writing anything more. A failed attempt waits 30 s, 1 min, 2 min, then the case is set aside for a person with an alert. The same cap applies when a worker dies. A case waiting for a person is not polled. |
 | Parallel workers | `databricks.yml` (`worker_1` to `worker_3`), `queue.workers` | Three worker tasks run after each intake. Add tasks to add capacity. |
-| Fewer statements | `board/messages.buffered`, `core/store.py` | An investigation's messages and belief trail are written in one statement each. Settings are cached for 3 seconds. Intake writes signals and scores in bulk. One investigation went from about 560 statements to about 260. |
-| Late rows | `intake/pipeline.py`, `intake.lookback_minutes` | Each intake run re-reads 30 minutes behind its checkpoint. Rows that land late are taken; nothing is taken twice. The first load test found this: rows stamped behind the checkpoint were being lost. |
-| Grouping | `intake/cluster.py`, table `clusters` | A reworded complaint joins the open case for the same problem. Time windows, numbers and distinctive words must match exactly, so "last month" never joins "last quarter" and "net revenue" never joins "gross revenue". |
-| Paging | `/api/cases` | The case list is filtered, searched and paged in the store. |
-| Health | `core/health.py`, System health screen, `slo:` in the configuration | Throughput, backlog, time to verdict, statements and cost per investigation, checked hourly against service targets. |
-| Evaluation gate | `core/evals.py`, Quality screen, tables `eval_set`, `eval_runs` | Confirmed cases are frozen with their evidence. Every rule or threshold proposal is replayed over that set and is refused if accuracy falls by more than two points or if more wrong verdicts would skip review. A nightly run scores the current rules. |
+| People's decisions | `core/pipeline.py carry_on` | A review or an approval puts the case back in the queue. The app never does agent work itself, so it cannot collide with a worker. |
+| Sending once | `core/approvals.py handoff` | A worker claims an approved fix before sending it. Three workers seeing the same fix send it once. A failed send is tried three times, then alerts. A send interrupted half-way is never repeated without a person. |
+| Outages | `core/platform.py Unavailable`, `core/databricks_platform.py _send` | Throttling and timeouts are retried with a growing wait, then the case goes back to the queue. An outage is never recorded as an answer and never counts against an agent. |
+| Fewer statements | `board/messages.buffered`, `core/store.py` | An investigation's messages and belief trail are written in one statement each. Settings are cached for 3 seconds. Intake writes in bulk. |
+| Statement limits | `core/store.py` | Inserts and long lists are split so no statement outgrows the connector's parameter limit. On Delta, insert-or-update is one atomic `MERGE`. |
+| Late rows and restarts | `intake/pipeline.py` | Each run re-reads 30 minutes behind its checkpoint. A run that dies half-way is completed by the next run: cases are opened before signals are stored, and the checkpoint moves last. The first run starts 45 days back, not at the beginning of the table. |
+| Grouping | `intake/cluster.py`, table `clusters` | A reworded complaint joins the open case for the same problem. Time windows, numbers and distinctive words must match exactly. |
+| Budget and alerts | tables `spend`, `alerts` | Spend is a ledger summed on read; alerts are one row each. Workers writing at the same moment never overwrite each other. |
+| Health | `core/health.py`, System health screen, `slo:` | Throughput, the oldest case that should be moving and is not, time to verdict, statements and cost per investigation, checked hourly. Measured on the cases, so workers that are not running show as a breach. |
+| Evaluation gate | `core/evals.py`, Quality screen | Confirmed cases are frozen with their evidence. A proposed change is scored against the current rules on the same cases and refused if accuracy falls by more than two points or more wrong verdicts would skip review. The nightly run is compared with the best of the last thirty accepted runs. |
+| Schema upgrades | `Store.ensure_schema`, `jobs/run.py` | Setup adds new tables and columns and records a schema version. Jobs refuse to run on an older schema. |
 | Load test | `jobs/loadtest.py` | Generates invented traffic at a stated rate and measures whether Arbiter keeps up. |
 
 ## The load test
@@ -49,10 +54,20 @@ add worker tasks.
 
 ## What this does not show
 
-- Nothing here has run on a real workspace. Real warehouse latency, Genie rate limits and Delta
-  write conflicts are not in the measurement. See U25 to U30 in `docs/untested.md`.
-- The simulator's answer key is clean, so the evaluation scorecard reads close to 100%. On real
-  traffic it will not, and that is the point of having it.
-- If a real warehouse proves too slow for about 260 small statements per investigation, the next
-  step is to keep the live board (cases, work, findings, messages) in Lakebase and write history to
-  Delta. The store interface is the only place that changes.
+- **Nothing here has run on a real workspace.** The 25 ms per statement is a
+  guess that suits reads. On Delta every `UPDATE` is a commit that can take a
+  second or more, and one investigation makes dozens of them. The capacity
+  figure above is the simulator's and does not transfer. See U25, U26 and U30 in
+  `docs/untested.md`.
+- The simulator's answer key is clean, so the evaluation scorecard reads close
+  to 100%. On real traffic it will not, and that is the point of having it.
+
+## If the warehouse is too slow
+
+The queue and the live board (cases, work, fixes, findings, messages) are many
+small reads and writes: that is a workload for a row store, and Delta is not
+one. If System health shows an investigation taking minutes, or the worker logs
+show frequent write conflicts, move those tables to Lakebase (Postgres) and keep
+Delta for history and analytics. The store interface (`core/store.py`) is the
+only place that changes; the claim becomes `SELECT ... FOR UPDATE SKIP LOCKED`.
+This is the most likely change a real deployment will need.
