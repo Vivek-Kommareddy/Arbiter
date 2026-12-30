@@ -36,21 +36,22 @@ Recorded run (simulator, 4 workers, delays as above):
 
 | Hour | Responses | Complaints | Problems opened | Joined an open problem | Intake | Queue | Failed tries |
 |---|---|---|---|---|---|---|---|
-| 1 (includes 30 days of backlog) | 1,419 | 116 | 103 | 92 | 25 s | 713 s | 0 |
-| 2 | 510 | 96 | 35 | 66 | 13 s | 281 s | 0 |
-| 3 | 519 | 105 | 40 | 71 | 15 s | 218 s | 0 |
+| 1 (includes 30 days of backlog) | 1,419 | 116 | 86 | 109 | 26 s | 568 s | 0 |
+| 2 | 510 | 96 | 19 | 82 | 14 s | 142 s | 0 |
+| 3 | 519 | 105 | 23 | 88 | 16 s | 138 s | 0 |
 
-- Arbiter was busy for about 12% of each hour. At this mix of complaints it could take about 6,200
-  responses an hour before falling behind, roughly twelve times the target.
-- One full investigation took about 40 seconds with the delays (95th percentile 47 seconds). Four
-  workers clear about 550 work items an hour.
-- 317 complaints became 178 problems; 229 complaints joined a problem that was already open.
-- 160 of 165 verdicts matched the invented answer key. Nothing was set aside and no attempt failed.
-- With no added delay, the same three hours take about 13 seconds in total.
+- Arbiter was busy for about 8% of each hour on the simulator.
+- One full investigation took about 17 seconds with the delays (95th percentile
+  46 seconds) and about 176 statements (95th percentile 239). Four workers clear
+  about 590 work items an hour.
+- 317 complaints became 128 problems; 279 complaints joined a problem that was
+  already open.
+- 113 of 116 verdicts matched the invented answer key. Nothing was set aside and
+  no attempt failed.
 
-The capacity limit is investigations, not responses: reading and scoring a response costs about one
-statement, an investigation about 260. If a day brings far more distinct problems than this mix,
-add worker tasks.
+The capacity limit is investigations, not responses: reading and scoring a
+response costs about one statement, an investigation about 180. If a day brings
+far more distinct problems than this mix, add worker tasks.
 
 ## What this does not show
 
