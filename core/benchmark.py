@@ -60,8 +60,8 @@ def harvest(store, cfg, platform, limit: int = 150) -> dict:
 
 
 def privacy_risk(question: str) -> bool:
-    from core.privacy import redact
-    return redact(question) != question
+    from core import privacy
+    return any(label != "NAME?" for _, _, label in privacy._spans(question or ""))
 
 
 def reverify(store, cfg, platform, max_age_days: int = 7) -> dict:

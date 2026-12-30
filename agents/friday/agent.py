@@ -159,9 +159,15 @@ def supervise(store, cfg, platform, case: dict) -> dict:
     _local.snapshots = snapshots
     try:
         with messages.buffered(store, case["case_id"]):
-            return _supervise(store, cfg, platform, case)
-    finally:
+            out = _supervise(store, cfg, platform, case)
         store.insert("beliefs", snapshots)          # the whole belief trail in one write
+        return out
+    except LostLease:
+        raise                                       # another worker owns the case and its thread: write nothing
+    except BaseException:
+        store.insert("beliefs", snapshots)          # a failed investigation still shows how far it got
+        raise
+    finally:
         _local.snapshots = None
 
 

@@ -34,14 +34,30 @@ Redaction has two stages.
    1, inside the workspace, and removes what it still finds. It fails closed:
    text it could not check is withheld from the analytics tier.
 
-On the corpus in `tests/test_hardening.py` (28 questions with identifiers, most
-of them the misses an independent reviewer found in the first version, and 16
-ordinary analytics questions) stage 1 removes every identifier and changes none
-of the ordinary questions. **That corpus was written by the people who wrote
-the patterns. It is a regression test, not a measure of recall on your data.**
-Stage 1 will still miss an uncommon surname standing alone, a lower-case name
-with no cue word, and anything unusual. Stage 2 has never run against a real
-model (U38).
+**Measured twice.** On the corpus in `tests/test_hardening.py`, written by the
+same hand as the patterns, stage 1 removes every identifier and changes no
+ordinary question. That is a regression test, not a measure.
+
+An independent reviewer then wrote their own corpus without seeing that one: 72
+questions with identifiers and 70 ordinary analytics questions.
+
+| | First measurement | After the fixes that followed |
+|---|---|---|
+| Identifier questions with something left | 16 of 72 (22%) | 7 of 72 (10%) |
+| Ordinary questions altered | 31 of 70 (44%) | 8 of 70 (11%) with the starter glossary; 31 of 70 without it |
+
+Read the second column with care: the fixes were made after seeing the misses,
+and the glossary was extended with terms from that corpus, so it flatters. The
+7 that remain are the kind patterns cannot catch: full names in lower case with
+no cue word ("what did we pay out for oluwaseun adeyemi"), and a lone surname
+or given name ("everything we have on nguyen", "What did we pay Tariq"). Expect
+about one question in ten that names a person this way to keep the name after
+stage 1. Stage 2 exists for these and has never run against a real model (U38).
+
+Stage 1 leans towards removing too much: two capitalised words it does not know
+("Mount Sinai", "Kaplan Meier") become `[NAME]`. Staff read the label instead
+of the term until it is added to `privacy.known_terms`. Grouping is not harmed
+(see below), and reviewers can open the raw question.
 
 What this means for a deployment with health data:
 
@@ -54,8 +70,15 @@ What this means for a deployment with health data:
   an outbound ticket or notice carries it out of the workspace.
 
 Grouping does not depend on redaction being gentle. What is removed leaves a
-keyed tag in the grouping key, so "claims for [NAME]" about two people are two
-cases, and nobody can read the name back from the tag without the salt.
+keyed tag (64 bits, keyed with the hashing salt) in the grouping key, so
+"claims for [NAME]" about two people are two cases, and a question that names a
+person, a record or an unknown proper noun joins only its exact twin, never a
+similar question. Without the salt a tag cannot be read back; with it, a short
+number space such as a nine-digit id can be enumerated, so the salt is a secret
+of the same weight as the raw data. Jobs refuse to build keys without it.
+
+When stage 2 is on, the question text on cases, grouping keys and fix drafts
+are all taken from what stage 2 stored. A withheld text is withheld everywhere.
 
 ## Limits you should know before approving
 

@@ -96,7 +96,12 @@ def buffered(store, case_id: str):
     _local.buffers[key] = []
     try:
         yield
-    finally:
+    except BaseException as exc:
+        rows = _local.buffers.pop(key)
+        if type(exc).__name__ != "LostLease":       # a worker that lost the case writes nothing more about it
+            store.insert("messages", rows)
+        raise
+    else:
         store.insert("messages", _local.buffers.pop(key))
 
 

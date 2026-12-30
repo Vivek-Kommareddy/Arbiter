@@ -58,6 +58,7 @@ platform in `fixtures/sim.py`. It says nothing about the real platform.
 | U34 | Parameter limit of the SQL connector (assumed about 255 markers per statement) | `DatabricksStore.max_params = 240` | Open. Every statement is sized under it. If the real limit is higher, raise the number to send fewer statements. | First intake run. |
 | U35 | Schema upgrade on Delta (`DESCRIBE TABLE`, `ALTER TABLE ADD COLUMN`) | `Store.ensure_schema` | Settled on SQLite. Open on Delta, including column names such as `time`, `key`, `value` under ANSI mode. | Run setup twice; the second run must report no columns added. |
 | U36 | Reconnect after a warehouse restart or session expiry | `DatabricksStore._run` | Open. The match is on words in the error text. | Restart the warehouse while the app is open. |
+| U40 | How long one verification can take against the lease | `core/databricks_platform.py verify`, `core/queue.py heartbeat` | Open. The lease is 30 minutes and is proven before every platform call, at most every 2.5 minutes. One verification is a job start, a wait of up to 10 minutes and a read, each with bounded retries: about 26 minutes at the very worst, under the lease by a small margin. | Read real verifier run times; if they approach 10 minutes, raise `queue.lease_seconds`. |
 | U38 | The second redaction pass by a hosted model (`features.redaction_model`) | `core/privacy.py second_pass` | Open. Tested with a stand-in model only: its recall on real names, its cost at 500 responses an hour (about 50 calls an hour, 20 texts each) and its latency are unknown. It fails closed: text it cannot check is withheld. | Switch it on in a non-production workspace, run intake, then `python -m jobs.run redaction_audit`. |
 | U39 | `run_if: ALL_DONE` on the worker, health, watch and retention tasks | `databricks.yml` | Open. | Fail the intake task on purpose; the workers must still run. |
 | U37 | Grants as printed, against the real principals | `board/grants.py` | Open. The app's principal id is known only after the first deploy (`app_sp`). | Run the printed statements; open each screen as each role. |
@@ -82,3 +83,9 @@ platform in `fixtures/sim.py`. It says nothing about the real platform.
 - Spend from two jobs adds up; alerts raised at the same moment are all kept.
 - An outage (throttling, timeout) is retried and never counts against an agent.
 - A person with no role is refused on every staff route.
+- A fix sent late (stop switch, failed send, a person's retry) moves its case on; a decision that lands while a worker finishes is not lost.
+- A worker that lost its case stops at its next platform call and writes nothing more, whether it was investigating, proving or asking a model.
+- A delivered send whose record failed is finished from the log, not sent twice. A rolled-back fix returns its case to a reviewer and is drafted again.
+- Questions that differ in a number, or in a named person or record, are different cases. (Two questions with the same words in a different order share a key: "claims paid to members", "members paid claims".)
+- The second redaction pass withholds any text it could not check, and a withheld text reaches no other column.
+- One relabelled or newly labelled hard case is a note; many, or a real regression on unchanged cases, fail the night. A proposal that trades right cases for wrong verdicts that skip review is refused.

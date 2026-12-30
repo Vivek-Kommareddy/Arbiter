@@ -10,7 +10,7 @@ One repository, one configuration file (`config/arbiter.yaml`), one bundle
 
 ## 2. Tests on invented data
 
-`python -m pytest -q` : **198 passed** (84 at the first hand-back). No production data was used; the
+`python -m pytest -q` : **213 passed** (84 at the first hand-back). No production data was used; the
 invented company is in `fixtures/`.
 
 ## 3. Exit tests
@@ -107,6 +107,45 @@ hour. Built, on the simulator only:
   tooltips and toasts. One accent colour. The animated background is gone.
 
 Not verified: everything in `docs/untested.md` U25 to U30. Nothing has run on a real workspace.
+
+## 8. The fourth pass: three review rounds and the sign-off
+
+The owner asked for the build to be judged as a CTO would judge it for a large
+enterprise, and reworked until it could be approved. Three rounds were run.
+Each round used fresh reviewers who had not seen the earlier ones, were told
+not to trust the author, and tried to break the code with their own scripts.
+
+| Round | Reviewers | Verdict | What was fixed afterwards |
+|---|---|---|---|
+| 1 | security and privacy; parallel work and data integrity; Databricks readiness | not approvable | one queue row per case, sending exactly once, intake that survives a crash, statement limits and `MERGE` for Delta, schema upgrades, role checks on every staff route, the five-person floor, the evaluation gate, the runbook |
+| 2 | correctness and operations; security and privacy | blockers remain | cases stalling after a late send, a step outlasting its lease, redaction rebuilt, a second redaction pass by a hosted model, roles owned by the deploy, request targets fixed at deploy, honest rollback, health blind spots |
+| 3 | one reviewer, both areas, own redaction corpus | **no blocker for a supervised pilot on a non-production workspace with synthetic or de-identified data**; twelve should-fix items | all twelve: questions that differ by a number or a named person no longer group, a lost lease stops every writer, rolled-back cases are drafted again, the gate compares case by case, the second pass fails closed in every branch, grouping tags need the salt |
+
+213 tests pass; 79 of them were written in this pass, each for a defect a
+reviewer found. The fixes of round 3 have been tested but not reviewed again.
+
+### The sign-off
+
+**Approved:** a supervised pilot on a non-production workspace, on synthetic or
+de-identified data, with reruns, outbound actions and auto mode off at the
+start, to work through `docs/untested.md`.
+
+**Not approved, and not approvable from here:** production use on real health
+data. Nothing in this repository has run on a Databricks workspace. The
+decision needs evidence only a workspace can give:
+
+1. The queue on Delta at real volume (U25, U26, U30). The simulator says three
+   workers keep up with room to spare; Delta commits may say otherwise, and
+   the likely remedy (moving the live tables to Lakebase) is a known change.
+2. Redaction measured on real questions by the privacy owner (`docs/security.md`).
+   Patterns alone leave about one named-person question in ten untouched on an
+   independent corpus. The second pass by a hosted model is written and has
+   never met a real model.
+3. Every connection to the platform: the trace table's shape, reruns through
+   Genie One, the Genie Code task, grants, secrets, the app's identity (U1 to U40).
+4. Where notices go. Today a failed job sends mail and everything else waits
+   for someone to open the app (`docs/runbook.md`).
+5. The compliance gate, which only the compliance owner can clear.
 
 ## Where the build differs from the document
 

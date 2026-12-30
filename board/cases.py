@@ -1,6 +1,8 @@
 """Opening, joining and reopening cases on the board."""
 from __future__ import annotations
 
+import threading
+
 from core import util
 from core.log import activity, setting
 
@@ -36,8 +38,15 @@ def open_case(store, turn: dict, trigger: str, signals: dict | None = None, plan
             activity(store, actor, "case.reopened", c["case_id"], {"turn_id": turn["turn_id"]})
             return c["case_id"], "reopened"
     from core import privacy
-    question = privacy.redact(turn.get("question") or "")      # grouping reads and keeps redacted text only
-    clustering = cfg is not None and cfg.flag("clustering") and not planted and bool(question)
+    # Grouping reads and keeps redacted text only: the text intake stored, where it gave one (it may have been
+    # through the second pass, or withheld), and never the raw question when that exists.
+    question = privacy.stored_question(store, turn)
+    if question == privacy.WITHHELD:
+        question = ""
+    # A question about one named person, record or thing ("claims for [NAME]") joins only its exact twin. What
+    # was removed is not there to compare, so similarity would put two different people in one case.
+    specific = " zq" in f" {key}" or bool(privacy._LABEL.search(question))
+    clustering = cfg is not None and cfg.flag("clustering") and not planted and bool(question) and not specific
     if clustering:
         from intake import cluster
         hit = cluster.find(store, cfg, question, turn.get("domain") or domain_of(turn.get("cited_assets")))
@@ -73,8 +82,23 @@ def domain_of(assets) -> str:
     return "unknown"
 
 
+_wrote = threading.local()
+
+
+def last_written(case_id: str) -> str | None:
+    """The version (`state@updated_at`) this thread last gave the case with set_state, if it has since the last clear."""
+    return getattr(_wrote, "versions", {}).get(case_id)
+
+
+def clear_written(case_id: str) -> None:
+    getattr(_wrote, "versions", {}).pop(case_id, None)
+
+
 def set_state(store, case_id: str, state: str, actor: str, **more) -> None:
     values = {"state": state, "updated_at": util.iso(), **more}
+    if not hasattr(_wrote, "versions"):
+        _wrote.versions = {}
+    _wrote.versions[case_id] = f"{state}@{values['updated_at']}"
     if state in TERMINAL:
         store.update("clusters", {"case_id": case_id}, {"open": False, "updated_at": util.iso()})
     if state == "close":

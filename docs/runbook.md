@@ -182,8 +182,10 @@ new tables, adds new columns and reports what it added. It never rewrites data.
   precedents, the labelled set, the benchmark and the activity log
   (`docs/security.md`).
 - `python -m jobs.run redaction_audit` counts stored text that still looks
-  like an identifier and lists turn ids for a reviewer to open. Run it on the
-  first day of real data.
+  like an identifier and lists turn ids for a reviewer to open. It is a lower
+  bound: it cannot see a lower-case name. Run it on the first day of real
+  data, and have a reviewer read a random sample of a few hundred redacted
+  questions as well; that reading is the only real measure.
 - **Not automated:** `OPTIMIZE` and `VACUUM`. The `work` table is updated
   several times per case and will collect small files. Schedule a weekly
   `OPTIMIZE` on `work`, `cases`, `fixes` and `settings`, or enable predictive

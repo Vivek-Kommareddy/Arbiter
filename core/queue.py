@@ -183,7 +183,7 @@ def heartbeat(store, cfg, item: dict):
     last = [time.time()]
 
     def beat(force: bool = False):
-        if force or time.time() - last[0] >= lease / 6:
+        if force or time.time() - last[0] >= lease / 12:
             renew(store, cfg, item)
             last[0] = time.time()
     return beat

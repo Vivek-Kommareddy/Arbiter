@@ -64,7 +64,8 @@ def tokens(text: str) -> list[str]:
 
 def pattern_key(text: str) -> str:
     """Order-free signature of a question. Rewordings of one question share a key."""
-    return " ".join(sorted(set(tokens(text))))
+    numbers = {"n" + m.replace(",", "") for m in re.findall(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])", re.sub(r"\[[A-Z]+\]", " ", text or ""))}
+    return " ".join(sorted(set(tokens(text)) | numbers))
 
 
 def similarity(a: str, b: str) -> float:

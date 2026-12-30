@@ -138,6 +138,8 @@ def quality(store, cfg) -> dict:
     from rules import engine
     items = store.select("eval_set")
     runs = store.select("eval_runs", order="time desc", limit=60)
+    for r in runs:                                  # the per-case lists are for the gate, not for the browser
+        r["metrics"] = {k: v for k, v in (r["metrics"] or {}).items() if k not in ("right_ids", "escaped_ids", "ids", "labels", "was_right", "was_safe")}
     current = next((r for r in runs if r["subject"] == "current"), None)
     threshold = cfg.threshold("review_confidence", 0.7)
     rules = engine.load_rules()

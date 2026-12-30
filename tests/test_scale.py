@@ -92,7 +92,9 @@ def test_parallel_workers_reach_the_same_verdicts_as_one():
     from core import benchmark
     benchmark.harvest(four.store, four.cfg, four.platform)
     done = pipeline.run(four.store, four.base, four.platform, workers=4)
-    assert sum(done.values()) == four.store.count("cases") and not any(k.startswith("failed") for k in done)
+    # every case was worked; a case that parked itself is looked at once more, in case something changed meanwhile
+    assert four.store.count("work", {"state": "done"}) == four.store.count("cases") and sum(done.values()) >= four.store.count("cases")
+    assert not any(k.startswith("failed") for k in done)
     key = lambda w: {c["turn_id"]: (v["verdict"], v["sub_cause"]) for c, e, v in w.labelled()}  # noqa: E731
     a, b = key(one), key(four)
     # The simulator varies about 8% of rerun answers by call order, as Genie itself varies, so one case may differ.
@@ -233,7 +235,7 @@ def test_a_change_that_lets_wrong_verdicts_through_fails_the_gate(world):
             world.store.update("eval_set", {"item_id": item["item_id"]}, {"label": "data_wrong"})
             flipped += 1
     worse = evals.run(world.store, world.cfg, "the next nightly run")
-    assert not worse["passed"] and any("accuracy falls" in r or "skip review" in r or "are now wrong" in r for r in worse["reasons"])
+    assert not worse["passed"] and any("accuracy falls" in r or "skip review" in r or "are now wrong" in r or "never been decided correctly" in r for r in worse["reasons"])
     assert evals.baseline(world.store)["accuracy"] > worse["metrics"]["accuracy"]      # a failed run never becomes the baseline
 
 

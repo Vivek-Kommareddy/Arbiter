@@ -807,3 +807,171 @@ def test_split_lists_sort_nulls_the_way_one_statement_does(world):
     one = [c["case_id"] for c in world.store.select("cases", {"case_id": ("in", ids)}, order="closed_at asc, case_id asc")]
     world.store.max_in = 5
     assert [c["case_id"] for c in world.store.select("cases", {"case_id": ("in", ids)}, order="closed_at asc, case_id asc")] == one
+
+
+# ---- third review -----------------------------------------------------------------------------------------------
+def test_numbers_and_named_things_keep_questions_apart(world):
+    """Third review, finding 1."""
+    assert privacy.key("readmission rate within 30 days in 2023") != privacy.key("readmission rate within 90 days in 2024")
+    assert privacy.key("Top 5 providers by claims") != privacy.key("Top 50 providers by claims")
+    assert privacy.key("MRN 12345678 visits") == privacy.key("mrn: 12345678 visits") == privacy.key("mrn #12345678 visits")
+    from board.cases import open_case
+    base = world.store.select("turns", limit=1)[0]
+    ids = []
+    for n, q in enumerate(["denied claims for Priya Raman", "denied claims for Tom Okafor", "wait time for Magnetic Resonance Imaging appointments",
+                           "wait time for Total Knee Replacement appointments"]):
+        turn = {**base, "turn_id": f"t-named-{n}", "question": q, "pattern_key": privacy.key(q), "time": util.iso()}
+        ids.append(open_case(world.store, turn, "thumbs_down", cfg=world.cfg)[0])
+    assert len(set(ids)) == 4
+
+
+def test_a_lost_lease_is_never_swallowed_on_the_way_up(world, monkeypatch):
+    """Third review, finding 2."""
+    from core import fixes as fixlib, llm
+    from core.platform import LostLease
+    world.flags(hosted_models=True)
+    p = world.platform
+
+    def gone(*a, **k):
+        raise LostLease("w")
+    p.complete = gone
+    with pytest.raises(LostLease):
+        llm.ask(world.store, world.cfg, p, "analyst", None, "analyst", "Say something.", {}, {"note": "str"})
+    world.investigate()
+    fix = world.store.select("fixes", limit=1)[0]
+    world.store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "drafted", "proof": None})
+    monkeypatch.setattr(fixlib, "_prove", gone)
+    from agents.base import Ctx
+    with pytest.raises(LostLease):
+        fixlib.prove(Ctx(world.store, world.cfg, p, world.store.get("cases", fix["case_id"])), fix, {})
+    assert world.store.get("fixes", fix["fix_id"])["state"] == "proving"       # left exactly as the new owner expects it
+
+
+def test_a_case_whose_fix_was_rolled_back_gets_a_new_draft_and_does_not_stall(world):
+    """Third review, finding 3."""
+    _approved(world)
+    world.flags(outbound=True)
+    p = world.platform
+    approvals.release_held(world.store, world.base, p)
+    fix = next(f for f in world.store.select("fixes") if f["state"] in approvals.DONE and approvals.type_policy(world.cfg, f["type"]).get("undoable"))
+    approvals.rollback(world.store, world.base, p, fix["fix_id"], "approver", "It made answers worse for the claims team.")
+    pipeline.review(world.store, world.base, p, fix["case_id"], "reviewer@example.invalid", "confirmed", "The verdict stands; the fix was wrong.")
+    for _ in range(2):
+        pipeline.run(world.store, world.base, p)
+    live = [f for f in world.store.select("fixes", {"case_id": fix["case_id"]}) if f["state"] in ("awaiting_approval", "drafted", "approved") and f["type"] not in ("reply", "follow_up")]
+    assert live, "nothing is waiting for anyone and the case is not closed"
+
+
+def test_the_version_a_worker_records_is_the_one_it_worked_on(world):
+    """Third review, finding 4: a change that lands while the worker finishes must look new."""
+    world.investigate()
+    case = world.store.select("cases", {"state": "prove"}, limit=1)[0]
+    queue.enqueue(world.store, "advance", case["case_id"])
+    item = queue.claim_one(world.store, world.cfg, "w", queue.work_id("advance", case["case_id"]))
+    real = pipeline.STEPS["prove"]
+
+    def prove_then_someone_sends(store, cfg, platform, c):
+        out = real(store, cfg, platform, c)
+        approvals.nudge(store, c["case_id"])            # another job's release, right after this worker's last read
+        return out
+    pipeline.STEPS["prove"] = prove_then_someone_sends
+    try:
+        state, seen = pipeline._handle(world.store, world.cfg, world.platform, item)
+    finally:
+        pipeline.STEPS["prove"] = real
+    now = world.store.get("cases", case["case_id"])
+    assert seen != f"{now['state']}@{now['updated_at']}"
+    queue.complete(world.store, item, state, seen, 0.0, 0)
+    assert world.store.get("work", item["work_id"])["state"] == "queued"
+
+
+def test_a_candidate_that_trades_right_cases_for_escapes_is_refused(world):
+    """Third review, finding 5."""
+    world.investigate()
+    evals.freeze(world.store, world.cfg)
+    items = world.store.select("eval_set")
+    now = evals.score(items, *evals.current_setup(world.store, world.cfg))
+    real = evals.score
+
+    def traded(its, rules=None, threshold=0.7, review_rules=None):
+        m = real(its, rules, threshold, review_rules)
+        if threshold == 0.123:                           # the candidate: same totals, but one right case now escapes
+            victim = m["right_ids"][0]
+            return {**m, "escaped_ids": m["escaped_ids"] + [victim], "right_ids": m["right_ids"][1:] + ["x"]}
+        return m
+    evals.score = traded
+    try:
+        out = evals.run(world.store, world.cfg, "trade", subject="proposal", threshold=0.123, save=False)
+    finally:
+        evals.score = real
+    assert not out["passed"] and now["n"] >= evals.MIN_ITEMS
+
+
+def test_one_relabelled_case_is_a_note_not_a_failure_every_night(world):
+    """Third review, finding 6."""
+    world.investigate()
+    evals.freeze(world.store, world.cfg)
+    assert evals.run(world.store, world.cfg, "night 0")["passed"]
+    item = next(i for i in world.store.select("eval_set") if i["label"].startswith("ai_wrong"))
+    world.store.update("eval_set", {"item_id": item["item_id"]}, {"label": "data_wrong"})
+    nights = [evals.run(world.store, world.cfg, f"night {n}") for n in (1, 2, 3)]
+    assert all(n["passed"] for n in nights), nights[0]["reasons"]
+    assert any("never got right" in r for r in nights[0]["reasons"])
+
+
+@pytest.mark.parametrize("reply", ['{"TEXT 1": ["zubeida"], "TEXT 2": []}', '{"1": [], "2": [], "3": []}', '{"1": [{"span": "zubeida"}], "2": []}',
+                                   '{"1": ["someone who is not in the text"], "2": []}', '{"1": []}', "no"])
+def test_the_second_pass_withholds_whatever_it_could_not_check(world, reply):
+    """Third review, finding 7."""
+    world.flags(hosted_models=True, redaction_model=True)
+    p = world.platform
+    p.complete = lambda prompt, endpoint=None: reply
+    out, stats = privacy.second_pass(["visits for zubeida last month", "net revenue last quarter"], world.cfg, world.store, p)
+    assert privacy.WITHHELD in out and "visits for zubeida last month" not in out
+
+
+def test_a_long_text_is_read_to_its_end(world):
+    world.flags(hosted_models=True, redaction_model=True)
+    p, seen = world.platform, []
+
+    def model(prompt, endpoint=None):
+        import json as _json
+        seen.append(prompt)
+        n = prompt.count("\nTEXT ")
+        return _json.dumps({str(i + 1): (["zubeida"] if "zubeida" in prompt.split("\nTEXT ")[i + 1] else []) for i in range(n)})
+    p.complete = model
+    long = "net revenue by region " * 200 + "for zubeida"
+    out, _ = privacy.second_pass([long], world.cfg, world.store, p)
+    assert "zubeida" not in out[0] and out[0] != privacy.WITHHELD
+
+
+def test_withheld_text_reaches_no_other_column(make_world):
+    """Third review, finding 8."""
+    from fixtures.generate import SOURCES
+    w = make_world()
+    w.flags(hosted_models=True, redaction_model=True)
+    set_setting(w.store, "sim.model_attack", "the model is down", "test")
+    import json as _json
+    rows = w.store._run(f"SELECT * FROM {SOURCES['traces']} ORDER BY request_time DESC LIMIT 1", [])
+    new = {**rows[0], "trace_id": "tr-withheld", "conversation_id": "cv-withheld", "status": "error",
+           "request": _json.dumps({"question": "everything we have on okonkwo adeyemi net revenue last quarter"}),
+           "request_time": util.iso(util.now() - timedelta(minutes=2))}
+    w.store.append_source(SOURCES["traces"], [new])
+    intake.run(w.store, w.base)
+    red = w.store.get("turns_redacted", "tr-withheld")
+    assert red and red["question"] == privacy.WITHHELD and "okonkwo" not in red["pattern_key"]
+    for c in w.store.select("cases"):
+        if "tr-withheld" in (c["turn_ids"] or []):
+            assert "okonkwo" not in (c["search"] or "") and "okonkwo" not in (c["pattern_key"] or "")
+    assert not any("okonkwo" in " ".join(c["tokens"] or []) for c in w.store.select("clusters"))
+
+
+def test_grouping_tags_are_refused_without_the_salt_outside_the_simulator(monkeypatch):
+    """Third review, finding 9."""
+    monkeypatch.setattr(privacy, "_salt", None)
+    monkeypatch.setenv("ARBITER_MODE", "databricks")
+    monkeypatch.setenv("ARBITER_CATALOG", "main")
+    monkeypatch.delenv("ARBITER_HASH_SALT", raising=False)
+    with pytest.raises(RuntimeError):
+        privacy.key("claims for Priya Raman")
+    monkeypatch.setattr(privacy, "_salt", None)

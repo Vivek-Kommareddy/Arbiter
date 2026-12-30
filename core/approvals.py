@@ -165,6 +165,9 @@ def handoff(store, cfg, platform, fix_id: str) -> dict:
     try:
         sent = platform.send(fix, case)
     except Exception as e:  # the connector failed: keep the approval, report the failure
+        if type(e).__name__ == "LostLease":     # nothing was sent: give the claim back and stop
+            store.update("fixes", {"fix_id": fix_id, "state": "sending", "handoff_ref": token}, {"state": "approved", "handoff_ref": None})
+            raise
         store.update("fixes", {"fix_id": fix_id}, {"state": "failed", "handoff_ref": f"error: {type(e).__name__}",
                                                    "undo": {**(fix.get("undo") or {}), "handoff_tries": tries}})
         activity(store, "outbound", "fix.handoff_failed", fix_id, {"error": type(e).__name__, "tries": tries})

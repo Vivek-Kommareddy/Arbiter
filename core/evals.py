@@ -32,6 +32,7 @@ from rules import engine, precedents
 
 MIN_ITEMS = 8
 TOLERANCE = 0.02
+UNSOLVED_MAX, UNSOLVED_MIN = 0.08, 3      # share and count of labelled cases never decided correctly that fail the night
 REVIEW_TOLERANCE = 0.15     # a candidate that sends this much more of the set to a person says so in its result
 
 
@@ -109,10 +110,11 @@ def score(items: list[dict], rules: dict | None = None, threshold: float = 0.7, 
     return {"n": n, "accuracy": round(right / n, 4) if n else None, "cause_accuracy": round(cause_right / n, 4) if n else None,
             "escaped": escaped, "escaped_rate": round(escaped / n, 4) if n else None, "review_rate": round(reviewed / n, 4) if n else None,
             "macro_f1": round(sum(v["f1"] for v in per.values()) / len(per), 4) if per else None, "calibration_error": None if ece is None else round(ece, 4),
-            "per_verdict": per, "wrong": wrong[:25], "right_ids": right_ids, "escaped_ids": escaped_ids, "ids": [it["item_id"] for it in items]}
+            "per_verdict": per, "wrong": wrong[:25], "right_ids": right_ids, "escaped_ids": escaped_ids, "ids": [it["item_id"] for it in items],
+            "labels": {it["item_id"]: it["label"] for it in items}}
 
 
-def baseline(store) -> dict | None:
+def baseline(store, items: list[dict] | None = None) -> dict | None:
     """The reference for the nightly check: the best accepted run of the last thirty, so the bar cannot creep
     down two points at a time, and a string of failed runs never becomes the new normal."""
     rows = store.select("eval_runs", {"subject": "current", "passed": True}, order="time desc", limit=30)
@@ -123,9 +125,12 @@ def baseline(store) -> dict | None:
     # Case by case: which cases any accepted run got right, and which it kept from skipping review. Tonight is
     # judged on those same cases, so a newly labelled hard case lowers the score shown without failing the night.
     was_right, was_safe = set(), set()
+    now = {it["item_id"]: it["label"] for it in items or []}
     for m in rows:
-        was_right |= set(m.get("right_ids") or [])
-        was_safe |= set(m.get("ids") or []) - set(m.get("escaped_ids") or [])
+        # A case whose label a person has since changed is a different question: the old result says nothing about it.
+        same = {i for i in (m.get("ids") or []) if items is None or now.get(i) == (m.get("labels") or {}).get(i, now.get(i))}
+        was_right |= set(m.get("right_ids") or []) & same
+        was_safe |= same - set(m.get("escaped_ids") or [])
     return {**best, "escaped_rate": min((m.get("escaped_rate") or 0) for m in rows), "was_right": was_right, "was_safe": was_safe}
 
 
@@ -146,7 +151,7 @@ def run(store, cfg, label: str, subject: str = "current", rules: dict | None = N
     use_rules, use_threshold = rules or now_rules, now_threshold if threshold is None else threshold
     use_review = now_review if review_rules is None else list(review_rules)
     m = score(items, use_rules, use_threshold, use_review)
-    base = score(items, now_rules, now_threshold, now_review) if candidate else baseline(store)
+    base = score(items, now_rules, now_threshold, now_review) if candidate else baseline(store, items)
     reasons, passed = [], True
     if m["n"] < MIN_ITEMS:
         reasons.append(f"only {m['n']} labelled cases: too few to judge, so nothing is blocked yet")
@@ -160,8 +165,13 @@ def run(store, cfg, label: str, subject: str = "current", rules: dict | None = N
         if loose:
             passed = False
             reasons.append(f"{len(loose)} wrong verdict(s) that used to go to a person now skip review")
+        # Cases no accepted run ever got right: newly labelled, or relabelled by a person. One hard case is a note.
+        # Many of them means people keep proving the rules wrong, and that stays red until the rules are fixed.
+        new = len(set(m["ids"]) - base["was_right"] - set(m["right_ids"]))
+        if new >= UNSOLVED_MIN and new / m["n"] > UNSOLVED_MAX:
+            passed = False
+            reasons.append(f"{new} of {m['n']} labelled cases have never been decided correctly ({new / m['n']:.0%}): the rules need work")
         if passed:
-            new = len(set(m["ids"]) - base["was_right"] - set(m["right_ids"]))
             reasons.append("no worse than accepted runs on the same cases" + (f"; note: {new} case(s) the rules have never got right" if new else ""))
         m["regressed"] = lost[:25]
     elif base and base["n"] >= MIN_ITEMS:
@@ -172,6 +182,12 @@ def run(store, cfg, label: str, subject: str = "current", rules: dict | None = N
         if (m["escaped_rate"] or 0) > (base.get("escaped_rate") or 0) + 1e-9:
             passed = False
             reasons.append(f"wrong verdicts that skip review rise from {(base.get('escaped_rate') or 0):.1%} to {m['escaped_rate']:.1%} of cases")
+        if candidate:
+            # Case by case as well as in total: trading two fixed cases for two broken ones is not "no worse".
+            loose = sorted(set(m["escaped_ids"]) - set(base["escaped_ids"]))
+            if loose:
+                passed = False
+                reasons.append(f"{len(loose)} case(s) would get a wrong verdict that skips review and does not today")
         if passed:
             reasons.append(f"no worse than {against}")
         if candidate and (m["review_rate"] or 0) > (base.get("review_rate") or 0) + REVIEW_TOLERANCE:

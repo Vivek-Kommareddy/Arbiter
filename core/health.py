@@ -62,8 +62,12 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
     # not been picked up again is waiting too.
     parked = store.select("cases", {"state": ("in", ["review", "prove"])}, columns=["case_id", "state", "updated_at"])
     seen = {w["subject"]: w for w in store.select("work", {"subject": ("in", [c["case_id"] for c in parked])}, columns=["subject", "state", "seen"])} if parked else {}
-    waiting += [c["updated_at"] for c in parked if c["updated_at"] and (seen.get(c["case_id"]) is None or
+    waiting += [c["updated_at"] for c in parked if c["updated_at"] and (seen.get(c["case_id"]) is None or seen[c["case_id"]]["state"] in ("queued", "leased") or
                 (seen[c["case_id"]]["state"] == "done" and seen[c["case_id"]]["seen"] != f"{c['state']}@{c['updated_at']}"))]
+    # A case at the proof step with nothing left for anyone to decide or send, and still not closed, is stuck.
+    proving = [c for c in parked if c["state"] == "prove"]
+    pending = {f["case_id"] for f in store.select("fixes", {"case_id": ("in", [c["case_id"] for c in proving]), "state": ("in", ["drafted", "proving", "awaiting_approval", "approved", "sending", "failed"])}, columns=["case_id"])} if proving else set()
+    waiting += [c["updated_at"] for c in proving if c["case_id"] not in pending and c["updated_at"] and c["updated_at"] < util.ago(minutes=30)]
     oldest = min(waiting, default=None)
     last_intake = next((a["time"] for a in store.select("activity_log", {"action": "intake.run"}, columns=["time", "detail"], order="time desc", limit=5)
                         if not (a["detail"] or {}).get("skipped")), None)
@@ -117,7 +121,7 @@ def targets(cfg, snap: dict) -> list[dict]:
         ("Share of investigations held for a person", "share", slo.get("held_for_person_share_max"), snap["cost"]["held_for_person_share"], "max"),
         ("Peak responses in one hour, against the design rate", "per hour", slo.get("design_rate_per_hour"), snap["intake"]["per_hour_peak"], "max"),
     ]
-    return [{"name": n, "unit": u, "target": t, "actual": a, "ok": None if a is None or t is None else a <= t} for n, u, t, a, _ in rows]
+    return [{"name": n, "unit": u, "target": t, "actual": a, "ok": None if a is None else a <= t} for n, u, t, a, _ in rows if t is not None]
 
 
 def check(store, cfg) -> dict:

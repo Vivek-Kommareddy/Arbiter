@@ -13,7 +13,7 @@ from agents.reader.agent import Reader
 from agents.steward import agent as steward
 from agents.tracer.agent import Tracer
 from agents.verifier.agent import Verifier
-from board.cases import priority, set_state
+from board.cases import clear_written, last_written, priority, set_state
 from core import approvals, controls, fixes as fixlib, learning, recalls, util
 from core.config import effective
 from core.log import activity, setting
@@ -23,7 +23,7 @@ CASE_AGENTS = [Reader(), Verifier(), Diagnoser(), Hunter(), Tracer()]   # the or
 ACTOR = "pipeline"
 
 
-def advance(store, cfg, platform, case_id: str, max_steps: int = 12, beat=None) -> str:
+def advance(store, cfg, platform, case_id: str, max_steps: int = 12, beat=None, mark: dict | None = None) -> str:
     """Move a case as far as it can go. `beat` is called before each step: it renews the worker's lease, or raises
     if the case is no longer this worker's, so a worker that was presumed dead writes nothing more."""
     for _ in range(max_steps):
@@ -31,10 +31,19 @@ def advance(store, cfg, platform, case_id: str, max_steps: int = 12, beat=None) 
             beat()
         cfg = effective(cfg, store)      # switches, budgets and thresholds are read again at every step
         case = store.get("cases", case_id)
+        if mark is not None:
+            # What this worker had seen when it began its last step. Anything that changes the case after this
+            # read, by anyone, makes the recorded version stale, and the case is then worked once more.
+            mark["seen"] = f"{case['state']}@{case['updated_at']}"
         step = STEPS.get(case["state"])
         if step is None or controls.stopped(store):
             return case["state"]
+        clear_written(case_id)
         if not step(store, cfg, platform, case):
+            if mark is not None and last_written(case_id):
+                # The step moved the case itself and stopped. The version to record is exactly the one it wrote,
+                # never a later read: a decision that lands right after must still look new.
+                mark["seen"] = last_written(case_id)
             return store.get("cases", case_id)["state"]
     return store.get("cases", case_id)["state"]
 
@@ -199,7 +208,17 @@ def second_look(store, cfg, case_id: str, reviewer: str, agrees: bool, reason: s
 
 def _act(store, cfg, platform, case) -> bool:
     ctx = Ctx(store, cfg, platform, case)
-    if not [f for f in store.select("fixes", {"case_id": case["case_id"]}) if f["type"] != "follow_up" and f["state"] != "rejected"]:
+    fixes = [f for f in store.select("fixes", {"case_id": case["case_id"]}) if f["type"] not in ("follow_up", "recall_notice")]
+    live = [f for f in fixes if f["state"] not in ("rejected", "reverted")]
+    rolled_back = any(f["state"] == "reverted" for f in fixes) and not [f for f in live if f["type"] not in steward.REPLY_TYPES]
+    if rolled_back:
+        # The fix was sent, made things worse and was rolled back, and a reviewer has confirmed the verdict. The
+        # problem is still there: draft again. A reply that was waiting for the old fix is withdrawn with it.
+        for f in live:
+            if f["state"] not in approvals.DONE:
+                store.update("fixes", {"fix_id": f["fix_id"]}, {"state": "rejected", "reason": "withdrawn: the fix it announced was rolled back"})
+        live = []
+    if not live:
         steward.draft(ctx, approvals.current_verdict(store, case["case_id"]), reply_only=(case["note"] or "").startswith("known pattern"))
     set_state(store, case["case_id"], "prove", ACTOR)
     return True
@@ -209,7 +228,7 @@ def _prove(store, cfg, platform, case) -> bool:
     """Prove each behaviour-changing fix, then let the drafts wait at the approval desk."""
     ctx = Ctx(store, cfg, platform, case)
     verdict = approvals.current_verdict(store, case["case_id"])
-    all_fixes = [f for f in store.select("fixes", {"case_id": case["case_id"]}, order="created_at asc") if f["type"] not in ("follow_up", "recall_notice")]
+    all_fixes = [f for f in store.select("fixes", {"case_id": case["case_id"]}, order="created_at asc") if f["type"] not in ("follow_up", "recall_notice") and f["state"] != "reverted"]
     primaries = [f for f in all_fixes if f["type"] not in steward.REPLY_TYPES or f["type"] == "explanation"]
     replies = [f for f in all_fixes if f["type"] == "reply"]
     for fix in primaries:
@@ -296,10 +315,10 @@ class Held:
 def _handle(store, cfg, platform, item) -> tuple[str, str]:
     from core import queue
     beat = queue.heartbeat(store, cfg, item)
-    state = advance(store, cfg, Held(platform, beat), item["subject"], beat=lambda: beat(True))
+    mark: dict = {}
+    state = advance(store, cfg, Held(platform, beat), item["subject"], beat=lambda: beat(True), mark=mark)
     beat(True)                                   # still ours: what is recorded below is this worker's own work
-    case = store.get("cases", item["subject"])
-    return state, f"{case['state']}@{case['updated_at']}"
+    return state, mark.get("seen") or ""
 
 
 def carry_on(store, cfg, platform, case_id: str) -> str:

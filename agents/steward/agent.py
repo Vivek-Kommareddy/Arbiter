@@ -35,7 +35,7 @@ def _num(v) -> str:
 def draft(ctx: Ctx, verdict: dict, reply_only: bool = False) -> list[dict]:
     """Write the drafts for a verdict to the board. Returns the new fix rows."""
     store, case, turn = ctx.store, ctx.case, ctx.turn
-    q = privacy.redact(turn.get("question") or "")
+    q = privacy.stored_question(store, turn)
     b = {f["claim"]: f["value"] for f in ctx.findings()}
     wrong, cause, region = b.get("answer_incorrect") or {}, b.get("context_cause") or {}, b.get("failure_region") or {}
     correct, sick, impact = b.get("answer_correct") or {}, b.get("source_unhealthy") or {}, b.get("impact") or {}
@@ -104,7 +104,7 @@ def draft(ctx: Ctx, verdict: dict, reply_only: bool = False) -> list[dict]:
 
 def draft_follow_up(ctx: Ctx) -> dict:
     """One question to the rater, asked only when its answer would change the verdict."""
-    q = privacy.redact(ctx.turn.get("question") or "")
+    q = privacy.stored_question(ctx.store, ctx.turn)
     row = _row(ctx.case, "follow_up", "The rater", "One question for the person who gave the feedback",
                f"You marked the answer to \"{q}\" as unhelpful. We checked it against the certified source and it matches. What figure were you expecting, and where does it come from?")
     ctx.store.insert("fixes", row)
@@ -113,8 +113,9 @@ def draft_follow_up(ctx: Ctx) -> dict:
 
 
 def draft_recall_notice(store, case: dict, recall: dict, question: str) -> dict:
+    question = privacy.stored_question(store, {"turn_id": recall.get("turn_id"), "question": question})
     row = _row(case, "recall_notice", "A person who used the answer", "Recall notice",
-               f"An answer you received and used has been found wrong.\n\nQuestion: \"{privacy.redact(question)}\"\nAnswer you received: {_num(recall.get('wrong_value'))}\n"
+               f"An answer you received and used has been found wrong.\n\nQuestion: \"{question}\"\nAnswer you received: {_num(recall.get('wrong_value'))}\n"
                f"Corrected figure: {_num(recall.get('corrected_value'))}\nWhat was wrong: {(case.get('sub_cause') or case.get('cause') or '').replace('_', ' ')}.\n\nPlease check anything you built or shared from this answer.")
     row["handoff_ref"] = recall["recall_id"]
     store.insert("fixes", row)

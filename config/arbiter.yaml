@@ -115,7 +115,64 @@ privacy:
   # Redaction is pattern based. It removes emails, phone, card and account numbers, ids, dates of birth, names after a
   # title or role word, and two capitalised words in a row. It cannot recognise every name. Business terms written
   # like names are listed here so they are kept.
-  known_terms: ["Medicare Advantage", "Net Revenue", "Gross Revenue", "Paid Claims", "Claim Denial", "Member Churn", "Active Members"]
+  # Business terms that are written like names and must be kept. A starter glossary: add your own plan names,
+  # sites, products and programmes. `python -m jobs.run redaction_audit` shows where to look.
+  known_terms:
+    - Medicare Advantage
+    - Net Revenue
+    - Gross Revenue
+    - Paid Claims
+    - Claim Denial
+    - Member Churn
+    - Active Members
+    - Accountable Care Organization
+    - Pharmacy Benefit Manager
+    - Accounts Receivable
+    - Accounts Payable
+    - Primary Care Physician
+    - Primary Care
+    - Skilled Nursing Facility
+    - Urgent Care
+    - Managed Care
+    - Third Party Administrator
+    - Diagnosis Related Group
+    - Star Rating
+    - Risk Adjustment Factor
+    - Specialty Pharmacy
+    - Individual Market
+    - Dual Eligible
+    - Member Portal
+    - Magnetic Resonance Imaging
+    - Total Knee Replacement
+    - Chronic Kidney Disease
+    - Length of Stay
+    - Net Promoter Score
+    - Generic Dispensing Rate
+    - Medical Loss Ratio
+    - Explanation of Benefits
+    - Prior Authorization
+    - Emergency Department
+    - Intensive Care Unit
+    - Long Term Care
+    - Home Health
+    - Behavioral Health
+    - Value Based Care
+    - Fee For Service
+    - Per Member Per Month
+    - Days Sales Outstanding
+    - Cost of Goods Sold
+    - Earnings Before Interest
+    - Year Over Year
+    - Blue Shield
+    - Blue Cross
+    - Pacific Northwest
+    - Puerto Rico
+    - Salt Lake City
+    - Fort Worth
+    - North Carolina
+    - South Carolina
+    - New Mexico
+    - New Hampshire
   retention_days: 90         # time-to-live of the restricted tier
   hash_salt_env: ARBITER_HASH_SALT
 

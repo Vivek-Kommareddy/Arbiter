@@ -116,6 +116,15 @@ def run(store, cfg) -> dict:
                 r[field] = text if r[field] else r[field]
             stats["redaction_withheld"] = stats.get("redaction_withheld", 0) + seen["withheld"]
             stats["redaction_second_pass_changed"] = stats.get("redaction_second_pass_changed", 0) + seen["changed"]
+        raw = {r["turn_id"]: r for r in new_turns}
+        for r in redacted:
+            first = privacy.redact(raw[r["turn_id"]]["question"]) if r["turn_id"] in raw else None
+            if first is not None and r["question"] != first:
+                # The model removed more, or the text was withheld. The key must not be built from words that
+                # were removed: keep the words that were stored, plus one tag for the question as a whole.
+                kept = "" if r["question"] == privacy.WITHHELD else util.pattern_key(r["question"])
+                r["pattern_key"] = (kept + " zq" + privacy._tag(raw[r["turn_id"]]["question"], "REMOVED")).strip()
+                raw[r["turn_id"]]["pattern_key"] = r["pattern_key"]
     store.insert("turns", new_turns)
     store.insert("turns_redacted", redacted)
     stats["turns"] = len(new_turns)
