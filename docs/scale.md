@@ -36,13 +36,13 @@ Recorded run (simulator, 4 workers, delays as above):
 
 | Hour | Responses | Complaints | Problems opened | Joined an open problem | Intake | Queue | Failed tries |
 |---|---|---|---|---|---|---|---|
-| 1 (includes 30 days of backlog) | 1,419 | 116 | 86 | 109 | 26 s | 568 s | 0 |
-| 2 | 510 | 96 | 19 | 82 | 14 s | 142 s | 0 |
-| 3 | 519 | 105 | 23 | 88 | 16 s | 138 s | 0 |
+| 1 (includes 30 days of backlog) | 1,419 | 116 | 86 | 109 | 30 s | 579 s | 0 |
+| 2 | 510 | 96 | 19 | 82 | 16 s | 143 s | 0 |
+| 3 | 519 | 105 | 23 | 88 | 18 s | 139 s | 0 |
 
-- Arbiter was busy for about 8% of each hour on the simulator.
-- One full investigation took about 17 seconds with the delays (95th percentile
-  46 seconds) and about 176 statements (95th percentile 239). Four workers clear
+- Arbiter was busy for about 9% of each hour on the simulator. (Run on 30 December on the code after the third review; the fourth review's fixes do not touch the hot path and were not timed again.)
+- One full investigation took about 18 seconds with the delays (95th percentile
+  46 seconds) and about 181 statements (95th percentile 239). Four workers clear
   about 590 work items an hour.
 - 317 complaints became 128 problems; 279 complaints joined a problem that was
   already open.

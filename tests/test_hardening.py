@@ -975,3 +975,62 @@ def test_grouping_tags_are_refused_without_the_salt_outside_the_simulator(monkey
     with pytest.raises(RuntimeError):
         privacy.key("claims for Priya Raman")
     monkeypatch.setattr(privacy, "_salt", None)
+
+
+# ---- fourth review ----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("text, gone", [("patient Okonkwo Home Health visits", ["Okonkwo"]), ("Dr. Raman Blue Shield visits", ["Raman"]),
+                                        ("Mr. Adeyemi Urgent Care bill", ["Adeyemi"]), ("member Zubeida Prior Authorization status", ["Zubeida"]),
+                                        ("claims for Priya Raman Blue Shield plan", ["Priya", "Raman"]), ("Okafor Mbeki Primary Care visits", ["Okafor", "Mbeki"])])
+def test_a_listed_term_protects_itself_and_not_the_name_beside_it(text, gone):
+    out = privacy.redact(text)
+    assert not [g for g in gone if g in out], out
+    assert any(term in out for term in ("Home Health", "Blue Shield", "Urgent Care", "Prior Authorization", "Primary Care")), out
+
+
+def test_a_name_at_a_cut_is_still_read_by_the_second_pass(world):
+    import json as _json
+    world.flags(hosted_models=True, redaction_model=True)
+    p = world.platform
+
+    def model(prompt, endpoint=None):
+        parts = prompt.split("\nTEXT ")[1:]
+        return _json.dumps({str(i + 1): (["zubeida"] if "zubeida" in part else []) for i, part in enumerate(parts)})
+    p.complete = model
+    text = "x" * (privacy.PIECE - 4) + " zubeida " + "net revenue by region " * 20
+    out, stats = privacy.second_pass([text], world.cfg, world.store, p)
+    assert "zubeida" not in out[0]
+
+
+def test_a_second_rollback_is_drafted_again_too(world):
+    _approved(world)
+    world.flags(outbound=True)
+    p = world.platform
+    approvals.release_held(world.store, world.base, p)
+    first = next(f for f in world.store.select("fixes") if f["state"] in approvals.DONE and approvals.type_policy(world.cfg, f["type"]).get("undoable"))
+    case_id = first["case_id"]
+    for round_ in (1, 2):
+        fix = next(f for f in world.store.select("fixes", {"case_id": case_id}) if f["state"] in approvals.DONE and approvals.type_policy(world.cfg, f["type"]).get("undoable"))
+        approvals.rollback(world.store, world.base, p, fix["fix_id"], "approver", "It made answers worse for the claims team.")
+        pipeline.review(world.store, world.base, p, case_id, "reviewer@example.invalid", "confirmed", "The verdict stands; the fix was wrong.")
+        pipeline.run(world.store, world.base, p)
+        waiting = [f for f in world.store.select("fixes", {"case_id": case_id, "state": "awaiting_approval"}) if f["type"] not in ("reply", "follow_up", "recall_notice")]
+        assert waiting, f"round {round_}: nothing was drafted again"
+        approvals.decide(world.store, world.base, p, waiting[0]["fix_id"], "approver@example.invalid", "approved", "Proof reviewed and the draft is correct.")
+        pipeline.run(world.store, world.base, p)
+
+
+def test_a_case_interrupted_by_the_stop_switch_is_worked_after_it_is_released(world):
+    case = world.store.select("cases", {"state": ("in", list(pipeline.STEPS))}, limit=1)[0]
+    world.store.update("cases", {"state": ("in", list(pipeline.STEPS)), "case_id": ("!=", case["case_id"])}, {"state": "learn"})
+    p, real = world.platform, world.platform.describe
+
+    def stop_during(question):
+        controls.set_stop(world.store, True, "admin", "testing the stop switch")
+        return real(question)
+    p.describe = stop_during
+    pipeline.run(world.store, world.base, p)
+    p.describe = real
+    assert world.store.get("cases", case["case_id"])["state"] in pipeline.STEPS
+    controls.set_stop(world.store, False, "admin", "test over")
+    pipeline.run(world.store, world.base, p)
+    assert world.store.get("cases", case["case_id"])["state"] not in ("open", "enrich", "investigate")

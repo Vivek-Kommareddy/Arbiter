@@ -56,7 +56,9 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
         b, a = both(q, "prove")
         failing["before_pass"] += b == "pass"
         failing["after_pass"] += a == "pass"
-        rows.append({"key": privacy.key(q), "set": "failing", "before": b, "after": a})
+        own = q == ctx.turn["question"]
+        rows.append({"key": ctx.case["pattern_key"] if own else ("zq" + privacy._tag(q, "REMOVED")) if cfg.flag("redaction_model") else privacy.key(q),
+                     "set": "failing", "before": b, "after": a})
 
     bench = {"total": 0, "before_pass": 0, "after_pass": 0, "regressions": 0}
     items = store.select("benchmark", {"state": "active"})

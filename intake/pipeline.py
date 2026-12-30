@@ -80,6 +80,7 @@ def run(store, cfg) -> dict:
     have = {name: {r["turn_id"] for r in store.select(name, {"turn_id": ("in", ids)}, columns=["turn_id"])} if ids else set()
             for name in ("turns", "turns_redacted", "signals")}
     done: set[str] = set()
+    questions: dict[str, str] = {}
     for t in traces:
         tid = str(t.get("trace_id") or "")
         if not tid or tid in done:
@@ -104,6 +105,7 @@ def run(store, cfg) -> dict:
         if tid not in have["turns"]:
             new_turns.append(row)
         if tid not in have["turns_redacted"]:
+            questions[tid] = question
             redacted.append({k: row[k] for k in ("turn_id", "time", "conversation_id", "channel", "person_hash", "team", "cited_assets", "agent", "status", "duration_ms", "pattern_key")}
                             | {"question": clean_q, "answer": privacy.redact(answer), "domain": domain_of(assets)})
         touched.add(row["conversation_id"])
@@ -118,13 +120,16 @@ def run(store, cfg) -> dict:
             stats["redaction_second_pass_changed"] = stats.get("redaction_second_pass_changed", 0) + seen["changed"]
         raw = {r["turn_id"]: r for r in new_turns}
         for r in redacted:
-            first = privacy.redact(raw[r["turn_id"]]["question"]) if r["turn_id"] in raw else None
-            if first is not None and r["question"] != first:
+            asked = questions[r["turn_id"]]
+            if r["question"] != privacy.redact(asked):
                 # The model removed more, or the text was withheld. The key must not be built from words that
                 # were removed: keep the words that were stored, plus one tag for the question as a whole.
                 kept = "" if r["question"] == privacy.WITHHELD else util.pattern_key(r["question"])
-                r["pattern_key"] = (kept + " zq" + privacy._tag(raw[r["turn_id"]]["question"], "REMOVED")).strip()
-                raw[r["turn_id"]]["pattern_key"] = r["pattern_key"]
+                r["pattern_key"] = (kept + " zq" + privacy._tag(asked, "REMOVED")).strip()
+                if r["turn_id"] in raw:
+                    raw[r["turn_id"]]["pattern_key"] = r["pattern_key"]
+                else:                   # the raw turn was stored by a run that died before this one: keep the two in step
+                    store.update("turns", {"turn_id": r["turn_id"]}, {"pattern_key": r["pattern_key"]})
     store.insert("turns", new_turns)
     store.insert("turns_redacted", redacted)
     stats["turns"] = len(new_turns)

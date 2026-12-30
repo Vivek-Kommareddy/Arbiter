@@ -20,6 +20,7 @@ export function Health() {
   if (!data) return <Loading />;
   const { intake, queue, latency, cost, targets, series, loadtest: lt } = data;
   const missed = targets.filter((t: any) => t.ok === false);
+  const design = targets.find((t: any) => t.unit === "per hour")?.target;      // found by what it is, never by its place in the list
   const retry = async (id: string) => {
     try { await api(`/health/work/${id}/retry`, { method: "POST" }); toast("Put back in the queue.", "good"); reload(); } catch (e: any) { toast(e.message, "critical"); }
   };
@@ -52,7 +53,7 @@ export function Health() {
       <div className="grid cols-2">
         <Glass><h2 style={{ marginBottom: 4 }}>Responses in each hour</h2><p className="faint" style={{ fontSize: 12.5, marginBottom: 10 }}>By the time the response was given. The dashed line is the rate this deployment is sized for.</p>
           <SlotBars label="Responses per hour" unit="responses" data={series.map((s: any, i: number) => ({ key: clock(s.hour + ":00:00Z"), tick: i % Math.ceil(series.length / 8) === 0 ? hourTick(s.hour) : undefined, value: s.responses }))}
-            reference={{ value: targets[4].target, label: `sized for ${num(targets[4].target)}` }} /></Glass>
+            reference={design ? { value: design, label: `sized for ${num(design)}` } : undefined} /></Glass>
         <Glass><h2 style={{ marginBottom: 4 }}>Problems opened and work finished</h2><p className="faint" style={{ fontSize: 12.5, marginBottom: 10 }}>If work finished falls behind problems opened for long, the queue grows.</p>
           <SlotLines label="Cases opened and work items finished per hour" unit="" slots={series.map((s: any) => hourTick(s.hour))}
             series={[{ name: "Problems opened", color: "var(--s1)", values: series.map((s: any) => s.cases) }, { name: "Work items finished", color: "var(--s2)", values: series.map((s: any) => s.worked) }]} /></Glass>

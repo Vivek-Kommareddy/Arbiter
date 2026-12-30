@@ -104,12 +104,22 @@ def _is_name(word: str) -> bool:
 
 def _spans(text: str) -> list[tuple[int, int, str]]:
     """Every span to remove, as (start, end, label). Earlier rules win where two overlap."""
-    keep, taken, out = _known_terms(), [], []
+    keep, taken, out, shield = _known_terms(), [], [], []
 
     def take(a, b, label):
-        if a < b and not any(a < y and x < b for x, y in taken):
-            taken.append((a, b))
-            out.append((a, b, label))
+        """Remove text[a:b], less any listed business term inside it. A term protects itself only: the name
+        standing next to "Blue Shield" is still removed."""
+        parts = [(a, b)]
+        for x, y in sorted(shield):
+            parts = [piece for p, q in parts for piece in ((p, min(q, x)), (max(p, y), q)) if piece[0] < piece[1]] if any(p < y and x < q for p, q in parts) else parts
+        for p, q in parts:
+            while p < q and not text[p].isalnum() and text[p] not in "+(":
+                p += 1
+            while q > p and not text[q - 1].isalnum() and text[q - 1] != ")":
+                q -= 1
+            if p < q and not any(p < y and x < q for x, y in taken):
+                taken.append((p, q))
+                out.append((p, q, label))
 
     for label, pattern in _SIMPLE:
         for m in pattern.finditer(text):
@@ -119,7 +129,7 @@ def _spans(text: str) -> list[tuple[int, int, str]]:
         at = low.find(term)
         while term and at >= 0:
             if (at == 0 or not low[at - 1].isalnum()) and (at + len(term) == len(low) or not low[at + len(term)].isalnum()):
-                taken.append((at, at + len(term)))
+                shield.append((at, at + len(term)))
             at = low.find(term, at + 1)
     for m in _AFTER_STRONG.finditer(text):                       # "patient john smith", "Dr. Garcia", "customer named ann lee"
         words = m.group(3).split()
@@ -143,7 +153,7 @@ def _spans(text: str) -> list[tuple[int, int, str]]:
         if run.lower() in keep or re.sub(r"(?:'s|’s)$", "", run).lower() in keep:
             continue
         if all(_plain(w) for w in words):                        # "San Francisco", "Operating Margin": leave it, and leave its words alone
-            taken.append((m.start(), m.end()))
+            shield.append((m.start(), m.end()))
             continue
         named = any(_is_name(w) or w.lower() in _GIVEN_ALSO_WORDS and len(words) > 1 and not all(_plain(x) for x in words) for w in words)
         if not named:
@@ -179,7 +189,8 @@ def _spans(text: str) -> list[tuple[int, int, str]]:
         if not _plain(m.group(1)) and m.group(1).lower() not in keep:
             take(m.start(1), m.end(1), "NAME?")
     for m in _LONE.finditer(text):                               # a given name by itself: "claims for maria last year"
-        if _is_name(m.group(1)) and m.group(1).lower() not in _GIVEN_ALSO_WORDS and m.group(1).lower() not in keep:
+        if _is_name(m.group(1)) and m.group(1).lower() not in _GIVEN_ALSO_WORDS and m.group(1).lower() not in keep \
+                and not any(x <= m.start(1) and m.end(1) <= y for x, y in shield):
             take(m.start(1), m.end(1), "NAME")
     for m in _NUMBER.finditer(text):
         take(m.start(), m.end(), "NUMBER")
@@ -278,7 +289,7 @@ def second_pass(texts: list[str], cfg, store, platform, batch: int = 20) -> tupl
         return texts, stats
     endpoint = llm.endpoint_for(cfg, "redaction")
     out = list(texts)
-    pieces = [(i, texts[i][k:k + PIECE]) for i, t in enumerate(texts) if t and _LABEL.sub("", t).strip() for k in range(0, len(t), PIECE)]
+    pieces = [(i, texts[i][k:k + PIECE + OVERLAP]) for i, t in enumerate(texts) if t and _LABEL.sub("", t).strip() for k in range(0, len(t), PIECE)]
     spans: dict[int, set] = {}
     bad: set[int] = set()
     for start in range(0, len(pieces), batch):
@@ -322,7 +333,7 @@ def second_pass(texts: list[str], cfg, store, platform, batch: int = 20) -> tupl
     return out, stats
 
 
-PIECE = 1800      # characters of one text shown to the model at a time; a longer text is read in pieces, all of them
+PIECE, OVERLAP = 1800, 220     # a long text is read in pieces, all of them, each running past the cut by more than the longest span
 
 
 _terms: set | None = None

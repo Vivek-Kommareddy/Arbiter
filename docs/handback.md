@@ -10,7 +10,7 @@ One repository, one configuration file (`config/arbiter.yaml`), one bundle
 
 ## 2. Tests on invented data
 
-`python -m pytest -q` : **213 passed** (84 at the first hand-back). No production data was used; the
+`python -m pytest -q` : **222 passed** (84 at the first hand-back). No production data was used; the
 invented company is in `fixtures/`.
 
 ## 3. Exit tests
@@ -120,9 +120,14 @@ not to trust the author, and tried to break the code with their own scripts.
 | 1 | security and privacy; parallel work and data integrity; Databricks readiness | not approvable | one queue row per case, sending exactly once, intake that survives a crash, statement limits and `MERGE` for Delta, schema upgrades, role checks on every staff route, the five-person floor, the evaluation gate, the runbook |
 | 2 | correctness and operations; security and privacy | blockers remain | cases stalling after a late send, a step outlasting its lease, redaction rebuilt, a second redaction pass by a hosted model, roles owned by the deploy, request targets fixed at deploy, honest rollback, health blind spots |
 | 3 | one reviewer, both areas, own redaction corpus | **no blocker for a supervised pilot on a non-production workspace with synthetic or de-identified data**; twelve should-fix items | all twelve: questions that differ by a number or a named person no longer group, a lost lease stops every writer, rolled-back cases are drafted again, the gate compares case by case, the second pass fails closed in every branch, grouping tags need the salt |
+| 4 | one reviewer, the round-3 changes only | sound for the pilot; eight findings | all eight: a glossary term protects only itself, withheld keys, overlapping pieces in the second pass, repeat rollbacks, the nightly rule, cases interrupted by the stop switch |
 
-213 tests pass; 79 of them were written in this pass, each for a defect a
-reviewer found. The fixes of round 3 have been tested but not reviewed again.
+222 tests pass; 88 of them were written in this pass, each for a defect a
+reviewer found. A fourth reviewer then read only the round-3 changes: "sound for that pilot",
+with eight findings, three of them to fix before real text is redacted (a
+listed business term shielding the name beside it, a withheld text still
+leaving its words in a grouping key, a name cut in two by the second pass).
+All eight are fixed and tested. Those last fixes have not been reviewed again.
 
 ### The sign-off
 

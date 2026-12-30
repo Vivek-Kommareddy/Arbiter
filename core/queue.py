@@ -176,7 +176,7 @@ def renew(store, cfg, item: dict) -> None:
 
 
 def heartbeat(store, cfg, item: dict):
-    """A function to call before every step and every platform call. It proves, at most once every sixth of the
+    """A function to call before every step and every platform call. It proves, at most once every twelfth of the
     lease, that the case is still this worker's, and raises LostLease if it is not. A single platform call is
     capped well under the lease (core/databricks_platform.py), so no write can follow a lost lease."""
     lease = int(_cfg(cfg, "lease_seconds", 1800))

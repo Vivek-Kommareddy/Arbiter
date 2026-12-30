@@ -37,6 +37,8 @@ def advance(store, cfg, platform, case_id: str, max_steps: int = 12, beat=None, 
             mark["seen"] = f"{case['state']}@{case['updated_at']}"
         step = STEPS.get(case["state"])
         if step is None or controls.stopped(store):
+            if step is not None and mark is not None:
+                mark["seen"] = ""        # stopped with work left: nothing was seen through, so it is queued again
             return case["state"]
         clear_written(case_id)
         if not step(store, cfg, platform, case):
@@ -181,7 +183,8 @@ def review(store, cfg, platform, case_id: str, reviewer: str, outcome: str, reas
     for fix in store.select("fixes", {"case_id": case_id}):     # an unanswered follow-up question is withdrawn
         if fix["type"] == "follow_up" and fix["state"] in ("drafted", "awaiting_approval"):
             store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "rejected", "reason": "withdrawn: the case was reviewed"})
-    if outcome == "closed_no_action" or any(f["state"] == "rejected" and f["type"] not in ("follow_up",) for f in store.select("fixes", {"case_id": case_id})):
+    if outcome == "closed_no_action" or any(f["state"] == "rejected" and f["type"] not in ("follow_up",) and not str(f["reason"] or "").startswith("withdrawn:")
+                                            for f in store.select("fixes", {"case_id": case_id})):
         set_state(store, case_id, "close", reviewer, note="closed by a reviewer without further action")
     else:
         set_state(store, case_id, "act", reviewer)
@@ -215,8 +218,8 @@ def _act(store, cfg, platform, case) -> bool:
         # The fix was sent, made things worse and was rolled back, and a reviewer has confirmed the verdict. The
         # problem is still there: draft again. A reply that was waiting for the old fix is withdrawn with it.
         for f in live:
-            if f["state"] not in approvals.DONE:
-                store.update("fixes", {"fix_id": f["fix_id"]}, {"state": "rejected", "reason": "withdrawn: the fix it announced was rolled back"})
+            if f["state"] in ("drafted", "awaiting_approval"):      # never one that is approved, being sent or sent
+                store.update("fixes", {"fix_id": f["fix_id"], "state": f["state"]}, {"state": "rejected", "reason": "withdrawn: the fix it announced was rolled back"})
         live = []
     if not live:
         steward.draft(ctx, approvals.current_verdict(store, case["case_id"]), reply_only=(case["note"] or "").startswith("known pattern"))

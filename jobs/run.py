@@ -71,7 +71,7 @@ def failed(name: str, result: dict) -> str | None:
     if name == "gate" and result.get("passed") is False:
         return "the compliance gate is not passed"
     if name == "evals" and result.get("passed") is False:
-        return "the nightly evaluation is worse than the reference: " + "; ".join(result.get("reasons") or [])
+        return "the nightly evaluation did not pass: " + "; ".join(result.get("reasons") or [])
     if name == "health" and result.get("breached"):
         return "service targets missed: " + ", ".join(result["breached"])
     if name in ("worker", "investigate") and (result.get("failed_dead") or result.get("failed_unrecorded") or result.get("set_aside_by_reaper")):

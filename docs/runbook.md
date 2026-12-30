@@ -181,6 +181,17 @@ new tables, adds new columns and reports what it added. It never rewrites data.
   and old agent threads. Kept: verdicts, fixes and their drafts, recalls,
   precedents, the labelled set, the benchmark and the activity log
   (`docs/security.md`).
+- The nightly evaluation fails for two different reasons, and the alert says
+  which: a case that used to be decided correctly no longer is (a regression:
+  look at the last change), or the rules decide more than 8% of the labelled
+  cases wrongly (a standing measure: the rules need work, usually after many
+  overturned reviews; nothing broke last night).
+- Grouping keys are built from the redacted question. Changing `privacy.known_terms`,
+  the salt, or upgrading across a version that changes how keys are built
+  (this one did: numbers are now part of the key) means new complaints stop
+  joining cases, precedents and benchmark items opened under the old keys. Old
+  cases still close normally. Make glossary changes early in a pilot, and
+  expect one duplicate case per recurring problem after a change.
 - `python -m jobs.run redaction_audit` counts stored text that still looks
   like an identifier and lists turn ids for a reviewer to open. It is a lower
   bound: it cannot see a lower-case name. Run it on the first day of real
