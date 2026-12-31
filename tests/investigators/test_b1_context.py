@@ -106,7 +106,8 @@ def test_the_year_so_far_is_the_year_up_to_today_and_not_up_to_some_day():
 
 @pytest.mark.parametrize("sql, earlier", [
     (SQL.replace("orders_certified", "orders_west"), BEFORE),                                                                      # the table itself holds only the west
-    (SQL + " AND o.region_id = 7", ("What was net revenue in February for West?", FEB + " AND o.region_id = 7"))])               # the west by its number, as before
+    (SQL + " AND o.region_id = 7", ("What was net revenue in February for West?", FEB + " AND o.region_id = 7")),               # the west by its number, as before
+    (SQL + " AND o.area_cd = 'R7'", ("What was net revenue in February for West?", FEB + " AND o.area_cd = 'R7'"))])
 def test_a_segment_that_a_table_or_a_code_may_hold_is_not_called_lost(sql, earlier):
     assert slips(follow(sql, earlier=(earlier,))) == set()
 

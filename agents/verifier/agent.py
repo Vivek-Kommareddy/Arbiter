@@ -81,6 +81,8 @@ class Verifier(Agent):
             return cannot("route_failed")           # two routes disagree and the answer follows one of them: the Reconciler says so
         confirmed = same(second.value, v.value) if second.value is not None else None
         factor = next((f for f in SCALES if given and same(given * f, v.value)), None)
+        if factor in (100.0, 0.01) and stated == "percent" and held is None:
+            return cannot("scale")                  # "250%" and a check of 2.5: a fraction, or a hundredth of it?
         if factor and confirmed:
             return [self._scale(factor, theirs, bool(stated or said.scale), ev, spent)]
         if factor and confirmed is None:
@@ -129,8 +131,8 @@ _KINDS = {"region", "state", "country", "market", "segment", "area", "territory"
 
 def _name(text) -> tuple[str, ...]:
     """A name as its words, in any script, without accents or case and without the word for its kind: "West" for "west region"."""
-    plain = "".join(c for c in unicodedata.normalize("NFKD", str(text)) if not unicodedata.combining(c)).casefold()
-    words = re.findall(r"[^\W_]+", plain)
+    plain = re.sub(r"[\u0300-\u036f]", "", unicodedata.normalize("NFKD", str(text))).casefold()      # an accent, and never the vowel signs of another script
+    words = "".join(c if c.isalnum() or unicodedata.category(c)[0] == "M" else " " for c in plain).split()
     return tuple(w for w in words if w not in _KINDS | {"the", "only"}) or tuple(words)
 
 

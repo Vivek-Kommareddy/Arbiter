@@ -51,7 +51,7 @@ def test_a_name_that_leads_to_no_one_table_is_never_called_open(cited, sql, dark
 PAY = "main.hr.pay"
 
 
-@pytest.mark.parametrize("sql", ["SELECT ### FROM main.hr.pay WHERE", "SELECT SUM(x) FROM IDENTIFIER(:t)", "SELECT SUM(x) FROM main.hr.pay_fn(1)", "SELECT SUM(x) FROM delta.`/mnt/x`", "SELECT SUM(x) FROM read_files('/v')", "SELECT main.hr.pay_fn(x) FROM " + TABLE,
+@pytest.mark.parametrize("sql", ["SELECT ### FROM main.hr.pay WHERE", "SELECT SUM(x) FROM IDENTIFIER(:t)", "SELECT SUM(x) FROM main.hr.pay_fn(1)", "SELECT SUM(x) FROM delta.`/mnt/x`", "SELECT SUM(x) FROM json.`sales.data`", "SELECT SUM(x) FROM read_files('/v')", "SELECT main.hr.pay_fn(x) FROM " + TABLE,
                                  f"SELECT SUM(x) FROM {TABLE} WHERE k IN (SELECT k FROM IDENTIFIER(:t))", "x" * 50_000])
 def test_no_policy_is_never_said_of_a_statement_whose_tables_are_not_all_known(sql):
     found = run(A, desk(sql=sql, policies={TABLE: policy(TABLE, "open")}))

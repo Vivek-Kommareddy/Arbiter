@@ -14,6 +14,7 @@ cannot be finished within its budget is not begun, because half a sum says nothi
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import replace
 
@@ -135,7 +136,7 @@ class _Purse:
     def run(self, spec: RecomputeSpec) -> float | None:
         v = self.ctx.recompute(spec)
         self.spent, self.price = self.spent + v.cost, max(self.price, v.cost)       # the first tells what the next will cost
-        return v.value
+        return v.value if v.value is not None and math.isfinite(v.value) else None
 
     def total(self, terms: list) -> float | None:
         """The declared arithmetic, worked out: [(sign, spec)] added up, or {"over": [a, b], "scale": s}. None when any part is missing."""

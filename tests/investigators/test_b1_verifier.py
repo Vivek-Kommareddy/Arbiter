@@ -115,9 +115,9 @@ def of_segment(name, metric="net_revenue"):
 
 
 @pytest.mark.parametrize("asked, checked, same", [
-    ("West", "west region", True), ("West", "WEST", True), ("the West", "West", True), ("Österreich", "osterreich", True), ("North-East", "northeast", True), ("東京", "東京", True), ("Tier 1", "tier 1", True),
+    ("West", "west region", True), ("West", "WEST", True), ("the West", "West", True), ("Österreich", "Osterreich", True), ("Osterreich", "Österreich", True), ("North-East", "northeast", True), ("東京", "東京", True), ("Tier 1", "tier 1", True),
     ("Virginia", "West Virginia", False), ("West Virginia", "Virginia", False), ("North", "North East", False), ("America", "Latin America", False), ("Retail", "Retail Online", False), ("Tier 1", "Tier 1 Plus", False),
-    ("東京", "大阪", False), ("Region", "State", False)])
+    ("東京", "大阪", False), ("कल", "काल", False), ("ひか", "ひが", False), ("Straße 5", "strasse 5", True), ("Region", "State", False)])
 def test_a_longer_name_is_another_segment(asked, checked, same):
     question, said = of_segment(asked)
     for figure in (1000.0, 400.0):          # whether or not the check agrees with the answer
@@ -141,11 +141,12 @@ def test_a_segment_the_question_names_and_no_admin_listed_is_what_was_asked_for(
 @pytest.mark.parametrize("metric, definition, other", [
     ("net_revenue", "net_sales", False), ("net_revenue", "rev_net", False), ("net_revenue", "sum_net_amount", False), ("orders_count", "number_of_orders", False), ("avg_order_value", "average_order_value", False), ("net_revenue", "net_amount", False),
     ("net_revenue", "main.sales.revenue_view", False), ("denial_rate", "pct_denied", False), ("net_revenue", "gross_revenue", True), ("net_revenue", "gross_sales", True), ("average_order_value", "net_order_value", True), ("paid_claims", "denied_claims", True),
-    ("net_revenue", "bookings", True), ("net_revenue", "arr", True), ("net_revenue", "finance_view", True)])
+    ("net_revenue", "gross_booked", False),                                  # what an admin named the measure is its name, whatever words are in it
+    ("net_revenue", "bookings", True), ("net_revenue", "arr", True), ("net_revenue", "finance_view", True), ("net_revenue", "sales_view", False)])
 def test_a_check_is_of_another_metric_only_when_its_name_is_known_to_be_another(metric, definition, other):
-    """`bookings` is a configured metric, `arr` the word for it, and `finance_view` a second certified definition; the other names are nobody's."""
-    config = {"endpoints": {"verifier_metric_views": {"net_revenue": {"view": TABLE, "measure": "net_amount"}, "bookings": {"view": TABLE, "words": ["arr"]}}}}
-    c = desk(config=config, said=Asked("What was net revenue last month?", metric, "last_month", "2026-03-01", "2026-04-01"), check=Verified(1000.0, "sim", None, 0.1, definition=definition), defs=[Definition("finance_view", TABLE, "x", "sum")])
+    """`bookings` is a configured metric, `arr` the word for it, and `finance_view` a second certified definition beside the default `sales_view`; the other names are nobody's."""
+    config = {"endpoints": {"verifier_metric_views": {"net_revenue": {"view": TABLE, "measure": "net_amount", "words": ["gross booked"]}, "bookings": {"view": TABLE, "words": ["arr"]}}}}
+    c = desk(config=config, said=Asked("What was net revenue last month?", metric, "last_month", "2026-03-01", "2026-04-01"), check=Verified(1000.0, "sim", None, 0.1, definition=definition), defs=[Definition("finance_view", TABLE, "x", "sum"), Definition("sales_view", TABLE, "x", "sum", is_default=True)])
     claim, v = only(run(V, c))
     assert (claim, v.get("reason")) == (("answer_unverifiable", "route_failed") if other else ("answer_correct", None))
 
@@ -189,7 +190,7 @@ RATE = {"question": "What was the denial rate last month?", "said": Asked("What 
     ("12.5%", 0.125, None, "answer_correct"), ("12.5%", 0.125, "fraction", "answer_correct"), ("250 basis points", 0.025, None, "answer_correct"), ("250 basis points", 2.5, None, "answer_correct"),
     ("250 basis points", 0.025, "ratio", "answer_correct"), ("0.5%", 0.005, "fraction", "answer_correct"), ("0.5%", 0.5, "percent", "answer_correct"), ("140%", 1.4, "ratio", "answer_correct"),
     ("14%", 0.125, None, "answer_incorrect"), ("0.5%", 0.5, "fraction", "unit_or_scale_mismatch"), ("12.5%", 0.125, "percent", "unit_or_scale_mismatch"),
-    ("0.5%", 0.5, None, "answer_unverifiable")])                  # half a percent, or a half?
+    ("0.5%", 0.5, None, "answer_unverifiable"), ("250%", 2.5, None, "answer_unverifiable"), ("2.5%", 250.0, None, "answer_unverifiable")])                  # half a percent, or a half?
 def test_a_percentage_and_the_fraction_it_stands_for_are_one_figure(text, checked, unit, claim):
     c = desk(f"The denial rate last month was {text}.", check=Verified(checked, "sim", None, 0.1, unit=unit), path=route(measure="denied", aggregate="avg"), figures={"denied": checked}, **RATE)
     found, v = only(run(V, c))
@@ -330,3 +331,10 @@ def test_a_gap_is_charged_to_the_agent_that_left_it_and_to_nobody_after_it():
     assert "could_not_check" not in run(V, c)
     c.gaps = [{"what": "lineage", "reason": "no_access"}]
     assert "could_not_check" not in run(V, c)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_a_check_that_is_no_number_is_no_check(bad):
+    assert only(run(V, desk(check=Verified(bad, "sim", None, 0.1)))) == ("answer_unverifiable", {"reason": "route_failed"})
+    assert only(run(V, desk(check=Verified(bad, "sim", None, 0.1), path=route(), figures={"net_amount": 1000.0})))[0] == "answer_correct"
+    assert only(run(V, desk(check=Verified(bad, "sim", None, 0.1), path=route(), figures={"net_amount": bad})))[1] == {"reason": "route_failed"}

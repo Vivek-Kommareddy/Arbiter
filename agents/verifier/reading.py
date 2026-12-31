@@ -105,8 +105,6 @@ class _Told:
         if all(days):
             return "asked" if days[0] == days[1] else "other"
         names = {mine, period}
-        if names == {"last_year", "a_year_ago"}:
-            return ""
         return "other" if all(re.fullmatch(rf"(?:last|this|next)_{_UNIT}|{_UNIT}_before_last|a_year_ago", p or "") for p in names) else ""
 
 
@@ -312,7 +310,7 @@ def _plainly(text: str, told: _Told) -> str:
         if told.of(token) == "asked" and not _bare(token) and not re.search(r"\d", text[start:end]) or token in told.periods and re.match(r"last_\d", token):
             end += 2 if text[end:end + 2].lower() == "'s" else 0
             after_figure = re.search(r"\d\s$", text[:start])          # "was 3,082 last month": without a comma the word after a figure is read as what it counts
-            text = text[:start - 1] + ", then" + text[end:] if after_figure else text[:start] + "then" + text[end:]
+            text = text[:start - 1] + ", then" + text[end:] if after_figure else text[:start] + ("figure" if re.match(r"\s?:", text[end:]) else "then") + text[end:]         # "Last month: 5,000" is a label that names no other thing
     return text
 
 

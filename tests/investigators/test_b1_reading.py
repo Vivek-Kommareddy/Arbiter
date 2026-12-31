@@ -31,6 +31,7 @@ def read(text, question=Q, metric="net_revenue", unit="usd", segment=None, dates
     ("The previous month brought in $5,000. So far this month net revenue is $6,000.", Q, 5000),
     ("During the prior month net revenue was $5,000. As of today the current month shows $6,000.", Q, 5000),
     ("Previous month net revenue: $5,000.\nYear to date net revenue: $41,000.", Q, 5000),
+    ("Previous month: 5,000. Current month: 6,000.", Q, 5000), ("Last month: 5,000", Q, 5000),
     ("Previous month - $5,000\nThis month - $6,000", Q, 5000),
     ("Net revenue is 6,000 this month; last month it was 5,000.", Q, 5000),
     ("Net revenue was $6,000 this month, up from $5,000 last month.", Q, 5000),
@@ -41,7 +42,9 @@ def read(text, question=Q, metric="net_revenue", unit="usd", segment=None, dates
     ("Net revenue last month was $5,000. In the same month last year it was $4,000.", Q, 5000),
     ("The previous quarter came to $5,000. This quarter to date is $6,000.", "What was net revenue last quarter?", 5000),
     ("Net revenue rose from $5,000 last month to $6,000 this month.", "What was net revenue this month?", 6000),
+    ("Net revenue was 6,000 this month, up from 5,000 last month.", Q, 5000), ("6,000 this month, 5,000 last month That covers 340 suppliers.", Q, 5000),
     # it cannot be told, so there is no figure
+    ("| Period | Net revenue |\n|---|---|\n| Last month | $5,000 |\n| Adjusted | $4,800 |", Q, None),
     ("Last month was slow. The previous month came to $9. Net revenue was $5.", Q, None),        # "previous" to now, or to last month?
     ("The month before came to $4,000. Net revenue now stands at $6,000.", Q, None),             # the month before this one is the one asked about
     ("Prior month: $9. Net revenue was $5.", Q, None),
@@ -61,6 +64,7 @@ def test_the_figure_taken_is_the_one_named_for_the_period_asked_about(text, ques
 def test_a_month_by_its_name_is_last_month_once_the_day_of_the_question_is_known(text, figure):
     march = Interval(date(2026, 3, 1), date(2026, 4, 1))
     assert read(text, dates=DATES, asked=march) in ((figure, None) if "Net revenue was" in text else (figure,))
+    assert read(text, "What was net revenue?", dates=DATES, asked=march) in (figure, None if "Net revenue was" in text else figure)          # the period may come from the conversation
     assert read(text) in (figure, None)          # without the day it may stay open, and is never another figure
 
 
@@ -75,7 +79,7 @@ def test_a_count_of_something_nobody_asked_about_is_no_answer(text, unit):
 
 @pytest.mark.parametrize("text, question, metric, allowed", [
     ("Of 340 people, 12 signed up.", "How many signups last month?", "signups", (12, None)), ("In 340 orders, 12 were returned.", "How many orders were there last month?", "orders", (340, None)),
-    ("Of 340 orders, 12 parcels were late.", "How many orders were late last month?", "orders", (None,)), ("Of 340 orders, 12 arrived late.", "How many orders were late last month?", "orders", (12, None)),
+    ("Of 340 orders, 12 parcels were late.", "How many orders were late last month?", "orders", (None,)), ("340 orders, 12 arrived late.", "How many orders were late last month?", "orders", (12, None)), ("Of 340 orders, 12 arrived late.", "How many orders were late last month?", "orders", (12, None)),
     ("Across 12 branches, 3 are being refitted.", "How many branches are open?", "branches", (None,)), ("340 active customers in 12 regions.", "How many active customers did we have last month?", "active_customers", (340,))])
 def test_a_count_of_what_was_asked_about_is_never_swapped_for_its_neighbour(text, question, metric, allowed):
     assert read(text, question, metric, None) in allowed
@@ -83,10 +87,11 @@ def test_a_count_of_what_was_asked_about_is_never_swapped_for_its_neighbour(text
 
 def test_the_word_on_the_next_line_is_not_what_a_figure_counts():
     assert read("Net revenue: $5,000\nAdjusted by finance", "What was net revenue?") == 5000
-    assert read("Net revenue: 5,000\nAverage revenue: 40", "What was net revenue?") in (5000, None)
+    assert read("Net revenue: 5,000\nAdjusted by finance", "What was net revenue?") == 5000
 
 
 def test_a_total_counts_only_under_the_metrics_own_name():
+    assert read("Net revenue last month by half: first half $44, second half $56. Total: $100.") == 100
     assert read("Net revenue by half: first $44, second $56. Total: $100.") == 100
     assert read("Gross $160, refunds $60. Total: $220.") is None
     assert read("Net revenue: this month $44, last month $56. Total: $100.") != 100          # the total of two periods is no answer for one
