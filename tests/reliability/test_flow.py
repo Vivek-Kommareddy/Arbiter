@@ -730,7 +730,7 @@ def test_every_cause_reaches_the_steward_and_none_is_dropped_in_silence(one, mon
     store, case, platform = one
     from rules import engine
     real, given = engine.decide, []
-    causes = [{"cause": "ai_wrong:wrong_source", "asset": "a.b.c"}, {"cause": "ai_wrong:wrong_time_window", "asset": "x.y.z"}]
+    causes = [{"cause": "ai_wrong:wrong_source", "asset": "a.b.c", "basis": "experiment"}, {"cause": "ai_wrong:wrong_time_window", "asset": "x.y.z", "basis": "experiment"}]
     monkeypatch.setattr(engine, "decide", lambda *a, **k: {**real(*a, **k), "contributing": causes})
     draft = pipeline.steward.draft
     monkeypatch.setattr(pipeline.steward, "draft", lambda ctx, verdict, **k: given.append(verdict) or draft(ctx, verdict, **k))
@@ -744,7 +744,7 @@ def test_a_draft_for_each_cause_leaves_no_note_and_is_proved_against_its_own(one
     store, case, platform = one
     from rules import engine
     real, proved = engine.decide, []
-    monkeypatch.setattr(engine, "decide", lambda *a, **k: {**real(*a, **k), "contributing": [{"cause": "ai_wrong:wrong_time_window"}]})
+    monkeypatch.setattr(engine, "decide", lambda *a, **k: {**real(*a, **k), "contributing": [{"cause": "ai_wrong:wrong_time_window", "asset": None, "basis": "experiment"}]})
     draft = pipeline.steward.draft
 
     def both(ctx, verdict, **k):

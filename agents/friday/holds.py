@@ -41,15 +41,6 @@ def _compound(b, v: dict, approved) -> bool:
         return len(beside) > 1
     if v["verdict"] == "data_wrong" and seen:
         return True
-    if beside:
-        settled = v["basis"] == "experiment" and all(c["basis"] == "experiment" and _names(c["cause"]) in (*approved, "data_wrong") for c in beside)
-        return not (settled and engine.read_whole(b) and not doubts)
-    if v["verdict"] != "ai_wrong" or v["basis"] != "experiment" or "answer_incorrect" not in b:
-        return False
-    if v["sub_cause"] in engine.repaired(b) or v["sub_cause"] == "should_have_asked" or b["context_cause"].get("experiment") == "access_removed":
-        return False                          # with this one thing put right the figure came right: nothing else is wrong
-    if not engine.read_whole(b):              # what was not read may hold another
-        return "sql_diff" in b
     # A part the route says nothing about cannot be compared in any case of this workspace: it is no doubt about this one. A
     # measure nobody defined is: the wrong figure may come from there.
     doubts = {p: d for p, d in doubts.items() if d.get("expected") or d.get("expected_start") or p == "measure" and v["sub_cause"] != "missing_knowledge"}
@@ -57,6 +48,15 @@ def _compound(b, v: dict, approved) -> bool:
         m = doubts["measure"]
         if m.get("expected") and m.get("found") in (m["expected"], *engine.ROW_COUNT):
             doubts = {p: d for p, d in doubts.items() if p != "measure"}
+    if beside:
+        settled = v["basis"] == "experiment" and all(c.get("basis") == "experiment" and _names(c["cause"]) in (*approved, "data_wrong") for c in beside)
+        return not (settled and engine.read_whole(b) and not doubts)
+    if v["verdict"] != "ai_wrong" or v["basis"] != "experiment" or "answer_incorrect" not in b:
+        return False
+    if v["sub_cause"] in engine.repaired(b) or v["sub_cause"] == "should_have_asked" or b["context_cause"].get("experiment") == "access_removed":
+        return False                          # with this one thing put right the figure came right: nothing else is wrong
+    if not engine.read_whole(b):              # what was not read may hold another
+        return "sql_diff" in b
     return bool(doubts)
 
 

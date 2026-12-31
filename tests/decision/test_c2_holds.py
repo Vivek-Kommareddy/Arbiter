@@ -49,6 +49,8 @@ BOARDS = {
     "another table, the same column": (SOURCE, set()),
     "another table and another column on it": (SOURCE[:3] + [part("measure", "cannot_tell", "amount", "fee"), SOURCE[-1]], {"compound_cause"}),
     "two differences, both approved causes": (WINDOW + [part("source", expected=T, found=RAW)], set()),
+    "two differences, and a part the route does not describe": (WINDOW + [part("source", expected=T, found=RAW), part("aggregate", "cannot_tell", found="sum")], set()),
+    "two differences, and a described part that could not be told": (WINDOW + [part("source", expected=T, found=RAW), part("filter", "cannot_tell", "region", "region")], {"compound_cause"}),
     "a difference no admin has approved a cause for": (WINDOW + [part("filter", expected="region")], {"compound_cause"}),
     "a second part that could not be told": (WINDOW + [part("filter", "cannot_tell", "region", "region")], {"compound_cause"}),
     "a part the route does not describe": (WINDOW + [part("aggregate", "cannot_tell", found="sum")], set()),
@@ -205,3 +207,11 @@ def test_what_the_sceptic_breaks_is_not_ruled_out_by_anything_else(make_world, m
     said = [m["payload"]["outcome"] for m in w.store.select("messages", {"case_id": "case_x", "kind": "rebuttal"})]
     assert said and set(said) == ({"stands"} if outcome == "broke" else {"refuted"})
     assert (state == "review" and "sceptic_broke_it" in w.verdict(cid)["review_reasons"]) == (outcome == "broke")
+
+
+def test_a_cause_that_does_not_say_how_it_was_established_is_held_and_crashes_nothing():
+    v = {**look(*WINDOW)[0], "contributing": [{"cause": "ai_wrong:wrong_source"}]}
+    board = [{"agent": "x", "claim": c, "value": value, "confidence": k} for c, value, k in WINDOW]
+    assert holds.reasons(board, v) == ["compound_cause"]
+    v["contributing"] = [{"cause": "ai_wrong:wrong_source", "basis": "experiment"}]
+    assert holds.reasons(board, v) == []

@@ -53,7 +53,7 @@ def could_matter(agent: str, findings: list[dict], rules: dict, precedents: list
     def end(board: list[dict]) -> tuple:
         v = decide(board, rules, precedents, threshold)
         asked = bool(held or v["needs_review"] or holds.reasons(board, v, approved, **about)) or bool(v["sub_cause"] and v["sub_cause"] not in approved)
-        fixed = {(c["cause"], c["asset"]) for c in v["contributing"]} if v["verdict"] != "unresolved" else set()      # nothing is drafted for a case nobody settled
+        fixed = {(c["cause"], c.get("asset")) for c in v["contributing"]} if v["verdict"] != "unresolved" else set()      # nothing is drafted for a case nobody settled
         return v["verdict"], v["sub_cause"], asked, fixed
     now = end(findings)
     return any(end([*findings, *more]) != now for more in answers)

@@ -283,7 +283,7 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     decided = engine.decide(findings, rules, precedents=ruled, review_threshold=threshold)
     if not settled:      # a ruling or a shipped fix that covers this case was made by people who saw its evidence
         hold += holds.reasons(findings, decided, approved, **_about(ctx))
-    hold += _compare(store, cfg, case, belief, decided, settled)
+    hold += _compare(store, cfg, case, belief, findings, settled, decided)
     _brief(store, cfg, platform, case_id, belief, findings, hold)
     hold = list(dict.fromkeys(hold))
     if set(hold) - set(HOLD_REASONS):
@@ -385,8 +385,9 @@ def _about(ctx) -> dict:
     return {"turn": ctx.turn, "metric": ctx.context().metric, "turns_used": ctx.asked().turns_used or 1}
 
 
-def _compare(store, cfg, case, belief, v, settled) -> list[str]:
+def _compare(store, cfg, case, belief, findings, settled, decided: dict | None = None) -> list[str]:
     """The rules decide. FRIDAY only says whether its belief agrees, and sends real disagreement to a person."""
+    v = decided or engine.decide(findings, engine.active_rules(store), precedents=precedents.for_case(store, case), review_threshold=cfg.threshold("review_confidence", 0.7))
     said = reasoning.hypothesis_of(v["verdict"], v["sub_cause"])
     top, p = belief.ranked()[0]
     hold = []
