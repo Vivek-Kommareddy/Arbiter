@@ -3,11 +3,11 @@
    gate and the privacy page, and the refusals. It writes to the server it is pointed at: use a scratch database. */
 import { BASE, browser, finish, get, person, save, settled } from "./lib.mjs";
 
-const problems = [], said = [], b = await browser(), only = process.env.ONLY?.split(",");
+const problems = [], said = [], passed = [], b = await browser(), only = process.env.ONLY?.split(",");
 const say = (page) => page.locator(".toasts").innerText({ timeout: 15000 }).then((t) => t.trim()).catch(() => "");
 const open = async (page, route) => { await page.goto(BASE + route); await settled(page); };
 const need = (ok, text) => { if (!ok) problems.push(text); return ok; };
-async function flow(name, run) { if (only && !only.includes(name)) return; try { const out = await run(); said.push(`${name}: ${out}`); } catch (e) { problems.push(`${name}: ${e.message.split("\n").slice(0, 3).join(" ")}`); } }
+async function flow(name, run) { if (only && !only.includes(name)) return; try { const out = await run(); if (out?.lacks) passed.push(`${name} (${out.lacks})`); else said.push(`${name}: ${out}`); } catch (e) { problems.push(`${name}: ${e.message.split("\n").slice(0, 3).join(" ")}`); } }
 const confirm = async (page, reason, fill) => { const d = page.locator("dialog[open]").last(); if (fill) await fill(d); if (reason) await d.locator("textarea").first().fill(reason); await d.locator("footer button:not(:text-is('Cancel'))").last().click(); await d.waitFor({ state: "detached", timeout: 20000 }).catch(() => problems.push("a dialog did not close: " + page.url())); await page.waitForTimeout(300); };
 const ids = (page) => page.locator(".desk-list li a.q").evaluateAll((a) => a.map((x) => x.pathname.split("/").pop()));
 
@@ -85,6 +85,7 @@ await flow("a page that is gone", async () => {
   need(left.length === 25 && (await ids(page)).length === 25 && !/Nothing waits/.test(await text()), `a page that is gone: 25 wait and the list says "${(await text()).split("\n").slice(-2).join(" ")}"`); await page.context().close();
   const admin = await person(b, { role: "admin", user: "flow.gone.admin@example.invalid", still: true }), was = [];
   for (const route of ["/desk", "/cases", "/audit", "/recalls", "/incidents?show=all"]) for (const p of ["99", "0", "-3", "abc", "1.5"]) {
+    if (problems.some((x) => x.startsWith("a page that is gone"))) break;      // a list that never comes is waited for a minute: once is enough
     await open(admin, `${route}${route.includes("?") ? "&" : "?"}page=${p}`); await settled(admin); const t = await admin.locator(".pager").last().innerText().catch(() => ""), m = t.match(/([\d,]+) to ([\d,]+) of ([\d,]+)/)?.slice(1).map((x) => +x.replace(/,/g, ""));
     if (!m) { if (p === "99" && !/Nothing was recalled/.test(await admin.locator("main").innerText())) problems.push(`a page that is gone: ${route} page ${p} shows no list`); continue; }
     need(m[2] === 0 || (m[0] <= m[1] && m[1] <= m[2]), `a page that is gone: ${route} page ${p} says ${t.split("\n")[0]}`); if (p === "99") was.push(`${route} ${m[0]} to ${m[1]} of ${m[2]}`);
@@ -132,7 +133,7 @@ await flow("take it back", async () => {
 
 await flow("together", async () => {
   const user = "flow.group@example.invalid", page = await person(b, { role: "approver", user, still: true }), d = (await get("/desk/items?page_size=200", "approver", user)).body.items, g = d.find((x) => x.group_size > 1);
-  if (!g) return "no two fixes are alike in this store";
+  if (!g) return { lacks: "no two fixes are alike in this store" };
   await open(page, "/desk?type=" + g.type); await page.locator(`li:has(a[href*="${g.fix_id}"]) input[type=checkbox]`).check();
   const more = page.getByRole("button", { name: /^Choose the/ }); if (await more.count()) await more.click();
   const n = await page.locator(".desk-list li input:checked").count(); need(n > 1, "together: only one could be chosen");
@@ -163,9 +164,20 @@ await flow("stop", async () => {
   need(!(await on()), "stop: it is still stopped after two admins"); await page.context().close(); await two.context().close(); return "stopped by one at once, released by two";
 });
 
+await flow("read before agreeing", async () => {
+  /* with a request and a proposal of our own, so that it runs on every store: what the second admin sees is the proposal, and unread it cannot be approved */
+  const page = await person(b, { role: "admin", user: "marcus.admin@example.invalid", still: true }), learned = (await get("/learning")).body, made = { proposal_id: "prop_made", kind: "threshold", target: "review_confidence", change: { from: 0.7, to: 0.6 }, evidence: { shown: { n: 60, wrong: 1, lower: 0.003, upper: 0.052 } }, replay: { cases: 151, extra_reviews: -9, overturns_seen: 21, overturns_caught: 20, target: 0.06 }, state: "proposed", sentence: "Send a verdict to a person when its confidence is below 0.6, instead of 0.7.", created_at: new Date().toISOString() };
+  const waits = { request_id: "chg_made", action: "proposal", subject: "prop_made", change: { approve: true }, state: "waiting", yours: false, requested_by: "priya.admin@example.invalid", created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 6e8).toISOString(), reason: "The second looks support it." }; let shown = null;
+  await page.route(/\/api\/changes/, (r) => r.fulfill({ json: { requests: [waits], two_person: true, waiting: 1 } })); await page.route("**/api/learning", (r) => (shown ? r.fulfill({ json: { ...learned, proposals: shown } }) : r.fulfill({ status: 503, json: { detail: "The store does not answer." } })));
+  const agree = page.locator("main").getByRole("button", { name: "Approve" });
+  for (const [what, with_] of [["the proposals cannot be read", null], ["it is not among them", []]]) { shown = with_; await open(page, "/changes"); need(await agree.isDisabled() && /cannot be approved without it/.test(await page.locator("main").innerText()), `read before agreeing: it can be approved while ${what}`); need(await page.locator("main").getByRole("button", { name: "Refuse" }).isEnabled(), `read before agreeing: it cannot be refused while ${what}`); }
+  shown = [made]; await open(page, "/changes"); const text = await page.locator("main").innerText(); for (const x of ["from 70% to 60%", made.sentence, "1 wrong of 60", "151 past verdicts"]) need(text.includes(x), `read before agreeing: "${x}" is not on the screen`);
+  await agree.click(); need(/Lower the bar/.test(await page.locator("dialog[open]").innerText()), "read before agreeing: the dialog does not say what it is"); await page.context().close(); return "the change, its sentence and its evidence are there, and unread it can only be refused";
+});
+
 await flow("proposal", async () => {
   /* a proposal that sends fewer verdicts to a person takes two admins; needs one in the store */
-  const list = async () => (await get("/learning")).body.proposals, p = (await list()).find((x) => x.kind === "threshold" && x.state === "proposed" && x.change.to < x.change.from); if (!p) return "none to lower the bar is in this store";
+  const list = async () => (await get("/learning")).body.proposals, p = (await list()).find((x) => x.kind === "threshold" && x.state === "proposed" && x.change.to < x.change.from); if (!p) return { lacks: "none to lower the bar is in this store" };
   const one = await person(b, { role: "admin", user: "priya.admin@example.invalid", still: true }), two = await person(b, { role: "admin", user: "marcus.admin@example.invalid", still: true }), state = async () => (await list()).find((x) => x.proposal_id === p.proposal_id).state;
   await open(one, "/learning"); const text = await one.locator("main").innerText(); need(/Lower the bar for a review/.test(text) && /between/.test(text), "proposal: the change or its range is not shown");
   await one.locator("li", { hasText: "Lower the bar" }).getByRole("button", { name: "Approve" }).click(); await confirm(one, "The second looks support it."); const t = await say(one); need(/second admin/.test(t) && (await state()) === "proposed", `proposal: "${t}", and it is ${await state()}`);
@@ -178,7 +190,7 @@ await flow("proposal", async () => {
 
 await flow("ruling", async () => {
   /* governance rules on a metric, an admin approves it, and only then does it hold */
-  const m = (await get("/governance/metrics", "governance", "flow.gov@example.invalid")).body.metrics.find((x) => !x.ruling && !x.waiting); if (!m) return "no metric waits for a ruling";
+  const m = (await get("/governance/metrics", "governance", "flow.gov@example.invalid")).body.metrics.find((x) => !x.ruling && !x.waiting); if (!m) return { lacks: "no metric waits for a ruling" };
   const gov = await person(b, { role: "governance", user: "flow.gov@example.invalid", still: true }), admin = await person(b, { role: "admin", user: "priya.admin@example.invalid", still: true }), now = async () => (await get("/governance/metrics", "governance", "flow.gov@example.invalid")).body.metrics.find((x) => x.label === m.label && x.domain === m.domain);
   await open(gov, "/contested"); await gov.getByRole("button", { name: "Rule on it" }).first().click(); await confirm(gov, null, async (d) => { await d.locator("textarea").nth(0).fill("Return on a campaign is margin over spend, from the certified table."); await d.locator("textarea").nth(1).fill("Agreed with finance and marketing."); });
   const t = await say(gov);
@@ -219,13 +231,13 @@ await flow("every second look", async () => {
 
 await flow("second look", async () => {
   const user = "flow.second@example.invalid", page = await person(b, { role: "reviewer", user, still: true }); await open(page, "/second-looks");
-  const waits = async () => (await get("/ops", "reviewer", user)).body.audit.second_look_queue.length, n = await waits(); if (!n) return "none is drawn";
+  const waits = async () => (await get("/ops", "reviewer", user)).body.audit.second_look_queue.length, n = await waits(); if (!n) return { lacks: "none is drawn" };
   await page.getByRole("button", { name: "Say if it is right" }).first().click(); await confirm(page, "The table was out of date when it answered.", (d) => d.getByText("Yes, it is right").click());
   await settled(page); const left = await waits(), t = await say(page); need(left === n - 1, `second look: ${left} left of ${n}. "${t}"`); await page.context().close(); return `"${t}"`;
 });
 
 await flow("still wrong", async () => {
-  const mine = (await get("/my-feedback", "none", "finance.01@example.invalid")).body.feedback, f = mine.find((x) => x.may_say_still_wrong); if (!f) return "nothing of this person is settled";
+  const mine = (await get("/my-feedback", "none", "finance.01@example.invalid")).body.feedback, f = mine.find((x) => x.may_say_still_wrong); if (!f) return { lacks: "nothing of this person is settled" };
   const page = await person(b, { role: "none", user: "finance.01@example.invalid", still: true }); await open(page, "/"); need(/my-feedback/.test(page.url()), "still wrong: a person without a role does not start on their own page");
   await page.getByRole("button", { name: /It is still wrong|Answer it/ }).first().click(); const form = page.locator("dialog[open]"), field = form.locator("input[inputmode=decimal]"); await form.locator("input[type=radio]").first().check();
   for (const bad of ["12 %", "1e400", "-", "2000000000000000"]) { await field.fill(bad); need(await form.locator("button[type=submit]").isDisabled() && /not a figure/.test(await form.innerText()), `still wrong: "${bad}" can be sent as a figure`); }
@@ -258,4 +270,4 @@ await flow("draft kept", async () => {
   await page.getByRole("button", { name: /^Reject/ }).click(); await page.locator("dialog textarea").fill("Half a sentence"); await page.keyboard.press("Escape"); await page.waitForTimeout(300);
   if (await page.locator("dialog[open]").count()) await page.keyboard.press("Escape"); await page.getByRole("button", { name: /^Reject/ }).click(); const kept = await page.locator("dialog textarea").inputValue(); need(kept === "Half a sentence", `draft kept: found "${kept}"`); await page.context().close(); return `"${kept}" is still there`;
 });
-await b.close(); save("flows.json", { said, problems }); finish(problems, said.join("\n"));
+await b.close(); if (passed.length) said.push(`not run, this store lacks what they need: ${passed.join(", ")}`); save("flows.json", { said, passed, problems }); finish(problems, said.join("\n"));
