@@ -3,9 +3,9 @@ while the whole board (46 cases) is worked. No case is set aside, one outage is 
 and ends as it does without the outage.
 
 Each parameter set below is one input: a different length, set of calls or pattern of failure. ARBITER_DEEP=1 adds the
-full grid of 6 lengths x 6 sets of calls and 40 random flapping patterns.
+full grid of 6 lengths x 6 sets of calls and all 81 flapping patterns of 3 services x 3 pauses x 3 failures x 3 lengths.
 """
-import random
+import itertools
 
 import pytest
 
@@ -139,11 +139,11 @@ def test_the_store_itself_goes_away(board, clean, minutes):
     assert max(w["attempt"] for w in store.select("work_runs")) <= 2, "an outage of the store costs a case one attempt at most, and only when it outlasts the lease"
 
 
-@pytest.mark.parametrize("seed", range(40 if H.DEEP else 3))
-def test_a_flapping_dependency_is_one_outage(board, clean, seed):
-    rng = random.Random(seed)
-    what = rng.choice(["genie_one", "verifier", "ontology"])
-    up, down, until = rng.choice((4, 7, 11)), rng.choice((9, 14, 23)), rng.choice((120, 300, 720))
+FLAPS = list(itertools.product(("genie_one", "verifier", "ontology"), (4, 7, 11), (9, 14, 23), (120, 300, 720)))
+
+
+@pytest.mark.parametrize("what,up,down,until", FLAPS if H.DEEP else [("verifier", 7, 23, 120), ("genie_one", 11, 9, 720), ("ontology", 4, 14, 300)])
+def test_a_flapping_dependency_is_one_outage(board, clean, what, up, down, until):
     store, _, out = _board(board, lambda m: m < until and m % (up + down) < down, CALLS[what], rounds=140)
     n = store.count("alerts", {"kind": "dependency_down"})
     assert n <= 1, f"{n} alerts for one flapping service"

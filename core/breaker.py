@@ -25,7 +25,7 @@ DEPENDENCIES = {"genie_one": "Genie One", "verifier": "the independent checker",
                 "genie_code": "Genie Code", "table_health": "table health and lineage", "warehouse": "the SQL warehouse"}
 REFRESH = 5.0               # seconds a process may go on using the state it last read from the store
 PROBE_MINUTES = 15          # a test call that has not come back by then is given up, and another may be made
-SAME_OUTAGE_MINUTES = 30    # a dependency that fails again this soon after it recovered is still the same outage
+SAME_OUTAGE_MINUTES = 120   # a dependency that fails again this soon after it recovered comes and goes: that is one outage, and one alert
 
 
 class Open(Unavailable):

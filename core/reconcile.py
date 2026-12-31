@@ -6,7 +6,8 @@ what must be true of the finished data, whoever wrote it. A rule finds what brea
 from what is on record, puts it right. It never decides anything: no verdict, no approval and no send comes from here.
 
 Every repair is logged (`reconcile.repaired`). What is still wrong afterwards raises one `invariant_broken` alert a
-day per rule and stays on the System health screen until it is gone.
+day per rule and stays on the System health screen until it is gone. A rule that could not be checked, or a repair that
+could not be made, because something did not answer says nothing about the records: the next run looks again.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from board import cases
 from core import approvals, breaker, intents, obs, queue, util
 from core.config import effective
 from core.log import activity, setting
+from core.platform import TRANSIENT
 
 ACTOR = "reconciler"
 SETTLED_MINUTES = 30        # younger than this, a step may still be under way
@@ -176,11 +178,15 @@ def run(store, cfg, platform) -> dict:
     breaker.use(store, cfg)
     repaired: dict[str, list] = {}
     broken: dict[str, list] = {}
+    unchecked: set[str] = set()
     this = _Run(store, cfg, platform)
     for name in RULES:
         found = []
         try:
             found = list(getattr(this, name)())
+        except TRANSIENT as exc:
+            obs.failure(exc)
+            unchecked.add(name)
         except Exception as exc:            # one rule that cannot be checked must not hide the others
             broken.setdefault(name, []).append(obs.failure(exc))
         for subject, repair in found:
@@ -189,6 +195,9 @@ def run(store, cfg, platform) -> dict:
                     raise LookupError("only a person can settle this")
                 repair()
                 repaired.setdefault(name, []).append(subject)
+            except TRANSIENT as exc:
+                obs.failure(exc)
+                unchecked.add(name)
             except Exception as exc:
                 if repair is not None:
                     obs.failure(exc)
@@ -196,12 +205,15 @@ def run(store, cfg, platform) -> dict:
     for name, subjects in repaired.items():
         activity(store, ACTOR, "reconcile.repaired", name, {"subjects": subjects[:50], "count": len(subjects)})
     last = setting(store, "reconcile.last", {}) or {}
+    for name in unchecked - set(broken):        # what was wrong an hour ago is not put right by failing to look
+        if (last.get("broken") or {}).get(name):
+            broken[name] = last["broken"][name]
     today, told = util.iso()[:10], {k: v for k, v in (last.get("told") or {}).items() if k in broken}
     for name, subjects in broken.items():
         if told.get(name) != today:
             approvals.alert(store, "invariant_broken", f"The records do not agree and could not be put right by themselves: {name.replace('_', ' ')} ({len(subjects)}).", subjects[0])
             told[name] = today
-    out = {"at": util.iso(), "repaired": {k: len(v) for k, v in repaired.items()}, "broken": {k: v[:20] for k, v in broken.items()}}
+    out = {"at": util.iso(), "repaired": {k: len(v) for k, v in repaired.items()}, "broken": {k: v[:20] for k, v in broken.items()}, "unchecked": sorted(unchecked)}
     store.update_setting("reconcile.last", lambda _: {**out, "told": told}, ACTOR)
     return out
 

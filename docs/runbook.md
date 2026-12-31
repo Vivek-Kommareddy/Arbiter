@@ -159,7 +159,8 @@ model endpoints each have a breaker (`core/breaker.py`). After
 that service until a pause is over. Then one case tries. If it gets an answer,
 every waiting case is released; if not, the pause doubles, up to 15 minutes.
 
-- One alert is raised per outage, also when the service comes and goes.
+- One alert is raised per outage. A service that fails again within two hours of
+  recovering comes and goes: that is the same outage, and only the log says so.
 - A case that ran into the outage goes back to the queue with its attempts
   untouched. No agent is struck and no verdict is reached on half the evidence.
 - Work goes on by itself. **There is nothing to retry.** System health shows

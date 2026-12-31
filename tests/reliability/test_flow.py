@@ -378,7 +378,7 @@ def test_the_reconciler_finds_nothing_on_a_healthy_board(board):
         platform = H.platform_for(store)
         H.drive(store, platform, reconciling=False)
         H.later(60)
-        assert reconcile.run(store, H.BASE, platform) | {"at": 0} == {"at": 0, "repaired": {}, "broken": {}}
+        assert reconcile.run(store, H.BASE, platform) | {"at": 0} == {"at": 0, "repaired": {}, "broken": {}, "unchecked": []}
 
 
 def _broken_boards():
@@ -437,6 +437,26 @@ def test_the_reconciler_puts_right(one, name):
     assert any(a["subject"] == rule for a in store.select("activity_log", {"action": "reconcile.repaired"}))
     H.later(60)
     assert rule not in reconcile.run(store, H.BASE, platform)["repaired"]
+
+
+@pytest.mark.parametrize("was_broken", [False, True])
+@pytest.mark.parametrize("where", ["check", "repair"])
+def test_records_that_could_not_be_read_are_not_called_wrong(one, monkeypatch, where, was_broken):
+    """The store or a service did not answer. That is no finding about the records, and no all-clear either."""
+    store, case, platform = one
+    _finished(store, platform, case)
+    rule, found = "cases_move_on", {"broken": lambda s: iter([(case, None)]), "check": lambda s: (_ for _ in ()).throw(StoreUnavailable("gone")),
+                                    "repair": lambda s: iter([(case, lambda: (_ for _ in ()).throw(Unavailable("gone")))])}
+    if was_broken:
+        monkeypatch.setattr(reconcile._Run, rule, found["broken"])
+        reconcile.run(store, H.BASE, platform)
+    monkeypatch.setattr(reconcile._Run, rule, found[where])
+    out = reconcile.run(store, H.BASE, platform)
+    assert out["unchecked"] == [rule] and out["broken"] == ({rule: [case]} if was_broken else {})
+    assert store.count("alerts", {"kind": "invariant_broken"}) == was_broken
+    monkeypatch.undo()
+    out = reconcile.run(store, H.BASE, platform)
+    assert not out["unchecked"] and not out["broken"]
 
 
 def test_what_cannot_be_repaired_is_said_once_a_day(one):
