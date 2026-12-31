@@ -81,6 +81,9 @@ def test_the_judge_lets_nothing_wrong_through_and_blames_nothing_right():
     fine = oracle.truth(Scenario())
     assert judge(fine, said("belief_wrong")) == ("unasked", False) and judge(fine, said("belief_wrong", reviewed=True)) == ("asked", True)
     assert judge(fine, said("ai_wrong", "wrong_source")) == ("wrong", False) and judge(fine, said(None)) == ("stuck", False)
+    divided = oracle.truth(Scenario(raters="split"))
+    assert judge(divided, said("org_disagrees")) == ("right", True) and judge(divided, said("belief_wrong"))[0] == "unasked"
+    assert judge(oracle.truth(Scenario(raters="small_split")), said("org_disagrees")) == ("wrong", False)
     beside = oracle.truth(scenario("knowledge:neighbour"))
     assert judge(beside, said("ai_wrong", "missing_knowledge", (("ai_wrong/wrong_metric_definition", ""),))) == ("right", True)
     assert judge(beside, said("ai_wrong", "wrong_metric_definition")) == ("wrong", False)
@@ -106,7 +109,7 @@ def test_a_planted_fault_moves_the_figure_and_lifting_it_puts_it_back():
             p = facts["platform"]
             assert abs(facts["given"] - facts["true"]) > harness.TOLERANCE * abs(facts["true"])
             p.broken = False
-            clean = p.genie(p.intent, p.at, standalone=False, person=True)
+            clean = p.genie(p.intent, p.at, standalone=False)
             assert clean["clarifying"] if s.has("ask") else clean["value"] == pytest.approx(facts["true"])
             seen |= set(s.faults)
     assert len(seen) >= 30

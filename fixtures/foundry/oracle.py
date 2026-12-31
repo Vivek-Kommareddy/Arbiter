@@ -31,6 +31,7 @@ class Truth:
     why_review: str
     must_not_claim: frozenset     # verdicts that would be false
     origin: str | None            # the kind of table a data fault sits on
+    may_stand: frozenset = frozenset()        # with `must_review`: a verdict that is true all the same, and tells nobody they are mistaken
 
 
 def truth(s: Scenario) -> Truth:
@@ -49,13 +50,14 @@ def truth(s: Scenario) -> Truth:
     elif s.has("unmodelled"):
         allowed |= {"unresolved"}
     elif not s.faults:
-        allowed = {"belief_wrong", "unresolved"} | ({"org_disagrees"} if s.definitions == 2 else set())
+        allowed = {"belief_wrong", "unresolved"} | ({"org_disagrees"} if s.definitions == 2 or s.raters == "split" else set())
     origin = None
     if s.has(*DATA):
         depth = s.how("upstream_stale")
         origin = depth.replace("depth", "up") if depth else "desk" if s.has("agent") else s.how("source") or "certified"
     false = {v for v in VERDICTS if v != "unresolved" and not any(a.split("/")[0] == v for a in allowed)}
-    return Truth(not s.faults and s.access != "row_filter", frozenset(causes), frozenset(also), frozenset(allowed), bool(why), why, frozenset(false), origin)
+    stand = frozenset({"org_disagrees"} if not s.faults and s.raters == "split" and s.access != "row_filter" else ())     # two teams do rate it differently
+    return Truth(not s.faults and s.access != "row_filter", frozenset(causes), frozenset(also), frozenset(allowed), bool(why), why, frozenset(false), origin, stand)
 
 
 @dataclass(frozen=True)
@@ -93,4 +95,4 @@ def judge(t: Truth, said: Said, origin: str | None = None) -> tuple[str, bool]:
         return "wrong", False
     if not t.causes <= named:
         return "partial", False
-    return ("unasked", False) if t.must_review else ("right", True)
+    return ("unasked", False) if t.must_review and said.primary not in t.may_stand else ("right", True)
