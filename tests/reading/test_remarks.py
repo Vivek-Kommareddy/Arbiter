@@ -25,6 +25,23 @@ def test_what_a_remark_says(text, want):
     assert remark(text, GIVEN, "usd") == want
 
 
+# What a second reviewer broke, and what lies beside it. Many of them say nothing about the figure at all.
+SECOND = {None: """Thanks, that's not wrong. | Nothing wrong here | Nothing is wrong with it | It isn't wrong, it is just higher than last year | This is not off at all | Expected. | As we expected, thanks | Just as expected | That is what we expected | sorry, wrong chat | Wrong window, ignore
+    wrong person | my colleague is wrong, thanks | he was wrong about that | they were wrong | I have the day off | I expect the report by Friday | We expect to finish by March | I would expect more from you | I expected worse | We expected to hire 12 people this month | We expected 40 people in the room
+    We should be more careful | You should look at more data | We need to spend less | The denial rate needs to be lower, we should act | Sales should be higher next year | Our target should be 20 million | The goal should be higher | That is different from last year | We must do more next quarter | they should spend less
+    I expected 15.2M and got it | It should be 15.2 million | It should be about 15.2M | It should be under 20 million | It should be at least 10 million | It should not exceed 20M | It should be more than 5M | should it be 13M | Finance had 9.1M last year | Our books say 12 suppliers | Finance has 40 people | you forgot to say hello
+    Give me fewer rows | That looks high compared to last month | The board expects 20% growth""",
+          V("different"): "That is not as expected | This isn't what I expected | Not what we expected | That is off by a factor of 10 | wrong region | wrong number | You're wrong | The denial rate is wrong | our number is wrong here | I wanted gross, not net | you forgot refunds | You left out the refunds | That's a different number from ours | This doesn't match our dashboard | way off",
+          V("higher"): "That looks low to me | That seems a bit light | seems low | Not lower, higher | It should be at least 16 million | It should not be lower than 16M | About half what I expected | That is half of what it should be | Shouldn't this be higher",
+          V("lower"): "That's double what it should be | twice what I expected | That looks high to me | Not higher, lower | It should never exceed 10M | It should be under 10 million | It should be at most 14M | It must be less than 15 million | I did not expect it to be so high | this should be lower",
+          V("lower", 13.02e6): "Finance has it at 13.02M | Our books say 13.02M | Hmm, our dashboard shows $13.02M | finance reported 13.02 million | I expect 13.02M", V("higher", 20e6): "I expected 20 million, not 13 | We have it at 20M | I expected to see 20M"}
+
+
+@pytest.mark.parametrize("text,want", [(t.strip(), want) for want, texts in SECOND.items() for t in texts.replace("\n", "|").split("|") if t.strip()])
+def test_a_remark_about_something_else_is_no_expectation(text, want):
+    assert remark(text, GIVEN, "usd") == want
+
+
 # ---- a grammar of remarks: each clause carries what it means ---------------------------------------------
 STATE = [("that is too {b}", "lower"), ("that seems too {s}", "higher"), ("this can't be that {b}", "lower"), ("it cannot be that {s}", "higher"), ("it should be {l}", "lower"), ("it should be {m}", "higher"), ("that is {m} than I expected", "lower"),
          ("this is {l} than we thought", "higher"), ("I expected {m}", "higher"), ("I expected {l}", "lower"), ("the figure looks inflated", "lower"), ("the figure is understated", "higher"), ("it is not {b} enough", "higher"), ("that is wrong", "different"),
@@ -56,7 +73,7 @@ def one_remark(rng):
             v = rng.randrange(20, 400) * 100_000
             way = "lower" if v < GIVEN else "higher" if v > GIVEN else "different"
             text = rng.choice(VALUE).format(v=rng.choice([f"{v:,}", f"${v:,}", f"{v / 1e6:g}M", f"{v / 1e6:g} million"]))
-            now = Remark(now.direction if now and now.about == "value" and way == "different" else way, float(v))
+            now = Remark(way, float(v)) if v != GIVEN else None      # the figure they were given: nothing is wrong with it
         elif kind == "other":
             text, about = rng.choice(OTHER)
             text, now = fill(text), Remark("none", None, about)
