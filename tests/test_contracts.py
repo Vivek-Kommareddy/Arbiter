@@ -536,8 +536,8 @@ def test_stream_f_the_table_of_true_sentences_is_not_built():
     assert truth.check("figure_was_right", {}) is None and truth.sentence("figure_was_right", {}) is None
 
 
-def test_stream_e_the_separation_of_duties_is_not_built(store):
-    assert duties.conflict(store, "approve", "f1", "a@example.invalid") is None
+def test_an_action_without_a_duty_rule_is_refused(store):
+    assert duties.conflict(store, "approve", "f1", "a@example.invalid")
 
 
 def test_the_answer_reader_and_the_number_helper_give_one_figure_or_none():
@@ -571,10 +571,11 @@ def test_a_request_is_applied_as_today_and_an_unknown_one_does_nothing(store):
     assert duties.request(store, "launch", "x", {"value": 6}, "admin", "a written reason")["state"] == "unknown_action" and setting(store, "x") == 5
 
 
-def test_staff_text_and_the_log_pass_through_as_today(store):
-    assert privacy.staff_text(store, "c1", "a@example.invalid", "my reason") == "my reason" and privacy.project({"reason": "r"}, "viewer") == {"reason": "r"}
+def test_staff_text_is_kept_apart_and_the_log_reads_back(store):
+    note = privacy.staff_text(store, "c1", "a@example.invalid", "my reason")
+    assert note.startswith("note_") and privacy.with_notes(store, {"reason": note}) == {"reason": "my reason"} and privacy.project({"reason": "r"}, "viewer") == {"reason": "r"}
     activity(store, "a@example.invalid", "case.noted", "c1", {"reason": "r"})
-    assert [r["subject"] for r in read(store, "viewer", {"action": "case.noted"})] == ["c1"]
+    assert [r["subject"] for r in read(store, {"roles": ["reviewer"]}, {"action": "case.noted"})] == ["c1"] and read(store, {"roles": []}) == []
 
 
 # ---- rules ---------------------------------------------------------------------------------------

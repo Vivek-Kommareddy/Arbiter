@@ -43,7 +43,7 @@ def test_manual_approval_needs_a_named_person_and_a_written_reason(make_world):
     out = approvals.decide(w.store, w.base, w.platform, fix["fix_id"], "approver@example.invalid", "approved", "The table is nine days stale; the engineer must know.")
     assert out["state"] == "approved" and out["mode"] == "manual"       # held: outbound ships off
     record = w.store.select("approvals", {"fix_id": fix["fix_id"]})[0]
-    assert record["approver"] == "approver@example.invalid" and record["reason"] and record["shown"]["title"] == fix["title"]
+    assert record["approver"] == "approver@example.invalid" and record["reason"] and record["digest"] == approvals.digest(fix)       # the text stays on the fix, where it can be erased
     assert not w.store.select("activity_log", {"action": "fix.handed_off"})
     # Outbound is switched on by an admin: the held fix leaves.
     w.flags(outbound=True)

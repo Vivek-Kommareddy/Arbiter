@@ -44,7 +44,8 @@ def test_only_an_approver_decides_and_a_reason_is_required(client):
     fix = client.get("/api/desk", headers=as_("admin")).json()["waiting"][0]["fix_id"]
     assert client.post(f"/api/fixes/{fix}/decide", headers=as_("reviewer"), json={"decision": "approved", "reason": "looks fine to me, approve"}).status_code == 403
     assert client.post(f"/api/fixes/{fix}/decide", headers=as_("approver"), json={"decision": "approved", "reason": "ok"}).status_code == 400
-    r = client.post(f"/api/fixes/{fix}/decide", headers=as_("approver"), json={"decision": "approved", "reason": "Proof passed and the definition matches the certified view."})
+    seen = client.get("/api/desk", headers=as_("admin")).json()["waiting"][0]["digest"]
+    r = client.post(f"/api/fixes/{fix}/decide", headers=as_("approver"), json={"decision": "approved", "reason": "Proof passed and the definition matches the certified view.", "digest": seen})
     assert r.status_code == 200 and r.json()["fix"]["approver"] and r.json()["fix"]["state"] == "approved"   # held: outbound is off
 
 
@@ -62,13 +63,25 @@ def test_an_admin_attaches_a_table_and_bad_columns_are_refused(client):
 def test_only_an_admin_enables_auto_mode_and_unsendable_types_stay_locked(client):
     assert client.put("/api/approval-modes/ontology_page", headers=as_("approver"), json={"mode": "auto"}).status_code == 403
     assert client.put("/api/approval-modes/recall_notice", headers=as_("admin"), json={"mode": "auto"}).status_code == 400
-    assert client.put("/api/approval-modes/ontology_page", headers=as_("admin"), json={"mode": "auto"}).status_code == 200
-    assert client.put("/api/admin/features", headers=as_("admin"), json={"flags": {"auto_mode": True}}).status_code == 200
+    for path, body in (("/api/approval-modes/ontology_page", {"mode": "auto"}), ("/api/admin/features", {"flags": {"auto_mode": True}})):
+        asked = client.put(path, headers=as_("admin"), json={**body, "reason": "The rehearsal passed for this type."})
+        assert asked.status_code == 202
+        second_admin(client, asked.json()["request_id"])
     modes = client.get("/api/approval-modes", headers=as_("admin")).json()
     assert modes["master"] is True and next(t for t in modes["types"] if t["type"] == "ontology_page")["mode"] == "auto"
 
 
-def test_the_stop_switch_needs_an_admin(client):
-    assert client.post("/api/ops/stop", headers=as_("approver"), json={"on": True, "reason": "testing the stop switch"}).status_code == 403
-    assert client.post("/api/ops/stop", headers=as_("admin"), json={"on": True, "reason": "testing the stop switch"}).json()["stopped"] is True
-    assert client.post("/api/ops/stop", headers=as_("admin"), json={"on": False, "reason": "test finished, releasing"}).json()["stopped"] is False
+def second_admin(client, request_id):
+    r = client.post(f"/api/changes/{request_id}/decide", headers={**as_("admin"), "X-Arbiter-Dev-User": "second.admin@example.invalid"},
+                    json={"decision": "approved", "reason": "Checked it with the first admin."})
+    assert r.status_code == 200 and r.json()["request"]["state"] == "applied"
+
+
+def test_any_staff_role_presses_stop_and_two_admins_release_it(client):
+    assert client.post("/api/ops/stop", headers=as_("none"), json={"on": True, "reason": "testing the stop switch"}).status_code == 403
+    assert client.post("/api/ops/stop", headers=as_("approver"), json={"on": True, "reason": "testing the stop switch"}).json()["stopped"] is True
+    assert client.post("/api/ops/stop", headers=as_("approver"), json={"on": False, "reason": "test finished, releasing"}).status_code == 403
+    asked = client.post("/api/ops/stop", headers=as_("admin"), json={"on": False, "reason": "test finished, releasing"})
+    assert asked.status_code == 202 and asked.json()["stopped"] is True
+    second_admin(client, asked.json()["request_id"])
+    assert client.get("/api/ops", headers=as_("admin")).json()["stop_switch"]["on"] is False

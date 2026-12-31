@@ -11,7 +11,7 @@ import time
 import pytest
 
 from conftest import World
-from core import approvals, controls, health, incidents, queue, util
+from core import approvals, controls, health, incidents, privacy, queue, util
 from core.log import activity
 
 ADMIN = "ops.admin@example.invalid"
@@ -169,7 +169,7 @@ def test_the_stop_switch_and_safe_mode_are_critical_incidents(world):
     fix = waiting_fix(world)
     approvals.decide(world.store, world.base, world.platform, fix, "approver@example.invalid", "approved", "Proof reviewed and the draft is correct.")
     inc = of(world, "stop_switch")
-    assert inc["severity"] == "critical" and inc["status"] == "open" and "Wrong notices" in inc["cause"]
+    assert inc["severity"] == "critical" and inc["status"] == "open" and "Wrong notices" in privacy.with_notes(world.store, inc["cause"])
     assert fix in [f["fix_id"] for f in inc["affected"]["fixes"]]         # approved and held
     assert incidents.listing(world.store, world.cfg)["worst"] == "critical"
     controls.set_stop(world.store, False, ADMIN, REASON)
@@ -372,7 +372,7 @@ def test_retrying_set_aside_work_needs_an_admin_and_is_logged(api):
     assert actions(w.store, actor=ADMIN).count("work.requeued") == 2          # the existing function wrote its own entry
     logged = [a for a in w.store.select("activity_log", {"action": "incident.remedy", "subject": inc["id"]}, order="time asc")]
     assert [a["actor"] for a in logged] == [ADMIN, ADMIN] and logged[0]["detail"]["targets"] == [work[0]] and logged[0]["detail"]["calls"] == "core.queue.retry"
-    assert logged[1]["detail"]["reason"] == "Warehouse is back." and logged[1]["detail"]["outcome"] == {"done": 1, "failed": []}
+    assert privacy.with_notes(w.store, logged[1]["detail"]["reason"]) == "Warehouse is back." and logged[1]["detail"]["outcome"] == {"done": 1, "failed": []}
     assert remedy(client, inc, "retry_work").status_code == 409              # resolved: nothing to do
 
 
@@ -392,9 +392,12 @@ def test_an_approver_sends_a_failed_fix_again_and_the_switches_still_hold(api):
     assert remedy(client, stop, "release_stop").status_code == 400                                # an admin, and still a reason
     assert controls.stopped(w.store)
     released = remedy(client, stop, "release_stop", reason=REASON)
-    assert released.status_code == 200 and released.json()["status"] == "resolved" and not controls.stopped(w.store)
+    assert released.status_code == 200 and controls.stopped(w.store)                               # asked for: a second admin releases it
+    asked = released.json()["done"][0]["result"]["request_id"]
+    second = client.post(f"/api/changes/{asked}/decide", headers=as_("admin", "second.admin@example.invalid"), json={"decision": "approved", "reason": REASON})
+    assert second.status_code == 200 and of(w, "stop_switch")["status"] == "resolved" and not controls.stopped(w.store)
     assert w.store.get("fixes", fix)["state"] in approvals.DONE               # releasing sends what was held, as the Operations switch does
-    assert "stop_switch.off" in actions(w.store, actor=ADMIN) and "fix.handoff_retried" in actions(w.store, actor="approver@example.invalid")
+    assert "stop_switch.off" in actions(w.store, actor="second.admin@example.invalid") and "fix.handoff_retried" in actions(w.store, actor="approver@example.invalid")
     assert [a["detail"]["remedy"] for a in w.store.select("activity_log", {"action": "incident.remedy", "subject": stop["id"]})] == ["release_stop"]
     assert of(w, "send_failed", "ConnectionError")["status"] == "resolved"
 
@@ -426,7 +429,7 @@ def test_an_interrupted_send_is_sent_again_only_with_a_reason(api):
     assert remedy(client, inc, "retry_handoff", "approver", target=fix).status_code == 400
     sent = remedy(client, inc, "retry_handoff", "approver", "approver@example.invalid", target=fix, reason="Looked at the target: the page is not there.")
     assert sent.status_code == 200 and w.store.get("fixes", fix)["state"] in approvals.DONE
-    assert w.store.select("activity_log", {"action": "incident.remedy", "subject": inc["id"]})[0]["detail"]["reason"].startswith("Looked at the target")
+    assert w.store.select("activity_log", {"action": "incident.remedy", "subject": inc["id"]})[0]["detail"]["reason"].startswith("note_")
 
 
 def test_reinstating_an_agent_needs_an_admin_and_a_reason(api):

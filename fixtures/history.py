@@ -257,11 +257,11 @@ def play(store, cfg, days: int = 60, seed_value: int = 21, log=None) -> dict:
                 stats["reviewed"] += done["reviewed"]
                 stats["decided"] += done["decided"]
                 if d == stop_day and at == desk[-1] and controls.stopped(store):
-                    controls.set_stop(store, False, ADMIN2, "Drill complete: nothing left Arbiter while the switch was on.")
+                    controls.set_stop(store, False, ADMIN, "Drill complete: nothing left Arbiter while the switch was on.")
                     approvals.release_held(store, cfg, plat)
                 pipeline.run(store, cfg, plat, workers=1)
         if d == stop_day and controls.stopped(store):
-            controls.set_stop(store, False, ADMIN2, "Drill complete: nothing left Arbiter while the switch was on.")
+            controls.set_stop(store, False, ADMIN, "Drill complete: nothing left Arbiter while the switch was on.")
 
         if d == outage_day + 1:                           # the morning after the outage an admin sends the failed fixes again
             util.set_clock(max(util.now(), day_start + timedelta(hours=8, minutes=5)))

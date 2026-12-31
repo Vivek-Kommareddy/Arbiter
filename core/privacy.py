@@ -388,15 +388,392 @@ def safe_team(store, team: str | None, minimum: int) -> str | None:
     return team if team_sizes(store).get(team, 0) >= minimum else "a small team"
 
 
+NOTE = re.compile(r"\bnote_[0-9a-f]{12}\b")
+ERASED, NOT_KEPT = "[erased]", "[this text is no longer kept]"
+MAX_NOTE = 4000
+
+
+class Kept(str):
+    """The id of a note that `staff_text` made in this very call. What a person types is never one, whatever it looks like."""
+
+
+def reason_given(text, least: int = 10) -> str:
+    """A person's written reason, or a ValueError. A note's id is somebody else's words and counts for nothing."""
+    if isinstance(text, Kept):
+        return text
+    if len(NOTE.sub("", str(text or "")).strip()) < least:
+        raise ValueError(f"a written reason of at least {least} characters is required")
+    return str(text).strip()
+
+
 def staff_text(store, subject: str, author: str, text: str) -> str:
-    """Keep what a person on staff typed. NOT BUILT YET: returns the text itself, which is stored where it is today.
-    Later it returns the id of a row in `staff_notes`, and `project` puts the text back for those who may read it."""
-    return text
+    """Keep what a person on staff typed, redacted, in the restricted table `staff_notes`. Returns the id of the note:
+    every other table and the log hold that id and never the words. A note this function made is handed on as it is."""
+    from core import util
+    if isinstance(text, Kept):
+        return text
+    text = (text or "").strip()
+    if not text:
+        return text
+    note, kept = util.new_id("note"), (redact(text) or "")[:MAX_NOTE]
+    store.insert("staff_notes", {"note_id": note, "subject": subject or "", "author": author, "text": kept,
+                                 "digest": hashlib.sha256(kept.encode()).hexdigest(), "erased": False, "created_at": util.iso()})
+    return Kept(note)
 
 
-def project(row: dict, viewer: str | None, cohort: int | None = None) -> dict:
-    """The row as this viewer may see it. NOT BUILT YET: the whole row, as today."""
-    return row
+ASKER = "asker_"
+
+
+def remember_asker(store, case_id: str, turn_id: str) -> None:
+    """Whose question a case took in, by hash. A question is deleted when its retention ends and the case stays: without
+    this nobody could find the case again when that person asks to be erased, or tell that they may not judge it.
+    It stands in the restricted table `staff_notes` until there is a table for it. No word of the question is kept, only a
+    keyed fingerprint of its grouping key."""
+    turn = store.get("turns_redacted", turn_id)
+    if turn and turn["person_hash"]:
+        from core import util
+        store.insert_absent("staff_notes", [{"note_id": ASKER + hashlib.sha256(f"{case_id}|{turn_id}".encode()).hexdigest()[:24], "subject": case_id, "author": turn["person_hash"],
+                                             "text": key_tag(turn["pattern_key"]), "digest": turn_id, "erased": False, "created_at": util.iso()}])
+
+
+def key_tag(pattern_key: str | None) -> str | None:
+    return _tag(pattern_key, "REMOVED") if pattern_key else None
+
+
+def asked_in(store, person_hash: str, case_id: str | None = None) -> list[dict]:
+    """The questions of one person that cases took in: [{"subject": case, "digest": turn, "text": tag of the grouping key}]."""
+    return store.select("staff_notes", {"author": person_hash, "note_id": ("like", ASKER + "%"), **({"subject": case_id} if case_id else {})}, columns=["subject", "digest", "text"])
+
+
+def note_texts(store, ids) -> dict[str, str]:
+    ids = list(dict.fromkeys(ids))
+    found = {n["note_id"]: ERASED if n["erased"] else n["text"] or "" for n in store.select("staff_notes", {"note_id": ("in", ids)}, columns=["note_id", "text", "erased"])} if ids else {}
+    return {i: found.get(i, NOT_KEPT) for i in ids}
+
+
+def with_notes(store, value):
+    """A copy of `value` in which the id of a note is replaced by what the note says. For people on staff only."""
+    ids: list[str] = []
+    _strings(value, lambda s: ids.extend(NOTE.findall(s)) if "note_" in s else None)
+    return _fill(value, note_texts(store, ids)) if ids else value
+
+
+def _strings(value, see) -> None:
+    if isinstance(value, str):
+        see(value)
+    elif isinstance(value, dict):
+        for v in value.values():
+            _strings(v, see)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            _strings(v, see)
+
+
+def _fill(value, texts: dict[str, str]):
+    if isinstance(value, str):
+        return NOTE.sub(lambda m: texts.get(m.group(0), m.group(0)), value) if "note_" in value else value
+    if isinstance(value, dict):
+        return {k: _fill(v, texts) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_fill(v, texts) for v in value]
+    return value
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The privacy gate: every answer the app gives a person on staff passes here (app/backend/guard.py).
+#
+# A verdict says something about the person who asked. "You were mistaken" says it plainly. So for anyone but the
+# reviewer who is working the case, nothing shown beside a case may narrow the person down to fewer than five:
+#   - which team, channel, conversation and minute a question came from are never shown beside a case;
+#   - where fewer than five people had asked about a subject when the case was opened, nothing that follows from its verdict
+#     is shown either, whatever the verdict is. Hiding only one kind of verdict would tell which kind it was. How many
+#     drafts a case has, whether there is a recall notice and how long it was watched tell it as well as the word does.
+#
+# It holds in two places. `Gate.view` is the store without those rows: a screen that lists, counts, filters or sorts reads
+# there. `Gate.apply` then goes over the finished answer, and beside such a case it lets through what is on the list
+# SHOWN and nothing else: a field somebody adds later is withheld until it is put on the list.
+# ---------------------------------------------------------------------------------------------------------------------
+WHO = ("team", "channel", "conversation_id", "person_hash")                 # what narrows a question down to a person
+WHEN = ("answered_at",)                                                     # and the minute it was asked
+SHOWN = ("case_id", "case", "id", "to", "sub", "trigger", "state", "domain", "owner", "planted", "opened_at", "question", "members", "assets", "pattern_key", "turns", "restricted",
+         "turn_id", "time", "actor", "action", "subject", "activity_id", "hypotheses", "withheld", *WHO, *WHEN)
+ASKED = ("turns", "restricted")         # what was asked and answered, written before anybody looked into it: here only the words below are withheld
+SAYS = ("cause", "sub_cause", "verdict", "confidence", "text", "title", "label", "type", "detail")
+BEFORE = ("open", "enrich", "investigate", "review")        # a case that has no settled verdict. Every other state is shown as `settled`
+SETTLED = "settled"
+RECORDS = ("fix_id", "recall_id", "approval_id", "verdict_id", "finding_id", "message_id", "precedent_id", "belief_id")     # a row of a list that is there because of the verdict
+SMALL = "small_group"
+# What of a case is as if it had not been settled, and the tables that have no row about it. Each with the column that names the case.
+UNSAID = ("cause", "sub_cause", "confidence", "priority", "note", "related_cases", "reach", "impact", "reopened", "reopened_at", "reopened_by_fix", "closed_at", "metric", "expected_verdict")
+ABOUT = {"verdicts": "case_id", "fixes": "case_id", "recalls": "case_id", "approvals": "case_id", "findings": "case_id", "beliefs": "case_id", "messages": "case_id", "reruns": "case_id",
+         "deliberations": "case_id", "eval_set": "case_id", "guard_events": "case_id", "audit_samples": "case_id", "clusters": "case_id", "memory": "scope", "alerts": "subject", "activity_log": "subject",
+         "precedents": "cases"}
+KEPT_ENTRIES = ("case.opened", "case.joined", "restricted.viewed")          # log entries that say a case is there and who read it, not what became of it
+
+
+def _case_like(value: str) -> bool:
+    return value.startswith("case_")
+
+
+def _blank(value):
+    return {} if isinstance(value, dict) else [] if isinstance(value, (list, tuple)) else None
+
+
+class Gate:
+    """What one viewer may see of an answer. Built per request; the counts behind it are kept for ten minutes."""
+
+    def __init__(self, store, viewer: dict | None, floor: int = 5):
+        self.store, self.viewer, self.floor = store, viewer or {}, max(1, int(floor))
+        self.roles = set(self.viewer.get("roles") or ())
+        self._cases: dict[str, dict] = {}
+        self._fix_case: dict[str, str] = {}
+
+    # -- who had asked about what, and when ------------------------------------------------------------------------
+    def _reached(self) -> tuple[dict[str, str], str | None]:
+        """For each subject, the moment the fifth different person had asked about it; and the moment after which no case
+        can be small (None while some subject has not reached five)."""
+        from core import util
+        at = util.now().timestamp()
+        hit = getattr(self.store, "_reached_floor", None)
+        if hit and hit[0] == self.floor and abs(at - hit[1]) < 600 and hit[2] == self.store.count("turns_redacted"):
+            return hit[3]
+        first: dict[str, dict[str, str]] = {}
+        for t in self.store.select("turns_redacted", columns=["domain", "person_hash", "time"]):
+            if t["person_hash"] and t["time"]:
+                seen = first.setdefault(t["domain"] or "unknown", {})
+                seen[t["person_hash"]] = min(seen.get(t["person_hash"], t["time"]), t["time"])
+        fifth = lambda seen: sorted(seen.values())[self.floor - 1] if len(seen) >= self.floor else None    # noqa: E731
+        by_subject = {d: f for d, seen in first.items() if (f := fifth(seen))}
+        # A subject whose questions are gone, by retention or by an erasure, is one nobody can count people for: it has not reached five.
+        subjects = set(first) | {c["domain"] or "unknown" for c in self.store.select("cases", columns=["domain"])}
+        out = (by_subject, max(by_subject.values()) if by_subject and subjects <= set(by_subject) else None)
+        try:
+            self.store._reached_floor = (self.floor, at, self.store.count("turns_redacted"), out)
+        except AttributeError:
+            pass
+        return out
+
+    def _load(self, ids) -> None:
+        ids = [i for i in dict.fromkeys(ids) if i and i not in self._cases]
+        if not ids:
+            return
+        rows = {c["case_id"]: c for c in self.store.select("cases", {"case_id": ("in", ids)}, columns=["case_id", "turn_id", "state", "cause", "domain", "opened_at"])}
+        turns = {t["turn_id"]: t for t in self.store.select("turns_redacted", {"turn_id": ("in", [c["turn_id"] for c in rows.values() if c["turn_id"]])},
+                                                            columns=["turn_id", "domain", "person_hash", "time"])} if rows else {}
+        reached, _ = self._reached()
+        waiting = {f["case_id"] for f in self.store.select("fixes", {"case_id": ("in", list(rows)), "state": ("in", ["awaiting_approval", "approved", "failed", "check_at_target"])},
+                                                           columns=["case_id"])} if self.roles & {"approver", "admin"} and rows else set()
+        looks = set((self.store.get("settings", "audit.queue") or {}).get("value") or []) if "reviewer" in self.roles else set()
+        for i in ids:
+            c = rows.get(i)
+            if c is None:
+                self._cases[i] = {"small": False, "reviewing": False, "deciding": False, "belief": False}
+                continue
+            t = turns.get(c["turn_id"])
+            own = str(c["turn_id"] or "").startswith(("sentinel_", "planted_"))        # Arbiter's own checks: nobody asked
+            since = reached.get((t or c)["domain"] or "unknown")            # the turn may be past retention or erased: the case keeps its subject
+            when = max(x for x in (c["opened_at"], (t or {}).get("time"), "") if x is not None)
+            self._cases[i] = {"small": not own and (since is None or when < since), "belief": c["cause"] == "belief_wrong",
+                              "reviewing": "reviewer" in self.roles and (c["state"] == "review" or i in looks), "deciding": i in waiting}
+
+    def small(self, case_id: str) -> bool:
+        """Whether this case's verdict is kept from this viewer because too few people had asked about its subject."""
+        self._load([case_id])
+        c = self._cases[case_id]
+        return c["small"] and not c["reviewing"] and not c["deciding"]
+
+    def closed_cases(self, where: dict | None = None) -> dict[str, dict]:
+        """Every case matching `where` whose verdict this viewer may not see, for lists and counts made from verdicts."""
+        settled = self._reached()[1]
+        early = {"opened_at": ("<", settled)} if settled else {}        # every case opened later has five people beside it
+        rows = {c["case_id"]: c for c in self.store.select("cases", {**early, **(where or {})}, columns=["case_id", "cause", "opened_at", "planted", "state", "owner", "domain", "closed_at"])}
+        self._load(rows)
+        return {i: c for i, c in rows.items() if self.small(i)}
+
+    def view(self):
+        """The store to read from for this viewer: in it, a case whose verdict they may not see was never settled."""
+        closed = self.closed_cases()
+        return View(self, closed) if closed else self.store
+
+    def without(self, table):
+        """The store without any row of `table` about a case whose verdict this viewer may not see, the case itself included."""
+        closed = self.closed_cases()
+        return View(self, closed, table) if closed else self.store
+
+    def hides(self, entry: dict) -> bool:
+        """Whether a log entry is about what became of a case whose verdict this viewer may not see."""
+        if entry.get("action") in KEPT_ENTRIES:
+            return False
+        named = self._names([entry])
+        self._find(named)
+        return any((c := v if v in self._cases else self._fix_case.get(v)) and self.small(c) for v in named)
+
+    @staticmethod
+    def _names(entries) -> list[str]:
+        named: list[str] = []
+        _strings([[e.get("subject"), e.get("detail")] for e in entries], lambda v: named.append(v) if v.startswith(("case_", "fix_")) and len(v) < 80 else None)
+        return named
+
+    def patterns(self, stored: list[dict]) -> list[dict]:
+        """What settled cases have in common, by area and verdict. The nightly job counted every case; where this viewer may
+        not see a verdict, the list is made again from the precedents without that case."""
+        closed = self.closed_cases()
+        if not closed:
+            return stored
+        groups: dict = {}
+        for p in self.store.select("precedents", {"state": "active"}, order="precedent_id asc"):
+            left = [c for c in p["cases"] or [] if c not in closed]
+            if p["cases"] and not left:
+                continue
+            k = (p["domain"] or "unknown", p["verdict"], p["sub_cause"] or None)
+            g = groups.setdefault(k, {"domain": k[0], "verdict": k[1], "sub_cause": k[2], "signatures": set(), "cases": 0})
+            g["signatures"].add(p["pattern_key"])
+            g["cases"] += len(left) or 1
+        return sorted(({**g, "signatures": sorted(g["signatures"])[:12]} for g in groups.values()), key=lambda g: (-g["cases"], g["domain"], g["verdict"], g["sub_cause"] or ""))
+
+    # -- one answer -------------------------------------------------------------------------------------------------
+    def apply(self, answer, notes: bool = True):
+        """The answer as this viewer may read it: notes put back, and nothing that narrows a verdict down to a few people.
+        A file that leaves the app is made with `notes=False`: it carries the notes' ids and not what staff typed."""
+        answer = with_notes(self.store, answer) if notes else answer
+        named: list[str] = []
+
+        def ids(v, key=""):
+            if isinstance(v, dict):
+                for k, x in v.items():
+                    if _case_like(k):
+                        named.append(k)
+                    ids(x, k)
+            elif isinstance(v, (list, tuple)):
+                for x in v:
+                    ids(x, key)
+            elif isinstance(v, str) and len(v) < 80:
+                named.append(v)
+        ids(answer)
+        self._find(named)
+        return self._walk(answer, None)
+
+    def _find(self, named) -> None:
+        """Read what is needed about every case and fix that is named."""
+        named = [v.removeprefix("/cases/") for v in named]
+        new = {v for v in named if v.startswith("fix_")} - set(self._fix_case)
+        if new:
+            self._fix_case.update({**dict.fromkeys(new), **{f["fix_id"]: f["case_id"] for f in self.store.select("fixes", {"fix_id": ("in", sorted(new))}, columns=["fix_id", "case_id"])}})
+        self._load({v for v in named if _case_like(v)} | set(self._fix_case.values()))
+
+    def _case_of(self, d: dict) -> str | None:
+        case = d.get("case")
+        for v in (d.get("case_id"), case.get("case_id") if isinstance(case, dict) else None, d.get("subject"), d.get("fix_id"), d.get("id"), str(d.get("to") or "").removeprefix("/cases/")):
+            if isinstance(v, str):
+                if v in self._cases:
+                    return v
+                if self._fix_case.get(v):
+                    return self._fix_case[v]
+        return None
+
+    def _closed(self, case_id: str | None) -> bool:
+        return bool(case_id) and case_id in self._cases and self.small(case_id)
+
+    def _tells(self, v) -> bool:
+        """Whether a row of a list is there only because of what was found about its case."""
+        if not isinstance(v, dict) or not self._closed(self._case_of(v)):
+            return False
+        return any(v.get(k) for k in RECORDS) or str(v.get("id") or "").startswith("fix_") or ("action" in v and "actor" in v and v["action"] not in KEPT_ENTRIES)
+
+    def _walk(self, v, inside: str | None, asked: bool = False):
+        if isinstance(v, list):
+            return [self._walk(x, inside, asked) for x in v if not self._tells(x)]
+        if not isinstance(v, dict):
+            return v
+        case_id = self._case_of(v) or inside
+        c = self._cases.get(case_id) if case_id else None
+        out = {k: self._walk(x, k if k in self._cases else case_id, asked or k in ASKED) for k, x in v.items()}         # {"case_…": {…}} names its case in the key
+        if out.get("action") == "librarian.run" and isinstance(out.get("detail"), dict):          # how many patterns there are moves with one verdict
+            out["detail"].pop("patterns", None)
+        if c is None:
+            return out
+        if not c["reviewing"]:
+            for k in WHO:
+                if k in out:
+                    out[k] = None
+            for k in WHEN + (("time",) if "turn_id" in out and "question" in out else ()):
+                if isinstance(out.get(k), str):
+                    out[k] = None if c["belief"] or c["small"] else out[k][:10]
+        if self._closed(case_id):
+            for k in out:
+                if k in SAYS if asked else k not in SHOWN and k not in self._cases:
+                    out[k] = _blank(out[k])
+            if not asked and out.get("state") not in (None, *BEFORE):
+                out["state"] = SETTLED if "opened_at" in out else None
+            if "sub" in out:
+                out["sub"] = "withheld"
+            out["withheld"] = SMALL
+        return out
+
+
+class View:
+    """A store to read from in which some cases were never settled: they have no verdict, no fix, no notice and no log entry
+    about them. What one person may not see on a case must not be found by subtracting one total from another, by a filter
+    or by an order. With `only`, the one table named has no row about them at all and every other one is as it is."""
+
+    def __init__(self, gate: Gate, cases, only: str | None = None):
+        self._gate, self._store, self._cases, self._only = gate, gate.store, set(cases), only
+
+    def __getattr__(self, name):
+        return getattr(self._store, name)
+
+    def _row(self, table: str, r: dict) -> dict | None:
+        if table == "cases":
+            if r["case_id"] not in self._cases:
+                return r
+            return None if self._only else {**r, **{k: None for k in UNSAID if k in r}, **({"state": r["state"] if r["state"] in BEFORE else SETTLED} if "state" in r else {}),
+                                            **({"updated_at": r.get("opened_at")} if "updated_at" in r else {})}
+        if table == "activity_log":
+            return None if self._gate.hides(r) else r
+        if table == "precedents":
+            left = [c for c in r["cases"] or [] if c not in self._cases]
+            return r if len(left) == len(r["cases"] or []) else {**r, "cases": left, **({"case_count": len(left)} if "case_count" in r else {})} if left or r.get("binding") else None
+        about = str(r[ABOUT[table]] or "")
+        return None if about in self._cases or (about.startswith("fix_") and self._gate.hides({"subject": about})) else r
+
+    def _need(self, table: str, columns) -> list | None:
+        more = {"cases": ["case_id", "opened_at"], "activity_log": ["action", "subject", "detail"], "precedents": ["cases", "binding"]}.get(table) or [ABOUT.get(table)]
+        return columns and list(dict.fromkeys([*columns, *more]))
+
+    def _touched(self, table: str) -> bool:
+        return table == self._only if self._only else table == "cases" or table in ABOUT
+
+    def select(self, table, where=None, order=None, limit=None, columns=None, offset=None):
+        if not self._touched(table):
+            return self._store.select(table, where, columns=columns, order=order, limit=limit, offset=offset)
+        asked = {k: v for k, v in (where or {}).items() if table == "cases" and (k in UNSAID or k in ("state", "updated_at"))}
+        need, take = None if limit is None else limit + (offset or 0), None if limit is None else 2 * (limit + (offset or 0)) + 50
+        while True:                     # a page is filled up from further down when rows of it are left out
+            got = self._store.select(table, where, columns=self._need(table, columns and [*columns, *asked]), order=order, limit=take)
+            if table in ("activity_log", "alerts"):
+                self._gate._find(self._gate._names(got))        # in one read, not one for each row
+            rows = [(r, seen) for r in got if (seen := self._row(table, r)) is not None]
+            rows = [seen for r, seen in rows if seen is r or all(seen.get(k) == r.get(k) for k in asked)]       # found by what is withheld: not found
+            if need is None or len(rows) >= need or len(got) < take:
+                break
+            take *= 4
+        rows = rows[offset or 0:need]
+        return rows if not columns else [{k: r[k] for k in columns} for r in rows]
+
+    def get(self, table, key):
+        r = self._store.get(table, key)
+        return r if r is None or not self._touched(table) else self._row(table, r)
+
+    def count(self, table, where=None):
+        return len(self.select(table, where)) if self._touched(table) else self._store.count(table, where)
+
+
+def project(row: dict, viewer, cohort: int | None = None, floor: int = 5) -> dict:
+    """One row as this viewer may see it. With `cohort`, the number of different people it could be about: below the
+    floor, whatever narrows it down to a person is left out. Without it the row is about nobody and is returned whole."""
+    if cohort is None or cohort >= floor:
+        return row
+    return {k: (None if k in WHO or k in WHEN else v) for k, v in row.items()}
 
 
 def apply_floor(groups: list[dict], people_field: str, minimum: int) -> tuple[list[dict], int]:
