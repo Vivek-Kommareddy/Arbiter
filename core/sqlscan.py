@@ -1,15 +1,17 @@
-"""A small SQL reader for forensics. It does not run SQL; it reads its shape.
+"""A small SQL reader with no parser behind it: the words of a statement, not its meaning.
 
-Given the statement a Genie agent ran, it returns the tables read, the measures
-aggregated, the equality filters, the time predicate and the number of joins.
-That is enough to say, without a rerun, whether the statement read the wrong
-table, the wrong measure or the wrong time window. It is deliberately strict:
-anything it cannot read comes back as `parsed: False`, never as a guess.
+The Forensic agent does not use it: it reads statements with core/sqlshape.py. It stays as the fallback for a caller that
+only needs the names in a statement (the Analyst). Anything it cannot read comes back as `parsed: False`, never as a guess.
+The period is given only by a closed name such as `last_month`: any other text a period column is compared with is
+`other_value`, because it could be anything a person typed.
 """
 from __future__ import annotations
 
 import re
 
+from core import periods
+
+MAX_CHARS = 40_000
 _TOKEN = re.compile(r"""\s*(?:(?P<str>'(?:[^']|'')*')|(?P<num>\d+(?:\.\d+)?)|(?P<id>`[^`]+`(?:\.`[^`]+`)*|[A-Za-z_][\w$]*(?:\.[A-Za-z_`][\w$`]*)*)|(?P<op><=|>=|<>|!=|[=<>(),*+\-/;]))""")
 AGGREGATES = {"sum", "avg", "count", "min", "max", "median", "percentile", "approx_count_distinct", "measure"}
 TIME_COLUMNS = re.compile(r"(^|_)(period|date|day|week|month|quarter|year|time|ts|dt|window)($|_)", re.I)
@@ -43,7 +45,7 @@ def tokens(sql: str) -> list[tuple[str, str]]:
 def scan(sql: str | None) -> dict:
     """{parsed, tables, aliases, measures, aggregates, filters, window, joins, statements}"""
     empty = {"parsed": False, "tables": [], "aliases": {}, "measures": [], "aggregates": [], "filters": {}, "window": None, "joins": 0, "statements": 0}
-    if not sql or not sql.strip():
+    if not sql or not sql.strip() or len(sql) > MAX_CHARS:
         return empty
     try:
         toks = tokens(sql)
@@ -83,24 +85,10 @@ def scan(sql: str | None) -> dict:
             filters[text.split(".")[-1]] = toks[i + 2][1].strip("'")
         i += 1
     window = next((v for c, v in filters.items() if TIME_COLUMNS.search(c)), None)
-    if window is None:   # a range predicate on a time column: keep its shape as an identifier
-        m = re.search(r"(\w*(?:date|day|month|period|time)\w*)\s*(>=|>|between)\s*([^\n]+?)(?:\s+and\s+\w+\.?\w*\s*(?:=|<)|\s+group|\s+order|\s*$)", _strip(sql), re.I)
-        if m:
-            window = re.sub(r"[^A-Za-z0-9_.:\-/ ]", "", m.group(3)).strip()[:80] or None
+    if window is None and re.search(r"\w*(?:date|day|month|period|time)\w*\s*(?:>=|>|between)", _strip(sql), re.I):
+        window = "date_range"
+    elif window is not None and not periods.named(window):
+        window = "other_value"
     seen = lambda xs: list(dict.fromkeys(xs))  # noqa: E731
     return {"parsed": True, "tables": seen(tables), "aliases": aliases, "measures": seen(measures), "aggregates": seen(aggs),
             "filters": filters, "window": window, "joins": joins, "statements": 1 + sum(1 for t in toks[:-1] if t == ("op", ";"))}
-
-
-def diff(shape: dict, route: dict) -> dict:
-    """Compare what ran with the certified route. Returns {kind, expected, found}; kind `none` when they agree."""
-    norm = lambda v: re.sub(r"[^a-z0-9]", "", str(v or "").lower())  # noqa: E731
-    if route.get("source") and shape["tables"] and all(norm(t) != norm(route["source"]) for t in shape["tables"]):
-        return {"kind": "source", "expected": route["source"], "found": shape["tables"][0]}
-    if route.get("measure") and shape["measures"] and all(norm(m) != norm(route["measure"]) for m in shape["measures"]):
-        return {"kind": "measure", "expected": route["measure"], "found": shape["measures"][0]}
-    if route.get("window") and shape["window"] and norm(shape["window"]) != norm(route["window"]):
-        return {"kind": "window", "expected": route["window"], "found": shape["window"]}
-    if route.get("segment") and shape["filters"] and all(norm(v) != norm(route["segment"]) for v in shape["filters"].values()):
-        return {"kind": "segment", "expected": route["segment"], "found": "missing"}
-    return {"kind": "none", "expected": "", "found": ""}

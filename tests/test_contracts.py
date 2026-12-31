@@ -204,8 +204,9 @@ def test_a_literal_from_the_sql_never_reaches_a_finding(stage2):
                   f"t.period = '{route.window}' AND t.region = 'Dana Whitfield'"):
         v = found(where)
         assert not re.search("dana|whitfield|1111", str(v).lower()), v
-        assert v["kind"] == ("none" if "region" in where else "window")
-    assert found("t.period = 'Dana Whitfield'")["found"] == "other_value"
+        assert v["kind"] == "unclear"      # a name beside a short code ("ppo") may be what the code stands for
+    assert route.segment == "ppo" and found(f"t.period = '{route.window}' AND t.region = 'hmo'")["kind"] == "segment"
+    assert found("t.period = 'Dana Whitfield'")["found_window"] == "other_value"
     assert found(f"t.period = '{route.window.upper()}'")["found_window"] == route.window
     for period in ("last_30_days", "2024-01-31", "2024-Q1", "ytd", "previous month"):
         assert found(f"t.period = '{period}'")["found_window"] == period
@@ -507,15 +508,17 @@ def test_a_digest_survives_the_store_and_is_kept_with_the_decision(make_world):
 
 
 # What is not built yet says so and never raises: one test for each stream, which it replaces when it builds its part.
-def test_stream_a_the_sql_and_period_readers_are_not_built():
-    for sql in ("SELECT sum(amount) FROM main.a.b WHERE d >= '2026-01-01'", "not sql", "", None):
+def test_stream_a_the_sql_and_period_readers_say_what_they_read_and_never_guess():
+    shape = sqlshape.read("SELECT sum(amount) FROM main.a.b WHERE d >= '2026-01-01'", util.iso())
+    assert shape.quality == "exact" and shape.tables == ["main.a.b"] and sqldiff.headline(sqldiff.compare(shape, CertifiedRoute(source="main.a.b"))) == "unclear"
+    for sql in ("not sql", "", None):
         shape = sqlshape.read(sql, util.iso())
         assert shape.quality == "unreadable" and shape.window is None
         parts = sqldiff.compare(shape, CertifiedRoute(source="main.a.b"))
         assert parts and {p.outcome for p in parts} == {"cannot_tell"} and sqldiff.headline(parts) == "unclear"
         assert {p.outcome for p in sqldiff.compare(shape, None)} == {"cannot_tell"}
     assert set(sqldiff.PARTS) == set(CLAIMS["sql_part"]["part"][5:].split("|"))
-    assert periods.interval_of([], util.iso()) is None and periods.window("last_quarter", util.iso()) is None
+    assert periods.interval_of([], util.iso()) is None and periods.window("last_30_days", util.iso()) is None
 
 
 def test_stream_c_the_statistics_are_not_built():
@@ -536,10 +539,10 @@ def test_stream_e_the_separation_of_duties_is_not_built(store):
     assert duties.conflict(store, "approve", "f1", "a@example.invalid") is None
 
 
-def test_the_answer_reader_reads_as_today_and_never_claims_it_checked_for_a_second_figure():
+def test_the_answer_reader_and_the_number_helper_give_one_figure_or_none():
     for text in ("Revenue was $1.2 million.", "In 2025 it was 40%", "No idea", "", None):
         frame = answer.read(text)
-        assert frame.value == util.extract_number(text) and frame.ambiguous is None and frame.kind == ("none" if frame.value is None else "number")
+        assert frame.value == util.extract_number(text) and not frame.ambiguous and frame.kind == ("none" if frame.value is None else "number")
 
 
 def test_a_span_and_a_failure_reference_change_nothing_and_give_nothing_away(store):
