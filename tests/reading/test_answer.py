@@ -55,6 +55,50 @@ def test_sentences_written_to_mislead(text, metric, unit, value):
     assert (f.value is None and f.ambiguous) if value is None else f.value == pytest.approx(value)
 
 
+# What a second reviewer broke, and what lies beside it. None: the text does not give the metric, or gives it twice.
+NR, DR, NI = ("net revenue", "$"), ("denial rate", "%"), ("net income", "$")
+SECOND = [(text, *asked, value) for asked, cases in [
+    (NR, [("I could not find net revenue; gross revenue was $5.0M.", None), ("Gross revenue was $5.0M.", None), ("Gross revenue last month was $5.0M; I don't have net revenue.", None), ("I don't have net revenue for that period. The closest figure is operating expenses of $3.1M.", None),
+          ("Total operating cost was $3.1M.", None), ("Refunds of $0.3M", None), ("$0.3M of refunds were removed.", None), ("Net revenue is not available. The total was $5.0M.", None), ("Revenue last month was $4.2M", 4.2e6), ("Revenue in Dallas Fort Worth was $4.2M", 4.2e6), ("Net revenues came to $4.2M", 4.2e6),
+          ("The total for last month was $4.2M.", 4.2e6), ("$4.2M in net revenue last month", 4.2e6), ("Net revenue was 4.2 million, or 4.5 million including tax.", None), ("Net revenue was $4.2M (excluding tax) / $4.5M (including tax)", None), ("Net revenue was $4.2M. Correction: $4.5M.", None),
+          ("Net revenue was $4.2M; sorry, it was $4.5M.", None), ("Net revenue was approximately $4.2M ± 0.1M", 4.2e6), ("Net revenue was $4.2M +/- $0.1M", 4.2e6), ("Net revenue was €3.9M ($4.2M)", 4.2e6), ("Net revenue was $4.2M (€3.9M)", 4.2e6), ("Net revenue per region was $1.2M on average", None),
+          ("Revenue per member was $412", None), ("Average revenue per claim was $412", None), ("Net revenue was $1.2M a day", None), ("Net revenue was $1.2M/day", None), ("Net revenue was $1.2M per week", None), ("The top region had $4.2M net revenue", None), ("North led with $4.2M", None), ("The best month for net revenue was March, at $4.2M", None),
+          ("The query returned 0 rows.", None), ("The query returned 1 row.", None), ("The query timed out after 60 seconds", None), ("Error 500: something went wrong", None), ("I found 3 tables that match your question.", None), ("There were 12 months of data. No revenue was found.", None), ("Try again in 10 minutes.", None),
+          ("Net revenue was $4.2M in the north and $5.1M in the south.", None), ("Net revenue was $4.2M for medical and $5.1M for dental.", None), ("Net revenue was $4.2M for the north region only.", 4.2e6)]),
+    (("revenue", "$"), [("Revenue ($000s): 4,200", 4.2e6), ("Revenue ($'000): 4,200", 4.2e6), ("Revenue (000s) 4,200", 4.2e6), ("Revenue (000) was 4,200", 4.2e6), ("Revenue in 000s: 4,200", 4.2e6), ("Revenue was 4,200. Amounts shown in USD thousands.", 4.2e6), ("Revenue was 4,000,000", 4e6), ("Revenue was $4.2 mil", 4.2e6), ("Revenue was $4.2 Mil.", 4.2e6),
+                        ("Revenue was $4.2 mill", 4.2e6), ("Revenue was $4.2 mln", 4.2e6), ("Umsatz: 13,02 Millionen Euro", 13.02e6), ("Ingresos: 13,02 millones", 13.02e6), ("Umsatz: 5,2 Milliarden EUR", 5.2e9), ("Umsatz: 950 Tsd. EUR", 950e3), ("Umsatz: 13.020 Tsd. EUR", None), ("Revenue: 4.200 thousand", None), ("Revenue: 4.036 million", 4.036e6),
+                        ("Revenue was $12,34", None), ("Revenue was $1.234", None), ("Revenue was 1e400", None), ("Revenue was 2.5 dozen", None), ("Revenue was $1.2 hundred thousand", None), ("Revenue missed the $4.2M target", None), ("Revenue beat the $4.2M goal", None), ("Revenue is $4.2M short of the target", None), ("Revenue is $4.2M ahead of plan", None),
+                        ("Revenue was $4.2M, ahead of the $4.0M budget", 4.2e6), ("Revenue was 4,200 CR", None), ("Revenue was ₹4,200 cr", 4.2e10)]),
+    (DR, [("The approval rate was 91.6%.", None), ("91.6% of claims were approved.", None), ("8.4% of claims were denied.", 8.4), ("The denial rate is 8.4% for medical and 12.1% for dental.", None), ("The rate was 0.084 (8.4%)", 8.4), ("1 in 12 claims were denied", None), ("8.4 in 100 claims were denied", None), ("8.4 per 100 claims were denied", None),
+          ("Confidence: 95%", None), ("I am 90% sure about this.", None), ("The denial rate was 8.4%. I am 90% confident in this.", 8.4)]),
+    (NI, [("Net income was a loss of $4.2M", -4.2e6), ("Net loss was $4.2M", -4.2e6), ("Net income: $4.2M loss", -4.2e6), ("Net income was $4.2M in the red", -4.2e6), ("Net income: $4.2M-", -4.2e6), ("We made a loss of $4.2M", -4.2e6), ("Net income was -$4.2M, a loss", -4.2e6), ("Despite a loss in the west, net income was $4.2M", 4.2e6),
+          ("Net income was $4.2M after a loss of $1.0M a year earlier", 4.2e6)]),
+    (("claim losses", "$"), [("Claim losses came to $4.2M", 4.2e6)]), (("medical loss ratio", "%"), [("The medical loss ratio was 84.2%", 84.2)]), (("claim count", ""), [("I found 3 matching tables", None), ("Based on 1,204 rows, there were 48,212 claims", 48212)]),
+] for text, value in cases]
+
+
+@pytest.mark.parametrize("text,metric,unit,value", SECOND)
+def test_another_figure_is_not_given_as_the_answer(text, metric, unit, value):
+    f = answer.read(text, metric, unit)
+    assert f.value is None if value is None else f.value == pytest.approx(value) and not f.ambiguous
+
+
+def test_a_signed_figure_without_a_metric_is_not_guessed():
+    assert answer.read("We made a loss of $4.2M").value is None and answer.read("Net revenue is not available; gross revenue was $5.0M").value is None
+
+
+@pytest.mark.parametrize("text,value", [("13020000 (3 regions)", 13_020_000), ("4.2 mil", 4.2e6), ("13,020,000 USD for 2026-11-01 to 2026-11-30", 13_020_000), ("$13,020,000, computed from 1,204 rows", 13_020_000), ("13020000 (12 stores, 3 states)", 13_020_000), ("2014", None)])
+def test_what_the_checker_replies(text, value):
+    assert util.extract_number(text) == value
+
+
+@pytest.mark.parametrize("text,asked", [("Do you mean net revenue or gross revenue?", True), ("Which year, 2025 or 2026?", True), ("Was it $4.2M or $4.5M?", True), ("Net revenue was $4.2M, shall I plot it?", False), ("Net revenue was $4.2M. Shall I plot it?", False), ("", False), (None, False), ("Net revenue was $4.2M.", False),
+                                        ("Net revenue was $4.2M and gross revenue was $5.0M. Would you like a breakdown by region?", False), ("Active members were 12,040 in March and 11,900 in February. Shall I plot it?", False)])
+def test_an_answer_that_ends_in_an_offer_is_still_an_answer(text, asked):
+    """Two figures and no value: not clear which is meant, which is not the same as asking the person what they meant."""
+    assert answer.asks_back(text) is asked
+
+
 @pytest.mark.parametrize("text", ["Net revenue was $4.1M, gross revenue was $5.0M", "Between 4,000 and 5,000 patients", "Revenue was 4 to 5 million", "Revenue fell 3%", "Revenue is more than $5M",
                                   "The total was 1.234 €", "There were 2014 claims", "North 4.0M, South 3.0M and West 2.0M", "The hall is 5 m", "In millions: 13,020,000"])
 def test_more_than_one_reading_is_said_to_be_ambiguous_and_gives_no_value(text):

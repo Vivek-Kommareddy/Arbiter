@@ -5,11 +5,14 @@ years, list markers, ids. What is left is a statement of the value, or something
 regions"), a change ("up 3%"), a comparison ("against 4.1M last year"), a target, a bound ("more than 5M"). One stated
 value is the answer. Several are the answer only when exactly one is tied to the metric by name or by unit. Otherwise
 the answer is ambiguous and has no value: a wrong guess here becomes a wrong verdict later.
+
+A figure can also stand alone and still answer something else: "gross revenue was 5M" when net revenue was asked. So with a
+metric given, the words that name the figure must not name another thing. Without a metric that cannot be seen: pass it.
 """
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 KINDS = ("number", "none", "list", "table")
@@ -47,13 +50,13 @@ _SPACES = dict.fromkeys(map(ord, "\u00a0\u202f\u2009\u2007\u2008"), "\u00a0") | 
 _CURRENCY = {"us$": "usd", "$": "usd", "usd": "usd", "dollar": "usd", "dollars": "usd", "€": "eur", "eur": "eur", "euro": "eur", "euros": "eur", "£": "gbp", "gbp": "gbp", "pounds": "gbp",
              "¥": "jpy", "jpy": "jpy", "yen": "jpy", "₹": "inr", "inr": "inr", "rupees": "inr", "cad": "cad", "aud": "aud", "chf": "chf", "sek": "sek", "nok": "nok", "dkk": "dkk"}
 _SCALE = {"k": 1e3, "thousand": 1e3, "thousands": 1e3, "m": 1e6, "mn": 1e6, "mm": 1e6, "mio": 1e6, "mrd": 1e9, "million": 1e6, "millions": 1e6, "bn": 1e9, "b": 1e9, "billion": 1e9, "billions": 1e9,
-          "t": 1e12, "tn": 1e12, "trn": 1e12, "trillion": 1e12, "trillions": 1e12, "lakh": 1e5, "lakhs": 1e5, "crore": 1e7, "crores": 1e7, "cr": 1e7}
+          "t": 1e12, "tn": 1e12, "trn": 1e12, "trillion": 1e12, "trillions": 1e12, "mil": 1e6, "mill": 1e6, "mln": 1e6, "millone": 1e6, "millionen": 1e6, "milliarden": 1e9, "milliard": 1e9, "tsd": 1e3, "thsd": 1e3, "thou": 1e3, "lakh": 1e5, "lakhs": 1e5, "crore": 1e7, "crores": 1e7, "cr": 1e7}
 _CUR = r"us\$|[$€£¥₹]|\b(?:usd|eur|gbp|jpy|inr|cad|aud|chf|sek|nok|dkk)\b"
 _CUR_AFTER = r"us\$|[$€£¥₹]|(?:usd|eur|gbp|jpy|inr|cad|aud|chf|sek|nok|dkk|dollars?|euros?|pounds|yen|rupees)\b"
 _DIGITS = (r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,]*\d)|\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?(?!\d)|\d{1,3}(?:\.\d{3}){2,}(?:,\d+)?(?!\d)|\d{1,3}\.\d{3},\d+(?!\d)|\d{1,3}(?:'\d{3})+(?:[.,]\d+)?(?!\d)"
            r"|\d{1,3}(?:[\u00a0 ]\d{3})+(?:[.,]\d+)?(?![\d,.]*\d)|\d+,\d{1,2}(?!\d)|\d+(?:\.\d+)?(?:e[+-]?\d+\b|\s?[x×]\s?10\^?\d+)?|(?<!\d)\.\d+")
 _NUMBER = re.compile(rf"(?P<open>\(\s?)?(?P<sign>[-+]\s?|(?:\b(?:minus|negative)\s))?(?P<cur>(?:{_CUR})\s?)?(?P<sign2>-)?(?<![\w.,'])(?P<digits>{_DIGITS})"
-                     rf"(?P<scale>\s?-?(?:thousand|million|billion|trillion|lakh|crore)s?\b|\s?(?:mio|mrd)\b\.?|\s?(?:mn|mm|bn|tn|trn|cr)\b|\s?[kmbt]\b)?"
+                     rf"(?P<scale>\s?-?(?:thousand|million|billion|trillion|lakh|crore|milliard|millone)s?\b|\s?(?:millionen|milliarden)\b|\s?(?:mio|mrd|mill?|mln|tsd|thsd|thou)\b\.?|\s?(?:mn|mm|bn|tn|trn|cr)\b|\s?[kmbt]\b)?"
                      rf"(?P<unit>\s?(?:%|percent\b|per\scent\b|pct\b|bps\b|basis\spoints?\b|percentage\spoints?\b|pp\b|pts\b|{_CUR_AFTER}))?(?P<close>\s?\))?", re.I)
 _MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 # Numbers that are never figures, blanked before the figures are read.
@@ -66,7 +69,9 @@ _NOT_FIGURES = [re.compile(p, re.I) for p in (
     r"\b(?:19|20)\d\d[- ]?[QH]\d\b", r"\b[QH][1-4](?:[ ,/-]+(?:fy ?)?'?(?:(?:19|20)\d\d|\d\d))?\b(?![.,%]?\d)", r"\bFY ?'?\d{2,4}(?:[/-]\d{2,4})?\b", r"\b(?:19|20)\d\d-\d\d\b", r"\b(?:19|20)\d\d\s?[-–/]\s?(?:19|20)\d\d\b",
     r"\b(?:week|wk|quarter|month|day|version|release|section|step|page|figure|table|line|row|store|clinic|site|region|branch|no\.|number|icd-?|cpt|ticket|case|id|code|ward|room|suite|group|tier|level|phase|class|type)\s?#?\d+(?:\.\d+)*\b(?!\s?(?:%|percent|million|billion|thousand)|,\d)",
     r"\b\d{1,2}(?:st|nd|rd|th)\b", r"\bv\d+(?:\.\d+)*\b", r"#\d+\b", r"\[\d+\]", r"\b(?=\w*\d)(?=\w*[a-z_])(?!\d+(?:k|m|mn|mm|bn|b|t|tn|trn|cr|e\d+|x|bps|pp|pct|usd|eur|gbp)\b)\w+(?:[-.]\w+)*",
-    r"\b(?:90|95|99)\s?%\s(?:confidence|ci\b)", r"\bas of (?:19|20)\d\d\b")]
+    r"\b\d+(?:\.\d+)?\s?%\s(?:confiden\w+|ci\b|sure|certain)", r"\bconfiden\w+(?:\s(?:level|score|interval))?(?:\s(?:is|of|was)|:)?\s\d+(?:\.\d+)?\s?%?", r"\b(?:error|status|http)(?:\s(?:code|status))?\s?:?\s?\d{3,5}\b",
+    r"\b(?:returned|returns|found|matched|scanned|computed from|based on|read|used|searched|checked)\s(?:(?:only|all|about|the)\s)?[\d,]+\s(?:\w+\s){0,2}(?:rows?|records?|results?|tables?|datasets?|views?|columns?|dashboards?)\b",
+    r"\b(?:after|again in|within|took|in)\s\d+(?:\.\d+)?\s?(?:s|ms|sec(?:ond)?s?|min(?:ute)?s?)\b", r"\b\d+\s(?:days?|weeks?|months?|quarters?|years?)\sof\s(?:data|history|records)\b", r"\bas of (?:19|20)\d\d\b")]
 _YEARISH = re.compile(r"(?:19|20)\d\d")
 _TEMPORAL = re.compile(r"(?:\b(?:in|of|for|since|during|by|year|calendar|fiscal|through|until|till|to|from|from the|and|end of|start of|early|late|mid|vs\.?|versus|than|before|after|ytd|whole|full|full-year)|[(,/–-])\s?$", re.I)
 _DIMENSION = (r"(?:\w+ )?(?:regions?|states?|countries|country|plans?|providers?|hospitals?|facilities|sites?|stores?|clinics?|months?|quarters?|weeks?|days?|years?|hours?|minutes?|rows?|records?|tables?|segments?|categories|"
@@ -86,6 +91,22 @@ _LINK = re.compile(r"(?:\b(?:was|is|were|are|be|been|being|equals?|total(?:l?ed|
 _RANGE = re.compile(r"^\s?(?:-|–|—|\bto\b|\band\b)\s?$", re.I)
 _HEADER = re.compile(rf"(?:\bin|\(|,)\s?(?:(?:{_CUR})\s?)?(?:in\s)?(thousands|millions|billions|trillions|lakhs|crores|mn|bn|tn|[kmb](?=\)))(?:\sof)?(?:\s(?:{_CUR_AFTER}))?|\bin\s(?:{_CUR})\s?(million|billion|thousand|trillion|mn|bn|m|k)\b", re.I)
 _NEGATIVE_NOUN = re.compile(r"\b(?:net income|profit|margin|variance|balance|cash flow|cashflow|earnings|ebitda|result|growth|difference|loss|change|was|is|were|:)\s*$", re.I)
+_IN_THOUSANDS = re.compile(rf"(?<![\d,.])(?P<open>\()?\s?(?:in\s)?(?P<cur>{_CUR})?\s?'?000(?P<s>'?s)?(?(open)\s?\)|(?(s)\b|(?!)))", re.I)      # ($000s), ($'000), (000), in 000s
+_BESIDE = re.compile(rf"\b({_CUR_AFTER})\s(thousands|millions|billions)\b", re.I)            # amounts in USD thousands
+_TARGET_AFTER = re.compile(r"^\s(?:\w+\s)?(?:target|goal|budget|forecast|quota|threshold|benchmark|plan)\b", re.I)
+_AWAY_AFTER = re.compile(r"^\s(?:short|shy|ahead|behind|away|off)\b", re.I)
+_SIGNED = {"income", "profit", "margin", "earning", "ebitda", "ebit", "cash", "balance", "variance", "result", "surplus", "contribution"}
+_LOSS = r"(?:loss|losses|deficit|shortfall)\b(?!\s(?:ratio|rate))"
+_PER = re.compile(r"^\s?(?:/\s?|(?:per|each|every|an?)\s)(?:\w+)", re.I)
+_BEST = re.compile(r"\b(?:top|largest|biggest|highest|best|worst|lowest|smallest|leading|led|maximum|minimum|peak)\b", re.I)
+_NOT_THERE = re.compile(r"\b(?:could ?n[o']t|can ?n[o']t|unable to|did ?n[o']t|do ?n[o']t|does ?n[o']t|no|not) (?:\w+ )?(?:find|have|see|locate|access|available|data|answer)\b|\bunavailable\b|\bis ?n't available\b", re.I)
+_CORRECTED = re.compile(r"\b(?:correction|corrected|corrigendum|sorry|apologies|scratch that|i mean|i meant|should read)\b", re.I)
+_OR = re.compile(r"^[^\w]*(?:or|otherwise|alternatively)\b|(?:^|[\s,)])(?:or|/)\s?$", re.I)
+_PLACE = re.compile(r"\b(?:in|for|at|from|during|within|by|across|with|over|among|since|through|until|as of|based on|according to|using)\b.*?(?=\b(?:was|is|were|are|came|comes|totall?ed|reached|hit|stood|amounted)\b|[:=]|$)", re.I | re.S)
+_TRANSLATED = {"umsatz": "revenue", "nettoumsatz": "net revenue", "ingreso": "revenue", "revenu": "revenue", "ricavi": "revenue", "receita": "revenue"}
+_SAYING = {w.rstrip("s") for w in ("here answer result figure value amount number sum report reported certified show shows showed calculated computed found find see get got give gives given took take lasted yes sure ok okay hi hello thanks thank result results asked question query latest most recent "
+           "earned earn generated generate brought bring ran run averaged spent spend paid out patient inpatient member people customer organisation organization company business hospital "
+           "please note actual final exact officially together combined altogether all-in grand overall those these they their he she has have had do does did not usd eur gbp dollar euro made make makes say says said per every each would should can could will may might").split()}
 _MARKER = re.compile(r"^\s*(?:[-*•–]\s+|\(?\d{1,3}[.)]\s+|#\d+\s+)", re.M)
 _PLURAL = re.compile(r"^\s?([a-z]{3,})\b", re.I)
 _GENERIC = {"the", "last", "this", "previous", "month", "quarter", "year", "week", "day", "for", "and", "per", "total", "figure", "value", "number", "count", "rate", "average", "main"}
@@ -143,9 +164,15 @@ def _figures(text: str) -> list[_Figure]:
             money = _CURRENCY.get(named[1].lower())
         if not money and head and (c := re.search(_CUR_AFTER, head[0], re.I)):
             money = _CURRENCY.get(c[0].lower())
+        if cur == "$" and _CURRENCY.get(unit) in ("cad", "aud"):
+            money = _CURRENCY[unit]
         spaced = bool(m["scale"]) and m["scale"][0] == " "
         if scale in ("m", "mm", "t", "b", "k") and not money and (spaced and m["scale"].strip().islower() or scale == "mm"):
             doubt = True        # "5 m" may be metres
+        if scale == "cr" and money != "inr" or scale == "mil" and (continental or not money and "." not in raw):
+            doubt = True        # "CR" may be a credit, and a Spanish "mil" is a thousand
+        if re.match(r"[ \u00a0](?:dozen|hundred)\b", after, re.I) or re.search(r"\d\s(?:dozen|hundred)\s$", before, re.I):
+            doubt = True
         factor = _SCALE.get(scale.rstrip("s") if scale.rstrip("s") in _SCALE else scale) if scale else None
         kind = "percent" if unit in ("%", "percent", "per cent", "pct") else "basis_points" if unit in ("bps", "basis point", "basis points") else "points" if unit in ("pp", "pts", "percentage point", "percentage points") else money
         if factor is None and head and kind not in ("percent", "basis_points", "points"):
@@ -153,6 +180,12 @@ def _figures(text: str) -> list[_Figure]:
             doubt = doubt or value >= 1e6       # "in millions: 13,020,000" contradicts itself
         if re.fullmatch(r"[1-9]\d{0,2}\.\d{3}", raw) and kind != "percent" and not factor and (continental or kind == "eur" or _dimension(after)):
             doubt = True                        # 1.234 is one thousand or one and a bit
+        if re.fullmatch(r"[1-9]\d{0,2}\.\d{3}", raw) and kind not in ("percent", "basis_points", "points") and (money and not factor or factor and (raw.endswith("0") or factor == 1e3)):
+            doubt = True                        # $1.234, 4.200 thousand
+        if re.fullmatch(r"\d+,\d{1,2}", raw) and not factor and cur in ("$", "us$", "usd", "£", "gbp"):
+            doubt = True                        # $12,34: a digit is missing, or the comma is a point
+        if value == float("inf"):
+            doubt = True
         if continental and re.fullmatch(r"\d{1,3}(,\d{3})", raw):
             doubt = True
         if " " in raw and re.search(r"\b(?:top|region|ward|group|plan|the|last|in)\s$", before, re.I):
@@ -160,7 +193,7 @@ def _figures(text: str) -> list[_Figure]:
         sign = -1 if m["sign2"] or (m["sign"] or "").strip().lower() in ("-", "minus", "negative") else 1
         if (m["sign"] or "").strip() == "-" and not m["cur"] and before[-1:].isalnum():      # "Q3-12" and "north-12" are not negative
             sign = 1
-        f = _Figure(m.start(), m.end(), sign * float(Decimal(repr(value)) * Decimal(factor or 1)), kind, factor, raw, exact=len(re.sub(r"\D", "", raw).strip("0")))
+        f = _Figure(m.start(), m.end(), sign * float(Decimal(repr(value)) * Decimal(factor or 1)) if value < 1e300 else 0.0, kind, factor, raw, exact=len(re.sub(r"\D", "", raw).strip("0")))
         if m["open"] and m["close"] and sign == 1 and kind != "percent":
             if _NEGATIVE_NOUN.search(before) or (not before.strip(" \x00.,:-") and money):
                 f.value = -f.value
@@ -172,7 +205,7 @@ def _figures(text: str) -> list[_Figure]:
                 f.role = "restated"
         if doubt or re.match(r"[.,']\d", clean[m.end("digits"):]) or re.search(r"\d[.,']$", before):
             f.role = "doubt"
-        if kind is None and (word := _PLURAL.match(after)) and not re.match(r"\s?(?:in|for|on|at|and|or|of|to|from|with|was|is|as|by|than|which|this|last|the|during|per|total|over|across|versus|compared|after|before|when|out|active|not|but|between|until|through|since)\b", after, re.I):
+        if kind is None and (word := _PLURAL.match(after)) and not re.match(r"\s?(?:in|for|on|at|and|or|of|to|from|with|was|is|as|by|than|which|this|last|the|during|per|total|over|across|versus|compared|after|before|when|out|active|not|but|between|until|through|since|including|excluding|incl|excl|if|because|while|though|so|due|each|every|against|above|below|short|ahead|behind|off|again|now|already|only)\b", after, re.I):
             f.unit = word[1].lower() if re.fullmatch(r"[a-z]+", word[1], re.I) else None
         out.append(f)
     return _roles(clean, out)
@@ -190,10 +223,12 @@ def _roles(text: str, figures: list[_Figure]) -> list[_Figure]:
         if f.role in ("doubt", "restated"):
             continue
         plain = f.unit is None or f.unit not in ("percent", "basis_points", "points", *_CURRENCY.values())
-        if _YEARISH.fullmatch(f.raw) and f.scale is None and plain:
+        if "?" in re.split(r"[.!\n](?:\s|$)|(?<=\?)|[,;–—-]\s+(?=(?:shall|would|do|want|should|can|could|may|need|which|what|how|or do|or would)\b)", text[f.end:], flags=re.I)[0]:
+            f.role = "asked"          # "was it 4.2M?" asks; "it was 4.2M, shall I plot it?" does not
+        elif _YEARISH.fullmatch(f.raw) and f.scale is None and plain:
             f.role = "year" if _TEMPORAL.search(before) and not re.search(r"\bto\s$", before) or (not before.strip(" \x00") and re.match(r"\s?(?::|-|[a-z]+ (?:was|were|is))", after, re.I)) else "doubt"
-        elif re.search(r"\?", re.split(r"[.!\n](?:\s|$)|(?<=\?)", text[f.end:])[0]):
-            f.role = "asked"
+        elif plain and f.scale is None and i and re.search(r"\((?:[^()]*,)?\s?$", text[max(0, f.start - 40):f.start + (text[f.start] == "(")]) and re.match(rf"\s?{_DIMENSION}\s?[,)]", after, re.I):
+            f.role = "count"          # 13,020,000 (3 regions)
         elif plain and f.scale is None and (_TOP.search(before) or re.match(r"-(?:day|week|month|year|hour|minute|point|bed|page)s?\b", after, re.I) or ("." not in f.raw and re.match(rf"\s?{_DIMENSION}\b", after, re.I) and _COUNT_BEFORE.search(before))):
             f.role = "count"
         elif re.match(r"\s?(?:-|to)\s?point (?:scale|likert)|\s?(?:seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?) (?:ago|old|later|earlier)\b", after, re.I):
@@ -202,9 +237,11 @@ def _roles(text: str, figures: list[_Figure]) -> list[_Figure]:
             f.role = "change"
         elif re.search(r"(?<!\w)\+\s?$", before) or (f.unit == "percent" and re.search(r"\($", before) and i):
             f.role = "change" if not re.search(r"\($", before) else "part"
+        elif re.search(r"(?:±|\+/-?|\+-)\s?$", before) or _AWAY_AFTER.match(after):
+            f.role = "change"
         elif _COMPARED.search(before) or (any(g.role == "value" for g in figures[:i]) and _EARLIER.search(before)):
             f.role = "compared"
-        elif _TARGET.search(before):
+        elif _TARGET.search(before) or _TARGET_AFTER.match(after) and re.search(r"\b(?:the|an?|its|our|their|of)\s$", before, re.I):
             f.role = "target"
         elif _BOUND.search(before):
             f.role = "bound"
@@ -218,6 +255,10 @@ def _roles(text: str, figures: list[_Figure]) -> list[_Figure]:
             f.role = "part"
     for a, b in zip(figures, figures[1:]):
         gap = text[a.end:b.start]
+        if gap.strip() == "" and text[b.start] == "(" and b.unit == "percent" and a.unit in (None, "percent") and a.role == "value" and 0 < a.value <= 1 and abs(a.value * 100 - b.value) < 0.06:
+            a.role, b.role = "restated", "value"       # 0.084 (8.4%)
+        if a.unit not in ("percent", *_CURRENCY.values()) and (re.fullmatch(r"\sin\s", gap, re.I) and abs(a.value) <= b.value or re.fullmatch(r"\sper\s", gap, re.I)) and not re.match(rf"\s?{_DIMENSION}\b", text[b.end:], re.I):
+            a.role = b.role = "doubt"                  # 1 in 12, 8.4 per 100
         if a.unit and b.unit and a.unit.rstrip("s") in _TIME_UNITS and b.unit.rstrip("s") in _TIME_UNITS and re.fullmatch(r"\s?\w+,?(?: and)?\s?", gap, re.I):
             a.role = b.role = "doubt"       # "4 days and 14 hours" is one figure in two units
         if a.role in ("value", "doubt", "bound") and _RANGE.match(gap) and gap.strip() and not (gap.strip().lower() == "to" and re.search(r"\bfrom\s(?:about\s)?$", text[max(0, a.start - 12):a.start], re.I)):
@@ -302,9 +343,64 @@ def _named(f: _Figure, text: str, others: list[_Figure]) -> bool:
 
 def _mislabelled(f: _Figure, text: str, metric: str | None, unit: str | None) -> bool:
     """"Employees: 1,200" is no revenue: a bare number under a label of its own, when the metric has a unit and another name."""
-    label = re.search(r"(?:^|[.;\n])\s*([a-z][a-z ]*):\s*$", text[:f.start], re.I)
+    label = re.search(r"(?:^|[.;\n])\s*([^\W\d_][^\W\d_ ]*(?: [^\W\d_ ]+)*):\s*$", text[:f.start], re.I)
     return bool(label and f.unit is None and unit not in (None, "plain") and _words(metric)
-                and {w.rstrip("s") for w in re.findall(r"[a-z]+", label[1].lower())}.isdisjoint([*_words(metric), "total", "figure", "result", "answer", "value", "amount", "sum"]))
+                and _stems(label[1]).isdisjoint([*_words(metric), "total", "figure", "result", "answer", "value", "amount", "sum"]))
+
+
+def _stems(text: str) -> set[str]:
+    out = set()
+    for w in re.findall(r"[^\W\d_]+", text.lower()):
+        w = w.rstrip("s")
+        out |= set(_TRANSLATED.get(w, w).split())
+    return out
+
+
+def _alike(a: str, b: str) -> bool:
+    """One word in two forms: denied and denial, readmitted and readmission."""
+    if a == b:
+        return True
+    n = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return n >= 4 and n >= min(len(a), len(b)) - 3
+
+
+def _about_another(f: _Figure, text: str, metric: str, unit: str | None, others: list[_Figure]) -> bool:
+    """Do the words that name this figure name something other than the metric? They are those before it in its part of the
+    sentence, without where and when, and those right after it. A word that is neither the metric's nor filler counts only
+    while a word of the metric's own is missing: "net revenue of the north" is net revenue, "gross revenue" is not."""
+    words = _words(metric)
+    own = [w for w in words if w not in _GENERIC] or words
+    if not own:
+        return False
+    start = max([g.end for g in others if g.end <= f.start] + [m.end() for m in re.finditer(r"[.;!?](?=\s)|\n|\x00(?=\d)", text[:f.start])] + [0])
+    before = text[start:f.start]
+    if start and any(g.end == start for g in others):
+        before = re.sub(r"^\s?[^\W\d_]+", "", before)      # what the figure before this one counts: "2 points to 8.4%"
+    after = re.split(r"[.,;:!?\n(\d\x00]|\b(?:out of|in|for|during|last|this|compared|versus|vs|and|but|from|at|on|to|which|while|as)\b", text[f.end:f.end + 60], maxsplit=1)[0]
+    parts = [p for p in re.split(r",\s|\b(?:and|but|while|whereas)\b", before) if _stems(_PLACE.sub(" ", p)) - _FILLER - _SAYING] or [before]
+    near = _stems(re.sub(rf"\b{_DIMENSION}\b", " ", _PLACE.sub(" ", parts[-1]), flags=re.I)) | _stems(re.sub(r"^\s?(?:/|per)\s?\w+", " ", after))
+    has = lambda w, said: any(_alike(w, x) for x in said)  # noqa: E731
+    if _BEST.search(before) and not _BEST.search(metric.replace("_", " ")):
+        return True
+    rate = {"per", "average", "mean", "median", "each", "daily", "weekly", "monthly", "hourly"}
+    if unit not in ("percent", "basis_points") and not rate & set(re.findall(r"[a-z]+", metric.lower().replace("_", " "))) and (_PER.match(text[f.end:]) or re.search(r"\b(?:per|average|mean|median|on average)\b", before + after, re.I)):
+        return True
+    if "".join(w[0] for w in re.findall(r"[a-z]+", metric.lower().replace("_", " "))) in re.findall(r"[a-z]+", before.lower()):
+        return False                    # ALOS for average length of stay
+    missing = [w for w in own if not has(w, near)]
+    extra = {w for w in near if len(w) > 2 and w not in _GENERIC - {"main"} and w not in _FILLER and w not in _SAYING and not any(_alike(w, x) for x in words) and w not in ("loss", "losse", "deficit", "shortfall", "red")}
+    if missing and extra:
+        return True
+    return bool(missing and _NOT_THERE.search(text))
+
+
+def _loss(f: _Figure, text: str, metric: str | None) -> bool | None:
+    """Did the answer call this figure a loss? True turns the sign, None: it did, and the metric does not say whether a loss counts against it."""
+    before, after = re.split(r"[.;,!?\n]\s", text[:f.start])[-1], text[f.end:f.end + 30]
+    if f.value <= 0 or not (re.search(rf"\b{_LOSS}[^\d]{{0,30}}$", before, re.I) or re.match(rf"\s?(?:net\s)?{_LOSS}|\s(?:in the red|negative)\b|-(?=\s|$|[.,)])", after, re.I)):
+        return False
+    words = set(_words(metric))
+    return False if words & {"loss", "losse", "deficit", "shortfall"} else True if words & _SIGNED else None
 
 
 def _frame(f: _Figure, candidates: list[_Figure], kind: str = "number", items: list | None = None) -> AnswerFrame:
@@ -314,15 +410,28 @@ def _frame(f: _Figure, candidates: list[_Figure], kind: str = "number", items: l
 def _pick(figures: list[_Figure], text: str, metric: str | None, unit: str | None) -> tuple[_Figure | None, list[_Figure]]:
     """The one figure that answers, or None, and everything that could."""
     stated = _merged([f for f in figures if f.role in ("value", "doubt")] + [f for f in figures if f.role == "restated"])
+    if unit in _CURRENCY.values() and (same := [f for f in stated if f.unit == unit]):
+        beside = lambda a, b: re.fullmatch(r"\s?\([^\w]{0,3}|\s?\([^\w]{0,3}(?:about|approx\.?|roughly)?\s?", text[a.end:b.start] + ("(" if text[b.start] == "(" else ""))  # noqa: E731
+        stated = [f for f in stated if f in same or f.unit not in _CURRENCY.values() or not any(beside(*sorted((f, g), key=lambda x: x.start)) for g in same)]      # one amount in two currencies: the metric's own
     if any(f.role == "restated" for f in stated) and any(f.role == "value" for f in stated):
         stated = [f for f in stated if f.role != "restated"]      # a second figure in brackets, beside the one stated
     pool = [f for f in stated if _fits(f, unit) is not False]
+    everything = pool
     if len(pool) > 1:
         tied = [f for f in pool if _tied(f, text, metric, pool)]
         pool = tied if len(tied) == 1 and all(_named(f, text, pool) for f in pool if f is not tied[0]) else pool
-    if len(pool) == 1 and pool[0].role == "value" and not _mislabelled(pool[0], text, metric, unit):
-        return pool[0], stated
-    return None, stated or [f for f in figures if f.role != "count"]
+    if len(pool) != 1 or pool[0].role not in ("value", "restated") or pool[0].role == "restated" and len(figures) > 1 and not everything == pool or _mislabelled(pool[0], text, metric, unit):
+        return None, stated or [f for f in figures if f.role != "count"]
+    one = pool[0]
+    rest = [f for f in everything if f is not one]
+    split = re.match(r"\s?(for|in|at|among)\s[a-z]", text[one.end:], re.I)
+    if any(_OR.search(text[one.end:f.start]) or _CORRECTED.search(text[one.end:f.start]) or split and re.match(rf"\s?{split[1]}\s[a-z]", text[f.end:], re.I) for f in rest if f.start > one.end) \
+            or metric and _about_another(one, text, metric, unit, figures) or not metric and _NOT_THERE.search(text):
+        return None, stated
+    lost = _loss(one, text, metric)
+    if lost is None:
+        return None, stated
+    return (replace(one, value=-one.value) if lost else one), stated
 
 
 def _listed(text: str) -> tuple[str, list[dict], int] | None:
@@ -354,6 +463,7 @@ def read(text: str | None, metric: str | None = None, unit: str | None = None) -
     if not text or not re.search(r"\d", text):
         return AnswerFrame(ambiguous=False if text else None)
     text = re.sub(r"\*\*|__(?=\S)|(?<=\S)__|`", "", str(text)[:MAX_CHARS]).translate(_SPACES)
+    text = _BESIDE.sub(r"in \1 \2", _IN_THOUSANDS.sub(lambda m: " (in " + (m["cur"] + " " if m["cur"] else "") + "thousands)", text))
     unit = unit_name(unit)
     if rows := _listed(text):
         kind, items, start = rows
@@ -372,6 +482,15 @@ def read(text: str | None, metric: str | None = None, unit: str | None = None) -
     if chosen is not None:
         return _frame(chosen, [chosen])
     return AnswerFrame("number", candidates=[f.value for f in stated], ambiguous=True) if stated else AnswerFrame(ambiguous=False)
+
+
+def asks_back(text: str | None) -> bool:
+    """Did the answer only ask the person what they meant? One that states figures and then offers more is an answer, also
+    when it is not clear which of its figures is meant."""
+    if not text or not text.rstrip().endswith("?"):
+        return False
+    text = str(text)[:MAX_CHARS].translate(_SPACES)
+    return _listed(text) is None and all(f.role in ("asked", "count") for f in _figures(text))
 
 
 def _near(a: float, b: float) -> bool:

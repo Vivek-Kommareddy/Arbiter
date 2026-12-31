@@ -204,7 +204,8 @@ def test_a_literal_from_the_sql_never_reaches_a_finding(stage2):
                   f"t.period = '{route.window}' AND t.region = 'Dana Whitfield'"):
         v = found(where)
         assert not re.search("dana|whitfield|1111", str(v).lower()), v
-        assert v["kind"] == ("segment" if "region" in where and route.segment else "unclear")
+        assert v["kind"] == "unclear"      # a name beside a short code ("ppo") may be what the code stands for
+    assert route.segment == "ppo" and found(f"t.period = '{route.window}' AND t.region = 'hmo'")["kind"] == "segment"
     assert found("t.period = 'Dana Whitfield'")["found_window"] == "other_value"
     assert found(f"t.period = '{route.window.upper()}'")["found_window"] == route.window
     for period in ("last_30_days", "2024-01-31", "2024-Q1", "ytd", "previous month"):
