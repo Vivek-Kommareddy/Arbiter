@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { post, useApi, VERDICT_ORDER, verdictColor } from "../api";
 import { can, useMe } from "../App";
 import { RangeBar } from "../charts";
-import { clock, count, day, dec, fig, num, pct, person, units } from "../format";
+import { clock, count, day, dec, fig, num, pct, person, units, prose } from "../format";
 import { Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Icon, Meter, Panel, pending, Segmented, StateChip, VerdictChip, When } from "../ui";
 import { agent, cause, codes, say, says, verdictLine, words } from "../words";
 import { Investigation } from "./Agents";
@@ -51,10 +51,10 @@ export function SecondLook({ c, onClose, done }: { c: any; onClose: () => void; 
 function Next({ c, next, go }: { c: any; next: any; go: () => void }) {
   return (
     <Glass label="What happens next" className="stack">
-      <Head title="What happens next" aside={next?.who && next.who !== "arbiter" ? <Chip tone="warning" icon="user">Waits for {next.who === "owner" ? "the owner" : says("role", next.who)}</Chip> : next?.who === "arbiter" ? <Chip tone="accent" icon="auto">Arbiter is on it</Chip> : undefined} />
+      <Head title="What happens next" aside={next?.who && next.who !== "arbiter" ? <Chip tone="warning" icon="user">Waits for {next.who === "owner" ? "the owner" : `${/^[aeiou]/.test(next.who) ? "an" : "a"} ${says("role", next.who)}`}</Chip> : next?.who === "arbiter" ? <Chip tone="accent" icon="auto">Arbiter is on it</Chip> : undefined} />
       <Lifecycle state={c.state} />
-      {next && <div className="next"><p className="now">{next.sentence}</p>
-        {next.steps?.length > 0 && <ol className="ticks">{next.steps.map((s: any, i: number) => <li key={i} className={s.done ? "yes" : "open"}><Icon name={s.done ? "check" : "clock"} /><span>{s.sentence}{s.done ? <span className="sr"> (done)</span> : <span className="sr"> (still to do)</span>}</span></li>)}</ol>}
+      {next && <div className="next"><p className="now">{prose(next.sentence)}</p>
+        {next.steps?.length > 0 && <ol className="ticks">{next.steps.map((s: any, i: number) => <li key={i} className={s.done ? "yes" : "open"}><Icon name={s.done ? "check" : "clock"} /><span>{prose(s.sentence)}{s.done ? <span className="sr"> (done)</span> : <span className="sr"> (still to do)</span>}</span></li>)}</ol>}
         {next.to && <div>{next.to.startsWith("/cases/") ? <Button kind="primary" icon="arrow" onClick={go}>Review the verdict</Button> : <Button kind="primary" icon="arrow" to={next.to}>{next.to.startsWith("/desk") ? "Open it on the approval desk" : "Go there"}</Button>}</div>}</div>}
     </Glass>);
 }

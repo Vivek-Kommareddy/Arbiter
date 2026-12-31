@@ -187,9 +187,9 @@ def test_every_hold_reason_and_alert_kind_in_the_code_is_in_its_closed_list():
 
 
 def test_the_screens_have_words_for_every_hold_reason_and_new_alert():
-    pages = ROOT / "app/frontend/src/pages"
-    assert all(re.search(rf"\b{h}: \"", (pages / "Agents.tsx").read_text()) for h in HOLD_REASONS)
-    assert all(re.search(rf"\b{a}: \"", (pages / "Incidents.tsx").read_text()) for a in ALERT_KINDS[11:])
+    words = json.loads((ROOT / "app/frontend/src/words.json").read_text())
+    assert not [h for h in HOLD_REASONS if not words["hold"].get(h)]
+    assert not [a for a in ALERT_KINDS if not words["alert"].get(a)]
 
 
 def test_a_literal_from_the_sql_never_reaches_a_finding(stage2):

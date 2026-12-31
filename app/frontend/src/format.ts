@@ -54,3 +54,5 @@ export function due(iso?: string | null) {
 export const between = (from?: string | null, to?: string | null) => { const a = at(from), b = to ? at(to) : new Date(); return a && b ? long((b.getTime() - a.getTime()) / 1000) : NONE; };
 /** The person before the @. The whole address is one hover away. */
 export const person = (who?: string | null) => (who ? who.split("@")[0] : NONE);
+/** A sentence of the server's with its bare dates written like every other date. */
+export const prose = (text?: string | null) => (text || "").replace(/\b\d{4}-\d{2}-\d{2}\b(?!T)/g, (d) => day(d));

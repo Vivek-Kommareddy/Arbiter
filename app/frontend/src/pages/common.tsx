@@ -16,12 +16,13 @@ export function PageHead({ title, name, children, actions, under }: { title: str
   );
 }
 
-/** A table that scrolls inside its pane on a narrow window, and can be reached with the keyboard when it does. */
-export function Table({ label, head, children }: { label: string; head: (string | { name: string; r?: boolean; hide?: boolean; width?: number })[]; children: ReactNode }) {
+/** A table that scrolls inside its pane on a narrow window, and can be reached with the keyboard when it does.
+    `stacks`: on a phone each row becomes a block of its own; the roles are written out because such a row is no table row to a reader. */
+export function Table({ label, head, stacks, children }: { label: string; stacks?: boolean; head: (string | { name: string; r?: boolean; hide?: boolean; width?: number })[]; children: ReactNode }) {
   return (
-    <div className="table" role="region" aria-label={`${label}, table`} tabIndex={0}><table>
-      <thead><tr>{head.map((h, i) => { const c = typeof h === "string" ? { name: h } : h; return <th key={i} scope="col" className={(c as any).r ? "r" : undefined} style={(c as any).width ? { width: (c as any).width } : undefined}>{(c as any).hide ? <span className="sr">{c.name}</span> : c.name}</th>; })}</tr></thead>
-      <tbody>{children}</tbody></table></div>
+    <div className="table" role="region" aria-label={`${label}, table`} tabIndex={0}><table role="table" className={stacks ? "stacks" : undefined}>
+      <thead role="rowgroup"><tr role="row">{head.map((h, i) => { const c = typeof h === "string" ? { name: h } : h; return <th key={i} role="columnheader" scope="col" className={(c as any).r ? "r" : undefined} style={(c as any).width ? { width: (c as any).width } : undefined}>{(c as any).hide ? <span className="sr">{c.name}</span> : c.name}</th>; })}</tr></thead>
+      <tbody role="rowgroup">{children}</tbody></table></div>
   );
 }
 
@@ -52,7 +53,7 @@ export function Lifecycle({ state, counts }: { state?: string; counts?: Record<s
   const done = state === "settled", at = done ? STATES.length : state ? STATES.indexOf(state) : -1, n = STATES.length;
   return (
     <div className="flow-wrap" tabIndex={0} role="group" aria-label={state ? "Where this case is" : "Cases at each step"}>
-      <ol className="flow" style={{ "--n": n } as any}>
+      <ol className={`flow ${state ? "one" : ""}`} style={{ "--n": n } as any}>
         {state && at > 0 && <i className="fill" aria-hidden="true" style={{ width: `${(Math.min(at, n - 1) / n) * 100}%` }} />}
         {STATES.map((s, i) => (
           <li key={s} className={state ? (i < at ? "done" : i === at ? "now" : "") : counts?.[s] ? "done" : ""} aria-current={i === at ? "step" : undefined}>

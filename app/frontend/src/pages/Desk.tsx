@@ -126,7 +126,7 @@ function Item({ id, lists, go, changed }: { id: string; lists: any; go: (id: str
       <Glass label="Around it">
         <Head title="The case behind it" aside={<Link className="link" to={`/cases/${f.case_id}`} onClick={() => opened.current.add("evidence")}>Open the case and its evidence</Link>} />
         <Decision f={{ ...f, approver: f.approver || f.decided_by }} />
-        {d.siblings?.length > 0 ? <ul className="list">{d.siblings.map((s: any) => <li key={s.fix_id} className="row between wrap"><Link className="link" to={`/desk/${s.fix_id}`}>{s.title}</Link><span className="row wrap"><span className="small faint">{say("fix_type", s.type)}</span><StateChip kind="fix_state" state={s.state} /></span></li>)}</ul> : <p className="small faint">No other fix belongs to this case.</p>}
+        {d.siblings?.length > 0 ? <ul className="list">{d.siblings.slice(0, 5).map((s: any) => <li key={s.fix_id} className="row between wrap"><Link className="link" to={`/desk/${s.fix_id}`}>{s.title}</Link><span className="row wrap"><span className="small faint">{say("fix_type", s.type)}</span><StateChip kind="fix_state" state={s.state} /></span></li>)}{d.siblings.length > 5 && <li className="small faint" style={{ padding: "9px 0" }}>and {num(d.siblings.length - 5)} more on the case page</li>}</ul> : <p className="small faint">No other fix belongs to this case.</p>}
       </Glass>
       <div className="glass e3 decide" role="group" aria-label="Decide">
         <div className="grow small">
@@ -150,11 +150,11 @@ function Delegations() {
   const [open, setOpen] = useState(false), [who, setWho] = useState(""), [role, setRole] = useState("approver"), [until, setUntil] = useState(""), [from, setFrom] = useState("");
   if (!r.data) return r.error ? <p className="small faint">{r.error}</p> : null;
   const end = async (id: string) => { try { await post(`/delegations/${id}/end`); toast("Ended. New work stays with its own person."); r.reload(); } catch (e: any) { toast(e.message, "critical"); } };
-  const list = r.data.delegations || [];
+  const list = (r.data.delegations || []).filter((x: any) => x.state !== "ended");
   return (
     <Glass label="Standing in">
       <Head title="Who stands in for whom" aside={<Button size="sm" icon="people" onClick={() => setOpen(true)}>Hand over my work</Button>}>While somebody is away, their assigned work goes to a colleague's list. It gives nobody a right: a colleague who is not an approver still cannot approve, and every approval carries the name of who gave it.</Head>
-      {list.length ? <ul className="list">{list.map((x: any) => <li key={x.delegation_id} className="row between wrap"><span className="grow">{person(x.delegate)} for {person(x.person)}, as {says("role", x.role)} <span className="small faint">until <When iso={x.ends_at} exact /></span></span>{x.now ? <Chip tone="good" icon="check">Now</Chip> : <Chip>{x.state === "ended" ? "Ended" : "Not now"}</Chip>}{x.state !== "ended" && (x.yours || can(me, "admin")) && <Button size="sm" kind="ghost" onClick={() => end(x.delegation_id)}>End it</Button>}</li>)}</ul> : <p className="small faint">Nobody stands in for anybody now.</p>}
+      {list.length ? <ul className="list">{list.map((x: any) => <li key={x.delegation_id} className="row between wrap"><span className="grow">{person(x.delegate)} for {person(x.person)}, as {says("role", x.role)} <span className="small faint">until <When iso={x.ends_at} exact /></span></span>{x.now ? <Chip tone="good" icon="check">Now</Chip> : <Chip>Not now</Chip>}{(x.yours || can(me, "admin")) && <Button size="sm" kind="ghost" onClick={() => end(x.delegation_id)}>End it</Button>}</li>)}</ul> : <p className="small faint">Nobody stands in for anybody now.</p>}
       {open && <Ask title="Hand over my work" go="Hand over" icon="people" reason={false} keep="delegate" ready={/.+@.+/.test(who) && !!until} onClose={() => setOpen(false)}
         send={async () => { await post("/delegations", { delegate: who.trim(), role, starts_at: from ? new Date(from).toISOString() : null, ends_at: new Date(until).toISOString() }); r.reload(); setWho(""); return `Your work goes to ${person(who.trim())} until then.`; }}>
         <Field label="Colleague's address"><input className="input" type="email" value={who} onChange={(e) => setWho(e.target.value)} autoComplete="off" placeholder="name@company.com" /></Field>

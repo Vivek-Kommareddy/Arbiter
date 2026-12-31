@@ -9,12 +9,12 @@
 export async function contrast(page, blank) {
   const box = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
   const texts = await page.evaluate(() => {
-    const out = [], seen = new Set();
+    const out = [], seen = new Set(), over = document.querySelector("dialog:modal");      // under an open dialog nothing is read
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     while (walk.nextNode()) {
       const n = walk.currentNode, el = n.parentElement;
-      if (!n.textContent.trim() || !el || el.closest("script,style,noscript,option,[aria-hidden='true'],:disabled,[aria-disabled='true']")) continue;
+      if (!n.textContent.trim() || !el || (over && !over.contains(el)) || el.closest("script,style,noscript,option,[aria-hidden='true'],:disabled,[aria-disabled='true']")) continue;
       const s = getComputedStyle(el);
       if (s.visibility === "hidden" || s.display === "none" || parseFloat(s.fontSize) === 0) continue;
       range.selectNodeContents(n);
