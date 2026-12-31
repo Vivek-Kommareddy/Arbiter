@@ -61,7 +61,7 @@ def freeze(store, cfg) -> dict:
             label, source = reasoning.hypothesis_of(e["verdict"], e.get("sub_cause")), "answer_key"
         if label is None or (case["case_id"] in have and have[case["case_id"]]["label"] == label):
             continue
-        findings = [{k: f[k] for k in KEPT} for f in store.select("findings", {"case_id": case["case_id"]}, order="created_at asc")]
+        findings = [{k: f[k] for k in KEPT} for f in learning.posted(store, case)]     # the frozen ones, once the case's own have begun to expire
         if not findings:
             continue
         changed += case["case_id"] in have
@@ -279,7 +279,8 @@ def _judge_night(m: dict, base: dict | None, limit: float) -> tuple[bool, list[s
 
 # ---- the evidence replay ---------------------------------------------------------------------------
 FREE = ("forensic", "reader", "tracer")      # agents that read what is stored and cost nothing
-GROWS = ("tracer",)                          # what it reads keeps growing, so a different reading is no fault of the agent
+GROWS, GROWTH = ("tracer",), 0.2             # what it reads keeps growing, so single cases may read differently. A claim that differs in more than this share is a fault
+EXPIRES = ("similar_turns", "ratings")       # what the Tracer counts over turns that are themselves removed in time
 
 
 def evidence_replay(store, cfg, platform, by: str = "evals", limit: int = 300, save: bool = True, keep: bool = False) -> dict:
@@ -287,11 +288,14 @@ def evidence_replay(store, cfg, platform, by: str = "evals", limit: int = 300, s
     each case on the fresh evidence.
 
     Red when a case that was decided right no longer is, when a wrong verdict newly skips review, when an agent's own
-    evidence points at the labelled cause less often than it did, or when it reads right cases differently and nothing
-    got better for it. New claims and new fields are no difference. A case whose turn has expired is left out."""
+    evidence points at the labelled cause less often than it did, or when it reads right cases differently and comes no
+    closer to their label by it. A finding that is gone, one that is new and one that says something else are all differences; a
+    new field in it is not. When the difference is intended, a person accepts it (`accept_evidence`). A case whose turn has
+    expired is left out."""
     turns = {t["turn_id"] for t in store.select("turns", columns=["turn_id"])}
     items, fresh = [], []
     agents = {a: {"changed": 0, "lost": 0, "gained": 0, "crashed": 0, "on_right_cases": 0} for a in (*FREE, "figure")}
+    grown: dict[tuple, list[int]] = defaultdict(lambda: [0, 0])         # (agent, claim): [read differently, cases that have it]
     setup = current_setup(store, cfg)
     for it in sorted(store.select("eval_set"), key=lambda i: i["frozen_at"] or "", reverse=True):
         case = store.get("cases", it["case_id"]) if len(items) < limit else None
@@ -301,17 +305,19 @@ def evidence_replay(store, cfg, platform, by: str = "evals", limit: int = 300, s
         findings = it["findings"]
         for name, new in _read_again(store, cfg, platform, case, findings).items():
             old = [f for f in findings if f["agent"] == name] if name != "figure" else [f for f in findings if f["claim"] in FIGURE and f["value"].get("answer_value") is not None]
-            if not old and new is not None:
-                continue
             tally = agents[name]
             tally["crashed"] += new is None
             new = new or []
-            changed = not all(any(_says_the_same(o, f) for f in new) for o in old)
+            changed = _reads_differently(name, old, new)
+            for claim in {f["claim"] for f in old + new} if name in GROWS else ():
+                grown[name, claim][0] += _reads_differently(name, *([f for f in fs if f["claim"] == claim] for fs in (old, new)))
+                grown[name, claim][1] += 1
             hit = lambda fs: any(it["label"] in (learning.implied(f) or []) for f in fs)  # noqa: E731
             tally["changed"] += changed
-            tally["on_right_cases"] += changed and was_right
+            gained = hit(new) and not hit(old)
+            tally["on_right_cases"] += changed and was_right and not gained
             tally["lost"] += hit(old) and not hit(new)
-            tally["gained"] += hit(new) and not hit(old)
+            tally["gained"] += gained
             at = next((k for k, f in enumerate(findings) if f in old), len(findings))
             findings = [f for f in findings[:at] if f not in old] + new + [f for f in findings[at:] if f not in old]
         items.append(it)
@@ -328,12 +334,15 @@ def evidence_replay(store, cfg, platform, by: str = "evals", limit: int = 300, s
             reasons.append(f"{name}: it could not read {t['crashed']} stored turn(s)")
         if (t["lost"] - t["gained"]) / n > TOLERANCE:
             reasons.append(f"{name}: its evidence no longer points at the labelled cause in {t['lost']} case(s), and newly does in {t['gained']}")
-        elif name not in GROWS and not t["gained"] and t["on_right_cases"] / n > TOLERANCE:
-            reasons.append(f"{name}: it reads {t['on_right_cases']} rightly decided case(s) differently, and nothing got better for it")
+        elif name not in GROWS and t["on_right_cases"] / n > TOLERANCE:
+            reasons.append(f"{name}: it reads {t['on_right_cases']} rightly decided case(s) differently, and comes no closer to their label by it")
+    for (name, claim), (differs, among) in sorted(grown.items()):
+        if differs >= 2 and differs / among > GROWTH and not agents[name]["crashed"]:
+            reasons.append(f"{name}: its {claim.replace('_', ' ')} differs in {differs} of {among} case(s), more than new reactions explain")
     m.pop("decided_as", None)
     out = {"run_id": util.new_id("evl"), "label": "Evidence replay of the free agents", "subject": "evidence", "candidate": {}, "metrics": {**m, "agents": agents, "lost": sorted(lost)[:25]},
            "baseline": {k: base[k] for k in ("n", "accuracy", "cause_accuracy", "escaped", "escaped_rate", "review_rate")}, "passed": not reasons,
-           "reasons": reasons or [f"the free agents read {len(items)} stored turns as they did before" if items else "no labelled case has its turn any more: nothing was read"], "by": by, "time": util.iso()}
+           "reasons": reasons or [_unchanged(len(items), agents)], "by": by, "time": util.iso()}
     if save and items:
         store.insert("eval_runs", out)
         activity(store, by, "eval.evidence", out["run_id"], {"passed": out["passed"], "n": len(items), "changed": {k: v["changed"] for k, v in agents.items() if v["changed"]}})
@@ -366,20 +375,54 @@ def _read_again(store, cfg, platform, case: dict, frozen: list[dict]) -> dict[st
     return out
 
 
+def _unchanged(n: int, agents: dict) -> str:
+    """What a run without a fault says. Differences that fail nothing are named: "as before" must be true."""
+    if not n:
+        return "no labelled case has its turn any more: nothing was read"
+    differs = ", ".join(f"{name} in {t['changed']}" for name, t in agents.items() if t["changed"])
+    return f"{n} stored turns were read again" + (f"; readings differ within what is allowed: {differs}" if differs else " and read as before")
+
+
+def _reads_differently(agent: str, old: list[dict], new: list[dict]) -> bool:
+    """A finding is gone, a finding is new, or one says something else."""
+    same = _still_says if agent in GROWS else _says_the_same
+    return not (all(any(same(o, f) for f in new) for o in old) and all(any(same(o, f) for o in old) for f in new))
+
+
+def _close(a, b) -> bool:
+    return a == b or (isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(a - b) <= 1e-9 * max(abs(a), abs(b)))
+
+
 def _says_the_same(old: dict, new: dict) -> bool:
-    close = lambda a, b: a == b or (isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(a - b) <= 1e-9 * max(abs(a), abs(b)))  # noqa: E731
-    return old["claim"] == new["claim"] and all(close(v, (new["value"] or {}).get(k)) for k, v in (old["value"] or {}).items())
+    return old["claim"] == new["claim"] and all(_close(v, (new["value"] or {}).get(k)) for k, v in (old["value"] or {}).items())
+
+
+def _still_says(old: dict, new: dict) -> bool:
+    """The same for an agent that counts reactions: a count may have grown and a list may have more in it. Answers to similar
+    questions expire, so how many of those there are may also have fallen."""
+    def fits(k, a, b):
+        if k in EXPIRES or a is None:
+            return True
+        if isinstance(a, list):
+            return isinstance(b, list) and set(a) <= set(b)
+        return b is not None and b >= a if isinstance(a, (int, float)) and not isinstance(a, bool) else _close(a, b)
+    return old["claim"] == new["claim"] and all(fits(k, v, (new["value"] or {}).get(k)) for k, v in (old["value"] or {}).items())
 
 
 def accept_evidence(store, cfg, platform, by: str, reason: str) -> int:
     """After a person has looked at what an agent change does, keep its fresh reading as the evidence later runs are
-    compared with. Labels do not change. Returns how many cases read differently."""
+    compared with. Labels do not change. Returns how many cases read differently. An agent that crashed has read nothing, and
+    nothing is no reading to accept."""
     if len((reason or "").strip()) < 10:
         raise ValueError("a written reason of at least 10 characters is required")
     before = {i["item_id"]: i["findings"] for i in store.select("eval_set")}
-    rows = [i for i in evidence_replay(store, cfg, platform, by, limit=10 ** 9, save=False, keep=True)["items"] if i["findings"] != before[i["item_id"]]]
+    replay = evidence_replay(store, cfg, platform, by, limit=10 ** 9, save=False, keep=True)
+    agents = replay["metrics"]["agents"]
+    if crashed := [f"{name} on {t['crashed']} turn(s)" for name, t in agents.items() if t["crashed"]]:
+        raise ValueError("nothing was accepted, because an agent could not finish its reading: " + ", ".join(crashed))
+    rows = [i for i in replay["items"] if i["findings"] != before[i["item_id"]]]
     store.upsert_many("eval_set", rows)
-    activity(store, by, "eval.evidence_accepted", "eval_set", {"cases": len(rows), "reason": reason.strip()})
+    activity(store, by, "eval.evidence_accepted", "eval_set", {"cases": len(rows), "changed": {name: t["changed"] for name, t in agents.items() if t["changed"]}, "reason": reason.strip()})
     return len(rows)
 
 
