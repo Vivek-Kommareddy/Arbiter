@@ -32,6 +32,7 @@ from core import controls, privacy, sqldiff, stats, util
 
 BUDGET, MATCHES = 1.2, 8               # what the recomputed figures of one case may cost; how many other questions are looked through for one that fits
 SURE, REPEATED, HALF = 0.88, 0.9, 0.6  # shown by the statement; shown by asking again too; true, and not the whole story
+CHECKED = 3                            # batches between two looks at the stop switch and the day's money: nine reruns, where the Hunter has twelve
 CAUSE = {"agent": "wrong_agent", "source": "wrong_source", "measure": "wrong_metric_definition", "aggregate": "wrong_aggregation", "window": "wrong_time_window",
          "filter": "wrong_filter", "join": "wrong_join_grain", "unit": "presentation_error"}
 SEEN = {"wrong_aggregation": "aggregate", "wrong_filter": "filter", "wrong_join_grain": "join", "presentation_error": "unit", "rows": "rows", "unclear": "unclear_sql"}
@@ -82,6 +83,7 @@ class _Work:
         self.unnamed: list[str] = []            # what was seen and has no name: rows, unclear, or a cause nobody has approved
         self.experiments, self.cost, self.whole = 0, 0.0, True
         self._told: dict = {}                   # what the checker said about another question
+        self.settled = False
         self.unshown: set[str] = set()          # clauses that differ, and nobody could work out whether that moves the figure
         self.r = figures.read(ctx)
         self.bench = figures.Bench(ctx, self.r, BUDGET)
@@ -162,6 +164,7 @@ class _Work:
             other -= {"agent"}                  # another agent, and the certified source read the same way gives the same answer
         # Another agent and another grain are undone with the rest: the certified source, read with what else the statement changed.
         effect |= {c: self._moves("source", changed) for c in other & {"agent", "grain"}}
+        self.settled = bool(explained and moved)
         self.unshown = {c for c in (*moved, *(other & {"agent", "grain"})) if effect[c] is None}
         self.trail.append(trial("sql_forensics", "supports" if set(moved) - self.unshown or other - self.unshown else "inconclusive" if self.unshown else "refutes" if r.quality == "exact" and not r.open() else "inconclusive",
                                 CAUSE.get(moved[0], "") if moved else "", self._found(parts, moved), self.ev))
@@ -339,11 +342,12 @@ class _Work:
         if self.verified is None or controls.reruns_allowed(ctx.store, cfg) is not None:
             return []
         question, who = ctx.asked().question, cfg.get("identities.hunter", "test")
-        by_name = {}
+        by_name, run = {}, []
 
         def batch(suspect):
-            if controls.reruns_allowed(ctx.store, cfg) is not None:
+            if run and len(run) % CHECKED == 0 and controls.reruns_allowed(ctx.store, cfg) is not None:
                 return None
+            run.append(suspect)
             r = rerun(ctx, question, self.verified, "diagnose", "original", by_name.get(suspect), phase="access_removed" if suspect else "baseline")
             self.cost += r["cost"]
             return r["votes"].get("pass", 0), r["votes"].get("pass", 0) + r["votes"].get("fail", 0)
@@ -358,7 +362,7 @@ class _Work:
         if got.state == "intermittent":
             low, high = stats.binom_interval(right, asked)
             return [Finding("", "intermittent", {"passes": right, "runs": asked, "low": round(low, 3), "high": round(high, 3)}, self.ev, 0.9)]
-        suspects = self._suspects()
+        suspects = [] if self.settled else self._suspects()      # the certified source gives this very answer when it is read as the statement reads it: no table is left to suspect
         by_name.update({i["lacks"][0]: i for i in ctx.platform.test_identities(suspects)} if suspects else {})
         if not by_name:
             return out

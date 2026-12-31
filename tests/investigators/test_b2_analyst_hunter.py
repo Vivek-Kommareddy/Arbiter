@@ -84,6 +84,15 @@ def test_a_cause_nobody_approved_is_not_named_and_a_match_is_a_coincidence(store
     assert dives(ran(Analyst(), scene(store, cfg, None, 7.0, [wrong(7.0)], checker=lambda q: 7.0))) == {("ai_wrong:wrong_time_window", "compare_window"): "refutes"}      # the period was read
 
 
+def test_two_periods_that_both_match_support_neither(store, cfg, propose):
+    propose["said"] = [("ai_wrong:wrong_time_window", "compare_window")]
+    context = QuestionContext("net_sales", has_definition_page=True, variants=[Variant("time_window", f"What was net sales in {m} for north?") for m in ("June", "May", "April")])
+    for matching, outcome in (("June",), "supports"), (("June", "May"), "inconclusive"), ((), "refutes"):
+        _again(store)
+        found = ran(Analyst(), scene(store, cfg, None, 7.0, [wrong(7.0)], turn={"sql": None}, context=context, checker=lambda q: 7.0 if any(m in q for m in matching) else 1.0))
+        assert dives(found) == {("ai_wrong:wrong_time_window", "compare_window"): outcome} and bool(values(found, "context_cause")) is (outcome == "supports")
+
+
 def test_another_certified_definition_is_not_a_wrong_one_whatever_it_equals(store, cfg, propose):
     """The answer is the gross figure, and gross is certified for this metric too: whichever probe looks, that is no fault of the assistant's."""
     sql, change = STATEMENTS["gross"]

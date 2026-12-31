@@ -224,6 +224,30 @@ def test_a_figure_is_asked_for_once_and_never_beyond_the_budget(store, cfg):
     assert bench.cost == 0.2
 
 
+def test_a_figure_one_agent_had_worked_out_costs_the_next_one_nothing(store, cfg):
+    ctx = scene(store, cfg, STATEMENTS["gross"][0], 5.0, cost=0.1)
+    for who, (paid, budget) in enumerate(((0.2, 1.0), (0.0, 0.0))):           # the second has no money at all
+        bench = figures.Bench(figures.Board(ctx) if who else ctx, figures.read(ctx), budget)
+        assert (bench.value(bench.mix()), bench.value(bench.mix(["measure"])), bench.cost) == (RIGHT, total(rows(), spec(measure="gross")), paid)
+    assert bench.value(bench.mix(window=JUNE)) is None and len([a for a in ctx.platform.asked if a[0] == "recompute"]) == 2
+    other = figures.Bench(scene(_new(store), cfg, None, 5.0), figures.read(ctx), 1.0)
+    assert other.value(other.mix()) == RIGHT and other.cost == 0.02             # another case asks for itself
+
+
+def _new(store):
+    store.delete("turns", {"turn_id": "t1"}), store.delete("cases", {"case_id": "case1"})
+    return store
+
+
+def test_no_row_is_told_from_no_answer(store, cfg):
+    empty = Interval(date(2024, 1, 1), date(2024, 2, 1))
+    for change, clauses, said in (({}, {"window": empty}, True), ({}, {}, False), ({}, {"window": empty, "aggregate": "count", "measure": "*"}, True), ({"versions": {}}, {"window": empty}, None),
+                                  ({}, {"window": empty, "aggregate": "share"}, True), ({}, {"aggregate": "share"}, False), ({}, {"source": None}, None)):
+        ctx = scene(_new(store), cfg, None, 5.0, **change)
+        bench = figures.Bench(ctx, figures.read(ctx), 1.0)
+        assert bench.empty({**bench.mix(), **clauses}) is said, (change, clauses)
+
+
 def test_dates_with_two_readings_are_settled_by_the_one_that_gives_the_answer(store, cfg):
     sql = STATEMENTS["as certified"][0].replace("o.sold_on >= DATE '2025-07-01' AND o.sold_on < DATE '2025-08-01'", "o.sold_on BETWEEN '2025-07-01' AND '2025-07-31'")
     short = total(rows(), spec(window=Interval(date(2025, 7, 1), date(2025, 7, 31))))
@@ -233,6 +257,13 @@ def test_dates_with_two_readings_are_settled_by_the_one_that_gives_the_answer(st
         r = figures.read(ctx)
         assert len(figures.windows(r.value)) == 2 and r.used["window"] is None
         assert figures.settle(figures.Bench(ctx, r, 1.0), told, 0.0001) is (held is not None) and r.used["window"] == held
+
+
+def test_two_readings_that_give_the_same_figure_settle_nothing(store, cfg):
+    data = [r for r in rows() if r["sold_on"] != date(2025, 7, 31)]
+    ctx = scene(store, cfg, STATEMENTS["as certified"][0].replace("o.sold_on >= DATE '2025-07-01' AND o.sold_on < DATE '2025-08-01'", "o.sold_on BETWEEN '2025-07-01' AND '2025-07-31'"), 5.0, versions={T: [(AT.replace(month=1), "data_load", data)]})
+    r = figures.read(ctx)
+    assert figures.settle(figures.Bench(ctx, r, 1.0), total(data, spec()), 0.0001) is False and r.used["window"] is None
 
 
 def test_an_outage_is_not_a_figure(store, cfg):

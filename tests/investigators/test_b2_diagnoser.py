@@ -275,6 +275,23 @@ def test_a_condition_with_no_closed_form_is_tested_by_leaving_it_out(store, cfg)
         assert {c for c, b in causes(found) if b == "experiment"} == named, sql
 
 
+def test_a_clause_that_could_not_be_told_keeps_the_others_below_the_threshold(store, cfg):
+    """The month is another one, and nobody can say whether the condition on the currency changes anything."""
+    sql, told = STATEMENTS["the month before"][0] + " AND o.currency LIKE 'E%'", total(rows(), spec(window=JUNE)) * 0.8
+    found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told)]))
+    assert "wrong_time_window" in confidence(found) and max(confidence(found).values()) < 0.7 and seen(found) == ["unclear_sql"]
+
+
+def test_a_clause_hidden_by_another_one_is_named_too(store, cfg):
+    """In the south gross and net are the same. The statement took gross, and the south: put the column right alone and nothing moves, and it is wrong all the same."""
+    approve(store, *ALL)
+    data = [{**r, "gross": r["net"]} if r["region"] == "south" else r for r in rows()]
+    sql = STATEMENTS["gross"][0].replace("'north'", "'south'")
+    told = total(data, spec(measure="gross", filters={"status": "paid", "region": "south"}))
+    found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told)], versions={T: [(AT.replace(month=1), "data_load", data)]}))
+    assert causes(found) == {("wrong_filter", "experiment"), ("wrong_metric_definition", "experiment")}
+
+
 def test_another_agent_whose_answer_the_certified_source_gives_as_well_is_no_cause(store, cfg):
     told = total(rows(), spec(window=JUNE))
     found = ran(Diagnoser(), scene(store, cfg, STATEMENTS["the month before"][0], told, [wrong(told)], turn={"agent": "agent:desk"}))
@@ -300,6 +317,26 @@ def test_a_steady_failure_that_stops_without_one_table_blames_that_table(store, 
     assert [(v["sub_cause"], v["asset"], v["experiment"], v["basis"], v["derived_from"]) for v in values(found, "context_cause")] == [("wrong_source", OLD, "access_removed", "experiment", "none")]
     compared = [v for v in values(found, "experiment") if v["name"] == "rate_comparison"]
     assert [(v["outcome"], v["passed"]) for v in compared] == [("supports", 6)] and compared[0]["value"] < 0.025
+
+
+def test_the_stop_switch_ends_it_within_nine_reruns_and_names_nobody(store, again):
+    from core import controls
+    asked = []
+    def genie(lacks):
+        asked.append(lacks)
+        if len(asked) == 4:
+            controls.set_stop(store, True, "somebody")
+        return OLD in lacks
+    found = ran(Diagnoser(), scene(store, again, None, 7.0, [wrong(7.0, 100.0)], turn={"sql": None, "cited_assets": [OLD], "agent": None}, genie=genie))
+    assert len(asked) <= 4 + 9 and not [v for v in values(found, "context_cause") if v["experiment"] == "access_removed"]
+
+
+def test_an_answer_the_certified_source_repeats_leaves_no_table_to_suspect(store, again):
+    """A copy of the certified table, and the wrong month: the month alone gives the answer. The question is asked again once, to see that it still fails, and no table is taken away."""
+    told = total(rows(), spec(window=JUNE))
+    ctx = scene(store, again, STATEMENTS["the month before"][0].replace(T, OLD), told, [wrong(told, 100.0)], turn={"cited_assets": [OLD]})
+    assert causes(ran(Diagnoser(), ctx)) == {("wrong_time_window", "experiment")}
+    assert [a[1] for a in ctx.platform.asked if a[0] == "ask"] == [()] * 3
 
 
 def test_two_suspects_that_both_pass_name_neither(store, again):

@@ -239,14 +239,14 @@ def _fan(v: sqlshape.Value, ref, table: str) -> dict | None:
 
 
 class Bench:
-    """Read-only figures for one agent's run on one case: each asked for once, up to a budget, with what they cost."""
+    """Read-only figures for one agent's run on one case, up to a budget, with what they cost. Each is asked for once in an
+    investigation: what one agent has had worked out, the next one reads for nothing."""
 
     def __init__(self, ctx, reading: Reading, budget: float):
         self.ctx, self.r, self.budget = ctx, reading, budget
-        self.cost, self.asked, self._kept = 0.0, 0, {}
-        self.refused = False                    # the platform cannot run this query at all: not a source it may read, or not a form it has
+        self.cost, self.asked = 0.0, 0
+        self._kept: dict = vars(getattr(ctx, "_ctx", ctx)).setdefault("_figures", {})     # (query, version) -> (figure, why there is none)
         self.why: str | None = None             # why the last figure that could not be had was not, as `could_not_check` says it
-        self.none = set()                       # queries that were run and gave no number: there was no row for them
 
     def spec(self, clauses: dict) -> RecomputeSpec | None:
         c, source = clauses, self.r.certified.get("source")
@@ -270,12 +270,11 @@ class Bench:
                 return None
             v = self.ctx.platform.value_as_of(spec, version_at) if version_at else self.ctx.platform.recompute(spec, self.ctx.turn.get("time"))
             self.cost, self.asked = round(self.cost + (v.cost or 0.0), 4), self.asked + 1
-            self.refused = self.refused or v.value is None and v.reason in ("no_route", "not_cleared")
-            self._kept[key] = v.value
-            if v.value is None:
-                self.why = WHY.get(v.reason, "malformed")
-                self.none |= {key} if v.reason == "no_number" else set()
-        return self._kept[key]
+            self._kept[key] = v.value, v.reason if v.value is None else None
+        value, reason = self._kept[key]
+        if value is None:
+            self.why = WHY.get(reason, "malformed")
+        return value
 
     def empty(self, clauses: dict, version_at: str | None = None) -> bool | None:
         """Is there no row at all for this mix? Rows are counted where the figure itself is a rate, or has no closed form. None: not known."""
@@ -283,7 +282,7 @@ class Bench:
             v, spec = self.value(c, version_at), self.spec(c)
             if v is not None:
                 return v == 0 if c["aggregate"] in ("count", "count_distinct") else False
-            if spec is not None and (repr(spec), version_at) in self.none:
+            if spec is not None and self._kept.get((repr(spec), version_at)) == (None, "no_number"):
                 return True
         return None
 

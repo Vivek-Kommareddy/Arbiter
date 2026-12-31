@@ -61,6 +61,14 @@ def test_a_figure_that_always_moves_like_that_was_not_moved_by_one_load(store, c
         assert verdicts(ran(Sceptic(), scene(store, cfg, None, RIGHT, [right(), sick], versions=versions(*f)))) == [("data_wrong", "value_as_of", outcome)], f
 
 
+def test_a_month_that_grows_by_a_day_with_every_load_has_not_moved(store, cfg):
+    day = AT.date()
+    route = CertifiedRoute(T, "net", "sum", type(JULY)(day.replace(day=1), day), {"status": "paid", "region": "north"}, "north", OWN)
+    until = [(AT - timedelta(hours=3 + 24 * k), "data_load", [r for r in rows() if r["sold_on"] < day - timedelta(days=k)]) for k in range(4)]
+    sick = ("lineage", "source_unhealthy", {"asset": T, "check": "changed_just_before", "material": "yes"}, 0.8)
+    assert verdicts(ran(Sceptic(), scene(store, cfg, "SELECT", RIGHT, [right(), sick], route=route, versions={T: until}))) == [("data_wrong", "value_as_of", "could_not_test")]
+
+
 def test_a_missing_definition_that_is_there_breaks_the_explanation(store, cfg):
     assert verdicts(ran(Sceptic(), scene(store, cfg, None, RIGHT * 0.6, [wrong(RIGHT * 0.6), blames("missing_knowledge")]))) == [("missing_knowledge", "definition", "broke")]
     _again(store)
