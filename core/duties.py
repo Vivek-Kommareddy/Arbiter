@@ -59,7 +59,7 @@ def _complained(store, case_id: str, person: str, cfg) -> bool:
         return False
     who = privacy.hash_person(person, _cfg(cfg))
     ids = list(dict.fromkeys((case["turn_ids"] or []) + [case["turn_id"]]))
-    return any(t["person_hash"] == who for t in store.select("turns_redacted", {"turn_id": ("in", ids)}, columns=["person_hash"]))
+    return any(t["person_hash"] == who for t in store.select("turns_redacted", {"turn_id": ("in", ids)}, columns=["person_hash"])) or bool(privacy.asked_in(store, who, case_id))
 
 
 def _overturned(store, case_id: str, person: str) -> bool:
@@ -299,12 +299,6 @@ ACTIONS = {
 }
 
 
-def _written(reason: str) -> str:
-    if len(str(reason or "").strip()) < MIN_REASON:
-        raise ValueError(f"a written reason of at least {MIN_REASON} characters is required")
-    return reason.strip()
-
-
 def request(store, action: str, subject: str, change: dict, by: str, reason: str, cfg=None) -> dict:
     """Make a change, or ask for it.
 
@@ -319,7 +313,7 @@ def request(store, action: str, subject: str, change: dict, by: str, reason: str
     parts, now, apply = ACTIONS[action]
     at_once, held, why = parts(store, cfg, subject, dict(change or {}))
     if held:
-        _written(reason)
+        privacy.reason_given(reason, MIN_REASON)
     note = {"reason": reason} if action in ("stop_release", "proposal") else {}
     if at_once:
         apply(store, cfg, subject, {**at_once, **note}, by)
@@ -358,7 +352,7 @@ def decide_request(store, request_id: str, by: str, approve: bool, reason: str, 
         raise ValueError("no such request")
     if r["state"] != WAITING:
         raise Moved(f"this request was already decided: {r['state']}" + (f" by {r['decided_by']}" if r["decided_by"] else ""))
-    _written(reason)
+    privacy.reason_given(reason, MIN_REASON)
     if approve:
         check(store, "change.approve", request_id, by, cfg)
     _, now, apply = ACTIONS[r["action"]]
@@ -394,8 +388,7 @@ def decide_proposal(store, cfg, proposal_id: str, by: str, approve: bool, reason
     from core import learning
     if approve is not True and approve is not False:
         raise ValueError("the decision must be approved or rejected")
-    if not privacy.NOTE.fullmatch(reason or ""):
-        _written(reason)
+    privacy.reason_given(reason, MIN_REASON)
     check(store, "proposal.decide", proposal_id, by, cfg)
     p = store.get("proposals", proposal_id)
     if not p or p["state"] != "proposed":

@@ -12,6 +12,9 @@ def activity(store, actor: str, action: str, subject: str = "", detail: dict | N
     store.insert("activity_log", {
         "activity_id": util.new_id("act"), "time": util.iso(), "actor": actor, "action": action,
         "subject": subject or "", "detail": detail or {}, "cost": float(cost)})
+    if action in ("case.opened", "case.joined", "case.reopened") and (detail or {}).get("turn_id"):
+        from core import privacy
+        privacy.remember_asker(store, subject, detail["turn_id"])
 
 
 def setting(store, key: str, default=None):
@@ -66,7 +69,9 @@ def visible(store, viewer, rows: list[dict]) -> list[dict]:
         return []
     if not roles & {"governance", "admin"}:
         rows = [r for r in rows if not str(r["action"]).startswith(AUDIT_ONLY)]
-    return privacy.Gate(store, viewer if isinstance(viewer, dict) else None).apply(rows)
+    gate = privacy.Gate(store, viewer)
+    gate._find(gate._names(rows))
+    return gate.apply([r for r in rows if not gate.hides(r)])
 
 
 # ---- refusals ----------------------------------------------------------------------------------------------------

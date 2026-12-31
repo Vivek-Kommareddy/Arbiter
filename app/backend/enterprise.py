@@ -69,8 +69,8 @@ class Remedy(Body):
 
 
 # ---- incidents --------------------------------------------------------------------------------------------------------
-def _incident(main, incident_id: str) -> dict:
-    found = incidents.get(main.STORE, main.cfg(), incident_id)
+def _incident(main, incident_id: str, user: dict | None = None) -> dict:
+    found = incidents.get(main.STORE if user is None else main._seen(user), main.cfg(), incident_id)
     if found is None:
         raise HTTPException(404, "No such incident. It may be older than the window incidents are kept for.")
     return found
@@ -82,7 +82,7 @@ def incident_list(status: str | None = None, severity: str | None = None, page: 
     """Incidents derived from the board: what still holds first, worst first."""
     main = _main()
     need(user, *main.STAFF)
-    out = incidents.listing(main.STORE, main.cfg(), status, severity, max(1, min(main.PAGE_MAX, page)), max(1, min(200, page_size)), max(1, min(365, days)))
+    out = incidents.listing(main._seen(user), main.cfg(), status, severity, max(1, min(main.PAGE_MAX, page)), max(1, min(200, page_size)), max(1, min(365, days)))
     out["can"] = {"acknowledge": "admin" in user["roles"], "roles": user["roles"]}
     return out
 
@@ -91,7 +91,7 @@ def incident_list(status: str | None = None, severity: str | None = None, page: 
 def incident_detail(incident_id: str, user=Depends(current_user)):
     main = _main()
     need(user, *main.STAFF)
-    out = _incident(main, incident_id)
+    out = _incident(main, incident_id, user)
     for r in out["remedies"]:
         r["allowed"] = bool(set(r["roles"]) & set(user["roles"]))
     out["can"] = {"acknowledge": "admin" in user["roles"], "roles": user["roles"]}
@@ -104,7 +104,7 @@ def incident_ack(incident_id: str, body: Ack, user=Depends(current_user)):
     main = _main()
     need(user, "admin")
     try:
-        incidents.acknowledge(main.STORE, _incident(main, incident_id), user["email"], body.owner, privacy.staff_text(main.STORE, incident_id, user["email"], body.note))
+        incidents.acknowledge(main.STORE, _incident(main, incident_id, user), user["email"], body.owner, privacy.staff_text(main.STORE, incident_id, user["email"], body.note))
     except incidents.IncidentError as exc:
         raise HTTPException(409, str(exc))
     return incident_detail(incident_id, user)
@@ -114,10 +114,9 @@ def incident_ack(incident_id: str, body: Ack, user=Depends(current_user)):
 def incident_note(incident_id: str, body: Note, user=Depends(current_user)):
     main = _main()
     need(user, "admin")
-    if len(body.note.strip()) < 3:
-        raise HTTPException(400, "A note needs some text.")
+    privacy.reason_given(body.note, 3)
     try:
-        incidents.add_note(main.STORE, _incident(main, incident_id), user["email"], privacy.staff_text(main.STORE, incident_id, user["email"], body.note))
+        incidents.add_note(main.STORE, _incident(main, incident_id, user), user["email"], privacy.staff_text(main.STORE, incident_id, user["email"], body.note))
     except incidents.IncidentError as exc:
         raise HTTPException(400, str(exc))
     return incident_detail(incident_id, user)
@@ -156,7 +155,7 @@ def incident_remedy(incident_id: str, name: str, body: Remedy, user=Depends(curr
     """Carry out one of the remedies this incident offers. Logged with who, what, on what and why."""
     main = _main()
     need(user, *main.STAFF)
-    incident = _incident(main, incident_id)
+    incident = _incident(main, incident_id, user)
     remedy = next((r for r in incident["remedies"] if r["name"] == name), None)
     if remedy is None:
         raise HTTPException(404, "This incident does not offer that remedy.")
@@ -164,8 +163,8 @@ def incident_remedy(incident_id: str, name: str, body: Remedy, user=Depends(curr
     if not remedy["available"]:
         raise HTTPException(409, f"Nothing to do: {remedy['why_not'] or 'the condition no longer holds'}.")
     reason = body.reason.strip()
-    if remedy["needs_reason"] and len(reason) < incidents.MIN_REASON:
-        raise HTTPException(400, f"A written reason of at least {incidents.MIN_REASON} characters is required.")
+    if remedy["needs_reason"]:
+        privacy.reason_given(reason, incidents.MIN_REASON)
     offered = [t["id"] for t in remedy["targets"]]
     if remedy["target_kind"]:
         if body.target is not None and body.target not in offered:
@@ -237,13 +236,25 @@ def _filters(actor, action, subject, since, until, q) -> dict:
             "since": _when(since, "since"), "until": _when(until, "until", end=True), "q": (q or "").strip()}
 
 
-def _hidden(store, user) -> list[str]:
-    """The cases, and their fixes, whose verdict this person may not see (core/privacy.py)."""
-    cases = list(privacy.Gate(store, user, views.FLOOR).closed_cases())
-    return cases + [x["fix_id"] for x in store.select("fixes", {"case_id": ("in", cases)}, columns=["fix_id"])] if cases else []
+# Entries that name a case in their detail and something else as their subject.
+NAMING = ("precedent.", "approval.", "incident.", "recall.", "memory.", "duties.", "change.")
 
 
-def _where(store, f: dict, params: list, before: str | None = None, hidden: list[str] = ()) -> str:
+def _hidden(store, user) -> tuple[list[str], list[str]]:
+    """What this person may not see entries about (core/privacy.py): the cases whose verdict is withheld and what was made
+    for them, and single entries that name one of those. How many entries there are would tell the verdict: what was
+    drafted, sent, recalled and watched follows from it."""
+    gate = privacy.Gate(store, user, views.FLOOR)
+    cases = sorted(gate.closed_cases())
+    if not cases:
+        return [], []
+    subjects = cases + [x[k] for table, k in (("fixes", "fix_id"), ("recalls", "recall_id")) for x in store.select(table, {"case_id": ("in", cases)}, columns=[k])]
+    naming = [r for a in NAMING for r in store.select("activity_log", {"action": ("like", a + "%")}, columns=["activity_id", "action", "subject", "detail"])]
+    gate._find(gate._names(naming))
+    return subjects, [r["activity_id"] for r in naming if gate.hides(r)]
+
+
+def _where(store, f: dict, params: list, before: str | None = None, hidden: tuple = ((), ())) -> str:
     """The filters as SQL, built by the store from schema column names and bound parameters only.
 
     The store's own `where` takes one condition per column; a time range needs two, and free text over the JSON
@@ -258,15 +269,20 @@ def _where(store, f: dict, params: list, before: str | None = None, hidden: list
                       ("time", ("<=", before) if before else None)):
         if cond is not None:
             pieces.append(store._where("activity_log", {col: cond}, params)[len(" WHERE "):])
-    if f["q"] and hidden:       # an entry found by words this person may not read would tell them the words are there
-        pieces.append("(subject IS NULL OR subject NOT IN (" + ", ".join(f"'{h}'" for h in sorted(hidden) if re.fullmatch(r"(?:case|fix)_[0-9a-z]+", h)) + "))")
+    listed = lambda ids: ", ".join(f"'{i}'" for i in sorted(ids) if re.fullmatch(r"[a-z]+_[0-9a-z]+", i)) or "''"      # noqa: E731
+    if hidden[0]:
+        # An entry found by words this person may not read would tell them the words are there: with free text these are left out altogether.
+        kept = "" if f["q"] else " OR action IN (" + ", ".join(f"'{a}'" for a in privacy.KEPT_ENTRIES) + ")"
+        pieces.append(f"(subject IS NULL OR subject NOT IN ({listed(hidden[0])}){kept})")
+    if hidden[1]:
+        pieces.append(f"activity_id NOT IN ({listed(hidden[1])})")
     if f["q"]:
         params.append("%" + json.dumps(like(f["q"]))[1:-1] + "%")
         pieces.append(f"detail LIKE {store._ph(len(params) - 1)}")
     return " WHERE " + " AND ".join(pieces) if pieces else ""
 
 
-def _read(store, f: dict, limit: int, offset: int, before: str | None = None, hidden: list[str] = ()) -> list[dict]:
+def _read(store, f: dict, limit: int, offset: int, before: str | None = None, hidden: tuple = ((), ())) -> list[dict]:
     params: list = []
     sql = (f"SELECT {', '.join(LOG_COLUMNS)} FROM {store._table('activity_log')}" + _where(store, f, params, before, hidden) +
            f" ORDER BY time DESC, activity_id DESC LIMIT {int(limit)} OFFSET {int(offset)}")
@@ -274,7 +290,7 @@ def _read(store, f: dict, limit: int, offset: int, before: str | None = None, hi
     return [{c: store._dec(cols[c], r.get(c)) for c in LOG_COLUMNS} for r in store._run(sql, params)]
 
 
-def _count(store, f: dict, before: str | None = None, hidden: list[str] = ()) -> int:
+def _count(store, f: dict, before: str | None = None, hidden: tuple = ((), ())) -> int:
     params: list = []
     return int(store._run(f"SELECT COUNT(*) AS n FROM {store._table('activity_log')}" + _where(store, f, params, before, hidden), params)[0]["n"])
 
@@ -294,14 +310,14 @@ def audit(actor: str | None = None, action: str | None = None, subject: str | No
     need(user, *AUDITORS)
     f = _filters(actor, action, subject, since, until, q)
     page, page_size = max(1, min(main.PAGE_MAX, page)), max(1, min(AUDIT_PAGE_MAX, page_size))
-    hidden = _hidden(main.STORE, user) if f["q"] else []
+    hidden = _hidden(main.STORE, user)
     total = _count(main.STORE, f, None, hidden)
     rows = _read(main.STORE, f, page_size, (page - 1) * page_size, None, hidden)
-    sample = main.STORE.select("activity_log", columns=["actor", "action"], order="time desc", limit=FACET_SAMPLE)
+    sample = main._seen(user).select("activity_log", columns=["actor", "action"], order="time desc", limit=FACET_SAMPLE)
     actions = Counter(r["action"] for r in sample)
     groups = Counter(a.split(".")[0] for a in actions.elements())
     return {"entries": [_entry(r) for r in rows], "total": total, "page": page, "page_size": page_size, "pages": max(1, -(-total // page_size)),
-            "filters": f, "export_max": EXPORT_MAX,
+            "filters": f, "export_max": EXPORT_MAX, "some_withheld": bool(hidden[0]),        # the table has more: what became of a small group's case is not listed
             "facets": {"actions": [{"action": a, "n": n} for a, n in sorted(actions.items())], "groups": [{"prefix": g, "n": n} for g, n in sorted(groups.items())],
                        "actors": [{"actor": a, "n": n} for a, n in Counter(r["actor"] for r in sample).most_common(40)], "sample": len(sample)}}
 
@@ -310,9 +326,9 @@ def audit(actor: str | None = None, action: str | None = None, subject: str | No
 def audit_entry(activity_id: str, user=Depends(current_user)):
     main = _main()
     need(user, *AUDITORS)
-    row = main.STORE.get("activity_log", activity_id)
+    row = main._seen(user).get("activity_log", activity_id)
     if row is None:
-        raise HTTPException(404, "No such entry.")
+        raise HTTPException(404, "No such entry, or it is about a case whose verdict is withheld because few people had asked about its subject.")
     return _entry(row)
 
 
@@ -331,7 +347,7 @@ def audit_export(format: str = "csv", actor: str | None = None, action: str | No
     if format not in ("csv", "jsonl"):
         raise HTTPException(400, "format is csv or jsonl")
     store, f = main.STORE, _filters(actor, action, subject, since, until, q)
-    hidden = _hidden(store, user) if f["q"] else []
+    hidden = _hidden(store, user)
     matched = _count(store, f, None, hidden)
     rows_out = min(matched, EXPORT_MAX)
     activity(store, user["email"], "audit.exported", "", {"format": format, "filters": {k: v for k, v in f.items() if v}, "matched": matched,
@@ -368,7 +384,7 @@ def audit_export(format: str = "csv", actor: str | None = None, action: str | No
     stamp = util.now().strftime("%Y%m%dT%H%M%SZ")
     return StreamingResponse(lines(), media_type="text/csv; charset=utf-8" if format == "csv" else "application/x-ndjson",
                              headers={"Content-Disposition": f'attachment; filename="arbiter-audit-{stamp}.{format}"', "X-Arbiter-Export-Matched": str(matched),
-                                      "X-Arbiter-Export-Cap": str(EXPORT_MAX), "X-Arbiter-Export-Truncated": "true" if matched > EXPORT_MAX else "false",
+                                      "X-Arbiter-Export-Withheld": "true" if hidden[0] else "false", "X-Arbiter-Export-Cap": str(EXPORT_MAX), "X-Arbiter-Export-Truncated": "true" if matched > EXPORT_MAX else "false",
                                       "Cache-Control": "no-store"})
 
 
@@ -377,12 +393,13 @@ _incident_cache: dict = {}
 INCIDENT_CACHE_SECONDS = 5.0        # the palette asks on every pause in typing; incidents are derived, so reuse them briefly
 
 
-def _incidents_for_search(main) -> list[dict]:
-    hit = _incident_cache.get(id(main.STORE))
+def _incidents_for_search(main, user: dict) -> list[dict]:
+    key = (id(main.STORE), frozenset(user["roles"]))        # who may see what depends on the roles alone
+    hit = _incident_cache.get(key)
     if hit and time.time() - hit[0] < INCIDENT_CACHE_SECONDS:
         return hit[1]
-    rows = [incidents.brief(i) | {"cause": i["cause"]} for i in incidents.derive(main.STORE, main.cfg())]
-    _incident_cache[id(main.STORE)] = (time.time(), rows)
+    rows = [incidents.brief(i) | {"cause": i["cause"]} for i in incidents.derive(main._seen(user), main.cfg())]
+    _incident_cache[key] = (time.time(), rows)
     return rows
 
 
@@ -407,6 +424,7 @@ def search(q: str = "", limit: int = 6, user=Depends(current_user)):
                 {"id": m["turn_id"], "title": m["question"], "sub": f"thumbs {m['thumb']}" + (f" · {m['state']}" if m["state"] else ""), "to": "/my-feedback"} for m in hits]})
         return {"q": text, "groups": groups, "total": sum(len(g["items"]) for g in groups)}
 
+    store = main._seen(user)            # a title found by its words, for a case whose verdict is withheld, would tell the verdict
     if text.startswith("case_") or text.startswith("case-"):
         cases = store.select("cases", {"case_id": ("like", text.replace("%", "") + "%")}, order="opened_at desc", limit=limit)
     else:
@@ -420,16 +438,14 @@ def search(q: str = "", limit: int = 6, user=Depends(current_user)):
             {"id": c["case_id"], "title": c["question"], "sub": " · ".join(x for x in (c["case_id"], c["state"], (c["cause"] or "").replace("_", " "), c["domain"]) if x),
              "to": f"/cases/{c['case_id']}"} for c in views.case_rows(store, cases)]})
 
-    # A title found by its words, for a case whose verdict is withheld, would tell the verdict.
-    titled = store if text.startswith("fix_") else privacy.Gate(store, user, views.FLOOR).without("fixes")
-    fixes = titled.select("fixes", {"fix_id" if text.startswith("fix") else "title": ("like", (text.replace("%", "") + "%") if text.startswith("fix") else needle)},
+    fixes = store.select("fixes", {"fix_id" if text.startswith("fix") else "title": ("like", (text.replace("%", "") + "%") if text.startswith("fix") else needle)},
                          columns=["fix_id", "case_id", "title", "type", "state"], order="created_at desc", limit=limit)
     if fixes:
         groups.append({"type": "fix", "label": "Fixes", "items": [
             {"id": x["fix_id"], "title": x["title"] or x["fix_id"], "sub": " · ".join([x["fix_id"], (x["type"] or "").replace("_", " "), (x["state"] or "").replace("_", " ")]),
              "to": f"/cases/{x['case_id']}"} for x in fixes]})
 
-    found = [i for i in _incidents_for_search(main) if text in f"{i['id']} {i['title']} {i['kind'].replace('_', ' ')} {i['severity']} {i['status']} {i['cause']}".lower()][:limit]
+    found = [i for i in _incidents_for_search(main, user) if text in f"{i['id']} {i['title']} {i['kind'].replace('_', ' ')} {i['severity']} {i['status']} {i['cause']}".lower()][:limit]
     if found:
         groups.append({"type": "incident", "label": "Incidents", "items": [
             {"id": i["id"], "title": i["title"], "sub": f"{i['severity']} · {i['status']} · {i['id']}", "to": f"/incidents/{i['id']}"} for i in found]})

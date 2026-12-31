@@ -92,7 +92,7 @@ class Org:
         s = SqliteStore(":memory:")
         s._db.deserialize(blob)
         s._db.row_factory = sqlite3.Row
-        rows = {k: [] for k in ("turns", "turns_redacted", "signals", "scores", "cases", "verdicts", "fixes", "findings", "recalls", "approvals", "activity_log", "eval_set", "beliefs", "messages", "precedents", "memory")}
+        rows = {k: [] for k in ("turns", "turns_redacted", "signals", "scores", "cases", "verdicts", "fixes", "findings", "recalls", "approvals", "activity_log", "eval_set", "beliefs", "messages", "precedents", "memory", "staff_notes")}
         log = lambda n, at, actor, action, subject, detail: rows["activity_log"].append(                               # noqa: E731
             {"activity_id": f"act_{self.seed:04x}{n:08x}", "time": at, "actor": actor, "action": action, "subject": subject, "detail": detail, "cost": 0.0})
         for t in self.turns:
@@ -110,27 +110,40 @@ class Org:
             sub, ftype, text = VERDICTS[c["verdict"]]
             at = lambda m, t=t: util.iso(util.parse_ts(t["time"]) + timedelta(minutes=m))                                  # noqa: E731
             state = c["state"] if done else "investigate"
+            watched = ftype == "ontology_page" and c["fix"] == "handed_off"         # a change that can be proven is watched for two weeks: its case waits, and nothing else does
+            if watched and state in ("learn", "close"):
+                state = "prove"
             rows["cases"].append({"case_id": cid, "trigger": "thumbs_down", "state": state, "turn_id": t["id"], "turn_ids": [t["id"]], "pattern_key": t["q"], "domain": c["area"], "assets": ["main.x.y"],
                                   "cause": c["verdict"] if done else None, "sub_cause": sub if done else None, "reach": 2, "impact": 1, "owner": "data team", "planted": False, "reopened": 0,
                                   "priority": priority(c["verdict"], 2, 1, 1) if done else 1.0, "confidence": 0.9 if done else None, "search": t["q"], "opened_at": at(2), "updated_at": at(9),
                                   "closed_at": at(9) if state in ("learn", "close") else None})
-            log(c["n"] * 10, at(2), "intake", "case.opened", cid, {"trigger": "thumbs_down", "turn_id": t["id"]})
+            log(c["n"] * 100, at(2), "intake", "case.opened", cid, {"trigger": "thumbs_down", "turn_id": t["id"]})
             rows["findings"].append({"finding_id": f"fnd_{cid[5:]}", "case_id": cid, "agent": "verifier", "claim": "recomputed", "value": {"verdict": c["verdict"]} if done else {}, "created_at": at(3)})
             if not done:
                 continue
-            log(c["n"] * 10 + 1, at(5), "diagnoser", "verdict.issued", cid, {"verdict": c["verdict"], "sub_cause": sub, "confidence": 0.9})
+            log(c["n"] * 100 + 1, at(5), "diagnoser", "verdict.issued", cid, {"verdict": c["verdict"], "sub_cause": sub, "confidence": 0.9})
             rows["verdicts"].append({"verdict_id": f"vrd_{cid[5:]}", "case_id": cid, "verdict": c["verdict"], "sub_cause": sub, "confidence": 0.9, "rule": f"rule_{c['verdict']}", "superseded": False,
                                      "created_at": at(5), "reviewer": "rev.x@example.invalid" if c["outcome"] else None, "review_outcome": c["outcome"], "reviewed_at": at(6) if c["outcome"] else None})
             fid = f"fix_{cid[5:]}"
             decided = c["fix"] != "awaiting_approval"
-            rows["fixes"].append({"fix_id": fid, "case_id": cid, "type": ftype, "target": "asker" if ftype == "explanation" else "main.x.y", "title": f"{ftype.replace('_', ' ')}: {text[:20]}", "draft": text,
-                                  "state": c["fix"], "mode": "manual", "approver": "app.x@example.invalid" if decided else None, "reason": "Read and found right." if decided else None,
-                                  "created_at": at(6), "decided_at": at(7) if decided else None, "handed_off_at": at(8) if c["fix"] == "handed_off" else None})
-            log(c["n"] * 10 + 2, at(6), "desk", "fix.submitted", fid, {"type": ftype, "mode": "manual"})
-            if decided:
-                rows["approvals"].append({"approval_id": f"apr_{cid[5:]}", "fix_id": fid, "case_id": cid, "decision": "approved" if c["fix"] == "handed_off" else "rejected", "mode": "manual",
-                                          "approver": "app.x@example.invalid", "shown": {"type": ftype}, "time": at(7)})
-                log(c["n"] * 10 + 3, at(7), "app.x@example.invalid", "fix.approved" if c["fix"] == "handed_off" else "fix.rejected", fid, {"type": ftype})
+            # Every kind of verdict but "you were mistaken" has two drafts, the fix and the reply to the person; and each row is as full as the real one.
+            for k, (kind, words) in enumerate([(ftype, text)] + ([("reply", "Your answer was wrong: it is mended.")] if ftype != "explanation" else [])):
+                fix, note, gone = fid if not k else f"fix_{k}{cid[6:]}", f"note_{k}{self.seed % 65536:04x}{c['n']:07x}", c["fix"] == "handed_off"
+                if decided:
+                    rows["staff_notes"].append({"note_id": note, "subject": fix, "author": "app.x@example.invalid", "text": f"Read and found right: {words}", "digest": "d", "erased": False, "created_at": at(7)})
+                sure = watched and not k
+                rows["fixes"].append({"fix_id": fix, "case_id": cid, "type": kind, "target": "main.x.y" if kind != "explanation" and not k else "asker", "title": f"{kind.replace('_', ' ')}: {words[:20]}", "draft": words,
+                                      "state": "watching" if sure else c["fix"], "mode": "manual", "approver": "app.x@example.invalid" if decided else None, "reason": note if decided else None,
+                                      "decision_token": f"apr_{k}{cid[6:]}" if decided else None, "cause": c["verdict"], "handoff_ref": f"sim:{kind}:{fix}" if gone else None, "undo": {"page": fix} if sure else {},
+                                      "watch_until": at(8 + 14 * 1440) if sure else None, "watch_result": {"helped": True} if sure else None,
+                                      "created_at": at(6), "decided_at": at(7) if decided else None, "handed_off_at": at(8) if gone else None})
+                log(c["n"] * 100 + 20 + 4 * k, at(6), "desk", "fix.submitted", fix, {"type": kind, "mode": "manual"})
+                if decided:
+                    rows["approvals"].append({"approval_id": f"apr_{k}{cid[6:]}", "fix_id": fix, "case_id": cid, "decision": "approved" if gone else "rejected", "mode": "manual",
+                                              "approver": "app.x@example.invalid", "reason": note, "shown": {"type": kind}, "time": at(7)})
+                    log(c["n"] * 100 + 21 + 4 * k, at(7), "app.x@example.invalid", "fix.approved" if gone else "fix.rejected", fix, {"type": kind, "reason": note})
+                if gone:
+                    log(c["n"] * 100 + 22 + 4 * k, at(8), "outbound", "fix.sent", fix, {"ref": f"sim:{kind}:{fix}", "undo": {}})
             rows["eval_set"].append({"item_id": f"evl_{cid[5:]}", "case_id": cid, "label": c["verdict"], "source": "review", "domain": c["area"], "frozen_at": at(9), "findings": [], "precedents": [], "causes": [], "strength": "reviewer"})
             rows["beliefs"].append({"belief_id": f"blf_{cid[5:]}", "case_id": cid, "step": 1, "top": c["verdict"], "posterior": {c["verdict"]: 0.9}, "entropy": 0.3, "time": at(4)})
             rows["messages"].append({"message_id": f"msg_{cid[5:]}", "case_id": cid, "sender": "diagnoser", "recipient": "board", "kind": "claim", "payload": {"verdict": c["verdict"]}, "seq": 1, "time": at(4), "confidence": 0.9, "cost": 0.0})
@@ -141,7 +154,7 @@ class Org:
             for scope in (c["area"], "*"):
                 learned.setdefault(scope, {})
                 learned[scope][truth] = learned[scope].get(truth, 0) + 1
-            if c["notice"]:
+            if c["notice"] and c["verdict"] in ("ai_wrong", "data_wrong"):         # only an answer that was wrong is taken back
                 rows["recalls"].append({"recall_id": f"rcl_{cid[5:]}", "case_id": cid, "turn_id": t["id"], "person_hash": t["p"]["hash"], "impact_tier": 1, "state": "awaiting_signoff",
                                         "wrong_value": 5.0, "corrected_value": 6.0, "created_at": at(8)})
         for scope, counts in learned.items():
@@ -301,6 +314,7 @@ def test_the_comparison_finds_a_leak_that_is_there(blob, still_clock, monkeypatc
     """With the gate taken away the same comparison tells most worlds apart: it can see what it is looking for."""
     from core import privacy
     monkeypatch.setattr(privacy.Gate, "apply", lambda self, answer, notes=True: answer)
+    monkeypatch.setattr(privacy.Gate, "small", lambda self, case_id: False)
     told = [s for s in range(1, 13) if attack(s, blob, still_clock)[1]]
     assert len(told) >= 9, told
 

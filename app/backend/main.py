@@ -239,7 +239,7 @@ def me(user=Depends(current_user)):
 @app.get("/api/overview")
 def overview(user=Depends(current_user)):
     need(user, *STAFF)
-    out = views.overview(_counted(user, "verdicts"), cfg(), platform())
+    out = views.overview(_seen(user), cfg(), platform())
     return {**out, "demand": _at_least(out["demand"])}
 
 
@@ -248,9 +248,10 @@ def _at_least(demand: list[dict]) -> list[dict]:
     return [{**d, "people": min(d["people"], views.FLOOR)} for d in demand]
 
 
-def _counted(user: dict, *tables):
-    """The store without what this person may not see in `tables`: a total that moves when one case closes would say what its verdict was."""
-    return privacy.Gate(STORE, user, views.FLOOR).without(*tables)
+def _seen(user: dict):
+    """The store to read from for this person. Every screen that lists, counts, filters or sorts reads here: a total that
+    moves when one case closes, or a row that is there or not, would say what its verdict was."""
+    return privacy.Gate(STORE, user, views.FLOOR).view()
 
 
 def _page(page: int, page_size: int) -> tuple[int, int]:
@@ -277,16 +278,18 @@ def cases(state: str | None = None, cause: str | None = None, domain: str | None
     elif q:
         where["search"] = ("like", "%" + q.replace("%", "").replace("_", " ") + "%")
     page, page_size = _page(page, page_size)
-    hidden = privacy.Gate(STORE, user, views.FLOOR).closed_cases(where)
+    gate = privacy.Gate(STORE, user, views.FLOOR)
+    seen, hidden = gate.view(), gate.closed_cases(where)
     if hidden:          # finding a case by a verdict this person may not see would be seeing it, and so would its place in the order: these stand last
-        found = STORE.select("cases", where, columns=["case_id"], order="priority desc, opened_at desc")
-        found = [c["case_id"] for c in found if c["case_id"] not in hidden] + ([] if cause else sorted(hidden, key=lambda i: (hidden[i]["opened_at"] or "", i), reverse=True))
+        found = seen.select("cases", where, columns=["case_id"], order="priority desc, opened_at desc")
+        last = [c["case_id"] for c in found if c["case_id"] in hidden]
+        found = [c["case_id"] for c in found if c["case_id"] not in hidden] + sorted(last, key=lambda i: (hidden[i]["opened_at"] or "", i), reverse=True)
         total, some = len(found), found[(page - 1) * page_size:page * page_size]
-        rows = sorted(STORE.select("cases", {"case_id": ("in", some)}), key=lambda c: some.index(c["case_id"]))
+        rows = sorted(seen.select("cases", {"case_id": ("in", some)}), key=lambda c: some.index(c["case_id"]))
     else:
         total = STORE.count("cases", where)
         rows = STORE.select("cases", where, order="priority desc, opened_at desc", limit=page_size, offset=(page - 1) * page_size)
-    return {"cases": views.case_rows(STORE, rows), "total": total, "page": page, "page_size": page_size, "pages": max(1, -(-total // page_size)),
+    return {"cases": views.case_rows(seen, rows), "total": total, "page": page, "page_size": page_size, "pages": max(1, -(-total // page_size)),
             "domains": sorted({c["domain"] for c in STORE.select("cases", columns=["domain"]) if c["domain"]})}
 
 
@@ -300,7 +303,7 @@ def case(case_id: str, request: Request, user=Depends(current_user)):
         if "reviewer" in user["roles"]:
             # The raw question and answer are read with the reviewer's own rights, not the app's.
             restricted = STORE.with_token(user["token"]) if user.get("token") and hasattr(STORE, "with_token") else STORE if BASE.sim else None
-        out = views.case_detail(STORE, cfg(), case_id, restricted, True)
+        out = views.case_detail(_seen(user), cfg(), case_id, restricted, True)
         if restricted is not None:
             _raw_read(user, case_id)      # logged once the read has succeeded
         for f in out["fixes"]:
@@ -334,32 +337,32 @@ def acknowledge(recall_id: str, user=Depends(current_user)):
 @app.get("/api/known-issues/lookup")
 def known_issue(q: str, user=Depends(current_user)):
     # "No known issue" about a case that was settled would say, by elimination, that the asker was mistaken: a small group's case is not looked at.
-    return living.known_issue(_counted(user, "cases"), cfg(), q[:2000])
+    return living.known_issue(privacy.Gate(STORE, user, views.FLOOR).without("cases"), cfg(), q[:2000])
 
 
 @app.get("/api/ledger")
 def ledger_view(user=Depends(current_user)):
     need(user, *STAFF)
-    out = views.ledger_view(STORE, cfg(), platform())
+    out = views.ledger_view(_seen(user), cfg(), platform())
     return {**out, "demand": _at_least(out["demand"])}
 
 
 @app.get("/api/regions")
 def regions(user=Depends(current_user)):
     need(user, *STAFF)
-    return {"regions": views.regions(STORE)}
+    return {"regions": views.regions(_seen(user))}
 
 
 @app.get("/api/recalls")
 def recall_register(page: int = 1, page_size: int = 50, state: str | None = None, user=Depends(current_user)):
     need(user, *STAFF)
-    return views.recall_register(STORE, *_page(page, page_size), state)
+    return views.recall_register(_seen(user), *_page(page, page_size), state)
 
 
 @app.get("/api/beliefs")
 def beliefs(user=Depends(current_user)):
     need(user, *STAFF)
-    out = views.beliefs(_counted(user, "verdicts"), cfg())
+    out = views.beliefs(_seen(user), cfg())
     step = max(1, views.FLOOR)
     for cell in out["cells"]:
         # Rounded down to the floor: an exact count that moves by one when one case closes says whose case it was.
@@ -372,7 +375,7 @@ def beliefs(user=Depends(current_user)):
 @app.get("/api/contested")
 def contested(user=Depends(current_user)):
     need(user, *STAFF)
-    out = views.contested(_counted(user, "verdicts"), cfg())
+    out = views.contested(_seen(user), cfg())
     for item in out["items"]:
         raters = _raters(item["case_id"])
         for side, thumb in (("teams_accept", "up"), ("teams_reject", "down")):      # five people of a team must have said it, not five be in the team
@@ -393,13 +396,16 @@ def _raters(case_id: str) -> dict[tuple, set]:
 @app.get("/api/inbox")
 def inbox(user=Depends(current_user)):
     need(user, *STAFF)
-    out = views.inbox(STORE, cfg(), platform())
-    made, closed = (out["digest"] or {}).get("date") or "", privacy.Gate(STORE, user, views.FLOOR).closed_cases().values()
-    unranked = {c["owner"] or c["domain"] or "unassigned" for c in closed if not c["closed_at"] or c["closed_at"][:10] >= made}     # open when it was made
+    out = views.inbox(_seen(user), cfg(), platform())
+    closed = privacy.Gate(STORE, user, views.FLOOR).closed_cases().values()
+    unranked = {c["owner"] or c["domain"] or "unassigned" for c in closed}
     (out["digest"] or {}).pop("patterns", None)                 # one more or less would tell a verdict
+    if closed and out["digest"]:
+        out["digest"]["awaiting_approval"] = None               # so would the number of drafts, and an order by how many cases are open
+        out["digest"]["owners"].sort(key=lambda d: d["owner"])
     for d in (out["digest"] or {}).get("owners") or []:         # ranked by what the verdict weighs: to be in it, or not, would tell the verdict
         if d["owner"] in unranked:
-            d["top"] = []
+            d.update(top=[], **{k: None for k in ("open", "closed") if k in d})
     return out
 
 
@@ -426,11 +432,11 @@ def second_look(case_id: str, body: SecondLook, user=Depends(current_user)):
 @app.get("/api/desk")
 def desk(user=Depends(current_user)):
     need(user, "approver", "admin", "reviewer", "governance")
-    out, gate = views.desk(STORE, cfg()), privacy.Gate(STORE, user, views.FLOOR)
-    out["waiting"].sort(key=lambda f: (1, f["created_at"] or "") if gate.small(f["case_id"]) else (0, ""))      # these stand last: their place by priority would tell the verdict
+    store = _seen(user)         # the drafts of a small group's case are not here: how many it has, and which stage they reached, tell the verdict
+    out = {**views.desk(store, cfg()), "some_withheld": store is not STORE}
     for f in out["waiting"] + out["held"] + out["decided"]:
         f["digest"] = approvals.digest(f)           # of the text in this very answer: what the approver sends back
-    unsure = STORE.select("fixes", {"state": "check_at_target"}, order="decided_at desc", limit=200)
+    unsure = store.select("fixes", {"state": "check_at_target"}, order="decided_at desc", limit=200)
     out["check_at_target"] = [{k: f[k] for k in ("fix_id", "case_id", "type", "title", "target", "decided_at", "state")} for f in unsure]
     out["counts"]["check_at_target"] = len(unsure)
     out["sent_back_reasons"] = list(approvals.SENT_BACK)
@@ -476,8 +482,7 @@ def at_target(fix_id: str, body: AtTarget, user=Depends(current_user)):
 @app.post("/api/fixes/{fix_id}/rollback")
 def rollback(fix_id: str, body: Reason, user=Depends(current_user)):
     need(user, "approver", "admin")
-    if len(body.reason.strip()) < 10:
-        raise HTTPException(400, "A written reason of at least 10 characters is required.")
+    privacy.reason_given(body.reason)
     return approvals.rollback(STORE, BASE, platform(), fix_id, user["email"], body.reason)
 
 
@@ -485,8 +490,8 @@ def rollback(fix_id: str, body: Reason, user=Depends(current_user)):
 def rule_on_definition(case_id: str, body: Ruling, user=Depends(current_user)):
     """Data governance settles a contested definition. The decision binds later cases."""
     need(user, "governance", "admin")
-    if len(body.decision.strip()) < 10 or len(body.reason.strip()) < 10:
-        raise HTTPException(400, "A decision and a reason of at least 10 characters each are required.")
+    privacy.reason_given(body.decision)
+    privacy.reason_given(body.reason)
     c = STORE.get("cases", case_id)
     if not c or c["cause"] != "org_disagrees":
         raise HTTPException(404, "No contested definition under that case.")
@@ -501,7 +506,7 @@ def rule_on_definition(case_id: str, body: Ruling, user=Depends(current_user)):
 @app.get("/api/ops")
 def ops(user=Depends(current_user)):
     need(user, "admin", "reviewer", "approver")
-    out = views.ops(_counted(user, "verdicts"), cfg(), platform())
+    out = views.ops(_seen(user), cfg(), platform())
     out["activity"] = activity_log.visible(STORE, user, out["activity"])
     out["patterns"] = privacy.Gate(STORE, user, views.FLOOR).patterns(out["patterns"])
     return out
@@ -613,7 +618,7 @@ def alerts_seen(user=Depends(current_user)):
 def approval_modes(user=Depends(current_user)):
     need(user, *STAFF)
     c = cfg()
-    return {"master": c.flag("auto_mode"), "outbound": c.flag("outbound"), "reruns": c.flag("reruns"), "types": approvals.earned_autonomy(_counted(user, "fixes", "verdicts"), BASE),
+    return {"master": c.flag("auto_mode"), "outbound": c.flag("outbound"), "reruns": c.flag("reruns"), "types": approvals.earned_autonomy(_seen(user), BASE),
             "can_edit": "admin" in user["roles"]}
 
 
@@ -744,7 +749,7 @@ def gate_update(body: GateUpdate, response: Response, user=Depends(current_user)
 @app.get("/api/board")
 def agent_board(case_id: str | None = None, user=Depends(current_user)):
     need(user, "reviewer", "approver", "governance", "admin")
-    return agents_view.board(STORE, case_id)
+    return agents_view.board(_seen(user), case_id)
 
 
 @app.get("/api/cases/{case_id}/investigation")
@@ -754,7 +759,7 @@ def case_investigation(case_id: str, user=Depends(current_user)):
     if "reviewer" in user["roles"]:
         restricted = STORE.with_token(user["token"]) if user.get("token") and hasattr(STORE, "with_token") else STORE if BASE.sim else None
     try:
-        out = {"case_id": case_id, **agents_view.investigation(STORE, case_id, restricted)}
+        out = {"case_id": case_id, **agents_view.investigation(_seen(user), case_id, restricted)}
         if restricted is not None:
             _raw_read(user, case_id, {"what": "model notes"})
         return out
@@ -766,7 +771,7 @@ def case_investigation(case_id: str, user=Depends(current_user)):
 @app.get("/api/friday")
 def friday_console(user=Depends(current_user)):
     need(user, "reviewer", "approver", "governance", "admin")
-    return agents_view.console(STORE, cfg())
+    return agents_view.console(_seen(user), cfg())
 
 
 @app.post("/api/friday/agents/{agent}/{action}")
@@ -777,8 +782,7 @@ def friday_agent(agent: str, action: str, body: Reason, user=Depends(current_use
         raise HTTPException(404, "Not found.")
     if agent not in friday.ROSTER:
         raise HTTPException(400, "Unknown agent.")
-    if len(body.reason.strip()) < duties.MIN_REASON:
-        raise HTTPException(400, f"A written reason of at least {duties.MIN_REASON} characters is required.")
+    privacy.reason_given(body.reason, duties.MIN_REASON)
     note = privacy.staff_text(STORE, agent, user["email"], body.reason)
     (friday.suspend if action == "suspend" else friday.reinstate)(STORE, agent, user["email"], note)
     return agents_view.console(STORE, cfg())
@@ -791,7 +795,7 @@ def learning_view(user=Depends(current_user)):
 
 
 def _learning(user: dict) -> dict:
-    out = agents_view.learning(_counted(user, "memory"), cfg())
+    out = agents_view.learning(_seen(user), cfg())
     closed = privacy.Gate(STORE, user, views.FLOOR).closed_cases()
     if closed:          # what was added up over many cases cannot be counted again without some of them: it is withheld where they are in it
         small = {(STORE.get("cases", i) or {}).get("domain") for i in closed} | {"*"}
@@ -819,8 +823,7 @@ def proposal_decide(proposal_id: str, body: Choice, response: Response, user=Dep
     need(user, "admin")
     if body.decision not in ("approved", "rejected"):
         raise HTTPException(400, "decision must be approved or rejected")
-    if len(body.reason.strip()) < duties.MIN_REASON:
-        raise HTTPException(400, f"A written reason of at least {duties.MIN_REASON} characters is required.")
+    privacy.reason_given(body.reason, duties.MIN_REASON)
     duties.check(STORE, "proposal.decide", proposal_id, user["email"], BASE)
     out = _requested(duties.request(STORE, "proposal", proposal_id, {"approve": body.decision == "approved"}, user["email"], body.reason, BASE), response)
     return {**_learning(user), "change": out}
@@ -830,7 +833,7 @@ def proposal_decide(proposal_id: str, body: Choice, response: Response, user=Dep
 def system_health(hours: int = 24, user=Depends(current_user)):
     need(user, "admin", "governance", "approver", "reviewer")
     from core import health
-    return health.snapshot(STORE, cfg(), max(1, min(72, hours)))
+    return health.snapshot(_seen(user), cfg(), max(1, min(72, hours)))
 
 
 @app.post("/api/health/work/{work_id}/retry")
@@ -847,7 +850,7 @@ def retry_work(work_id: str, user=Depends(current_user)):
 @app.get("/api/quality")
 def quality(user=Depends(current_user)):
     need(user, "admin", "governance", "approver", "reviewer")
-    return agents_view.quality(_counted(user, "eval_set"), cfg())
+    return agents_view.quality(_seen(user), cfg())
 
 
 @app.post("/api/quality/run")

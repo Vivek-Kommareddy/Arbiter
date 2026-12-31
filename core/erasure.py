@@ -58,8 +58,7 @@ def hold(store, cfg, by: str, on: bool, reason: str, person_hash: str | None = N
     places it at once; the route lets only governance lift one, so that the admins who erase cannot."""
     if on is not True and on is not False:
         raise ValueError("this switch takes true or false and nothing else")
-    if len((reason or "").strip()) < 10:
-        raise ValueError("a written reason of at least 10 characters is required")
+    privacy.reason_given(reason)
     note = privacy.staff_text(store, HOLD, by, reason)
 
     def put(old):
@@ -84,7 +83,9 @@ def erase(store, cfg, person_hash: str, by: str) -> dict:
     turns = {t["turn_id"]: t for table in ("turns", "turns_redacted") for t in store.select(table, {"person_hash": person_hash}, columns=["turn_id", "question", "pattern_key"])}
     # Cases outlive turns, so an attempt that stopped half-way is finished from the list kept in the first step.
     left = setting(store, "privacy.erasing", {}) or {}
-    mine = set(turns) | set((left.get(person_hash) or {}).get("turns") or [])
+    # Where retention has removed the question already, what the case remembered of who asked leads to it.
+    links = privacy.asked_in(store, person_hash)
+    mine = set(turns) | {x["digest"] for x in links} | set((left.get(person_hash) or {}).get("turns") or [])
     touched = [c for c in store.select("cases", columns=["case_id", "turn_id", "turn_ids", "pattern_key"]) if mine & set((c["turn_ids"] or []) + [c["turn_id"]])] if mine else []
     # A case is written about one question at a time: the one that opened it, or reopened it. Where that was this person's,
     # everything written goes. Where they only joined somebody else's case, their question leaves it and the case stays.
@@ -95,6 +96,9 @@ def erase(store, cfg, person_hash: str, by: str) -> dict:
         store.update("cases", {"case_id": c["case_id"]}, {"turn_ids": [t for t in c["turn_ids"] or [] if t not in mine]})
     ids = [c["case_id"] for c in cases]
     keys = {k for k in [t["pattern_key"] for t in turns.values()] + [c["pattern_key"] for c in cases] + list((left.get(person_hash) or {}).get("keys") or []) if k}
+    gone = {x["text"] for x in links if x["text"] and x["digest"] not in turns}
+    if gone:
+        keys |= {r["pattern_key"] for table in ("precedents", "benchmark", "cases") for r in store.select(table, columns=["pattern_key"]) if r["pattern_key"] and privacy.key_tag(r["pattern_key"]) in gone}
     removed: dict[str, int] = {}
     if mine:
         change_setting(store, "privacy.erasing", lambda old: {**(old or {}), person_hash: {"turns": sorted(mine), "keys": sorted(keys)}}, by)
@@ -120,7 +124,7 @@ def erase(store, cfg, person_hash: str, by: str) -> dict:
         blank("cases", about, {"search": None, "pattern_key": None, "note": None})
         blank("verdicts", about, {"support": None, "contributing": None})
         drop("eval_set", about)
-        notes = [n["note_id"] for n in store.select("staff_notes", {"subject": ("in", ids + fixes)}, columns=["note_id"])]
+        notes = [n["note_id"] for n in store.select("staff_notes", {"subject": ("in", ids + fixes)}, columns=["note_id"]) if not n["note_id"].startswith(privacy.ASKER)]
         if notes:
             blank("staff_notes", {"note_id": ("in", notes)}, {"text": None, "digest": None, "erased": True})
     shared = {c["pattern_key"] for c in store.select("cases", {"pattern_key": ("in", sorted(keys))}, columns=["pattern_key"])} if keys else set()
@@ -137,10 +141,20 @@ def erase(store, cfg, person_hash: str, by: str) -> dict:
         drop("recalls", {"turn_id": ("in", sorted(mine))})
         for table in BY_TURN:
             drop(table, {"turn_id": ("in", sorted(mine))})
+        drop("staff_notes", {"author": person_hash, "note_id": ("like", privacy.ASKER + "%")})      # last: what leads to the cases
         change_setting(store, "privacy.erasing", lambda old: {k: v for k, v in (old or {}).items() if k != person_hash}, by)
     activity(store, by, "privacy.erased", "", {"turns": len(mine), "cases": len(ids), "removed": removed})
-    return {"state": "erased", "turns": len(mine), "cases": len(ids), "removed": removed,
+    return {"state": "erased", "turns": len(mine), "cases": len(ids), "removed": removed, "cases_nobody_can_place": _unplaced(store),
             "left": "Source tables are read-only to Arbiter: a record that is still in the trace table can be read in again. Remove it there first."}
+
+
+def _unplaced(store) -> int:
+    """Cases that say nothing about who asked: their question is past retention, and they were opened before cases kept
+    whose it was. One of them may be this person's, and nothing here can tell."""
+    known = {x["subject"] for x in store.select("staff_notes", {"note_id": ("like", privacy.ASKER + "%")}, columns=["subject"])} | {None}
+    turns = {t["turn_id"] for t in store.select("turns_redacted", columns=["turn_id"])}
+    return sum(1 for c in store.select("cases", columns=["case_id", "turn_id", "pattern_key"])
+               if c["pattern_key"] and c["case_id"] not in known and c["turn_id"] not in turns and not str(c["turn_id"] or "").startswith(("sentinel_", "planted_")))
 
 
 def _uncount(counts: dict, questions: list[set]) -> dict:
