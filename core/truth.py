@@ -1,13 +1,303 @@
-"""Is a sentence Arbiter is about to send true of the facts on the case?
+"""Is a text Arbiter is about to send true of the facts on the case?
 
-NOT BUILT YET: None means not checked. A caller that gets None keeps the text it has today.
+What Arbiter tells a person is made of whole sentences from one closed table, CLAIMS. Each row has the sentence and a
+function that says, from the facts in the store, for which figures and dates it is true. So one table writes the text
+(`sentence`, `compose`) and checks it (`check`, `report`), at the desk and again at the moment it would leave.
+
+A sentence that is not in the table is not sent: nothing here can say that it is true. Some rows are advice ("Ask the
+question again"). They state nothing about the case, so they are always allowed. Where the facts that were handed in do
+not cover a claim, the answer is None: not checked, and never "true".
+
+What it rests on: the findings and the verdict on record. It cannot tell whether those are right.
 """
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
+from typing import Callable
 
-def check(claim: str, facts: dict) -> bool | None:
-    return None
+
+SENT = ("handed_off", "watching", "confirmed")          # the states of a fix that has left and was not taken back
+NO_ANSWER = ("access_gap", "tool_error")
+CORRECTIONS = ("ontology_page", "agent_instruction", "clarification_rule")
 
 
-def sentence(outcome: str, facts: dict) -> str | None:
-    return None
+def num(v) -> str:
+    """A figure as every text shows it."""
+    return f"{v:,.1f}" if abs(v) < 1000 and v != int(v) else f"{v:,.0f}"
+
+
+def quoted(question: str | None) -> str | None:
+    """A question as it stands inside a text: on one line, in double quotes, with none of its own."""
+    q = " ".join(str(question or "").replace('"', "'").split())
+    return f'"{q}"' if q else None
+
+
+# ---- reading the facts ---------------------------------------------------------------------------------------------
+def facts(store, fix: dict) -> dict:
+    """Everything the table below may rest on, for one draft."""
+    from core import approvals, privacy
+    case = store.get("cases", fix["case_id"]) or {}
+    turn_id, recall = case.get("turn_id"), None
+    if fix["type"] == "recall_notice":
+        rid = (fix.get("undo") or {}).get("recall_id") or fix.get("handoff_ref")
+        recall = store.get("recalls", rid) if rid else None
+        turn_id = (recall or {}).get("turn_id")
+    turn = (store.get("turns", turn_id) or store.get("turns_redacted", turn_id)) if turn_id else None
+    earlier = []
+    if (case.get("note") or "").startswith("known pattern") and case.get("related_cases"):
+        earlier = store.select("fixes", {"case_id": case["related_cases"][0]}, order="created_at asc")
+    return {**approvals.facts(store, fix), "findings": store.select("findings", {"case_id": fix["case_id"]}, order="created_at asc"), "recall": recall,
+            "question": readable(privacy.stored_question(store, turn)) if turn else None, "asked_at": (turn or {}).get("time"),
+            "thumb": (store.get("signals", turn_id) or {}).get("thumb") if turn_id else None, "earlier": earlier}
+
+
+def readable(question: str | None) -> str | None:
+    """A question that may be quoted. One that was withheld is not: the text then speaks of "an answer"."""
+    from core import privacy
+    return question if question and question != privacy.WITHHELD else None
+
+
+class Unknown(Exception):
+    """The facts that were handed in do not cover this."""
+
+
+def _need(f: dict, key: str):
+    if key not in f:
+        raise Unknown(key)
+    return f[key]
+
+
+def _verdict(f) -> dict:
+    return _need(f, "verdict") or {}
+
+
+def _says(f, verdict: str) -> bool:
+    return _verdict(f).get("verdict") == verdict
+
+
+def causes(v: dict) -> set[str]:
+    """Every cause a verdict carries, the headline first in rank and none of them left out."""
+    own = v.get("sub_cause") or v.get("verdict")
+    return {c for c in [own, *(str(c.get("cause") or "").split(":")[-1] for c in v.get("contributing") or [])] if c}
+
+
+def _found(f, claim: str) -> list[dict]:
+    return [x["value"] or {} for x in _need(f, "findings") if x["claim"] == claim]
+
+
+def _recall(f) -> dict:
+    """The recall a notice is about: the one it is tied to, or the only one there is."""
+    if f.get("recall"):
+        return f["recall"]
+    rid, rows = (_need(f, "fix").get("undo") or {}).get("recall_id") or f["fix"].get("handoff_ref"), _need(f, "recalls")
+    return next((r for r in rows if r["recall_id"] == rid), {}) if rid else {}
+
+
+def sees_all(f) -> bool:
+    """Whether it is established that no policy limits who sees the figure. Anything less, and no certified figure is written."""
+    return bool(_found(f, "visibility_full")) and not _found(f, "visibility_scoped") and not _found(f, "visibility_unknown")
+
+
+def _sent(f, *types: str, rows: str = "fixes") -> list[dict]:
+    return [x for x in _need(f, rows) if x["type"] in types and x["state"] in SENT and x.get("handed_off_at")]
+
+
+def _sick(f, check: str) -> list[dict]:
+    return [v for v in _found(f, "source_unhealthy") if v.get("check") == check and v.get("material") != "no"]
+
+
+def _yes(on) -> list[dict]:
+    return [{}] if on else []
+
+
+def _figures(values) -> list[str]:
+    return [num(v) for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+
+
+# ---- the table -------------------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Claim:
+    text: str                       # {q} a quoted question, {n} a figure, {d} a date
+    holds: Callable | None          # facts -> the values for which the sentence is true, each a dict. None: advice, states nothing
+    why: str = ""                   # shown beside the sentence when it is not true
+
+    def say(self, **values) -> str:
+        return self.text.format(**values)
+
+    @property
+    def shape(self) -> re.Pattern:
+        parts = re.split(r"(\{[qnd]\})", self.text)
+        return re.compile("".join({"{q}": r'"[^"]*"', "{n}": r"[^\s\"]+", "{d}": r"[^\s\"]+"}.get(p) or re.escape(p) for p in parts))
+
+
+def _cause(name: str) -> Callable:
+    return lambda f: _yes(name in causes(_verdict(f)))
+
+
+CAUSE_SAID = {
+    "wrong_source": "The answer was read from a table that is not the certified one for this figure.",
+    "wrong_metric_definition": "The answer used another measure than the certified one.",
+    "wrong_time_window": "The answer covered another period than the one you asked for.",
+    "wrong_agent": "The answer came from an agent that is not the right one for this subject.",
+    "missing_knowledge": "The definition of this figure was not written down where Genie One looks for it.",
+    "should_have_asked": "The question fits more than one certified figure, and Genie One should have asked which one was meant.",
+    "access_gap": "Genie One was refused access to the data, so it could not answer.",
+    "tool_error": "A tool stopped or ran out of time, so Genie One could not answer.",
+    "wrong_join_grain": "The answer counted some rows more than once.",
+    "wrong_filter": "The filters of the answer were not those of the certified figure.",
+    "wrong_aggregation": "The answer was calculated in another way than the certified figure.",
+    "presentation_error": "The answer gave the figure in the wrong unit or scale.",
+    "lost_context": "The answer did not keep what was set earlier in the conversation.",
+}
+SENT_SAID = {
+    "ontology_page": ("A correction to the definition page has been sent to the people who keep it.", "The correction to the definition page has not been sent, or was taken back."),
+    "agent_instruction": ("A correction to the instructions of the agent has been sent to its owner.", "The correction to the agent's instructions has not been sent, or was taken back."),
+    "clarification_rule": ("A rule to ask first has been sent to the people who keep the instructions.", "The rule to ask first has not been sent, or was taken back."),
+    "access_request": ("The owner of the data has been asked to decide about access.", "The access request has not been sent, or was taken back."),
+    "decision_brief": ("Data governance has been asked to settle which definition stands.", "The brief for data governance has not been sent, or was taken back."),
+}
+
+
+def _told(f, team: bool) -> list[dict]:
+    """The incident went out. One for a tool that stopped goes to the platform team, every other one to the owner of the data."""
+    tool = lambda x: str(x.get("cause") or "").split(":")[-1] == "tool_error" or (not x.get("cause") and _verdict(f).get("sub_cause") == "tool_error")      # noqa: E731
+    return _yes([x for x in _sent(f, "data_incident") if tool(x) == team])
+
+
+def _proved(f) -> list[dict]:
+    rows = _sent(f, *CORRECTIONS)
+    return _yes(rows and all((x.get("proof") or {}).get("status") == "passed" for x in rows))
+
+
+def _earlier(f) -> list[dict]:
+    days = [x["handed_off_at"][:10] for x in _sent(f, *CORRECTIONS, "access_request", "data_incident", rows="earlier")]
+    return [{"d": max(days)}] if days else []
+
+
+def _corrected(f) -> list[dict]:
+    r = _recall(f)
+    return [{"n": n} for n in _figures([r.get("corrected_value")])] if sees_all(f) else []
+
+
+CLAIMS: dict[str, Claim] = {
+    # who it is written to
+    "flagged": Claim("Thank you for flagging the answer to {q}.", lambda f: [{"q": quoted(_need(f, "question"))}] if _need(f, "thumb") == "down" and f["question"] else [], "This person did not rate the answer down, or asked something else."),
+    "flagged_any": Claim("Thank you for flagging an answer.", lambda f: _yes(_need(f, "thumb") == "down"), "This person did not rate an answer down."),
+    "asked": Claim("You asked {q}.", lambda f: [{"q": quoted(_need(f, "question"))}] if _need(f, "question") else [], "This person asked something else."),
+    "marked": Claim("You marked the answer to {q} as unhelpful.", lambda f: [{"q": quoted(_need(f, "question"))}] if _need(f, "thumb") == "down" and f["question"] else [], "This person did not rate the answer down, or asked something else."),
+    # the answer was wrong
+    "answer_was_wrong": Claim("The answer was wrong.", lambda f: _yes(_says(f, "ai_wrong") and _verdict(f).get("sub_cause") not in (*NO_ANSWER, "should_have_asked")), "The verdict does not say that the answer was wrong."),
+    **{"cause_" + s: Claim(text, _cause(s), "The verdict does not carry this cause.") for s, text in CAUSE_SAID.items()},
+    "answer_said": Claim("It said {n}.", lambda f: [{"n": n} for n in _figures(v.get("answer_value") for v in _found(f, "answer_incorrect"))], "No finding holds this figure as the answer that was given."),
+    "certified_figure": Claim("The certified figure is {n}.", lambda f: [{"n": n} for n in _figures(v.get("verified_value") for v in _found(f, "answer_incorrect" if _says(f, "ai_wrong") else "answer_correct"))]
+                              if sees_all(f) and not _says(f, "data_wrong") else [],
+                              "This is not the figure that was checked, or it is not established that everybody may see it."),
+    "figure_withheld": Claim("The certified figure is not shown here, because it was not established that everybody may see it.",
+                             lambda f: _yes(not sees_all(f) and any(v.get("verified_value") is not None for v in _found(f, "answer_incorrect"))), "The figure may be shown, or there is none."),
+    # what was done about it
+    **{"sent_" + t: Claim(text, lambda f, t=t: _yes(_sent(f, t)), why) for t, (text, why) in SENT_SAID.items()},
+    "owner_told": Claim("The owner of the data has been told.", lambda f: _told(f, False), "The incident for the owner of the data has not been sent, or was taken back."),
+    "platform_told": Claim("The team that runs the platform has been told.", lambda f: _told(f, True), "The incident for the platform team has not been sent, or was taken back."),
+    "proved": Claim("In a test, the questions that had failed went right more often with it than without it.", _proved, "No proof that passed is on record for what was sent."),
+    "sent_before": Claim("The same problem was reported before, and what was found was passed on on {d}.", _earlier, "Nothing was sent on this date for the earlier case."),
+    # the data was wrong
+    "data_was_wrong": Claim("The data behind the answer was not right.", lambda f: _yes("data_wrong" in causes(_verdict(f))), "The verdict does not say that the data was wrong."),
+    "answer_matched_table": Claim("The answer matched what the table held.", lambda f: _yes(_says(f, "data_wrong") and _found(f, "answer_correct") and not _found(f, "answer_incorrect")), "No check found that the answer matched the table."),
+    "table_late": Claim("One table had not been updated for {n} hours when you asked.", lambda f: [{"n": n} for n in _figures(v.get("age_hours") for v in _sick(f, "freshness"))], "No check found a table that was this late."),
+    "table_failed_check": Claim("One table failed a quality check.", lambda f: _yes(_sick(f, "quality")), "No quality check failed."),
+    "table_changed": Claim("One table had changed {n} hours before you asked.", lambda f: [{"n": n} for n in _figures(v.get("age_hours") for v in _sick(f, "changed_just_before"))], "No check found a change at this time."),
+    # the answer was right
+    "figure_was_right": Claim("The figure was right.", lambda f: _yes(_says(f, "belief_wrong")), "The verdict does not say that the figure was right."),
+    "recomputed": Claim("We calculated it again from the certified source and got the same result.", lambda f: _yes(_found(f, "answer_correct") and not _found(f, "answer_incorrect")), "No check that agreed with the answer is on record."),
+    "compared": Claim("We compared it with the certified figure, and they agree.", lambda f: _yes(_found(f, "answer_correct") and not _found(f, "answer_incorrect")), "No check that agreed with the answer is on record."),
+    "source_sound": Claim("We found nothing wrong with the data behind it.", lambda f: _yes(_found(f, "source_healthy") and not _found(f, "source_unhealthy")), "The data was not checked, or something was wrong with it."),
+    # nobody agrees
+    "definitions_differ": Claim("More than one certified definition of this figure exists.", lambda f: _yes(_says(f, "org_disagrees") and (any((v.get("definitions") or 0) > 1 for v in _found(f, "dual_definition")) or len({v.get("definition") for v in _found(f, "definition_match")}) > 1)), "No second certified definition is on record."),
+    "teams_differ": Claim("Teams rate the same answer differently.", lambda f: _yes(_says(f, "org_disagrees") and any(v.get("teams_up") and v.get("teams_down") for v in _found(f, "rating_split"))), "The ratings on record do not differ by team."),
+    "definition_contested": Claim("People do not agree on what this figure should mean.", lambda f: _yes(_says(f, "org_disagrees")), "The verdict does not say that the definition is contested."),
+    # nobody knows
+    "not_settled": Claim("We could not establish what went wrong.", lambda f: _yes(_says(f, "unresolved")), "The verdict names a cause."),
+    "person_read": Claim("A person read the case.", lambda f: _yes(_verdict(f).get("reviewer")), "No person has reviewed this case."),
+    # a recall
+    "recall_answer": Claim("An answer you received was wrong.", lambda f: _yes(_says(f, "ai_wrong") and _recall(f)), "The verdict does not say that the answer was wrong, or no recall belongs to this notice."),
+    "recall_data": Claim("An answer you received was read from data that was not right.", lambda f: _yes(_says(f, "data_wrong") and _recall(f)), "The verdict does not say that the data was wrong, or no recall belongs to this notice."),
+    "recall_question": Claim("Your question: {q}.", lambda f: [{"q": quoted(_need(f, "question"))}] if _need(f, "question") else [], "This person asked something else."),
+    "recall_said": Claim("The answer you received: {n}.", lambda f: [{"n": n} for n in _figures([_recall(f).get("wrong_value")])], "The recall holds another figure."),
+    "recall_figure": Claim("Corrected figure: {n}.", _corrected, "The recall holds another figure, or it is not established that everybody may see it."),
+    "recall_no_figure": Claim("Corrected figure: not known yet.", lambda f: _yes(_recall(f) and _recall(f).get("corrected_value") is None), "The recall holds a corrected figure."),
+    "recall_figure_withheld": Claim("Corrected figure: not shown here, because it was not established that everybody may see it.",
+                                    lambda f: _yes(_recall(f).get("corrected_value") is not None and not sees_all(f)), "The figure may be shown, or there is none."),
+    # advice: it states nothing about the case
+    "may_repeat": Claim("Until it is in place, the same question can go wrong in the same way.", None),
+    "ask_again_later": Claim("Ask the question again before you use the figure.", None),
+    "other_definition": Claim("If you expected another figure, it may follow another definition or period.", None),
+    "say_which": Claim("If you say which one you mean, Genie One has less to choose from.", None),
+    "still_wrong": Claim("If you still think it is wrong, open My feedback in Arbiter and choose Still wrong.", None),
+    "still_unanswered": Claim("If it still cannot be answered, open My feedback in Arbiter and choose Still wrong.", None),
+    "check_what_you_built": Claim("Please check anything you built or shared from this answer.", None),
+    "which_figure": Claim("Open My feedback in Arbiter and choose Still wrong to tell us which figure you expected.", None),
+}
+_SHAPES = {name: c.shape for name, c in CLAIMS.items()}
+
+
+def _true(name: str, f: dict) -> list[str] | None:
+    """Every form of this sentence that is true now, the latest finding last. None when the facts do not cover it."""
+    c = CLAIMS[name]
+    if c.holds is None:
+        return [c.text]
+    try:
+        return [c.say(**v) for v in c.holds(f)]
+    except Unknown:
+        return None
+
+
+def split(text: str) -> list[str]:
+    """The sentences of a text. What stands in double quotes is never cut, whatever a question holds."""
+    held: list[str] = []
+    masked = re.sub(r'"[^"]*"', lambda m: held.append(m.group(0)) or f"\x00{len(held) - 1}\x00", str(text or ""))
+    out = [re.sub(r"\x00(\d+)\x00", lambda m: held[int(m.group(1))], s.strip()) for s in re.split(r"(?<=[.!?])\s+|\n+", masked)]
+    return [s for s in out if s]
+
+
+def report(text: str, f: dict) -> list[dict]:
+    """Each sentence of a text with whether it is true now: True, False, or None when it is advice or could not be checked."""
+    out = []
+    for s in split(text):
+        name = next((n for n, shape in _SHAPES.items() if shape.fullmatch(s)), None)
+        if name is None:
+            out.append({"claim": None, "sentence": s, "true": False, "why": "Arbiter has no record that this sentence could be checked against."})
+            continue
+        true = _true(name, f)
+        ok = None if true is None or CLAIMS[name].holds is None else s in true
+        out.append({"claim": name, "sentence": s, "true": ok, "why": CLAIMS[name].why if ok is False else None})
+    return out
+
+
+def check(claim: str, f: dict) -> bool | None:
+    """Whether a claim (its name in the table) or a whole text is true of these facts. For a text: False when one sentence is
+    not true, True when every statement in it is, None when something in it could not be checked."""
+    if not f:
+        return None
+    if claim in CLAIMS:
+        true = _true(claim, f)
+        return None if true is None or CLAIMS[claim].holds is None else bool(true)
+    rows = report(claim, f)
+    if any(r["true"] is False for r in rows):
+        return False
+    return None if not rows or any(r["true"] is None and CLAIMS[r["claim"]].holds for r in rows) else True
+
+
+def sentence(outcome: str, f: dict) -> str | None:
+    """The sentence for a claim, with its figures filled in, when it is true of these facts. None when it is not, or cannot be told."""
+    true = _true(outcome, f) if outcome in CLAIMS and f else None
+    return true[-1] if true else None
+
+
+def compose(names: list, f: dict, sep: str = " ") -> str:
+    """The sentences of these claims that are true, in this order. What is not true is left out, never reworded. Of claims
+    given together in a tuple, the first true one is said."""
+    return sep.join(s for n in names if (s := next((x for one in ([n] if isinstance(n, str) else n) if (x := sentence(one, f))), None)))
+
+
+__all__ = ["CLAIMS", "check", "compose", "facts", "num", "report", "sentence", "split"]

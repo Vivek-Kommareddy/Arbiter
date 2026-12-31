@@ -1,16 +1,20 @@
 """Steward — what should happen now?
 
-Drafts the fix, incident, explanation, decision brief and the reply to the
-rater. Writes drafts to the board only. Nothing it writes leaves the system
-until the approval desk passes it.
+One draft for each cause the verdict carries, each with a typed patch beside the text where a change to Genie would put
+it right, and the explanation, decision brief or reply. It writes drafts to the board only. Nothing it writes leaves the
+system until the approval desk passes it.
+
+What a person is told is put together from the closed table in core/truth.py: only sentences that are true of the case.
+A reply is drafted before the corrections it speaks of have been sent, and it waits for them. `refresh` writes it again
+from what really happened, just before it goes to the desk.
 """
 from __future__ import annotations
 
 from agents.base import Ctx
-from core import privacy, util
-from core.log import activity
+from board.findings import Finding
+from core import intents, privacy, truth, util
 
-NAME, VERSION = "steward", "1"
+NAME, VERSION = "steward", "2"
 PROVABLE = ("ontology_page", "agent_instruction", "clarification_rule")
 REPLY_TYPES = ("reply", "explanation", "follow_up")
 
@@ -31,114 +35,283 @@ FIX_FOR = {  # sub-cause -> (fix type, target, title)
 }
 
 
-def _num(v) -> str:
-    if v is None:
-        return "not available"
-    return f"{v:,.1f}" if abs(v) < 1000 and v != int(v) else f"{v:,.0f}"
+PATCH_FOR = {  # sub-cause -> the part of an answer the change is about
+    "wrong_source": "source", "wrong_metric_definition": "measure", "wrong_time_window": "window", "wrong_agent": "agent", "missing_knowledge": "page",
+    "should_have_asked": "ask", "wrong_join_grain": "join", "wrong_filter": "filter", "wrong_aggregation": "aggregate", "presentation_error": "unit", "lost_context": "context"}
+TRANSIENT = ("page", "ask")             # adding these takes nothing away from a question that is right today
+
+
+def _figures(wrong: dict, scoped: bool) -> str:
+    """The two figures, for whoever makes the change. The certified one is left out where a policy limits who may see it."""
+    said = [f"Answer given: {truth.num(wrong['answer_value'])}."] if wrong.get("answer_value") is not None else []
+    if wrong.get("verified_value") is not None:
+        said.append("The certified figure is not repeated here: a policy limits who may see it." if scoped else f"Certified figure: {truth.num(wrong['verified_value'])}.")
+    return "\n\n" + " ".join(said) if said else ""
+
+
+class _Route:
+    """How the certified figure is computed, from whichever source knows: the route, the ontology, or the certified definition."""
+
+    def __init__(self, ctx: Ctx):
+        self.context, self.asked = ctx.context(), ctx.asked()
+        q, at = self.asked.question, ctx.turn.get("time")
+        self.route = ctx.platform.certified_route(q, at)
+        self._ctx, self._default = ctx, None
+
+    def _definition(self):
+        if self._default is None:
+            rows = self._ctx.platform.definitions(self.asked.question)
+            self._default = next((d for d in rows if d.is_default), rows[0] if len(rows) == 1 else False)
+        return self._default or None
+
+    def get(self, name: str):
+        found = getattr(self.route, name, None) or getattr(self.context, name, None)
+        return found or getattr(self._definition(), name, None)
+
+
+def patch_for(sub: str, route: _Route) -> dict | None:
+    """The change as fields a machine can carry out: which part of the answer, what it should be, for which metric. None where
+    what is right is not known: a patch that guesses would be followed."""
+    part, metric = PATCH_FOR.get(sub), route.context.metric
+    if not part or not metric:
+        return None
+    window = route.asked.window or route.context.window
+    to = {"source": lambda: route.get("source"), "agent": lambda: route.get("agent"), "aggregate": lambda: route.get("aggregate"), "measure": lambda: metric, "page": lambda: metric,
+          "window": lambda: window, "ask": lambda: "ask_first", "join": lambda: "one_row_per_key", "filter": lambda: "certified", "unit": lambda: "as_measured", "context": lambda: "keep"}[part]()
+    if not to:
+        return None
+    return {"part": part, "to": to, "metric": metric, **({"window": window} if part == "window" else {})}
 
 
 def draft(ctx: Ctx, verdict: dict, reply_only: bool = False) -> list[dict]:
-    """Write the drafts for a verdict to the board. Returns the new fix rows."""
-    store, case, turn = ctx.store, ctx.case, ctx.turn
-    q = privacy.stored_question(store, turn)
-    b = {f["claim"]: f["value"] for f in ctx.findings()}
-    wrong, cause, region = b.get("answer_incorrect") or {}, b.get("context_cause") or {}, b.get("failure_region") or {}
-    correct, sick, impact = b.get("answer_correct") or {}, b.get("source_unhealthy") or {}, b.get("impact") or {}
-    context = ctx.context()
-    owner = context.owner or "the asset owner"
-    v = verdict["verdict"]
-    fixes: list[tuple[str, str, str, str]] = []
-
-    if v == "ai_wrong":
-        sub = verdict.get("sub_cause") or "missing_knowledge"
-        ftype, target, title = FIX_FOR[sub]
-        asset = cause.get("asset") or (turn.get("cited_assets") or ["the cited source"])[0]
-        certified = (turn.get("cited_assets") or [asset])[0] if sub != "wrong_source" else "the certified source for this metric"
-        scope = f"{region.get('failed', 0)} of {region.get('tested', 0)} question variants failed the same way." if region.get("tested") else "Reach was not measured (reruns are off)."
-        bodies = {
-            "wrong_source": f"# Authoritative source: {context.metric or 'this metric'}\n\nQuestions like \"{q}\" must be answered from {certified}, not from `{asset}`.\n\n`{asset}` is not certified for this metric. An answer built on it gave {_num(wrong.get('answer_value'))}; the certified figure is {_num(wrong.get('verified_value'))}.",
-            "wrong_metric_definition": f"# Definition: {context.metric or 'this metric'}\n\nQuestions like \"{q}\" were answered with a neighbouring metric. State the definition, its numerator and denominator, and how it differs from related metrics.\n\nAnswer given: {_num(wrong.get('answer_value'))}. Certified figure: {_num(wrong.get('verified_value'))}.",
-            "missing_knowledge": f"# New page: {context.metric or 'this metric'}\n\nThe ontology holds no definition for the metric behind \"{q}\". Add the definition and name its certified source.\n\nAnswer given: {_num(wrong.get('answer_value'))}. Certified figure: {_num(wrong.get('verified_value'))}.",
-            "wrong_time_window": f"Instruction for the agent: when a question names a period, as in \"{q}\", filter to exactly that period.\n\nExample to add:\nQ: {q}\nExpected: {_num(wrong.get('verified_value'))} (the answer given, {_num(wrong.get('answer_value'))}, matches a different period).",
-            "wrong_agent": f"Agent description: questions like \"{q}\" belong to the agent that owns {context.domain or 'this domain'}. They were routed to `{asset}`, which answered {_num(wrong.get('answer_value'))} against a certified {_num(wrong.get('verified_value'))}. Narrow that agent's description so it no longer claims this topic.",
-            "should_have_asked": f"Clarification rule: when a question such as \"{q}\" fits more than one certified metric, ask which one is meant before answering.",
-            "access_gap": f"Access request: a person asking \"{q}\" was refused on `{asset}`. Decide whether their group should be granted read access, or whether Genie One should say who to ask.",
-            "tool_error": f"Incident: Genie One failed on \"{q}\" with a tool error or timeout. Asset involved: `{asset}`. {impact.get('similar_turns', 1)} similar turns are on record.",
-            "wrong_join_grain": f"Instruction for the agent: when a question like \"{q}\" joins two tables, join on a key that is unique on one side, so that no row is counted twice.\n\nAnswer given: {_num(wrong.get('answer_value'))}. Certified figure: {_num(wrong.get('verified_value'))}.",
-            "wrong_filter": f"Instruction for the agent: for questions like \"{q}\", apply the filters of the certified definition, and no others unless the person asks for them.\n\nAnswer given: {_num(wrong.get('answer_value'))}. Certified figure: {_num(wrong.get('verified_value'))}.",
-            "wrong_aggregation": f"Instruction for the agent: for questions like \"{q}\", calculate the metric as its certified definition does (a sum, an average or a distinct count are not interchangeable).\n\nAnswer given: {_num(wrong.get('answer_value'))}. Certified figure: {_num(wrong.get('verified_value'))}.",
-            "presentation_error": f"Unit rule for the agent: always state the unit and scale of a figure (thousands, millions, percent, currency), and convert before answering. The answer to \"{q}\" gave the figure in the wrong unit or scale.",
-            "lost_context": f"Instruction for the agent: in a follow-up such as \"{q}\", keep the metric, period and filters the person set earlier in the conversation, and drop only what they change.\n\nAnswer given: {_num(wrong.get('answer_value'))}. Certified figure: {_num(wrong.get('verified_value'))}.",
-        }
-        fixes.append((ftype, target if sub not in ("access_gap",) else f"Owner of {asset} ({owner})", f"{title}: {context.metric or case['pattern_key']}", bodies[sub] + f"\n\nReach: {scope}"))
-        fixes.append(("reply", "The rater", "Reply to the person who gave the feedback",
-                      f"Thank you for flagging the answer to \"{q}\". You were right: the answer was wrong"
-                      + (f" (it said {_num(wrong.get('answer_value'))}; the certified figure is {_num(wrong.get('verified_value'))})" if wrong else "")
-                      + f". Cause: {sub.replace('_', ' ')}. A fix has been made and checked against the questions that failed."))
-    elif v == "data_wrong":
-        asset = sick.get("asset") or (turn.get("cited_assets") or ["the cited table"])[0]
-        check = {"freshness": f"it has not been updated for {_num(sick.get('age_hours'))} hours", "quality": "it fails a quality check",
-                 "changed_just_before": f"it changed {_num(sick.get('age_hours'))} hours before the answer"}.get(sick.get("check"), "it is unhealthy")
-        fixes.append(("data_incident", f"Engineer who owns {asset} ({owner})", f"Data incident: {asset}",
-                      f"Genie One answered \"{q}\" faithfully from `{asset}`, but {check}.\n\nAnswer given: {_num(correct.get('answer_value'))}. Impact tier: {impact.get('tier', 0)}. Similar turns on record: {impact.get('similar_turns', 1)}.\n\nEvidence is attached to case {case['case_id']}."))
-        fixes.append(("reply", "The rater", "Reply to the person who gave the feedback",
-                      f"Thank you for flagging the answer to \"{q}\". Genie One read the table correctly, but the table itself was not right: {check}. The table's owner has been told."))
-    elif v == "belief_wrong":
-        fixes.append(("explanation", "The rater", "Explanation: why the number is right",
-                      f"You asked \"{q}\" and the answer looked off to you. We recomputed it independently from the certified source and got the same figure, {_num(correct.get('verified_value'))}, and the source is healthy.\n\nIf you were expecting a different figure, it may come from a different definition or period. Reply here and a person will look at it with you."))
-    elif v == "org_disagrees":
-        split = b.get("rating_split") or {}
-        dual = b.get("dual_definition") or {}
-        fixes.append(("decision_brief", "Data governance", f"Decision brief: {context.metric or case['pattern_key']}",
-                      f"# Contested definition: {context.metric or 'this metric'}\n\nThe answer to \"{q}\" is rated up by some teams and down by others.\n\n"
-                      f"- Teams that accept the answer: {', '.join(_teams(ctx, split.get('teams_up')))}\n"
-                      f"- Teams that reject it: {', '.join(_teams(ctx, split.get('teams_down')))}\n"
-                      f"- Certified definitions on record: {dual.get('definitions', 1)}\n\n"
-                      f"Figure under the definition Genie One used: {_num(correct.get('verified_value') or correct.get('answer_value'))}.\n\n"
-                      "Decision needed: which definition is the organisation's. The decision binds later cases."))
-        fixes.append(("reply", "The rater", "Reply to the person who gave the feedback",
-                      f"Thank you for flagging the answer to \"{q}\". The answer follows one certified definition, and another team uses a different one. Data governance has been asked to settle it."))
-    else:
-        fixes.append(("reply", "The rater", "Reply to the person who gave the feedback",
-                      f"Thank you for flagging the answer to \"{q}\". We reviewed it and could not establish what went wrong. A person has looked at the case and it stays on record."))
-
-    if reply_only:      # the fix already shipped under an earlier case: only the person is owed an answer
-        fixes = [f for f in fixes if f[0] in REPLY_TYPES]
-    rows = []
-    for ftype, target, title, body in fixes:
-        rows.append(_row(case, ftype, target, title, body))
-    store.insert("fixes", rows)
-    activity(store, NAME, "steward.drafted", case["case_id"], {"types": [r["type"] for r in rows], "version": VERSION})
+    """Write the drafts for a verdict to the board, with the log entry in the same step. Returns the new fix rows."""
+    store, case, v = ctx.store, ctx.case, verdict["verdict"]
+    findings = ctx.findings()
+    board = {f["claim"]: f["value"] for f in findings}
+    rows, notes = [], []
+    if not reply_only:          # the fix already shipped under an earlier case: only the person is owed an answer
+        q = truth.quoted(truth.readable(privacy.stored_question(store, ctx.turn))) or "this one"
+        for cause, asset in _named(verdict):
+            made = _primary(ctx, board, cause, asset, q)
+            if made:
+                rows.append(_row(case, *made[:4], cause=cause, patch=made[4]))
+        notes = _notes(ctx, rows, board) if any(r["patch"] for r in rows) else []
+    told = _facts(ctx, verdict, findings)
+    if v == "belief_wrong":
+        rows.append(_row(case, "explanation", "The rater", "Explanation: why the number is right", truth.compose(names_for(verdict, []), told), cause=v))
+    elif not _nobody(case):
+        rows.append(_row(case, "reply", "The rater", "Reply to the person who gave the feedback", _reply(verdict, {**told, "fixes": [_as_sent(r) for r in rows]})))
+    if notes:
+        store.delete("findings", {"case_id": case["case_id"], "agent": NAME})
+        store.insert("findings", notes)
+    intents.run(store, "steward.draft", case["case_id"], None, [{"do": "insert", "table": "fixes", "row": r} for r in rows]
+                + [intents.log(NAME, "steward.drafted", case["case_id"], {"types": [r["type"] for r in rows], "causes": [r["cause"] for r in rows if r["cause"]], "version": VERSION})])
     return rows
+
+
+def _named(verdict: dict) -> list[tuple[str, str | None]]:
+    """Every cause that needs somebody to change something, the headline first, each once: (cause, the asset it is about)."""
+    v, out = verdict["verdict"], {}
+    if v in ("ai_wrong", "data_wrong", "org_disagrees"):
+        out[(verdict.get("sub_cause") or "missing_knowledge") if v == "ai_wrong" else v] = None
+        for c in verdict.get("contributing") or []:
+            name = str(c.get("cause") or "").split(":")[-1]
+            if name in FIX_FOR or name in ("data_wrong", "org_disagrees"):
+                out[name] = out.get(name) or c.get("asset")
+    return list(out.items())
+
+
+def _nobody(case: dict) -> bool:
+    """Arbiter's own checks: no person asked, so there is nobody to write to."""
+    return str(case.get("turn_id") or "").startswith(("sentinel_", "planted_"))
+
+
+def _primary(ctx: Ctx, b: dict, cause: str, asset: str | None, q: str) -> tuple | None:
+    """The draft for one cause: (type, target, title, text, patch)."""
+    context, case, impact = ctx.context(), ctx.case, b.get("impact") or {}
+    owner, metric, cited = context.owner or "the asset owner", context.metric, (ctx.turn.get("cited_assets") or [None])[0]
+    if cause == "data_wrong":
+        rows = [v for v in ctx.all("source_unhealthy") if v.get("material") != "no"]
+        sick = next((v for v in rows if asset and v.get("asset") == asset), rows[-1] if rows else {})
+        table, hours = sick.get("asset") or asset or cited or "the cited table", sick.get("age_hours")
+        said = {"freshness": "it had not been updated" + (f" for {truth.num(hours)} hours" if hours is not None else "") + " when the question was asked", "quality": "it failed a quality check",
+                "changed_just_before": "it changed" + (f" {truth.num(hours)} hours" if hours is not None else " shortly") + " before the answer", "partial_load": "a load brought only part of its rows",
+                "schema_change": "its columns changed before the answer", "null_spike": "far more of its values than usual are empty", "duplicate_keys": "it holds the same key more than once"}.get(sick.get("check"), "a reviewer found it was not right")
+        answer = (b.get("answer_correct") or b.get("answer_incorrect") or {}).get("answer_value")
+        return ("data_incident", f"Engineer who owns {table} ({owner})", f"Data incident: {table}",
+                f"The answer to {q} rests on `{table}`, and {said}." + (f"\n\nAnswer given: {truth.num(answer)}." if answer is not None else "")
+                + f"\n\nImpact tier: {impact.get('tier', 0)}. Similar turns on record: {impact.get('similar_turns', 1)}.\n\nThe evidence is with case {case['case_id']}.", None)
+    if cause == "org_disagrees":
+        return _brief(ctx, b, q)
+    ftype, target, title = FIX_FOR[cause]
+    wrong, found = b.get("answer_incorrect") or {}, b.get("context_cause") or {}
+    route = _Route(ctx) if cause in PATCH_FOR else None
+    patch, name = patch_for(cause, route) if route else None, metric or "this metric"
+    asset = asset or (found.get("asset") if found.get("sub_cause") == cause else None) or cited or "the cited source"
+    right = f"`{patch['to']}`" if patch and cause in ("wrong_source", "wrong_agent") else None
+    figures, region = _figures(wrong, "visibility_scoped" in b), b.get("failure_region") or {}
+    text = {
+        "wrong_source": f"# Authoritative source: {name}\n\nQuestions like {q} must be answered from {right or 'the certified source for this metric'}, not from `{asset}`.\n\n`{asset}` is not certified for this metric.{figures}",
+        "wrong_metric_definition": f"# Definition: {name}\n\nQuestions like {q} were answered with another measure. State the definition, its numerator and denominator, and how it differs from related metrics.{figures}",
+        "missing_knowledge": f"# New page: {name}\n\nThe ontology holds no definition for the metric behind {q}. Add the definition and name its certified source.{figures}",
+        "wrong_time_window": f"Instruction for the agent: when a question names a period, as in {q}, filter to exactly that period.{figures}",
+        "wrong_agent": f"Agent description: questions like {q} belong to {right or 'the agent that owns ' + (context.domain or 'this subject')}. They went to `{asset}`. Narrow the description of `{asset}` so that it no longer claims this metric.{figures}",
+        "should_have_asked": f"Clarification rule: when a question such as {q} fits more than one certified metric, ask which one is meant before answering.",
+        "access_gap": f"Access request: a person asking {q} was refused on {f'`{asset}`' if asset != 'the cited source' else 'a table it needs'}. Decide whether their group should be granted read access, or whether Genie One should say who to ask.",
+        "tool_error": f"Incident: Genie One failed on {q} with a tool error or timeout.{f' Asset involved: `{asset}`.' if asset != 'the cited source' else ''} Similar turns on record: {impact.get('similar_turns', 1)}.",
+        "wrong_join_grain": f"Instruction for the agent: when a question like {q} joins two tables, join on a key that is unique on one side, so that no row is counted twice.{figures}",
+        "wrong_filter": f"Instruction for the agent: for questions like {q}, apply the filters of the certified definition, and no others unless the person asks for them.{figures}",
+        "wrong_aggregation": f"Instruction for the agent: for questions like {q}, calculate the metric as its certified definition does (a sum, an average or a distinct count are not interchangeable).{figures}",
+        "presentation_error": f"Unit rule for the agent: always state the unit and scale of a figure (thousands, millions, percent, currency), and convert before answering. The answer to {q} gave the figure in the wrong unit or scale.",
+        "lost_context": f"Instruction for the agent: in a follow-up such as {q}, keep the metric, period and filters the person set earlier in the conversation, and drop only what they change.{figures}",
+    }[cause]
+    text += f"\n\nReach: {region['failed'] or 0} of {region['tested']} question variants failed the same way." if region.get("tested") else "\n\nReach was not measured."
+    if cause in PATCH_FOR and not patch:
+        text += "\n\nNo exact change is attached: what it should be is not known to Arbiter. Say it in the page or instruction."
+    return ftype, f"Owner of {asset} ({owner})" if cause == "access_gap" else target, f"{title}: {metric or 'metric not known'}", text, patch
+
+
+def _brief(ctx: Ctx, b: dict, q: str) -> tuple:
+    metric, split, dual = ctx.context().metric, b.get("rating_split") or {}, b.get("dual_definition") or {}
+    correct, said = b.get("answer_correct") or {}, []
+    if split.get("teams_up") or split.get("teams_down"):
+        said.append(f"The answer to {q} is rated up by some teams and down by others.")
+    lines = [f"- Teams that accept the answer: {', '.join(_teams(ctx, split.get('teams_up')))}", f"- Teams that reject it: {', '.join(_teams(ctx, split.get('teams_down')))}"] if said else []
+    others = [v for v in ctx.all("definition_match") if v.get("definition")]
+    count = dual.get("definitions") or len(others)
+    lines += [f"- Certified definitions on record: {count}"] if count else []
+    lines += [f"- `{v['definition']}`" + (" (the default)" if v.get("is_default") else "") + (f" gives {truth.num(v['value'])}" if v.get("value") is not None and "visibility_scoped" not in b else "") for v in others]
+    figure = correct.get("answer_value")
+    return ("decision_brief", "Data governance", f"Decision brief: {metric or 'metric not known'}",
+            f"# Contested definition: {metric or 'this metric'}\n\n" + (" ".join(said) or f"The answer to {q} follows a definition that not everybody shares.") + ("\n\n" + "\n".join(lines) if lines else "")
+            + (f"\n\nThe answer that was given: {truth.num(figure)}." if figure is not None else "")
+            + "\n\nDecision needed: which definition is the organisation's. What a ruling covers is stated on the governance page before it is made.", None)
+
+
+# ---- what a person is told ---------------------------------------------------------------------------------------------
+def _facts(ctx: Ctx, verdict: dict, findings: list[dict]) -> dict:
+    """What core.truth.facts reads, from what is in hand while the case is being worked."""
+    case, earlier = ctx.case, []
+    if (case.get("note") or "").startswith("known pattern") and case.get("related_cases"):
+        earlier = ctx.store.select("fixes", {"case_id": case["related_cases"][0]}, order="created_at asc")
+    return {"fix": {}, "case": case, "verdict": verdict, "findings": findings, "fixes": [], "recalls": [], "recall": None, "earlier": earlier,
+            "question": truth.readable(privacy.stored_question(ctx.store, ctx.turn)), "asked_at": ctx.turn.get("time"), "thumb": ctx.signals.get("thumb")}
+
+
+def _as_sent(row: dict) -> dict:
+    """A correction as it will stand when the reply goes to the desk: a reply waits until every one of them has been sent."""
+    return {**row, "state": truth.SENT[0], "handed_off_at": row["created_at"]}
+
+
+def names_for(verdict: dict, fixes: list[dict]) -> list:
+    """The claims a text for this verdict may make, in the order they are said. Those that are not true are left out by core.truth."""
+    v, found = verdict["verdict"], [verdict.get("sub_cause"), *(str(c.get("cause") or "").split(":")[-1] for c in verdict.get("contributing") or [])]
+    causes = [f"cause_{c}" for c in dict.fromkeys(found) if c in truth.CAUSE_SAID]
+    data = ["data_was_wrong", "table_late", "table_failed_check", "table_changed"] if v == "data_wrong" or "data_wrong" in found else []
+    done = ["sent_ontology_page", "sent_agent_instruction", "sent_clarification_rule", "sent_access_request", "owner_told", "platform_told", "sent_decision_brief", "proved", "sent_before"]
+    corrected = any(f["type"] in truth.CORRECTIONS and f["state"] in truth.SENT for f in fixes)
+    if v == "ai_wrong":
+        sub = verdict.get("sub_cause")
+        figures = ["answer_was_wrong", "answer_said"], [("certified_figure", "figure_withheld")]
+        if sub in (*truth.NO_ANSWER, "should_have_asked"):          # no figure was wrong: there was none, or nobody can say which was meant
+            figures = [], []
+        return [*figures[0], *causes, *figures[1], *data, *done, *(["may_repeat"] if corrected else []), *(["say_which"] if sub == "should_have_asked" else []),
+                "still_unanswered" if sub in truth.NO_ANSWER else "still_wrong"]
+    if v == "data_wrong":
+        return ["data_was_wrong", "answer_matched_table", *data[1:], *causes, *done, "ask_again_later", "still_wrong"]
+    if v == "belief_wrong":
+        return ["asked", "figure_was_right", "recomputed", "certified_figure", "source_sound", "other_definition", "still_wrong"]
+    if v == "org_disagrees":
+        return [("definitions_differ", "teams_differ", "definition_contested"), *causes, *data, *done, "still_wrong"]
+    return ["not_settled", "person_read", "still_wrong"]
+
+
+def _reply(verdict: dict, f: dict) -> str:
+    return truth.compose([("flagged", "flagged_any", "asked"), *names_for(verdict, f["fixes"])], f)
+
+
+def refresh(store, fix: dict) -> dict:
+    """Write a reply again from what is on record now: what was really sent, and whether its test passed. Only while it is
+    still a draft: a text that somebody may be reading at the desk is never changed under them."""
+    if fix["type"] != "reply" or fix["state"] != "drafted":
+        return fix
+    f = truth.facts(store, fix)
+    text = _reply(f["verdict"], f) if f["verdict"] else fix["draft"]
+    if text != fix["draft"] and store.update("fixes", {"fix_id": fix["fix_id"], "state": "drafted"}, {"draft": text}) != 0:
+        return {**fix, "draft": text}
+    return fix
 
 
 def draft_follow_up(ctx: Ctx) -> dict:
     """One question to the rater, asked only when its answer would change the verdict."""
-    q = privacy.stored_question(ctx.store, ctx.turn)
+    f = _facts(ctx, {}, ctx.findings())
     row = _row(ctx.case, "follow_up", "The rater", "One question for the person who gave the feedback",
-               f"You marked the answer to \"{q}\" as unhelpful. We checked it against the certified source and it matches. What figure were you expecting, and where does it come from?")
-    ctx.store.insert("fixes", row)
-    activity(ctx.store, NAME, "steward.follow_up", ctx.case["case_id"], {})
+               truth.compose([("marked", "asked"), "compared", "which_figure"], f))
+    intents.run(ctx.store, "steward.follow_up", ctx.case["case_id"], None, [{"do": "insert", "table": "fixes", "row": row}, intents.log(NAME, "steward.follow_up", ctx.case["case_id"], {})])
     return row
 
 
 def draft_recall_notice(store, case: dict, recall: dict, question: str) -> dict:
-    question = privacy.stored_question(store, {"turn_id": recall.get("turn_id"), "question": question})
-    row = _row(case, "recall_notice", "A person who used the answer", "Recall notice",
-               f"An answer you received and used has been found wrong.\n\nQuestion: \"{question}\"\nAnswer you received: {_num(recall.get('wrong_value'))}\n"
-               f"Corrected figure: {_num(recall.get('corrected_value'))}\nWhat was wrong: {(case.get('sub_cause') or case.get('cause') or '').replace('_', ' ')}.\n\nPlease check anything you built or shared from this answer.")
+    """What somebody is told whose answer is taken back. The figure they were given is theirs; the corrected one is written
+    only where it is established that everybody may see it."""
+    row = _row(case, "recall_notice", "A person who used the answer", "Recall notice", "")
     row["handoff_ref"] = recall["recall_id"]
+    f = {**truth.facts(store, {**row, "undo": None}), "recall": recall}
+    causes = [n for n in names_for(f["verdict"], []) if isinstance(n, str) and n.startswith(("cause_", "table_"))] if f["verdict"] else []
+    row["draft"] = "\n\n".join(filter(None, (truth.compose(["recall_answer", "recall_data"], f), truth.compose(["recall_question", "recall_said", "recall_figure", "recall_figure_withheld", "recall_no_figure"], f, "\n"),
+                                             truth.compose(causes, f), truth.compose((["ask_again_later"] if recall.get("corrected_value") is None else []) + ["check_what_you_built"], f))))
     store.insert("fixes", row)
     return row
 
 
-def _row(case, ftype, target, title, body) -> dict:
+# ---- what the change would touch -----------------------------------------------------------------------------------------
+def _notes(ctx: Ctx, rows: list[dict], b: dict) -> list[dict]:
+    """What an approver must weigh: another certified definition, or another fix under way, that says something else; and how
+    many of the last month's questions the change would touch."""
+    store, case, out, seen = ctx.store, ctx.case, [], set()
+    patches = [r["patch"] for r in rows if r["patch"]]
+    sources = [p["to"] for p in patches if p["part"] == "source"]
+    about = next(iter(sources), None) or next(iter(case.get("assets") or ctx.turn.get("cited_assets") or []), None)
+    ev = [{"table": "cases", "id": case["case_id"]}]
+
+    def conflict(name):
+        if about and name and name not in seen:
+            seen.add(name)
+            out.append(Finding(NAME, "fix_conflict", {"asset": about, "with_definition": name}, ev, 0.9))
+    if any(p["part"] in ("source", "measure", "aggregate", "page") for p in patches):
+        for v in ctx.all("definition_match"):
+            if v.get("definition") and not v.get("is_default"):
+                conflict(v["definition"])
+    under_way = store.select("fixes", {"type": ("in", list(PROVABLE)), "state": ("in", ["awaiting_approval", "approved", *truth.SENT])}, columns=["fix_id", "case_id", "patch"], order="created_at desc", limit=500)
+    for x in under_way:
+        for p in patches:
+            y = x["patch"] or {}
+            if x["case_id"] != case["case_id"] and (y.get("part"), y.get("metric"), y.get("window")) == (p["part"], p["metric"], p.get("window")) and y.get("to") != p["to"]:
+                conflict(x["fix_id"])
+    mine = {case["pattern_key"], *((b.get("failure_region") or {}).get("failing_keys") or [])}
+    touched = set(case.get("assets") or ctx.turn.get("cited_assets") or []) | set(sources)
+    if touched:
+        asked = {t["pattern_key"] for t in store.select("turns_redacted", {"domain": case["domain"], "time": (">=", util.ago(days=30))}, columns=["pattern_key", "cited_assets"], limit=5000) if touched & set(t["cited_assets"] or [])}
+        right = {i["pattern_key"] for i in store.select("benchmark", {"state": "active"}, columns=["pattern_key", "assets"]) if touched & set(i["assets"] or [])} - mine
+        risky = any(p["part"] not in TRANSIENT for p in patches)
+        out.append(Finding(NAME, "blast_radius", {"questions": len(asked | mine), "at_risk": len(right) if risky else 0, "covered": len(mine)}, ev, 0.9))
+    good = []
+    for f in out:
+        try:
+            f.validate()
+        except ValueError:          # a name with a character no finding may carry is left out, and the fix is still drafted
+            continue
+        good.append({"finding_id": util.new_id("fnd"), "case_id": case["case_id"], "agent": NAME, "claim": f.claim, "value": f.value, "evidence": f.evidence, "confidence": f.confidence,
+                     "cost": 0.0, "agent_version": VERSION, "created_at": util.iso()})
+    return good
+
+
+def _row(case, ftype, target, title, body, cause=None, patch=None) -> dict:
     return {"fix_id": util.new_id("fix"), "case_id": case["case_id"], "type": ftype, "target": target, "title": title,
-            "draft": body, "proof": None, "state": "drafted", "mode": None, "created_at": util.iso()}
+            "draft": body, "proof": None, "state": "drafted", "mode": None, "created_at": util.iso(), "patch": patch, "cause": cause}
 
 
 def _teams(ctx, names) -> list[str]:
     """Team names for a brief that leaves Arbiter: a team too small to hide one person is not named."""
-    from core import privacy
     floor = int(ctx.cfg.get("privacy.min_group_size", 5))
     return sorted({privacy.safe_team(ctx.store, n, floor) for n in names or []}) or ["not enough ratings"]
