@@ -4,6 +4,7 @@ import re
 import shutil
 
 import pytest
+import yaml
 
 from jobs import mutate
 
@@ -22,6 +23,13 @@ def test_the_planted_faults_are_distinct_and_still_have_a_place_in_the_code(not_
             gone.append(m["name"])
     if gone:                                       # the product moved on: say so, and do not hold up the change that moved it
         not_met(f"criterion 19      {len(gone)} of {len(MUTANTS)} planted faults have lost their place in the code and must be planted again: {', '.join(gone)}")
+
+
+def test_how_many_places_drawn_by_chance_are_noticed_is_told_in_every_run(not_met):
+    seen = yaml.safe_load(mutate.MANIFEST.read_text())["by_chance"]
+    assert seen["tried"] >= 60 and 0 <= seen["noticed"] <= seen["tried"]
+    if seen["noticed"] / seen["tried"] < mutate.NEEDED:
+        not_met(f"criterion 19      the whole suite noticed {seen['noticed']} of {seen['tried']} places of the product broken by chance on {seen['measured']}; the bar is {mutate.NEEDED:.0%}")
 
 
 def test_a_fault_is_planted_only_where_its_text_stands_once():
@@ -63,7 +71,8 @@ def test_every_test_file_runs_in_the_change_gate_at_night_and_against_planted_fa
     for flow in ("tests.yml", "nightly.yml"):
         roots = [r for found in re.findall(r"find ([\w /]+?) -name 'test_\*\.py'", (mutate.ROOT / ".github" / "workflows" / flow).read_text()) for r in found.split()]
         assert roots and not [f for f in files if f.split("/")[0] not in roots], flow
-    assert not [f for f in files if f.split("/")[0] not in mutate.WHOLE]
+    ran = ["tests/scenarios/test_foundry_rules.py", "tests/test_depth.py"]
+    assert set(mutate.rest(ran)) == files - set(ran) and len(mutate.rest(ran)) == len(files) - 2 and mutate.rest([])[0].startswith("agents/")
 
 
 def test_every_file_the_foundry_speaks_of_exists():

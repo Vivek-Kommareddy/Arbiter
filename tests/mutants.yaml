@@ -3,6 +3,10 @@
 # twelve survived the tests of that day. `old` must occur exactly once in `file`; when the code moves on, plant it again.
 # `tests` names the older test files that know the place best; they run after the scenario tests.
 # `survives` is the written reason for a fault that is not caught.
+# `by_chance` is what the whole suite noticed of places of the product drawn by chance (`jobs.mutate --random 60 --seed 3`).
+# Every fault of the list below was seen by whoever wrote the tests, so only this number says how good the tests are. It is a
+# lower bound: some of those changes alter nothing anybody could see. A test written for one of them needs a new seed here.
+by_chance: {measured: '2026-12-31', seed: 3, tried: 60, noticed: 32}
 mutants:
 - name: quality_check_removed
   file: agents/lineage/agent.py

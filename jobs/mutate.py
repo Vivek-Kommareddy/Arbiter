@@ -117,10 +117,16 @@ def _pytest(where: str, files: list[str], seconds: float) -> tuple[str, str]:
     return ("green", "") if r.returncode == 0 else ("broken", why)
 
 
+def rest(ran: list[str], root: Path = ROOT) -> list[str]:
+    """Every other test file of the whole suite, the shorter ones first: a fault is noticed sooner, and nothing runs twice."""
+    files = sorted(p.relative_to(root).as_posix() for folder in WHOLE for p in (root / folder).rglob("test_*.py") if "node_modules" not in p.parts)
+    return sorted((f for f in files if f not in ran), key=lambda f: (f.startswith("tests/scenarios/"), not f.startswith("agents/"), f))
+
+
 def trial(m: dict | None, full: bool, seconds: float, also: list[str] = ()) -> dict:
     """One fault (or none, to see that every test used is green without one)."""
     named = list(m.get("tests") or []) if m else list(also)
-    steps = QUICK + ([named] if named else []) + SLOWER + ([WHOLE] if full else [])
+    steps = QUICK + ([named] if named else []) + SLOWER + ([rest([f for x in QUICK + SLOWER for f in x] + named)] if full else [])
     out, began, where = {"name": m["name"] if m else "no fault", "source": (m or {}).get("source"), "about": (m or {}).get("about", "")}, time.time(), tempfile.mkdtemp(prefix="arbiter-mutant-")
     try:
         copy = Path(where) / "code"
