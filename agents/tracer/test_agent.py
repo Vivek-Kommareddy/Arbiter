@@ -1,7 +1,7 @@
 """tracer: the smallest checks that it stays inside its job. Invented data only."""
 from board.findings import CLAIMS
 
-ALLOWED = {'rating_split', 'impact'}
+ALLOWED = {'rating_split', 'impact', 'could_not_check'}
 
 
 def test_tracer_writes_only_its_own_typed_claims(stage3):

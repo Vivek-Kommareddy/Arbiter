@@ -2,11 +2,9 @@
 
 **Question it answers:** What had the person asked for by this turn?
 
-**What it does:** Builds the full question from earlier turns, and reports a dropped or wrongly kept metric, window, segment, unit or grain.
+**What it does:** Builds the full question from earlier turns, and reports a segment or period that was dropped, or wrongly kept from an earlier turn. A new question starts afresh. A follow-up that nothing completes, and a metric with more than one reading, are reported as open.
 
-**Status:** not built yet. It posts `skipped: not_built` on every case and settles nothing.
-
-**Reads:** The earlier turns of the same person in the same conversation.
+**Reads:** The earlier turns of the same person in the same conversation, the SQL of those turns, and the certified route. When the SQL cannot be read whole it says so and calls nothing clear.
 
 **Tools:** The platform's `resolve` call.
 
@@ -16,4 +14,4 @@
 
 ## Model prompt
 
-None yet. When it is built, a Databricks-hosted model may be asked to choose between listed readings of a question. It may pick from the list and nothing else.
+None. This agent calls no model. It runs as code, so the same inputs always give the same findings.
