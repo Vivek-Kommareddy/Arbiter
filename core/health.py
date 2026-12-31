@@ -42,7 +42,7 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
             series[hour(c["opened_at"])]["cases"] += 1
 
     # Every attempt is one row in work_runs; the queue itself is one row per case.
-    runs = store.select("work_runs", {"finished_at": (">=", since)}, columns=["result", "duration_ms", "statements", "finished_at"])
+    runs = store.select("work_runs", {"finished_at": (">=", since)}, columns=["subject", "result", "duration_ms", "statements", "finished_at"])
     done = [r for r in runs if r["result"] not in ("failed", "postponed")]
     postponed = sum(1 for r in runs if r["result"] == "postponed")
     for r in done:
@@ -82,7 +82,10 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
         first.setdefault(v["case_id"], v["created_at"])
     earlier = {v["case_id"] for v in store.select("verdicts", {"case_id": ("in", list(first)), "created_at": ("<", since)}, columns=["case_id"])} if first else set()
     opened = {c["case_id"]: c["opened_at"] for c in store.select("cases", {"case_id": ("in", list(first))}, columns=["case_id", "opened_at"])} if first else {}
-    to_verdict = [_minutes(opened[cid], at) for cid, at in first.items() if cid not in earlier and opened.get(cid)]
+    took = {cid: _minutes(opened[cid], at) for cid, at in first.items() if cid not in earlier and opened.get(cid)}
+    to_verdict = list(took.values())
+    # An outage has its own alert. The cases it delayed count in the figure, but do not miss the target a second time.
+    delayed = {r["subject"] for r in runs if r["result"] == "postponed"}
 
     handoffs = store.select("messages", {"kind": "handoff", "time": (">=", since)}, columns=["payload"])
     held = sum(1 for m in handoffs if m["payload"].get("hold"))
@@ -102,6 +105,7 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
                   "longest_on_a_dependency_hours": round(_minutes(longest, util.iso()) / 60, 1) if longest else 0.0,
                   "waiting_to_retry": sum(1 for w in queued if w["not_before"] and w["not_before"] > util.iso())},
         "latency": {"time_to_verdict_p50_minutes": _pct(to_verdict, 0.5), "time_to_verdict_p95_minutes": _pct(to_verdict, 0.95),
+                    "held_up_by_an_outage": len(delayed & set(took)), "time_to_verdict_p95_minutes_not_held_up": _pct([m for cid, m in took.items() if cid not in delayed], 0.95),
                     "work_p50_ms": _pct([w["duration_ms"] or 0 for w in moved if (w["statements"] or 0) > 50], 0.5),
                     "work_p95_ms": _pct([w["duration_ms"] or 0 for w in moved if (w["statements"] or 0) > 50], 0.95)},
         "cost": {"investigations": len(handoffs), "per_investigation": round(sum(costs) / len(costs), 2) if costs else None, "total": round(sum(costs), 2),
@@ -124,7 +128,7 @@ def targets(cfg, snap: dict) -> list[dict]:
     age = snap["intake"]["minutes_since_last_run"] if snap["intake"]["ever_ran"] else 10 ** 6
     rows = [
         ("Minutes since intake last read the sources", "minutes", None if cfg.sim else slo.get("intake_age_minutes"), age, "max"),
-        ("Time to a verdict, 95th percentile", "minutes", slo.get("time_to_verdict_p95_minutes"), snap["latency"]["time_to_verdict_p95_minutes"], "max"),
+        ("Time to a verdict, 95th percentile", "minutes", slo.get("time_to_verdict_p95_minutes"), snap["latency"]["time_to_verdict_p95_minutes_not_held_up"], "max"),
         ("Oldest case waiting to be worked", "minutes", slo.get("oldest_queued_minutes"), snap["queue"]["oldest_queued_minutes"], "max"),
         ("Longest a case has waited for something outside Arbiter", "hours", cfg.get("queue.max_wait_hours"), snap["queue"]["longest_on_a_dependency_hours"], "max"),
         ("Records that do not agree and could not be repaired", "rules", 0, len(snap["reconciler"]["broken"]), "max"),

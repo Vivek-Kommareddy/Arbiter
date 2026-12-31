@@ -133,6 +133,10 @@ def test_nothing_is_sent_twice_and_no_complaint_is_lost(copied, back, lost):
         controls.set_stop(store, False, "admin@example.invalid", "Every send was checked at its target.")
         for n in range(back + 4, LAST + 8):
             m.step(n)
+        for _ in range(3):          # a watch that ended in the last step may have reopened a case: let the workers finish
+            pipeline.run(store, H.BASE, m.platform)
+            H.people(store, m.platform, [])
+            H.later(16)
 
         twice = [f for f, n in m.platform.delivered.items() if n > 1]
         assert not twice, "a fix left twice"

@@ -103,7 +103,7 @@ def _same_end(clean, store, out, alerts, where):
     assert not store.count("activity_log", {"action": "work.dead"}) and all(n == 1 for n in out["sent"].values())
 
 
-GRID = [(m, w) for m in MINUTES for w in CALLS] if H.DEEP else [(5, "everything"), (45, "genie_one"), (45, "verifier"), (240, "ontology"), (720, "everything"), (720, "genie_one")]
+GRID = [(m, w) for m in MINUTES for w in CALLS] if H.DEEP else [(5, "everything"), (45, "genie_one"), (45, "verifier"), (90, "genie_one"), (240, "ontology"), (720, "everything"), (720, "genie_one")]
 
 
 @pytest.mark.parametrize("minutes,what", GRID)

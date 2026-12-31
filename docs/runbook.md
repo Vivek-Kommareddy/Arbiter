@@ -118,7 +118,7 @@ Nothing is lost while a case is set aside. It is simply not being worked.
 | Target | Usual cause | What to do |
 |---|---|---|
 | Oldest case waiting to be worked | The workers job is paused or failing; or more distinct problems than three workers can clear | Check the workers job's last runs. If it is healthy and the queue keeps growing, add `worker_4`, `worker_5` in `databricks.yml` and deploy. |
-| Time to a verdict | Slow reruns or a slow warehouse | System health, "Working time of one investigation". If one investigation takes minutes, see `docs/scale.md`, "If the warehouse is too slow". |
+| Time to a verdict (cases an outage held up are shown but not counted: the outage has its own alert) | Slow reruns or a slow warehouse | System health, "Working time of one investigation". If one investigation takes minutes, see `docs/scale.md`, "If the warehouse is too slow". |
 | Cases set aside | See above | |
 | Longest a case has waited for something outside Arbiter | An outage of more than 12 hours, or one case whose own request always times out | System health names the service. If it answers others, open the case and review it by hand. |
 | Records that do not agree and could not be repaired | See "The records do not agree" | |
