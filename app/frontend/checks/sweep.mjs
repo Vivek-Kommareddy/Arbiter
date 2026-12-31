@@ -30,7 +30,7 @@ for (const role of roles) {
       let seen = { checked: 0, least: 99, low: [] };
       for (const down of process.env.DEEP ? [0, 0.5, 1] : [0, 1]) {
         await page.evaluate((d) => { const m = document.querySelector("main"); if (m) { m.style.scrollBehavior = "auto"; m.scrollTop = d * (m.scrollHeight - m.clientHeight); } }, down);
-        await page.waitForTimeout(60);
+        await page.waitForTimeout(250);      // the blur is painted tile by tile
         const c = await contrast(page, blank);
         seen = { checked: seen.checked + c.checked, least: Math.min(seen.least, c.least), low: [...seen.low, ...c.low] };
       }
@@ -43,7 +43,7 @@ for (const role of roles) {
       if (!nav) problems.push(`${at}: no way to another page`);
       if (heads !== 1) problems.push(`${at}: ${heads} main headings`);
       if (process.env.SHOTS) {
-        await page.evaluate(() => { const m = document.querySelector("main"); if (m) m.scrollTop = 0; });
+        await page.evaluate(() => { const m = document.querySelector("main"); if (m) m.scrollTop = 0; }); await page.waitForTimeout(400);
         const h = await page.evaluate(() => { const m = document.querySelector("main"); return m ? Math.min(6000, Math.max(innerHeight, m.scrollHeight + (innerHeight - m.clientHeight))) : innerHeight; });
         if (process.env.SHOTS === "full") { await page.setViewportSize({ width: WIDTHS[width], height: h }); await page.waitForTimeout(250); }
         await page.screenshot({ path: join(OUT, "shots", `${(route.replace(/\//g, "_") || "_").slice(0, 40)}.${role}.${theme}.${width}.png`) });

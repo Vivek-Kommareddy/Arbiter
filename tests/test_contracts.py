@@ -3,6 +3,7 @@
 Streams build against these shapes at the same time, so a change here is a change for all of them. A part that is
 not built yet must say "not known" and must not raise: it can never be the reason for a confident wrong verdict.
 """
+import json
 import re
 import threading
 from pathlib import Path

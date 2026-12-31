@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { role, useApi, user } from "./api";
 import { mine, Page, pageAt } from "./nav";
-import { Aurora, Banner, Button, Chip, Empty, Icon, Loading, Problem, Sheet, Toasts } from "./ui";
+import { Aurora, Banner, Button, Chip, Empty, Glass, Icon, Loading, Problem, Sheet, Toasts } from "./ui";
 import { person } from "./format";
 import { say, serve } from "./words";
 import { Overview } from "./pages/Overview";
@@ -161,7 +161,7 @@ export function App() {
                 <Route path="/audit" element={<Audit />} />
                 <Route path="/ops" element={<Ops />} />
                 <Route path="/admin" element={<Admin />} />
-                <Route path="*" element={<div className="page"><h1>There is no such page</h1><Empty icon="search">The address may be old. <Link className="link" to="/">Go to the start</Link></Empty></div>} />
+                <Route path="*" element={<div className="page"><h1>There is no such page</h1><Glass label="Nothing here"><Empty icon="search">The address may be old. <Link className="link" to="/">Go to the start</Link></Empty></Glass></div>} />
               </Routes>
             </main>
           </div>

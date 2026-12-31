@@ -167,6 +167,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, t
     if (!box || !el) return;
     const place = () => setBlob({ l: el.offsetLeft, w: el.offsetWidth });
     place();
+    if (box.scrollWidth > box.clientWidth) box.scrollLeft = el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2;      // a narrow window: the choice made is in view
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(place) : null;
     ro?.observe(box);
     return () => ro?.disconnect();
