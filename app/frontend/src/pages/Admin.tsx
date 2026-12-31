@@ -1,196 +1,151 @@
-import { useEffect, useState } from "react";
-import { api, clock, FIX_LABEL, pct, useApi, words } from "../api";
+import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { api, change, post, useApi } from "../api";
 import { can, useMe } from "../App";
-import { Banner, Button, Chip, Empty, Glass, Loading, Meter, Problem, Segmented, Switch, useToast } from "../ui";
-import { CHECK_NAME, PageHead } from "./common";
+import { clock, count, day, num, pct, person } from "../format";
+import { Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Meter, Panel, pending, Segmented, Switch, useToast } from "../ui";
+import { codes, say, says, words } from "../words";
+import { PageHead, Table } from "./common";
 
+/* Every switch here says what it does before it is pressed. What loosens a guard needs a reason and, when there is a
+   second admin, that admin's approval: the answer says which of the two happened. */
+type Wish = { title: string; about: string; go?: string; kind?: any; path: string; method: "PUT" | "POST"; body: any; done: string; reason?: boolean };
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+function useWish(reload: () => void) {
+  const me = useMe(), [w, setW] = useState<Wish | null>(null);
+  return { ask: setW, dialog: w && <Ask title={w.title} go={w.go || "Go on"} kind={w.kind || "primary"} keep={`admin:${w.path}:${Object.keys(w.body).join()}`} onClose={() => { setW(null); reload(); }}
+    send={async (reason) => { const x = await change(w.path, w.method, { ...w.body, reason }, w.done); reload(); me.refresh?.(); return x.waiting ? { text: x.text, tone: "info" } : x.text; }}><p>{w.about}</p><p className="small faint">If it loosens a guard, a second admin has to approve it under Changes before it holds.</p></Ask> };
+}
+
+/* ---------- sources ---------- */
 const KIND: Record<string, { title: string; about: string; eg: string }> = {
-  traces: { title: "Genie One traces", about: "One row per question and answer. The only table Arbiter cannot work without.", eg: "main.genie_one.traces" },
+  traces: { title: "Traces of Genie One", about: "One row for each question and answer. The only table Arbiter cannot work without.", eg: "main.genie_one.traces" },
   annotations: { title: "Annotations", about: "Thumbs up and down, joined to a trace by its id.", eg: "main.genie_one.annotations" },
   audit: { title: "Audit events", about: "Shares, schedules and saved artifacts: how far an answer travelled.", eg: "system.access.audit" },
-  table_changes: { title: "Table change feed", about: "Schema and data changes the Sentinel watches.", eg: "main.ops.table_changes" },
-  directory: { title: "People directory", about: "Person to team. Names are hashed as they are read.", eg: "main.hr.directory" },
+  table_changes: { title: "Feed of table changes", about: "Changes of schema and data that the Sentinel watches.", eg: "main.ops.table_changes" },
+  directory: { title: "Directory of people", about: "Who is in which team. Names are hashed as they are read.", eg: "main.hr.directory" },
 };
+const FIELD: Record<string, string> = { trace_id: "Trace id", annotation_id: "Annotation id", conversation_id: "Conversation id", duration_ms: "Duration in milliseconds", sql: "SQL", cited_assets: "Assets cited", tool_calls: "Tool calls" };
 
-function SourceCard({ s, reload }: { s: any; reload: () => void }) {
-  const toast = useToast();
-  const [location, setLocation] = useState(s.location);
-  const [mapping, setMapping] = useState<Record<string, string>>(s.mapping || {});
-  const [cols, setCols] = useState<any[] | null>(null);
-  const [rows, setRows] = useState<number | null>(null);
-  const [coverage, setCoverage] = useState<any>(null);
-  const [busy, setBusy] = useState(false);
-  const inspect = async () => {
-    setBusy(true);
-    try { const r = await api("/admin/sources/inspect", { method: "POST", body: { kind: s.kind, location } }); setCols(r.columns); setRows(r.rows);
-      setMapping((m) => Object.fromEntries(s.fields.map((f: string) => [f, (s.location === location && m[f]) || r.suggested[f] || ""]))); toast(`Read ${r.columns.length} columns. Rows were not read.`, "info"); }
-    catch (e: any) { toast(e.message, "critical"); } finally { setBusy(false); }
-  };
-  const save = async (loc = location) => {
-    setBusy(true);
-    try { const r = await api("/admin/sources", { method: "PUT", body: { kind: s.kind, location: loc, mapping } }); setCoverage(r.coverage); toast(loc ? `${KIND[s.kind].title} attached.` : `${KIND[s.kind].title} detached.`); if (!loc) { setLocation(""); setCols(null); } reload(); }
-    catch (e: any) { toast(e.message, "critical"); } finally { setBusy(false); }
-  };
+function Source({ s, reload }: { s: any; reload: () => void }) {
+  const toast = useToast(), k = KIND[s.kind] || { title: cap(words(s.kind)), about: "", eg: "catalog.schema.table" };
+  const [location, setLocation] = useState(s.location || ""), [mapping, setMapping] = useState<Record<string, string>>(s.mapping || {}), [cols, setCols] = useState<any[] | null>(null), [rows, setRows] = useState<number | null>(null), [coverage, setCoverage] = useState<any>(null), [busy, setBusy] = useState(false);
+  const run = async (f: () => Promise<void>) => { setBusy(true); try { await f(); } catch (e: any) { toast(e.message, "critical"); } setBusy(false); };
+  const inspect = () => run(async () => { const r = await post("/admin/sources/inspect", { kind: s.kind, location }); setCols(r.columns); setRows(r.rows); setMapping((m) => Object.fromEntries(s.fields.map((f: string) => [f, (s.location === location && m[f]) || r.suggested[f] || ""]))); toast(`Read the names of ${count(r.columns.length, "column")}. No row was read.`, "info"); });
+  const save = (loc: string) => run(async () => { const r = await api("/admin/sources", { method: "PUT", body: { kind: s.kind, location: loc, mapping } }); setCoverage(r.coverage); toast(loc ? `${k.title}: attached.` : `${k.title}: detached.`); if (!loc) { setLocation(""); setCols(null); } reload(); });
   const missing = s.required.filter((f: string) => !mapping[f]);
   return (
-    <Glass>
-      <div className="row between wrap"><div><h2>{KIND[s.kind].title}</h2><p className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>{KIND[s.kind].about}</p></div>
-        <div className="row">{s.optional && <Chip>optional</Chip>}{s.location ? <Chip tone="good" icon="check">attached</Chip> : <Chip tone={s.optional ? "" : "warning"} icon={s.optional ? undefined : "warn"}>not attached</Chip>}</div></div>
-      <div className="row" style={{ marginTop: 14 }}>
-        <input className="input mono" placeholder={`catalog.schema.table, for example ${KIND[s.kind].eg}`} value={location} onChange={(e) => setLocation(e.target.value)} aria-label={`${KIND[s.kind].title} table location`} />
-        <Button icon="search" disabled={busy || !location.trim()} onClick={inspect}>Read columns</Button>
-      </div>
-      {(cols || s.location) && (
-        <>
-          <div className="row between" style={{ margin: "16px 0 8px" }}><h3>Which column holds each field</h3>{rows != null && <span className="faint" style={{ fontSize: 12 }}>{rows.toLocaleString()} rows · {cols?.length} columns</span>}</div>
-          <div className="grid cols-2" style={{ gap: 10 }}>{s.fields.map((f: string) => (
-            <div key={f} className="row"><label style={{ width: 132, fontSize: 12.5, flexShrink: 0 }} htmlFor={`${s.kind}-${f}`}>{words(f)}{s.required.includes(f) && <span style={{ color: "var(--critical-ink)" }}> *</span>}</label>
-              <input id={`${s.kind}-${f}`} className="input mono" list={`${s.kind}-cols`} style={{ padding: "7px 10px", fontSize: 12.5 }} value={mapping[f] || ""} placeholder="not mapped" onChange={(e) => setMapping({ ...mapping, [f]: e.target.value })} />
-              {coverage && mapping[f] ? <span className="num faint" style={{ fontSize: 11, width: 44, textAlign: "right" }} title="rows in a 50-row sample where this field had a value">{coverage[f] ?? 0}/{coverage._rows}</span> : null}</div>))}</div>
-          <datalist id={`${s.kind}-cols`}>{(cols || []).map((c) => <option key={c.name} value={c.name}>{c.type}</option>)}</datalist>
-          <p className="faint" style={{ fontSize: 12, marginTop: 10 }}>A field inside a struct or JSON column is written with a dot, for example <span className="mono">request.question</span>. Fields marked * are required.</p>
-        </>
-      )}
-      <div className="row between wrap" style={{ marginTop: 14 }}>
-        <span className="faint" style={{ fontSize: 12 }}>{s.watermark ? `Read up to ${clock(s.watermark)}` : "Nothing read yet"} · Arbiter only ever selects from this table.</span>
-        <div className="row">{s.location && <Button size="sm" kind="ghost" disabled={busy} onClick={() => save("")}>Detach</Button>}<Button kind="primary" icon="db" disabled={busy || !location.trim() || missing.length > 0} title={missing.length ? `Map: ${missing.join(", ")}` : ""} onClick={() => save()}>{s.location ? "Save" : "Attach"}</Button></div>
-      </div>
+    <Glass label={k.title}>
+      <Head title={k.title} aside={<>{s.optional && <Chip>Optional</Chip>}{s.location ? <Chip tone="good" icon="check">Attached</Chip> : <Chip tone={s.optional ? "" : "warning"} icon={s.optional ? undefined : "warn"}>Not attached</Chip>}</>}>{k.about}</Head>
+      <div className="row wrap" style={{ alignItems: "flex-end" }}><div className="grow"><Field label="Where the table is" hint={`Catalog, schema and table, such as ${k.eg}`}><input className="input mono" value={location} onChange={(e) => setLocation(e.target.value)} spellCheck={false} /></Field></div><Button icon="search" disabled={busy || !location.trim()} onClick={inspect}>Read its columns</Button></div>
+      {(cols || s.location) && <details open={!!cols || missing.length > 0} style={{ marginTop: 14 }}><summary>Which column holds what{rows != null ? ` (${count(rows, "row")}, ${count(cols?.length || 0, "column")})` : ""}</summary>
+        <div className="grid cols-3 keep" style={{ gap: 12 }}>{s.fields.map((f: string) => <Field key={f} label={`${FIELD[f] || cap(words(f))}${s.required.includes(f) ? " (required)" : ""}`} hint={coverage && mapping[f] ? `Filled in ${coverage[f] ?? 0} of ${coverage._rows} rows tried` : undefined}><input className="input mono" list={`${s.kind}-cols`} value={mapping[f] || ""} placeholder="Not mapped" spellCheck={false} onChange={(e) => setMapping({ ...mapping, [f]: e.target.value })} /></Field>)}</div>
+        <datalist id={`${s.kind}-cols`}>{(cols || []).map((c) => <option key={c.name} value={c.name}>{c.type}</option>)}</datalist>
+        <p className="small faint" style={{ marginTop: 10 }}>A field inside a struct or a JSON column is written with a dot, such as <span className="mono">request.question</span>.</p></details>}
+      <div className="row between wrap" style={{ marginTop: 14 }}><span className="small faint">{s.watermark ? `Read up to ${clock(s.watermark)}` : "Nothing was read yet"}. Arbiter only reads this table.{missing.length && (cols || s.location) ? ` Still to map: ${missing.map((f: string) => FIELD[f] || words(f)).join(", ")}.` : ""}</span>
+        <div className="row">{s.location && <Button kind="ghost" disabled={busy} onClick={() => save("")}>Detach</Button>}<Button kind="primary" icon="db" disabled={busy || !location.trim() || missing.length > 0} onClick={() => save(location)}>{s.location ? "Save" : "Attach"}</Button></div></div>
     </Glass>
   );
 }
-
 function Sources() {
-  const { data, error, reload } = useApi("/admin/sources");
-  if (error && !data) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading />;
-  return (
-    <div className="grid">
-      <Banner icon="db"><b>Attach the tables Arbiter reads.</b> Give each table's location, read its columns, and map them. Arbiter reads these tables and never alters, renames or deletes them. The app's identity needs SELECT on each one.</Banner>
-      {data.sources.map((s: any) => <SourceCard key={s.kind + s.location} s={s} reload={reload} />)}
-    </div>
-  );
+  const r = useApi("/admin/sources");
+  return !r.data ? pending(r) : <><Banner icon="db">Say where each table is, read its columns and map them. Arbiter never changes, renames or deletes these tables. The identity of the app needs the right to read each one.</Banner>{r.data.sources.map((s: any) => <Source key={s.kind + s.location} s={s} reload={r.reload} />)}</>;
 }
 
+/* ---------- approval modes ---------- */
+function Bar({ t, edit, save }: { t: any; edit: boolean; save: (v: number) => void }) {
+  const [v, setV] = useState(t.min_confidence), none = v < 0.5;
+  return <div className="field"><label htmlFor={"bar-" + t.type} className="row between"><span>Confidence needed</span><b className="num strong">{none ? "None" : pct(v)}</b></label>
+    <input id={"bar-" + t.type} type="range" className="liquid" min={0.5} max={1} step={0.01} value={Math.max(0.5, v)} disabled={!edit} style={{ "--v": `${Math.max(0, (v - 0.5) / 0.5) * 100}%` } as any} onChange={(e) => setV(+e.target.value)} />
+    {v !== t.min_confidence && <span className="row end"><Button size="sm" kind="ghost" onClick={() => setV(t.min_confidence)}>Put back</Button><Button size="sm" onClick={() => save(v)}>Save {pct(v)}</Button></span>}</div>;
+}
 function Modes() {
-  const toast = useToast();
-  const { data, error, reload } = useApi("/approval-modes");
-  const [conf, setConf] = useState<Record<string, number>>({});
-  useEffect(() => { if (data) setConf(Object.fromEntries(data.types.map((t: any) => [t.type, t.min_confidence]))); }, [data]);
-  if (error && !data) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading />;
-  const put = async (type: string, body: any, msg: string) => { try { await api(`/approval-modes/${type}`, { method: "PUT", body }); toast(msg); reload(); } catch (e: any) { toast(e.message, "critical"); reload(); } };
-  const master = async (on: boolean) => { try { await api("/admin/features", { method: "PUT", body: { flags: { auto_mode: on } } }); toast(on ? "Auto mode is on for the fix types set to auto." : "Auto mode is off. Every fix needs a person."); reload(); } catch (e: any) { toast(e.message, "critical"); } };
-  const rehearse = async (type: string) => { try { const r = await api(`/approval-modes/${type}/rehearse-rollback`, { method: "POST" }); toast(r.rollback_tested ? "Rollback rehearsed and it worked." : "The rollback rehearsal failed; this type stays manual.", r.rollback_tested ? "good" : "critical"); reload(); } catch (e: any) { toast(e.message, "critical"); } };
+  const r = useApi("/approval-modes"), d = r.data, toast = useToast(), { ask, dialog } = useWish(r.reload);
+  if (!d) return pending(r);
+  const rehearse = async (type: string) => { try { const x = await post(`/approval-modes/${type}/rehearse-rollback`); toast(x.rollback_tested ? "Taking it back was rehearsed, and it worked." : "The rehearsal failed. This type stays with a person.", x.rollback_tested ? "good" : "critical"); r.reload(); } catch (e: any) { toast(e.message, "critical"); } };
+  const put = (t: any, body: any, title: string, about: string, done: string) => ask({ title, about, path: `/approval-modes/${t.type}`, method: "PUT", body, done });
   return (
-    <div className="grid">
-      <Glass className="deep">
-        <div className="row between wrap">
-          <div style={{ maxWidth: "62ch" }}><h2>Auto mode, master switch</h2><p className="muted" style={{ fontSize: 13, marginTop: 4 }}>Off: a named person approves every fix with a written reason. On: a fix type set to auto below is approved without a person, but only when all six conditions hold. Each auto approval is logged exactly like a person's.</p></div>
-          <div className="row"><Chip tone={data.master ? "accent" : ""} icon={data.master ? "auto" : "user"}>{data.master ? "Auto mode on" : "Manual only"}</Chip><Switch on={data.master} onChange={master} label="Auto mode master switch" disabled={!data.can_edit} /></div>
-        </div>
-        <div className="row wrap" style={{ marginTop: 14 }}>{Object.values(CHECK_NAME).map((c, i) => <Chip key={c}><b className="num">{i + 1}</b> {c}</Chip>)}</div>
-        {!data.reruns && <div style={{ marginTop: 12 }}><Banner tone="warning">Reruns are switched off, so no fix can be proven and no fix that needs proof can pass in auto mode.</Banner></div>}
-        {!data.outbound && <div style={{ marginTop: 12 }}><Banner icon="lock">Outbound actions are off. Approved fixes, by a person or by auto mode, are held until outbound is switched on.</Banner></div>}
-        <p className="faint" style={{ fontSize: 12, marginTop: 12 }}>One regression after a fix, or one verdict overturned by a reviewer, returns that fix type to manual by itself and raises an alert.</p>
-      </Glass>
-      {data.types.map((t: any) => {
-        const locked = t.unlock && !t.unlocked;
-        return (
-          <Glass key={t.type}>
-            <div className="row between wrap">
-              <div><div style={{ fontWeight: 600, fontSize: 15 }}>{FIX_LABEL[t.type] || words(t.type)}</div>
-                <div className="row wrap" style={{ marginTop: 6 }}>
-                  <Chip tone={t.needs_proof ? "accent" : ""}>{t.needs_proof ? "needs proof by rerun" : "no rerun proof"}</Chip>
-                  <Chip tone={t.undoable ? "good" : "serious"} icon={t.undoable ? "undo" : "warn"}>{t.undoable ? "can be undone" : "cannot be unsent"}</Chip>
-                  {t.undoable && <Chip tone={t.rollback_tested ? "good" : "warning"} icon={t.rollback_tested ? "check" : "warn"}>{t.rollback_tested ? "rollback rehearsed" : "rollback not rehearsed"}</Chip>}
-                  {t.suspended && <Chip tone="critical" icon="warn">suspended: {typeof t.suspended === "string" ? t.suspended : t.suspended.reason}</Chip>}
-                  {t.recommended && <Chip tone="good" icon="check">earned: ready for auto</Chip>}
-                </div></div>
-              <Segmented label={`Mode for ${t.type}`} value={t.mode} onChange={(m) => data.can_edit && put(t.type, { mode: m }, `${FIX_LABEL[t.type]}: ${m} approval.`)} options={[{ value: "manual", label: "Manual" }, { value: "auto", label: locked ? "Auto (locked)" : "Auto" }]} />
-            </div>
-            <div className="grid cols-3" style={{ marginTop: 16 }}>
-              <div><div className="row between faint" style={{ fontSize: 12, marginBottom: 6 }}><span>Confidence threshold</span><b className="num" style={{ color: "var(--ink)" }}>{(conf[t.type] ?? t.min_confidence) < 0.5 ? "none" : pct(conf[t.type] ?? t.min_confidence)}</b></div>
-                <input type="range" min={0.5} max={1} step={0.01} value={conf[t.type] ?? t.min_confidence} disabled={!data.can_edit} className="liquid" style={{ "--v": `${(((conf[t.type] ?? t.min_confidence) - 0.5) / 0.5) * 100}%` } as any} aria-label="Confidence threshold"
-                  onChange={(e) => setConf({ ...conf, [t.type]: +e.target.value })} onPointerUp={() => conf[t.type] !== t.min_confidence && put(t.type, { min_confidence: conf[t.type] }, "Threshold saved.")} onKeyUp={() => conf[t.type] !== t.min_confidence && put(t.type, { min_confidence: conf[t.type] }, "Threshold saved.")} /></div>
-              <div><div className="row between faint" style={{ fontSize: 12, marginBottom: 9 }}><span>Earned autonomy</span><span className="num">{t.clean_run} of {t.needed} clean approvals in a row</span></div><Meter value={t.clean_run / t.needed} color="var(--good)" /></div>
-              <div className="row wrap" style={{ justifyContent: "flex-end" }}>
-                {t.undoable && <Button size="sm" icon="undo" disabled={!data.can_edit} onClick={() => rehearse(t.type)}>Rehearse rollback</Button>}
-                {t.unlock && <label className="row faint" style={{ fontSize: 12.5 }}><Switch on={!!t.unlocked} disabled={!data.can_edit} onChange={(v) => put(t.type, { unlocked: v }, v ? "Unlocked. Auto can now be chosen." : "Locked and returned to manual.")} label="Unlock auto for this type" />Unlock auto</label>}
-              </div>
-            </div>
-            {t.unlock && <p className="faint" style={{ fontSize: 12, marginTop: 10 }}>This reaches a person and cannot be taken back, so it stays manual unless an admin unlocks it separately.</p>}
-          </Glass>
-        );
-      })}
-    </div>
+    <>
+      <Glass label="Master switch"><div className="row between top"><Head title="Automatic approval">When it is off, a named person approves every fix and writes down why. When it is on, a fix type set to automatic is approved without a person, but only when all six conditions hold. Each one is logged like a person's.</Head><Switch on={d.master} disabled={!d.can_edit} label="Automatic approval" onChange={(on) => ask({ title: on ? "Switch automatic approval on" : "Switch automatic approval off", about: on ? "Fix types set to automatic below will be approved without a person when all six conditions hold." : "Every fix needs a person from now on.", go: on ? "Switch on" : "Switch off", path: "/admin/features", method: "PUT", body: { flags: { auto_mode: on } }, done: on ? "On, for the fix types set to automatic." : "Off. Every fix needs a person." })} /></div>
+        <ol className="six">{codes("check").map((c) => <li key={c}>{say("check", c)}</li>)}</ol>
+        <div className="stack">{!d.reruns && <Banner tone="warning">Reruns are off, so no fix can be proven and none that needs a proof can pass by itself.</Banner>}{!d.outbound && <Banner icon="lock">Sending is off. An approved fix waits until it is on.</Banner>}</div>
+        <p className="small faint" style={{ marginTop: 10 }}>One fix that made something worse, or one verdict a reviewer corrected, sends its type back to a person and raises an alert.</p></Glass>
+      {d.types.map((t: any) => { const locked = t.unlock && !t.unlocked, name = say("fix_type", t.type); return (
+        <Glass key={t.type} label={name}>
+          <div className="row between wrap top"><div><h2>{name}</h2><div className="row wrap" style={{ marginTop: 8 }}><Chip>{t.needs_proof ? "Needs a proof" : "No proof possible"}</Chip><Chip tone={t.undoable ? "" : "serious"} icon={t.undoable ? "undo" : "warn"}>{t.undoable ? "Can be taken back" : "Cannot be taken back"}</Chip>{t.undoable && <Chip tone={t.rollback_tested ? "good" : ""} icon={t.rollback_tested ? "check" : "clock"}>{t.rollback_tested ? "Taking back was rehearsed" : "Taking back not rehearsed"}</Chip>}{t.recommended && <Chip tone="good" icon="check">Ready for automatic</Chip>}</div></div>
+            <Segmented label={`How ${name} is approved`} value={t.mode} onChange={(m) => m !== t.mode && d.can_edit && put(t, { mode: m }, `${name}: ${m === "auto" ? "approve automatically" : "back to a person"}`, m === "auto" ? "It is approved without a person when all six conditions hold and the master switch is on." : "A person approves every one from now on.", m === "auto" ? "Automatic." : "Back to a person.")} options={[{ value: "manual", label: "A person" }, { value: "auto", label: locked ? "Automatic (locked)" : "Automatic" }]} /></div>
+          {t.suspended && <div style={{ marginTop: 12 }}><Banner tone="critical">Sent back to a person: {typeof t.suspended === "string" ? t.suspended : t.suspended.reason}</Banner></div>}
+          <div className="grid cols-3" style={{ marginTop: 16 }}>
+            <Bar key={t.min_confidence} t={t} edit={d.can_edit} save={(v) => put(t, { min_confidence: v }, `${name}: ask for ${pct(v)}`, `Now ${t.min_confidence < 0.5 ? "none is asked for" : pct(t.min_confidence)}. A lower bar lets more through without a person.`, `The bar is ${pct(v)}.`)} />
+            <div><div className="row between small" style={{ marginBottom: 10 }}><span>Clean approvals in a row</span><b className="num strong">{t.clean_run} of {t.needed}</b></div><Meter value={t.clean_run / t.needed} color="var(--good)" /></div>
+            <div className="row wrap end">{t.undoable && <Button size="sm" icon="undo" disabled={!d.can_edit} onClick={() => rehearse(t.type)}>Rehearse taking it back</Button>}{t.unlock && <span className="row small">Unlock automatic<Switch on={!!t.unlocked} disabled={!d.can_edit} label={`Unlock automatic for ${name}`} onChange={(v) => put(t, { unlocked: v }, `${name}: ${v ? "unlock automatic" : "lock again"}`, v ? "It reaches a person and cannot be taken back. Unlocking only makes the choice possible." : "It is locked and goes back to a person.", v ? "Unlocked." : "Locked, and back to a person.")} /></span>}</div>
+          </div></Glass>); })}
+      {dialog}
+    </>
   );
 }
 
-const FLAG: Record<string, string> = { reruns: "Hunter, Diagnoser experiments and proof reruns", outbound: "Anything that leaves Arbiter: handoffs, replies, notices", auto_mode: "Auto approval, for fix types set to auto", genie_one_tracing: "Read the Genie One trace table",
-  genie_agents_tracing: "SQL-level evidence when Genie One delegates", genie_one_mcp: "The route used for reruns", genie_code_task: "The independent checker (needs the manual setup step)", metric_view_verifier: "Certified metric view as a second route for the Verifier",
-  ontology_mcp: "Draft pages into Ontology Manager's review queue", hosted_models: "Databricks-hosted model endpoints only", managed_memory: "Managed memory; otherwise patterns stay in a governed table", unity_gateway: "Route model calls through the gateway",
-  sql_parser: "Read the SQL Genie ran with a real parser. Off: every statement counts as unreadable", audit_logs: "Read audit events for impact" };
+/* ---------- switches ---------- */
+const CLEARED: Record<string, [any, string, string]> = { cleared: ["good", "check", "Cleared"], blocked: ["critical", "warn", "On, and not cleared"], off: ["", "lock", "Not cleared yet"] };
 function Flags() {
-  const toast = useToast();
-  const { data, error, reload } = useApi("/admin/features");
-  if (error && !data) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading />;
-  const set = async (name: string, on: boolean) => { try { await api("/admin/features", { method: "PUT", body: { flags: { [name]: on } } }); toast(`${words(name)} is ${on ? "on" : "off"}.`); reload(); } catch (e: any) { toast(e.message, "critical"); } };
+  const r = useApi("/admin/features"), d = r.data, { ask, dialog } = useWish(r.reload);
+  if (!d) return pending(r);
   return (
-    <div className="grid">
-      <Banner>Reruns, outbound actions and auto mode ship switched off. A switch that depends on a platform feature cannot be turned on until that feature is cleared on the compliance checklist for this cloud and region.{data.sim ? " In this simulated workspace the checklist is not enforced." : ""}</Banner>
-      <Glass><div className="stack" style={{ gap: 4 }}>{data.flags.map((f: any) => (
-        <div key={f.name} className="row between" style={{ padding: "9px 0", borderBottom: "1px solid var(--grid)" }}>
-          <div><div className="row"><span className="mono" style={{ fontWeight: 560 }}>{f.name}</span>{f.gate && <Chip tone={f.gate === "cleared" ? "good" : f.gate === "blocked" ? "critical" : ""} icon={f.gate === "cleared" ? "check" : f.gate === "blocked" ? "warn" : "lock"}>{f.gate === "cleared" ? "cleared" : f.gate === "blocked" ? "on, not cleared" : "not cleared"}</Chip>}</div>
-            <div className="faint" style={{ fontSize: 12.5 }}>{FLAG[f.name] || ""}{!f.on && f.fallback ? ` · While off: ${f.fallback}` : ""}</div></div>
-          <Switch on={f.on} onChange={(v) => set(f.name, v)} label={f.name} danger={f.name === "outbound"} />
-        </div>))}</div></Glass>
-    </div>
+    <>
+      <Banner>Reruns, sending, automatic approval and hosted models ship switched off. A switch that depends on a feature of the platform cannot be turned on before that feature is cleared for this cloud and region.{d.sim ? " In this simulated workspace the list is not enforced." : ""}</Banner>
+      <Glass label="Switches"><ul className="list">{d.flags.map((f: any) => { const g = f.gate && CLEARED[f.gate], name = say("flag", f.name); return (
+        <li key={f.name} className="row between top" style={{ padding: "13px 0" }}><div><div className="row wrap"><b className="strong">{name}</b>{g && <Chip tone={g[0]} icon={g[1]}>{g[2]}</Chip>}</div><p className="small muted">{say("flag_says", f.name)}</p>{!f.on && f.fallback && <p className="small faint">While it is off: {f.fallback}</p>}</div>
+          <Switch on={f.on} label={name} danger={f.name === "outbound"} onChange={(on) => ask({ title: `${name}: switch ${on ? "on" : "off"}`, about: `${say("flag_says", f.name)}${!on && f.fallback ? ` While it is off: ${f.fallback}` : ""}`, go: on ? "Switch on" : "Switch off", kind: on ? "primary" : "danger", path: "/admin/features", method: "PUT", body: { flags: { [f.name]: on } }, done: `${name}: ${on ? "on" : "off"}.` })} /></li>); })}</ul></Glass>
+      {dialog}
+    </>
   );
 }
 
+/* ---------- compliance gate ---------- */
 function Gate() {
-  const toast = useToast();
-  const { data, error, reload } = useApi("/admin/gate");
-  const [by, setBy] = useState("");
-  useEffect(() => { if (data) setBy(data.reviewed_by || ""); }, [data]);
-  if (error && !data) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading />;
-  const put = async (body: any) => { try { await api("/admin/gate", { method: "PUT", body }); reload(); } catch (e: any) { toast(e.message, "critical"); } };
+  const r = useApi("/admin/gate"), d = r.data, { ask, dialog } = useWish(r.reload), [by, setBy] = useState<string | null>(null), who = by ?? d?.reviewed_by ?? "";
+  if (!d) return pending(r);
   return (
-    <div className="grid">
-      <Banner tone={data.passed ? "info" : "warning"} icon={data.passed ? "check" : "gate"}><b>{data.passed ? "The gate is passed." : "The gate is not passed."}</b> {data.summary} · {data.cloud === "azure" ? "Azure" : "AWS"} Databricks, {data.region}{data.handles_phi ? ", handles protected health information" : ""}.</Banner>
-      <Glass>
-        <h2>Dependencies</h2><p className="muted" style={{ fontSize: 12.5, margin: "2px 0 12px" }}>The compliance owner reads the current feature list for this cloud and region, then records each clearance here. Arbiter never guesses one.</p>
-        <div style={{ overflowX: "auto" }}><table className="t"><thead><tr><th>Dependency</th><th>Status</th><th>Note</th><th>If not available</th><th>Cleared</th></tr></thead><tbody>
-          {data.dependencies.map((d: any) => (
-            <tr key={d.dependency}><td className="mono" style={{ fontWeight: 560 }}>{d.dependency}</td>
-              <td><Chip tone={d.status === "cleared" ? "good" : d.status === "blocked" ? "critical" : ""} icon={d.status === "cleared" ? "check" : d.status === "blocked" ? "warn" : "lock"}>{d.status === "off" ? "switched off" : d.status}</Chip></td>
-              <td className="faint" style={{ fontSize: 12.5, maxWidth: 280 }}>{d.note}</td><td className="faint" style={{ fontSize: 12.5, maxWidth: 260 }}>{d.fallback || "no fallback: this blocks the build"}</td>
-              <td><Switch on={d.cleared === true} onChange={(v) => put({ dependencies: { [d.dependency]: v } })} label={`${d.dependency} cleared`} /></td></tr>))}
-        </tbody></table></div>
-      </Glass>
-      <Glass>
-        <h2 style={{ marginBottom: 12 }}>Other checks</h2>
-        <div className="stack">{data.other_checks.map((o: any) => <div key={o.check} className="row between"><span>{words(o.check)}</span><Switch on={o.done} onChange={(v) => put({ other_checks: { [o.check]: v } })} label={o.check} /></div>)}</div>
-        <div className="divider" style={{ margin: "16px 0" }} />
-        <div className="row wrap"><div className="field grow" style={{ flex: 1, minWidth: 220 }}><label htmlFor="rev">Reviewed by (compliance owner)</label><input id="rev" className="input" value={by} onChange={(e) => setBy(e.target.value)} placeholder="Name or team" /></div>
-          <Button kind="primary" icon="check" disabled={!by.trim()} onClick={async () => { await put({ reviewed_by: by.trim(), reviewed_on: new Date().toISOString().slice(0, 10) }); toast("Review recorded."); }}>Record review</Button></div>
-        {data.reviewed_on && <p className="faint" style={{ fontSize: 12, marginTop: 8 }}>Last reviewed {data.reviewed_on} by {data.reviewed_by}.{data.recorded_by ? ` Recorded by ${data.recorded_by}.` : ""}</p>}
-      </Glass>
-    </div>
+    <>
+      <Banner tone={d.passed ? "good" : "warning"} icon={d.passed ? "check" : "gate"}><b>{d.passed ? "The gate is passed." : "The gate is not passed."}</b> {d.summary} {d.cloud === "azure" ? "Azure" : "AWS"}, {d.region}{d.handles_phi ? ", with protected health information" : ""}.</Banner>
+      <Glass label="Features of the platform"><Head title="Features of the platform">Whoever owns compliance reads the current list of features for this cloud and region, and records each clearance here. Arbiter never guesses one.</Head>
+        <Table label="Features of the platform" head={["Feature", "State", "Note", "Without it", "Cleared"]}>{d.dependencies.map((x: any) => { const n = says("flag", x.dependency) === words(x.dependency) ? say("dependency", x.dependency) : say("flag", x.dependency), s = CLEARED[x.status]; return <tr key={x.dependency}><td style={{ minWidth: 170 }}><b className="strong">{n}</b></td><td>{s ? <Chip tone={s[0]} icon={s[1]}>{x.status === "off" ? "Switched off" : s[2]}</Chip> : cap(words(x.status))}</td><td className="small muted" style={{ minWidth: 200 }}>{x.note}</td><td className="small muted" style={{ minWidth: 200 }}>{x.fallback || "Arbiter cannot work without it"}</td>
+          <td><Switch on={x.cleared === true} label={`${n}: cleared`} onChange={(v) => ask({ title: `${n}: ${v ? "record as cleared" : "take the clearance back"}`, about: v ? "You record that the compliance owner checked this feature for this cloud and region." : "What depends on it is switched off.", path: "/admin/gate", method: "PUT", body: { dependencies: { [x.dependency]: v } }, done: v ? "Recorded as cleared." : "Taken back." })} /></td></tr>; })}</Table></Glass>
+      <Glass label="Other checks"><Head title="Other checks" /><ul className="list">{d.other_checks.map((o: any) => <li key={o.check} className="row between" style={{ padding: "11px 0" }}><span>{say("clearance", o.check)}</span><Switch on={o.done} label={say("clearance", o.check)} onChange={(v) => ask({ title: v ? "Record this check as done" : "Take this check back", about: `${say("clearance", o.check)}.`, path: "/admin/gate", method: "PUT", body: { other_checks: { [o.check]: v } }, done: v ? "Recorded." : "Taken back." })} /></li>)}</ul></Glass>
+      <Glass label="Review"><Head title="The review">{d.reviewed_on ? `Last on ${day(d.reviewed_on)}, by ${d.reviewed_by}.${d.recorded_by ? ` Recorded by ${person(d.recorded_by)}.` : ""}` : "None is recorded."}</Head><div className="row wrap" style={{ alignItems: "flex-end" }}><div className="grow"><Field label="Who reviewed it"><input className="input" value={who} onChange={(e) => setBy(e.target.value)} placeholder="A name or a team" /></Field></div><Button kind="primary" icon="check" disabled={!who.trim()} onClick={() => ask({ title: "Record the review", about: `Reviewed by ${who.trim()}, today.`, go: "Record", path: "/admin/gate", method: "PUT", body: { reviewed_by: who.trim(), reviewed_on: new Date().toISOString().slice(0, 10) }, done: "Recorded." })}>Record the review</Button></div></Glass>
+      {dialog}
+    </>
   );
 }
 
-export function Admin() {
-  const me = useMe();
-  const [tab, setTab] = useState(() => (me.sources_attached ? "modes" : "sources"));
-  if (!can(me, "admin")) return <div className="page"><PageHead title="Admin" /><Empty>This area is for admins. Ask a workspace admin for the Arbiter admin role.</Empty></div>;
+/* ---------- privacy ---------- */
+function Privacy() {
+  const r = useApi("/admin/privacy"), d = r.data, me = useMe(), [open, setOpen] = useState<"hold" | "lift" | "erase" | null>(null), [who, setWho] = useState("");
+  if (!d) return pending(r);
+  const T = { hold: "Place a hold", lift: "Lift a hold", erase: "Erase one person's records" }, close = () => { setOpen(null); setWho(""); };
   return (
-    <div className="page">
-      <PageHead title="Admin" actions={<Segmented label="Admin section" value={tab} onChange={setTab} options={[{ value: "sources", label: "Sources" }, { value: "modes", label: "Approval modes" }, { value: "flags", label: "Feature switches" }, { value: "gate", label: "Gate" }]} />}>
-        Attach the tables Arbiter reads, choose how fixes are approved, and switch features on once they are cleared. Every change here is written to the activity log.</PageHead>
-      {tab === "sources" ? <Sources /> : tab === "modes" ? <Modes /> : tab === "flags" ? <Flags /> : <Gate />}
-    </div>
+    <>
+      <div className="grid cols-2">
+        <Glass label="Legal hold"><Head title="Legal hold" aside={d.hold_everyone ? <Chip tone="warning" icon="lock">Holds everything</Chip> : d.held_people ? <Chip tone="warning" icon="lock">{count(d.held_people, "person", "people")}</Chip> : <Chip>None</Chip>}>While a hold is in place, nothing it covers is removed, whatever the age of the record.</Head>
+          {d.hold_everyone && <p className="muted small">{typeof d.hold_everyone === "object" ? <>{d.hold_everyone.reason}{d.hold_everyone.by ? `, ${person(d.hold_everyone.by)}` : ""}</> : String(d.hold_everyone)}</p>}
+          <div className="row end" style={{ marginTop: 12 }}>{can(me, "governance") && (d.hold_everyone || d.held_people > 0) && <Button onClick={() => setOpen("lift")}>Lift a hold</Button>}<Button kind="primary" icon="lock" onClick={() => setOpen("hold")}>Place a hold</Button></div>{!can(me, "governance") && <p className="small faint">Only governance lifts one.</p>}</Glass>
+        <Glass label="Erasure"><Head title="Erase one person's records" aside={d.to_erase ? <Chip icon="clock">{num(d.to_erase)} in progress</Chip> : undefined}>Removes the questions, answers and feedback of one person for good, also from what was learned. A second admin has to agree. The log keeps that it was done, not for whom.</Head><div className="row end" style={{ marginTop: 12 }}>{can(me, "admin") ? <Button kind="danger" icon="x" onClick={() => setOpen("erase")}>Ask for an erasure</Button> : <p className="small faint">Only an admin asks for one.</p>}</div></Glass>
+      </div>
+      {open && <Ask title={T[open]} go={{ hold: "Place it", lift: "Lift it", erase: "Ask for it" }[open]} kind={open === "erase" ? "danger" : "primary"} keep={`privacy:${open}`} ready={open !== "erase" || !!who.trim()} onClose={close}
+        send={async (reason) => { const x = open === "erase" ? await change("/admin/privacy/erase", "POST", { person: who.trim(), reason }, "Their records are being removed.") : await change("/admin/privacy/hold", "POST", { on: open === "hold", reason, ...(who.trim() ? { person: who.trim() } : {}) }, open === "hold" ? "The hold is in place." : "The hold is lifted."); r.reload(); me.refresh?.(); return x.text; }}>
+        {open === "erase" && <Banner tone="warning">This cannot be undone.</Banner>}
+        <Field label="Whose records" hint={open === "erase" ? "Their address. It is hashed at once and not kept." : "Their address. Leave it empty for everyone."}><input className="input" value={who} onChange={(e) => setWho(e.target.value)} placeholder="name@company.com" autoComplete="off" /></Field></Ask>}
+    </>
+  );
+}
+
+const TABS: [string, string, () => any][] = [["sources", "Sources", Sources], ["modes", "Approval modes", Modes], ["flags", "Switches", Flags], ["gate", "Compliance", Gate], ["privacy", "Privacy", Privacy]];
+export function Admin() {
+  const me = useMe(), [q, setQ] = useSearchParams(), all = can(me, "admin"), tabs = all ? TABS : can(me, "governance") ? TABS.slice(4) : [], tab = tabs.find(([k]) => k === q.get("tab")) || (all && me.sources_attached ? tabs[1] : tabs[0]);
+  if (!tab) return <div className="page"><PageHead title="Admin" /><Glass><Empty icon="lock">This page is for admins.</Empty></Glass></div>;
+  const Tab = tab[2];
+  return (
+    <div className="page"><PageHead title="Admin" name={tab[1] + ", Admin"} actions={tabs.length > 1 && <Segmented tabs="admin" label="Part of Admin" value={tab[0]} onChange={(v) => setQ({ tab: v }, { replace: true })} options={tabs.map(([value, label]) => ({ value, label }))} />}>{all ? "Which tables Arbiter reads, how a fix is approved, and what is switched on. Every change is in the activity log." : "Holds on what is kept, and erasures."}</PageHead>
+      {tabs.length > 1 ? <Panel tabs="admin" value={tab[0]}><div className="page"><Tab /></div></Panel> : <Tab />}</div>
   );
 }

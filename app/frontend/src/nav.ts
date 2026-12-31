@@ -23,7 +23,7 @@ export const PAGES: Page[] = [
   { group: "System", to: "/incidents", label: "Incidents", icon: "warn", sub: "What is broken, who has it, what to do", roles: STAFF },
   { group: "System", to: "/ops", label: "Operations", icon: "ops", sub: "Stop switch, jobs, escapes and spend", roles: DESKS },
   { group: "System", to: "/audit", label: "Audit trail", icon: "db", sub: "Everything anyone or anything did", roles: ["admin", "governance"] },
-  { group: "System", to: "/admin", label: "Admin", icon: "admin", sub: "Sources, switches, approval modes, privacy", roles: ["admin"] },
+  { group: "System", to: "/admin", label: "Admin", icon: "admin", sub: "Sources, approval modes, switches, privacy", roles: ["admin", "governance"] },
   { group: "You", to: "/inbox", label: "Owner inbox", icon: "inbox", sub: "What waits for each owner", roles: STAFF },
   { group: "You", to: "/my-feedback", label: "My feedback", icon: "me", sub: "What happened to the feedback you gave", roles: [] },
 ];
