@@ -101,8 +101,8 @@ def ruling(store, case_id):
 
 
 def test_an_outage_puts_a_case_off_or_changes_nothing(company, workspace):
-    """Default: 33 runs, each scenario with three or four kinds of outage, so that each kind meets three scenarios; the part
-    that fails, the moment, and whether it lasts rotate. ARBITER_DEEP=1: every scenario, kind, part, passing and lasting (792)."""
+    """Default: 30 runs, each scenario with three or four kinds of outage; the part that fails, the moment, and whether it lasts
+    rotate. ARBITER_DEEP=1: every scenario, kind, part, passing and lasting (726). A part a scenario never calls is left out."""
     make, cases = company
     rng, clean, out, odd = random.Random(3), {}, {"clean": 0, "postponed": 0}, []
     parts = ("genie", "jobs", "models", "ontology")
@@ -137,6 +137,7 @@ def test_an_outage_puts_a_case_off_or_changes_nothing(company, workspace):
             odd.append((s, kind, part, "an agent was blamed for an outage"))
     assert not odd, (len(odd), odd[:5])
     assert out["clean"] >= len(plans) // 8 and out["postponed"] >= len(plans) // 8, out
+    assert sum(out.values()) == (726 if DEEP else 30)
     print(out, {s: c[0] for s, c in clean.items()})
 
 
