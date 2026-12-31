@@ -121,11 +121,15 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
         hold.append("visibility_scoped")
     if "intermittent" in b:
         hold.append("intermittent")
-    dropped = turns_used > 1 and wrong and set(seen) & {"measure", "window", "filter"} and not {"resolved_request", "context_lost", "context_overcarried"} & set(b)
+    # Part of the request came from earlier turns. A period the conversation may have set is a slip of the query or a lost context,
+    # and the Context Keeper says which only when it can: `changed` alone leaves both open.
+    said = {"context_lost", "context_overcarried"} & set(b)
+    dropped = wrong and not said and (turns_used > 1 and set(seen) & {"measure", "window", "filter"} and "resolved_request" not in b
+                                      or b.get("resolved_request", {}).get("changed") and "window" in seen)
     if set(seen) & {"grain", "rows"} or dropped or verdict == "ai_wrong" and (
             "no_single_repair" in b or _unexplained(b, v) or any(c.get("observation") not in (None, "none") for c in b.lists.get("no_context_cause", []))):
         hold.append("unmodelled_evidence")
-    if follows_other and verdict != "org_disagrees" or "dual_definition" in b and "measure" in seen and not b.lists.get("definition_match"):
+    if follows_other and (verdict != "org_disagrees" or wrong and "measure" in seen and not split) or "dual_definition" in b and "measure" in seen and not b.lists.get("definition_match"):
         hold.append("answer_matches_other_definition")
     if any(t.get("outcome") == "broke" for t in b.lists.get("sceptic_test", [])):
         hold.append("sceptic_broke_it")

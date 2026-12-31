@@ -189,6 +189,9 @@ def test_these_boards_raise_every_reason_the_evidence_can_give():
 def test_a_follow_up_is_held_until_somebody_has_read_the_earlier_turns():
     assert look(*WINDOW, turns_used=2)[1] == {"unmodelled_evidence"} and look(*WINDOW, turns_used=1)[1] == set()
     assert look(*WINDOW, ("resolved_request", {"turns_used": 2}, 0.9), turns_used=2)[1] == set()
+    changed = ("resolved_request", {"turns_used": 2, "changed": True}, 0.9)
+    assert look(*WINDOW, changed, turns_used=2)[1] == {"unmodelled_evidence"}, "the period may have come from the conversation, and nobody says that it did or did not"
+    assert look(*SOURCE, changed, turns_used=2)[1] == set(), "a table is not something the conversation sets"
     v, why = look(*WINDOW, ("context_lost", {"slot": "window"}, 0.9), turns_used=2)
     assert why == {"compound_cause"} and [c["cause"] for c in v["contributing"]] == ["ai_wrong:lost_context"], "the period is missing because it was dropped"
 
@@ -342,3 +345,12 @@ def test_a_case_that_a_ruling_covers_is_not_held_for_what_people_have_judged_alr
     monkeypatch.setattr(precedents, "for_case", lambda store, case: ruling)
     said, why = _worked(monkeypatch)
     assert said.verdict == "org_disagrees" and not why and not said.reviewed
+
+
+def test_an_answer_on_the_other_definition_may_be_the_wrong_column_or_a_team_that_means_it():
+    """The second policy lets the figure of the other definition decide. With the asked one checked and another column proven, only people who rate apart show a disagreement."""
+    board = [WRONG, diff("measure"), TABLE, part("measure", expected="net", found="gross"), DUAL, *OTHER]
+    v2 = engine.load_rules(path=engine.RULES_PATH.with_name("challenger.yaml"))
+    v, why = look(*board, rules=v2)
+    assert v["verdict"] == "org_disagrees" and why == {"answer_matches_other_definition"}
+    assert look(*board, SPLIT, rules=v2)[1] == set()
