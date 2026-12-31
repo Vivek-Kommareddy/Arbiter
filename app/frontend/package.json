@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check": "node checks/sweep.mjs && node checks/dialogs.mjs && node checks/states.mjs && node checks/motion.mjs && node checks/keyboard.mjs && node checks/flows.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",

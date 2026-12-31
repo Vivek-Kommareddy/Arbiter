@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { post, useApi } from "../api";
 import { can, useMe } from "../App";
 import { count, dec, due, num, pct, person } from "../format";
-import { Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Pager, pending, Segmented, StateChip, useToast, VerdictChip, When } from "../ui";
+import { Coded, Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Pager, pending, Segmented, StateChip, useToast, VerdictChip, When } from "../ui";
 import { cause, say, says, words } from "../words";
 import { AutoChecks, Claims, Decision, PageHead, Proof, Watch } from "./common";
 
@@ -16,7 +16,7 @@ const typed = (kind: string, code: string) => (kind === "type" ? say("fix_type",
 /* ---------- one decision ---------- */
 export function Act({ verb, f, opened, reasons, onClose, done }: { verb: Verb; f: any; opened?: string[]; reasons?: string[]; onClose: () => void; done: (decided: boolean) => void }) {
   const [back, setBack] = useState(""), [found, setFound] = useState<"" | "yes" | "no">(""), [who, setWho] = useState(f.assignee || ""), [at, setAt] = useState("");
-  const name = <div><b className="strong">{f.title}</b><p className="small faint">{say("fix_type", f.type)}{f.target ? <> for <span className="mono">{f.target}</span></> : null}</p></div>;
+  const name = <div><b className="strong"><Coded>{f.title}</Coded></b><p className="small faint">{say("fix_type", f.type)}{f.target ? <> for <span className="mono">{f.target}</span></> : null}</p></div>;
   const decide = (decision: string, text: string) => async (reason: string) => { await post(`/fixes/${f.fix_id}/decide`, { decision, reason, digest: f.digest, opened: opened || [], ...(back ? { sent_back: back } : {}) }); done(true); return text; };
   const shared = { keep: `${verb}:${f.fix_id}`, onClose };
   if (verb === "approved") return (
@@ -63,7 +63,7 @@ function Together({ items, decision, onClose, done }: { items: any[]; decision: 
         return r.refused ? { text: `${num(r.decided)} decided, ${num(r.refused)} refused. The list says why.`, tone: "critical" } : `${count(r.decided, "fix", "fixes")} ${yes ? "approved" : "rejected"}.`;
       }}>
       <p>They are the same kind of fix for the same table, verdict and cause, with the same proof. Each gets its own checks and its own record under your name, so one can be refused while the others pass.</p>
-      <ul className="stack tight">{items.map((f) => <li key={f.fix_id} className="small">{f.title}<span className="faint">: {f.question || "question removed"}</span></li>)}</ul>
+      <ul className="stack tight">{items.map((f) => <li key={f.fix_id} className="small"><Coded>{f.title}</Coded><span className="faint">: {f.question || "question removed"}</span></li>)}</ul>
     </Ask>
   );
 }
@@ -98,7 +98,7 @@ function Item({ id, lists, go, changed }: { id: string; lists: any; go: (id: str
           <div className="row"><Button size="sm" icon="back" kind="ghost" onClick={() => go(null)} title="Close and show the list" /><Button size="sm" kind="ghost" disabled={!d.before_id} onClick={() => go(d.before_id)} keys="k">Previous</Button><Button size="sm" kind="ghost" disabled={!d.next_id} onClick={() => go(d.next_id)} keys="j">Next</Button></div>
           <div className="row wrap"><StateChip kind="fix_state" state={f.state} />{wait && f.due_at && <Chip tone={f.overdue ? "critical" : ""} icon="clock">{cap(due(f.due_at))}</Chip>}</div>
         </div>
-        <h2 className="big-title" ref={top} tabIndex={-1}>{f.title}</h2>
+        <h2 className="big-title" ref={top} tabIndex={-1}><Coded>{f.title}</Coded></h2>
         <div className="row wrap" style={{ marginTop: 10 }}><VerdictChip verdict={f.verdict} sub={f.sub_cause || f.cause} /><Chip>{say("fix_type", f.type)}</Chip>{f.confidence != null && <Chip title="How sure the rules are of the verdict">Confidence {pct(f.confidence)}</Chip>}</div>
         <dl className="kv" style={{ marginTop: 14 }}>
           <dt>Question</dt><dd>{f.question || "Removed when its time was up"}</dd>
@@ -111,7 +111,7 @@ function Item({ id, lists, go, changed }: { id: string; lists: any; go: (id: str
         <Head title="The draft" aside={<span>Drafted <When iso={f.created_at} /></span>}>What the target would receive, word for word.</Head>
         {f.patch_sentence && <div className="well" style={{ marginBottom: 12 }}><span className="lab">What it changes</span><p className="strong">{f.patch_sentence}</p>{patch.length > 0 && <details onToggle={saw("patch")} style={{ marginTop: 6 }}><summary>The change, field by field</summary><dl className="kv">{patch.map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{BLOCK[k] || cap(words(k))}</dt><dd className="mono">{String(v)}</dd></div>)}</dl></details>}</div>}
         <div className={`draft ${/sql|metric|route|certified/.test(f.type) ? "mono" : ""}`}>{f.draft || "There is no text in this draft."}</div>
-        {d.conflicts?.length > 0 && <div style={{ marginTop: 12 }}><Banner tone="warning"><b>It touches something certified already.</b><ul className="stack tight">{d.conflicts.map((c: any, i: number) => <li key={i}>{c.sentence}</li>)}</ul></Banner></div>}
+        {d.conflicts?.length > 0 && <div style={{ marginTop: 12 }}><Banner tone="warning"><b>It touches something certified already.</b><ul className="stack tight">{d.conflicts.map((c: any, i: number) => <li key={i}><Coded>{c.sentence}</Coded></li>)}</ul></Banner></div>}
       </Glass>
       {d.claims?.length > 0 && <Glass label="What it says"><Head title="Is what it says true?" aside={d.unmet?.length ? <Chip tone="critical" icon="x">{count(d.unmet.length, "sentence")} not true now</Chip> : <Chip tone="good" icon="check">Nothing untrue found</Chip>}>Checked against the store just now. A text with an untrue sentence does not leave.</Head><Claims claims={d.claims} /></Glass>}
       <Glass label="Proof">
@@ -120,13 +120,13 @@ function Item({ id, lists, go, changed }: { id: string; lists: any; go: (id: str
         {f.auto_checks?.length > 0 && <details onToggle={saw("proof")} style={{ marginTop: 14 }}><summary>The conditions for auto mode</summary><AutoChecks checks={f.auto_checks} /></details>}
       </Glass>
       {(d.blast_radius || d.watch) && <div className="grid cols-2">
-        {d.blast_radius && <Glass label="Reach"><Head title="What else it touches" /><p>{d.blast_radius.sentence}</p><dl className="sums" style={{ marginTop: 12 }}><div><dt>Questions that read it</dt><dd className="num">{num(d.blast_radius.questions)}</dd></div><div><dt>Could change</dt><dd className="num">{num(d.blast_radius.at_risk)}</dd></div><div><dt>In the benchmark</dt><dd className="num">{num(d.blast_radius.covered)}</dd></div></dl></Glass>}
+        {d.blast_radius && <Glass label="Reach"><Head title="What else it touches" /><p><Coded>{d.blast_radius.sentence}</Coded></p><dl className="sums" style={{ marginTop: 12 }}><div><dt>Questions that read it</dt><dd className="num">{num(d.blast_radius.questions)}</dd></div><div><dt>Could change</dt><dd className="num">{num(d.blast_radius.at_risk)}</dd></div><div><dt>In the benchmark</dt><dd className="num">{num(d.blast_radius.covered)}</dd></div></dl></Glass>}
         {d.watch && <Glass label="In real use"><Head title="In real use" /><Watch watch={d.watch} /></Glass>}
       </div>}
       <Glass label="Around it">
         <Head title="The case behind it" aside={<Link className="link" to={`/cases/${f.case_id}`} onClick={() => opened.current.add("evidence")}>Open the case and its evidence</Link>} />
         <Decision f={{ ...f, approver: f.approver || f.decided_by }} />
-        {d.siblings?.length > 0 ? <ul className="list">{d.siblings.slice(0, 5).map((s: any) => <li key={s.fix_id} className="row between wrap"><Link className="link" to={`/desk/${s.fix_id}`}>{s.title}</Link><span className="row wrap"><span className="small faint">{say("fix_type", s.type)}</span><StateChip kind="fix_state" state={s.state} /></span></li>)}{d.siblings.length > 5 && <li className="small faint" style={{ padding: "9px 0" }}>and {num(d.siblings.length - 5)} more on the case page</li>}</ul> : <p className="small faint">No other fix belongs to this case.</p>}
+        {d.siblings?.length > 0 ? <ul className="list">{d.siblings.slice(0, 5).map((s: any) => <li key={s.fix_id} className="row between wrap"><Link className="link" to={`/desk/${s.fix_id}`}><Coded>{s.title}</Coded></Link><span className="row wrap"><span className="small faint">{say("fix_type", s.type)}</span><StateChip kind="fix_state" state={s.state} /></span></li>)}{d.siblings.length > 5 && <li className="small faint" style={{ padding: "9px 0" }}>and {num(d.siblings.length - 5)} more on the case page</li>}</ul> : <p className="small faint">No other fix belongs to this case.</p>}
       </Glass>
       <div className="glass e3 decide" role="group" aria-label="Decide">
         <div className="grow small">
@@ -173,10 +173,10 @@ function Resting({ d, go, set }: { d: any; go: (id: string) => void; set: (k: st
       <Glass label="What waits">
         <Head title={c.waiting ? `${count(c.waiting, "fix", "fixes")} waiting for a decision` : "Nothing waits for a decision"} aside={first && <Button kind="primary" icon="arrow" onClick={() => go(first.fix_id)}>Open the first</Button>}>Decide within {d.decide_hours} hours of the draft. Nothing leaves Arbiter without a decision and a written reason.</Head>
         <dl className="sums">
-          <div><dt>Late</dt><dd className={`num ${c.overdue ? "bad" : ""}`}>{num(c.overdue)}</dd>{c.overdue ? <button type="button" className="link small" onClick={() => set("overdue", "true")}>Show them</button> : null}</div>
-          <div><dt>On your list</dt><dd className="num">{num(c.mine)}</dd>{c.mine ? <button type="button" className="link small" onClick={() => set("assignee", "me")}>Show them</button> : null}</div>
+          <div><dt>Late</dt><dd><span className={`num ${c.overdue ? "bad" : ""}`}>{num(c.overdue)}</span>{c.overdue ? <> <button type="button" className="link small" onClick={() => set("overdue", "true")}>Show them</button></> : null}</dd></div>
+          <div><dt>On your list</dt><dd><span className="num">{num(c.mine)}</span>{c.mine ? <> <button type="button" className="link small" onClick={() => set("assignee", "me")}>Show them</button></> : null}</dd></div>
           <div><dt>Approved by a person</dt><dd className="num">{num(c.approved_by_person)}</dd></div>
-          <div><dt>Approved in auto mode</dt><dd className="num">{num(c.approved_auto)}</dd><span className="small faint">Auto mode is {d.auto_mode ? "on" : "off"}</span></div>
+          <div><dt>Approved in auto mode</dt><dd className="num">{num(c.approved_auto)} <span className="small faint">auto mode is {d.auto_mode ? "on" : "off"}</span></dd></div>
           <div><dt>Rejected</dt><dd className="num">{num(c.rejected)}</dd></div>
           <div><dt>Sent back</dt><dd className="num">{num(c.sent_back)}</dd></div>
         </dl>
@@ -221,7 +221,7 @@ export function Desk() {
             <li key={f.fix_id} className={`item ${f.fix_id === id ? "on" : ""}`}>
               {may && list === "waiting" ? <input type="checkbox" checked={!!picked[f.fix_id]} disabled={alone || (!!group && f.group !== group)} aria-label={`Choose: ${f.title}`} title={alone ? "This one is decided by itself" : `${f.group_size} are alike`} onChange={(e) => { const n = { ...picked }; e.target.checked ? (n[f.fix_id] = f) : delete n[f.fix_id]; setPicked(n); }} /> : <span />}
               <span className="body">
-                <Link className="q" to={{ pathname: `/desk/${f.fix_id}`, search: q.toString() }} aria-current={f.fix_id === id ? "true" : undefined}>{f.title}</Link>
+                <Link className="q" to={{ pathname: `/desk/${f.fix_id}`, search: q.toString() }} aria-current={f.fix_id === id ? "true" : undefined}><Coded>{f.title}</Coded></Link>
                 <span className="small muted clip">{f.question || "The question was removed"}</span>
                 <span className="meta"><span>{f.verdict ? says("verdict", f.verdict).replace(/^./, (c) => c.toUpperCase()) : "No verdict"}</span>{f.priority != null && <span>Priority <b className="num">{dec(f.priority)}</b></span>}{list === "waiting" && f.due_at && <span className={f.overdue ? "bad" : ""}>{cap(due(f.due_at))}</span>}{f.assignee && <span>{person(f.assignee)}</span>}{list === "decided" && <><StateChip kind="fix_state" state={f.state} /><span><When iso={f.decided_at} /></span></>}{f.proof === "failed" && <span className="bad">Proof failed</span>}</span>
                 {refused[f.fix_id] && <span className="small bad" role="alert">{refused[f.fix_id]}</span>}

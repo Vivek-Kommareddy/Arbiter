@@ -4,7 +4,7 @@ import { post, useApi, VERDICT_ORDER, verdictColor } from "../api";
 import { can, useMe } from "../App";
 import { RangeBar } from "../charts";
 import { clock, count, day, dec, fig, num, pct, person, units, prose } from "../format";
-import { Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Icon, Meter, Panel, pending, Segmented, StateChip, VerdictChip, When } from "../ui";
+import { Coded, Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Icon, Meter, Panel, pending, Segmented, StateChip, VerdictChip, When } from "../ui";
 import { agent, cause, codes, say, says, verdictLine, words } from "../words";
 import { Investigation } from "./Agents";
 import { Claims, Decision, Lifecycle, PageHead, Proof, shortId, teamName, Watch } from "./common";
@@ -53,8 +53,8 @@ function Next({ c, next, go }: { c: any; next: any; go: () => void }) {
     <Glass label="What happens next" className="stack">
       <Head title="What happens next" aside={next?.who && next.who !== "arbiter" ? <Chip tone="warning" icon="user">Waits for {next.who === "owner" ? "the owner" : `${/^[aeiou]/.test(next.who) ? "an" : "a"} ${says("role", next.who)}`}</Chip> : next?.who === "arbiter" ? <Chip tone="accent" icon="auto">Arbiter is on it</Chip> : undefined} />
       <Lifecycle state={c.state} />
-      {next && <div className="next"><p className="now">{prose(next.sentence)}</p>
-        {next.steps?.length > 0 && <ol className="ticks">{next.steps.map((s: any, i: number) => <li key={i} className={s.done ? "yes" : "open"}><Icon name={s.done ? "check" : "clock"} /><span>{prose(s.sentence)}{s.done ? <span className="sr"> (done)</span> : <span className="sr"> (still to do)</span>}</span></li>)}</ol>}
+      {next && <div className="next"><p className="now"><Coded>{prose(next.sentence)}</Coded></p>
+        {next.steps?.length > 0 && <ol className="ticks">{next.steps.map((s: any, i: number) => <li key={i} className={s.done ? "yes" : "open"}><Icon name={s.done ? "check" : "clock"} /><span><Coded>{prose(s.sentence)}</Coded>{s.done ? <span className="sr"> (done)</span> : <span className="sr"> (still to do)</span>}</span></li>)}</ol>}
         {next.to && <div>{next.to.startsWith("/cases/") ? <Button kind="primary" icon="arrow" onClick={go}>Review the verdict</Button> : <Button kind="primary" icon="arrow" to={next.to}>{next.to.startsWith("/desk") ? "Open it on the approval desk" : "Go there"}</Button>}</div>}</div>}
     </Glass>);
 }
@@ -71,7 +71,7 @@ function Verdict({ data, verdict }: { data: any; verdict: any }) {
       <div className="stack tight"><div className="row between small"><span className="faint">Confidence</span><b className="num">{pct(verdict.confidence)}</b></div><Meter value={verdict.confidence} color={verdictColor(verdict.verdict)} label={`Confidence ${pct(verdict.confidence)}`} /></div>
       {causes.length > 0 && <section><h3 style={{ marginBottom: 8 }}>{causes.length === 1 ? "Its cause" : `All ${causes.length} causes`}</h3><ul className="list">{causes.map((x: any, i: number) => (
         <li key={i} style={{ padding: "9px 0" }} className="stack tight"><div className="row between top"><b className="strong">{cause(x.cause)}</b>{x.confidence != null && <span className="num faint">{pct(x.confidence)}</span>}</div>
-          <p className="small muted">{x.sentence}</p>{x.asset && <span className="mono small faint">{x.asset}</span>}
+          <p className="small muted"><Coded>{x.sentence}</Coded></p>{x.asset && <span className="mono small faint">{x.asset}</span>}
           <div className="row wrap small">{x.headline && causes.length > 1 && <Chip tone="accent">Named in the verdict</Chip>}{x.fix_id ? <Link className="link" to={`/desk/${x.fix_id}`}>Its fix: {says("fix_state", x.fix_state)}</Link> : <span className="faint">No fix is drafted for it</span>}</div></li>))}</ul></section>}
       <dl className="kv small">
         <dt>Decided by</dt><dd>{verdict.rule === "human_review" ? "A person" : <>Fixed rule <span className="mono">{verdict.rule}</span></>}, <When iso={verdict.created_at} /></dd>
@@ -125,7 +125,7 @@ function Fix({ f }: { f: any }) {
   const fixed = <><div className="draft short" tabIndex={0} aria-label="The draft">{f.draft}</div>{f.claims?.length > 0 && <Claims claims={f.claims} />}<Proof proof={f.proof} brief /><Watch watch={f.watch_result} /><Decision f={f} /></>;
   return (
     <li className="stack" style={{ padding: "16px 0" }}>
-      <div className="row between top wrap"><div className="grow"><b className="strong">{f.title}</b><p className="small faint">{say("fix_type", f.type)}{f.cause ? `, for: ${says("cause", f.cause.replace("ai_wrong:", ""))}` : ""}</p></div><div className="row wrap"><StateChip kind="fix_state" state={f.state} />{LIVE.includes(f.state) && <Button size="sm" icon="desk" to={`/desk/${f.fix_id}`}>{f.state === "awaiting_approval" ? "Decide" : "Open"}</Button>}</div></div>
+      <div className="row between top wrap"><div className="grow"><b className="strong"><Coded>{f.title}</Coded></b><p className="small faint">{say("fix_type", f.type)}{f.cause ? `, for: ${says("cause", f.cause.replace("ai_wrong:", ""))}` : ""}</p></div><div className="row wrap"><StateChip kind="fix_state" state={f.state} />{LIVE.includes(f.state) && <Button size="sm" icon="desk" to={`/desk/${f.fix_id}`}>{f.state === "awaiting_approval" ? "Decide" : "Open"}</Button>}</div></div>
       {f.unmet?.length > 0 && <Banner tone="warning"><b>It cannot leave yet.</b> {f.unmet.join(" ")}</Banner>}
       <details open={f.state === "awaiting_approval" || undefined}><summary>The draft, its proof and its record</summary><div className="stack">{fixed}</div></details>
     </li>);

@@ -242,6 +242,9 @@ export class Holds extends Component<{ children: ReactNode }, { broke: boolean }
 /** What a page shows before it has its data, or null when the page can go on. */
 export const pending = (r: { data: any; error: string | null; status?: number; reload: () => void }, rows = 3): ReactNode => (r.data ? null : r.error ? <Problem error={r.error} status={r.status} retry={r.reload} /> : <Loading rows={rows} />);
 
+/** A sentence in which the names of tables, metrics and columns are set in the fixed-width face, so that they read as names. */
+export const Coded = ({ children }: { children?: string | null }) => <>{(children || "").split(/(\b[a-z][\w-]*(?:[.:][a-z]\w*)*_\w+(?:\.\w+)*|\b[a-z]\w*(?:\.[a-z]\w*){2,})/).map((p, i) => (i % 2 ? <span key={i} className="mono">{p}</span> : p))}</>;
+
 export function Pips({ value, max = 3, color }: { value: number | null | undefined; max?: number; color?: string }) {
   return <span className="pips" style={{ "--c": color } as any} role="img" aria-label={value == null ? "not known" : `${value} of ${max}`}>{Array.from({ length: max }).map((_, i) => <i key={i} className={i < (value || 0) ? "on" : ""} />)}</span>;
 }

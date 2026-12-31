@@ -1,6 +1,6 @@
 import { ReactNode, useState } from "react";
 import { count, fig, long, num, pct, units } from "../format";
-import { Banner, Chip, Empty, Icon } from "../ui";
+import { Coded, Banner, Chip, Empty, Icon } from "../ui";
 import { agent, cause, say, says, words } from "../words";
 import { Table } from "./common";
 
@@ -46,7 +46,7 @@ function Statement({ parts, sql, statement }: { parts: any[]; sql: any; statemen
       {rows.length ? <Table stacks label="The SQL compared with the certified definition" head={["Part", "Certified definition", "What ran", "Compared"]}>{rows.map((r: any) => (
         <tr key={r.part} role="row" className={r.outcome === "different" ? "differs" : r.outcome === "cannot_tell" ? "unread" : ""}>
           <td role="cell" className="strong">{r.label || say("sql_part", r.part)}</td><td role="cell" className="mono" data-of="Certified">{value(r.expected) ?? <span className="faint">Not set</span>}</td><td role="cell" className="mono" data-of="What ran">{r.outcome === "cannot_tell" ? <span className="faint">Not read</span> : value(r.found) ?? <span className="faint">None</span>}</td>
-          <td role="cell">{r.outcome === "same" ? <Chip tone="good" icon="check">{say("sql_outcome", "same")}</Chip> : r.outcome === "different" ? <Chip tone="critical" icon="x">{r.relation ? up(say("sql_relation", r.relation)) : say("sql_outcome", "different")}</Chip> : <Chip icon="hidden">{say("sql_outcome", "cannot_tell")}</Chip>}{r.sentence && r.outcome === "different" && <div className="small faint" style={{ marginTop: 4 }}>{r.sentence}</div>}</td></tr>))}</Table>
+          <td role="cell">{r.outcome === "same" ? <Chip tone="good" icon="check">{say("sql_outcome", "same")}</Chip> : r.outcome === "different" ? <Chip tone="critical" icon="x">{r.relation ? up(say("sql_relation", r.relation)) : say("sql_outcome", "different")}</Chip> : <Chip icon="hidden">{say("sql_outcome", "cannot_tell")}</Chip>}{r.sentence && r.outcome === "different" && <div className="small faint" style={{ marginTop: 4 }}><Coded>{r.sentence}</Coded></div>}</td></tr>))}</Table>
         : <p className="muted">The statement could not be compared part by part.</p>}
       {unread > 0 && <p className="small faint">{cap(count(unread, "part"))} could not be read. That is neither a match nor a difference, and nothing was concluded from {unread === 1 ? "it" : "them"}.</p>}
       {sql && <div className="meta"><span>{count(sql.tables?.length || 0, "table")} read</span><span>{count(sql.joins ?? 0, "join")}</span><span>{count(sql.filters ?? 0, "filter")}</span>{sql.aggregates?.length ? <span>Worked out with <span className="mono">{sql.aggregates.join(", ")}</span></span> : null}</div>}
@@ -83,7 +83,7 @@ export function EvidenceDossier({ ev, statement }: { ev: any; statement?: string
       {(ev.sql || ev.sql_parts?.length > 0) && <Section title="What did the SQL do?" aside={kinds.length ? `Departs in: ${kinds.join(", ")}` : "No difference was found"}><Statement parts={ev.sql_parts} sql={ev.sql} statement={statement} /></Section>}
       {ev.experiments?.length > 0 && <Section title="What was tried" aside={count(ev.experiments.length, "test")}>
         <ol className="trials">{ev.experiments.map((e: any, i: number) => { const o = TRIAL[e.outcome] || TRIAL.inconclusive; return (
-          <li key={i}><div><b className="strong">{e.label || say("experiment", e.name)}</b>{e.points_to && <span className="faint small"> tests for: {says("cause", e.points_to.replace("ai_wrong:", ""))}</span>}<p className="muted small">{e.asks}</p><p>{e.sentence}</p></div><div><Chip tone={o.tone} icon={o.icon}>{o.label}</Chip></div></li>); })}</ol></Section>}
+          <li key={i}><div><b className="strong">{e.label || say("experiment", e.name)}</b>{e.points_to && <span className="faint small"> tests for: {says("cause", e.points_to.replace("ai_wrong:", ""))}</span>}<p className="muted small">{e.asks}</p><p><Coded>{e.sentence}</Coded></p></div><div><Chip tone={o.tone} icon={o.icon}>{o.label}</Chip></div></li>); })}</ol></Section>}
       {ev.sources?.length > 0 && <Section title="Were the tables sound?"><ul className="ticks">{ev.sources.map((s: any, i: number) => <li key={i} className={s.healthy ? "yes" : "no"}><Icon name={s.healthy ? "check" : "x"} /><span><span className="mono">{s.asset}</span><small>{sound(s)}</small></span></li>)}</ul></Section>}
       {ev.reach && <Section title="How far does it reach?" aside={`${num(ev.reach.failed)} of ${num(ev.reach.tested)} related questions fail`}><Reach reach={ev.reach} /></Section>}
       {(ev.impact || ev.expectation || ev.split) && <Section title="Who relied on it?">
@@ -97,7 +97,7 @@ export function EvidenceDossier({ ev, statement }: { ev: any; statement?: string
         <div className="beliefs">{d.belief.map((b: any) => <div key={b.hypothesis}><span>{cause(b.hypothesis)}</span><div className="meter" style={{ "--c": "var(--accent-deep)" } as any} aria-hidden="true"><i style={{ width: `${Math.max(0.5, b.p * 100)}%` }} /></div><span className="num">{pct(b.p)}</span></div>)}</div>
         <p className="small faint" style={{ marginTop: 10 }}>The belief decides which test comes next and warns when it disagrees. It never gives the verdict: fixed rules do.{d.earlier?.length ? ` This case was decided ${num(d.earlier.length + 1)} times.` : ""}</p></Section>}
       <Section title="What every agent stated" aside={`${count(statements.length, "finding")}, ${count(ev.cost?.reruns || 0, "rerun")}${spent ? `, ${units(spent)}` : ""}`}>
-        <div>{statements.map((s: any, i: number) => <div key={i} className={`said ${s.stance === "for" ? "for" : s.stance === "against" ? "against" : ""}`}><b>{agent(s.agent)}</b><span className="what">{s.sentence}{s.stance === "for" ? <span className="sr"> (the verdict rests on this)</span> : s.stance === "against" ? <span className="sr"> (this speaks against the verdict)</span> : null}</span><span className="num faint" title="How sure the agent is">{pct(s.confidence)}</span></div>)}</div>
+        <div>{statements.map((s: any, i: number) => <div key={i} className={`said ${s.stance === "for" ? "for" : s.stance === "against" ? "against" : ""}`}><b>{agent(s.agent)}</b><span className="what"><Coded>{s.sentence}</Coded>{s.stance === "for" ? <span className="sr"> (the verdict rests on this)</span> : s.stance === "against" ? <span className="sr"> (this speaks against the verdict)</span> : null}</span><span className="num faint" title="How sure the agent is">{pct(s.confidence)}</span></div>)}</div>
         <p className="small faint" style={{ marginTop: 8 }}>Green at the left: the verdict rests on it. Amber: it speaks against the verdict.</p></Section>
       {ev.gaps?.length > 0 && <Section title="What this does not show"><ul className="ticks">{ev.gaps.map((g: string, i: number) => <li key={i} className="open"><Icon name="info" />{g}</li>)}</ul></Section>}
     </div>

@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { post, useApi } from "../api";
 import { can, useMe } from "../App";
 import { between, clock, count, day, num, person } from "../format";
-import { Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Pager, pending, Segmented, Stat, StateChip, When } from "../ui";
+import { Coded, Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Pager, pending, Segmented, Stat, StateChip, When } from "../ui";
 import { agent, says, say } from "../words";
 import { PageHead, shortId } from "./common";
 
@@ -82,7 +82,7 @@ export function IncidentDetail() {
             {i.remedies.length ? <ul className="list">{i.remedies.map((x: any) => { const why = !x.available ? x.why_not || "There is nothing to do" : !x.allowed ? `Needs the role ${x.roles.map((y: string) => says("role", y)).join(" or ")}` : ""; return <li key={x.name} className="row between top wrap" style={{ padding: "12px 0" }}><div className="grow"><b className="strong">{x.label}</b><p className="small muted">{x.confirm}</p>{why && <p className="small faint">{cap(why)}</p>}</div><Button kind={why ? "" : "primary"} icon="play" disabled={!!why} onClick={() => setRemedy(x)}>Do it</Button></li>; })}</ul> : <p className="muted">Nothing here can be done with one press. Follow the steps.</p>}
             <h3 style={{ margin: "18px 0 8px" }}>Step by step: {i.runbook.section}</h3><ol className="steps">{i.runbook.steps.map((s: string) => <li key={s}>{s}</li>)}</ol></Glass>
           <Glass label="Timeline"><Head title="Timeline" aside={i.timeline_total > i.timeline.length ? `The latest ${i.timeline.length} of ${num(i.timeline_total)}` : count(i.timeline.length, "event")}>Oldest first.</Head>
-            {i.timeline.length ? <ol className="timeline">{i.timeline.map((e: any, n: number) => { const on = day(e.time), first = on !== last; last = on; return <li key={(e.ref || n) + e.action} className="tl" style={{ "--c": TONE(e) } as any}>{first && <h3 style={{ margin: "4px 0 6px" }}>{on}</h3>}<div className="a">{e.text}</div><div className="t">{clock(e.time).split(", ").pop()}, {agent(e.actor || "arbiter")}</div></li>; })}</ol> : <Empty>No event is on record. It was found from the state of things.</Empty>}</Glass>
+            {i.timeline.length ? <ol className="timeline">{i.timeline.map((e: any, n: number) => { const on = day(e.time), first = on !== last; last = on; return <li key={(e.ref || n) + e.action} className="tl" style={{ "--c": TONE(e) } as any}>{first && <h3 style={{ margin: "4px 0 6px" }}>{on}</h3>}<div className="a"><Coded>{e.text}</Coded></div><div className="t">{clock(e.time).split(", ").pop()}, {agent(e.actor || "arbiter")}</div></li>; })}</ol> : <Empty>No event is on record. It was found from the state of things.</Empty>}</Glass>
         </div>
         <div className="grid">
           <Glass label="Facts"><Head title="Facts" /><dl className="kv"><dt>With</dt><dd>{i.owner ? <span title={i.owner}>{person(i.owner)}</span> : <span className="faint">Nobody</span>}</dd>{i.acknowledged_at && <><dt>Taken</dt><dd><When iso={i.acknowledged_at} /></dd></>}<dt>First seen</dt><dd>{clock(i.first_seen)}</dd><dt>{i.status === "resolved" ? "Lasted" : "For"}</dt><dd>{between(i.opened_at, i.status === "resolved" ? i.resolved_at || i.last_seen : null)}</dd><dt>Last seen</dt><dd>{i.active ? "Now" : clock(i.last_seen)}</dd><dt>Signals</dt><dd>{num(i.signals)}{i.unseen_alerts ? `, ${count(i.unseen_alerts, "alert")} not seen` : ""}</dd></dl></Glass>

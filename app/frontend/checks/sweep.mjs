@@ -9,6 +9,8 @@ import { contrast } from "./contrast.mjs";
 import { routes } from "./routes.mjs";
 
 const pick = (name, all) => (process.env[name] ? process.env[name].split(",") : all);
+/* Codes printed as words. Names of tables, metrics and settings are set in the fixed-width face, and what people or agents wrote is theirs. */
+const CODES = () => { const out = new Set(), w = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT); while (w.nextNode()) { const e = w.currentNode.parentElement, m = w.currentNode.textContent.match(/\b[a-z]+(?:_[a-z0-9]+)+\b/g); if (m && e.getClientRects().length && !/mono/i.test(getComputedStyle(e).fontFamily) && !e.closest(".draft, .quote")) m.forEach((x) => out.add(x)); } return [...out]; };
 const roles = pick("ROLES", ROLES), themes = pick("THEMES", THEMES), widths = pick("WIDTHS", Object.keys(WIDTHS));
 const all = await routes(), list = process.env.ONLY ? all.filter((r) => process.env.ONLY.split(",").some((o) => (o === "/" ? r === "/" : r.startsWith(o)))) : all;
 const b = await browser(), blank = await (await b.newContext()).newPage(), rows = [], problems = [];
@@ -19,7 +21,7 @@ for (const role of roles) {
     page.faults.length = 0;
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(BASE + route); await settled(page);
-    const loaded = [...page.faults], title = await page.title(), heads = await page.locator("h1").count();
+    const loaded = [...page.faults], raw = await page.evaluate(CODES), title = await page.title(), heads = await page.locator("h1").count();
     for (const width of widths) for (const theme of themes) {
       await page.setViewportSize({ width: WIDTHS[width], height: width === "phone" ? 844 : 900 });
       await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
@@ -49,6 +51,7 @@ for (const role of roles) {
         await page.screenshot({ path: join(OUT, "shots", `${(route.replace(/\//g, "_") || "_").slice(0, 40)}.${role}.${theme}.${width}.png`) });
       }
     }
+    if (raw.length) problems.push(`${route} ${role}: prints ${raw.join(", ")}`);
     for (const f of loaded) problems.push(`${route} ${role}: ${f}`);
   }
   await page.context().close();

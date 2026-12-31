@@ -4,7 +4,7 @@ import { post, useApi } from "../api";
 import { useMe } from "../App";
 import { RangeBar } from "../charts";
 import { clock, count, day, fig, hours, num, pct } from "../format";
-import { Ask, Button, Chip, Empty, Field, Glass, Head, Pager, pending, StateChip, useToast, When } from "../ui";
+import { Coded, Ask, Button, Chip, Empty, Field, Glass, Head, Pager, pending, StateChip, useToast, When } from "../ui";
 import { say, words } from "../words";
 import { CaseItem, PageHead } from "./common";
 
@@ -28,7 +28,7 @@ export function Inbox() {
         <div className="grid">
           <Glass label="Tables"><Head title="Tables and agents they own" />{cur.assets.length ? <ul className="stack">{cur.assets.map((a: any) => (
             <li key={a.asset} className="stack tight"><div className="row between"><span className="mono small">{a.asset}</span><b className="num">{pct(a.trust, 0)}</b></div><RangeBar value={a.trust} low={a.low} high={a.high} color={trustColor(a.trust)} /><span className="small faint">{cap(words(a.type))}, {count(a.volume, "observation")}{a.fresh == null ? "" : a.fresh ? ", fresh" : `, ${hours(a.age_hours)} old: out of date`}</span></li>))}</ul> : <Empty>None has a score yet.</Empty>}</Glass>
-          <Glass label="Reports"><Head title="Reports sent to them" aside={num(cur.incident_count ?? cur.incidents.length)} />{cur.incidents.length ? <><ul className="list">{cur.incidents.slice(0, more ? 60 : 8).map((i: any) => <li key={i.fix_id} style={{ padding: "9px 0" }} className="stack tight"><Link className="link plain" to={`/desk/${i.fix_id}`}>{i.title}</Link><span className="row wrap"><StateChip kind="fix_state" state={i.state} /><span className="small faint"><When iso={i.created_at} /></span></span></li>)}</ul>{cur.incidents.length > 8 && <button type="button" className="link" onClick={() => setMore(!more)}>{more ? "Show fewer" : cur.incidents.length > 60 ? "Show the latest 60" : `Show all ${cur.incidents.length}`}</button>}</> : <Empty>None.</Empty>}</Glass>
+          <Glass label="Reports"><Head title="Reports sent to them" aside={num(cur.incident_count ?? cur.incidents.length)} />{cur.incidents.length ? <><ul className="list">{cur.incidents.slice(0, more ? 60 : 8).map((i: any) => <li key={i.fix_id} style={{ padding: "9px 0" }} className="stack tight"><Link className="link plain" to={`/desk/${i.fix_id}`}><Coded>{i.title}</Coded></Link><span className="row wrap"><StateChip kind="fix_state" state={i.state} /><span className="small faint"><When iso={i.created_at} /></span></span></li>)}</ul>{cur.incidents.length > 8 && <button type="button" className="link" onClick={() => setMore(!more)}>{more ? "Show fewer" : cur.incidents.length > 60 ? "Show the latest 60" : `Show all ${cur.incidents.length}`}</button>}</> : <Empty>None.</Empty>}</Glass>
         </div>
       </div>
     </div>
@@ -64,7 +64,7 @@ export function MyFeedback() {
         <Glass key={x.recall_id} label="A wrong answer you received" className="stack recall">
           <Head title="An answer you received was wrong" aside={x.state === "notified" ? <Button size="sm" icon="check" onClick={() => seen(x.recall_id)}>I have read this</Button> : <StateChip kind="recall_state" state={x.state} />}>{x.question || "The question was removed when its time was up."}{x.notified_at ? <> Told <When iso={x.notified_at} />.</> : null}</Head>
           <div className="row wrap" style={{ gap: 28 }}>{x.wrong_value != null && <div><span className="lab">It said</span><div className="big num struck">{fig(x.wrong_value)}</div></div>}{x.corrected_value != null && <div><span className="lab">It should be</span><div className="big num">{fig(x.corrected_value)}</div></div>}</div>
-          {x.sentence && <p>{x.sentence}</p>}
+          {x.sentence && <p><Coded>{x.sentence}</Coded></p>}
         </Glass>))}
       {d.feedback.length ? d.feedback.map((f: any) => (
         <Glass key={f.turn_id} label={f.question || "Your feedback"} className="stack">

@@ -44,6 +44,7 @@ LISTS = {
     "clause": _enum("minimal_repair", "clause"), "sql_unavailable": _enum("sql_unavailable", "reason"), "unverifiable": _enum("answer_unverifiable", "reason"), "skipped": _enum("skipped", "reason"),
     "could_not_check": _enum("could_not_check", "what") + _enum("could_not_check", "reason"), "basis": _enum("context_cause", "basis"),
     "experiment": _enum("experiment", "name") + _enum("context_cause", "experiment"), "outcome": _enum("experiment", "outcome") + _enum("sceptic_test", "outcome"),
+    "proposal": re.findall(r"""_propose\(store, "(\w+)\"""", _source("core", "rules")), "recall_state": re.findall(r"""\("recalls",[^\n]*?"state": "(\w+)\"""", _source("core")),
     "incident": incidents.RUNBOOK, "clearance": GATE["other_checks"], "action": sorted(_logged()),
 }
 

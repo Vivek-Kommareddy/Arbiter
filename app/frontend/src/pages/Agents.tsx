@@ -4,7 +4,7 @@ import { post, useApi } from "../api";
 import { can, useMe } from "../App";
 import { BeliefChart, GainBars, hypName } from "../charts";
 import { clock, count, dec, num, pct, units } from "../format";
-import { Ask, Banner, Button, Chip, Empty, Glass, Head, Icon, Panel, pending, Pips, Segmented, Stat, VerdictChip, When } from "../ui";
+import { Coded, Ask, Banner, Button, Chip, Empty, Glass, Head, Icon, Panel, pending, Pips, Segmented, Stat, VerdictChip, When } from "../ui";
 import { agent, say, says } from "../words";
 import { PageHead, shortId, Table } from "./common";
 
@@ -25,8 +25,8 @@ function Message({ m, showCase }: { m: any; showCase?: boolean }) {
           {m.confidence != null && <span className="num">Confidence {pct(m.confidence)}</span>}{m.cost ? <span className="num">{units(m.cost)}</span> : null}
           <span className="grow" />{showCase && m.case_id && <Link className="link" to={`/cases/${m.case_id}`}>Case <span className="mono">{shortId(m.case_id)}</span></Link>}<span>{clock(m.time)}</span>
         </div>
-        <div>{m.text}</div>
-        {m.trials?.length ? <ul>{m.trials.map((t: string, i: number) => <li key={i}>{t}</li>)}</ul> : null}
+        <div><Coded>{m.text}</Coded></div>
+        {m.trials?.length ? <ul>{m.trials.map((t: string, i: number) => <li key={i}><Coded>{t}</Coded></li>)}</ul> : null}
       </div>
     </li>
   );

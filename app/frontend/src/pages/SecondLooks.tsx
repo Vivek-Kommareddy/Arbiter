@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api, useApi } from "../api";
 import { can, useMe } from "../App";
 import { num, pct } from "../format";
-import { Button, Chip, Empty, Glass, Head, Loading, pending, VerdictChip } from "../ui";
+import { Coded, Button, Chip, Empty, Glass, Head, Loading, pending, VerdictChip } from "../ui";
 import { SecondLook } from "./CaseDetail";
 import { PageHead, shortId } from "./common";
 
@@ -13,7 +13,7 @@ export function Escapes({ e }: { e: any }) {
   const x = (v: number) => `${Math.min(100, v * 100 * scale)}%`, scale = Math.max(1, Math.floor(1 / Math.max(e.high ?? 0.2, (e.target ?? 0.05) * 2, 0.05)));
   return (
     <div className="stack">
-      <p>{e.sentence}</p>
+      <p><Coded>{e.sentence}</Coded></p>
       {e.rate != null && e.low != null && e.high != null && <><div className="span" role="img" aria-label={`Between ${pct(e.low)} and ${pct(e.high)}, best estimate ${pct(e.rate)}, target ${pct(e.target)}`} style={{ "--c": e.high <= e.target ? "var(--good)" : e.low > e.target ? "var(--critical)" : "var(--warning)" } as any}>
         <i className="axis-line" /><i className="range" style={{ left: x(e.low), width: `calc(${x(e.high)} - ${x(e.low)})` }} /><i className="point" style={{ left: x(e.rate) }} />{e.target != null && <i className="zero" style={{ left: x(e.target) }} />}</div>
         <p className="small faint">The bar is the range the true share lies in, the thick mark the best estimate, the thin line the target of {pct(e.target)}.</p></>}
