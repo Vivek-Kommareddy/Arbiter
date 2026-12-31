@@ -119,3 +119,11 @@ def test_a_case_set_aside_keeps_the_words_for_a_case(store, cfg):
         (item,) = queue.claim(store, cfg, "w")
         queue.fail(store, cfg, item, "ValueError", 0.0)
     assert approvals.alerts(store)[0]["message"].startswith("A case failed 4 times")
+
+
+def test_a_case_that_waits_for_a_service_says_which(store, cfg):
+    store.insert("cases", {"case_id": "case_1", "state": "investigate", "opened_at": util.iso()})
+    queue.enqueue(store, "advance", "case_1")
+    store.update("work", {}, {"waiting_on": "genie_one", "not_before": util.iso(util.now() + timedelta(minutes=5))})
+    snap = health.snapshot(store, effective(cfg, store))
+    assert [(w["case_id"], w["on"], bool(w["since"])) for w in snap["waiting_for"]] == [("case_1", "genie_one", True)] and snap["waiting_for"][0]["label"] == breaker.DEPENDENCIES["genie_one"]
