@@ -130,3 +130,17 @@ def test_the_proof_sees_the_typed_change(world, monkeypatch):
 @pytest.fixture()
 def world(make_world):
     return make_world(reruns=True, outbound=True, investigate=True)
+
+
+def test_a_case_remembers_who_asked_however_it_took_the_question_in(store, cfg):
+    """Opened, joined and opened again: each writes its entry as part of a step, and each must leave the way back to the person."""
+    from board import cases
+    from core import privacy
+    for i in range(3):
+        store.insert("turns_redacted", {"turn_id": f"t{i}", "time": util.iso(), "person_hash": f"p_{i}", "question": "What was revenue?", "pattern_key": "revenue"})
+    turn = lambda i: {**store.get("turns_redacted", f"t{i}"), "cited_assets": []}  # noqa: E731
+    case_id, how = cases.open_case(store, turn(0), "thumb_down", cfg=cfg)
+    assert how == "opened" and cases.open_case(store, turn(1), "thumb_down", cfg=cfg) == (case_id, "joined")
+    cases.set_state(store, case_id, "close", "arbiter")
+    cases.reopen(store, store.get("cases", case_id), "it failed again", "intake", {"turn_id": "t2"}, turn_id="t2")
+    assert [[x["subject"] for x in privacy.asked_in(store, f"p_{i}")] for i in range(3)] == [[case_id]] * 3

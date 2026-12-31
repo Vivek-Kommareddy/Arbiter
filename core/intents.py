@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 
 from board.schema import TABLES as SCHEMA
 from core import util
+from core.log import follow
 from core.store import StoreError
 
 LATE_MINUTES = 30       # a log entry written later than this after it was planned carries the time it was written
@@ -60,6 +61,7 @@ def _log(store, id: str, time: str, actor: str, action: str, subject: str = "", 
     if time < util.ago(minutes=LATE_MINUTES):       # finished long after it was planned: a sealed stretch of the log gains no rows
         time, detail = util.iso(), {**(detail or {}), "planned_at": time}
     store.insert_absent("activity_log", [{"activity_id": id, "time": time, "actor": actor, "action": action, "subject": subject or "", "detail": detail or {}, "cost": float(cost)}])
+    follow(store, action, subject, detail)
 
 
 def _enqueue(store, kind: str, subject: str, priority: float = 1.0) -> None:

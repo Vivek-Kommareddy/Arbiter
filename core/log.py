@@ -12,6 +12,12 @@ def activity(store, actor: str, action: str, subject: str = "", detail: dict | N
     store.insert("activity_log", {
         "activity_id": util.new_id("act"), "time": util.iso(), "actor": actor, "action": action,
         "subject": subject or "", "detail": detail or {}, "cost": float(cost)})
+    follow(store, action, subject, detail)
+
+
+def follow(store, action: str, subject: str, detail: dict | None) -> None:
+    """What an entry brings with it, whichever way it was written (here, or as an effect of core/intents.py). A case that
+    takes in a question remembers whose it was, for as long as the case lives."""
     if action in ("case.opened", "case.joined", "case.reopened") and (detail or {}).get("turn_id"):
         from core import privacy
         privacy.remember_asker(store, subject, detail["turn_id"])

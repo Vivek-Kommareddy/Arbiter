@@ -26,6 +26,9 @@ Memory holds counts, identifiers and signatures. It holds no question, answer or
 """
 from __future__ import annotations
 
+import threading
+import time
+import weakref
 from collections import Counter, defaultdict
 
 from board import messages
@@ -38,6 +41,7 @@ COUNTS = ("prior", "likelihood", "calibration", "playbook", "lesson")      # all
 NOBODY = reasoning.hypothesis_of("unresolved", None)
 DISMISSED, UNCLEAR = "closed_no_action", "verdict.ruling_unclear"
 NOT_BY_RULES = ("human_review", "binding_precedent", "known_pattern")      # verdicts no threshold and no rule set decides
+RECORD_SECONDS = 120        # how old the record of an agent may be that caps its confidence: it changes when a person rules, not within a case
 ESCAPE_TARGET = 0.02        # share of verdicts that skip review and may be wrong; the owner sets thresholds.escape_target
 
 
@@ -51,15 +55,29 @@ def _row(kind: str, scope: str, value, weight: float) -> dict:
 
 
 def _put(store, kind: str, scope: str, value, weight: float = 0.0) -> None:
+    _records.held = None
     store.upsert("memory", _row(kind, scope, value, weight))
 
 
 def load(store) -> dict:
-    """The counts FRIDAY's belief blends with its design-time table."""
-    out = {"prior": {}, "likelihood": {}}
-    for row in store.select("memory", {"kind": ("in", ["prior", "likelihood"])}):
+    """The counts FRIDAY's belief blends with its design-time table. The records of the agents are read in the same
+    statement and kept for the investigation that starts here: `ceiling` is asked for at every finding."""
+    out = {"prior": {}, "likelihood": {}, "calibration": {}}
+    for row in store.select("memory", {"kind": ("in", list(out))}):
         out[row["kind"]][row["scope"]] = row["value"]
+    _records.held = (weakref.ref(store), time.monotonic(), out.pop("calibration"))
     return out
+
+
+_records = threading.local()        # what this thread last read of the agents' records: (store, when, {agent: record})
+
+
+def _record(store, agent: str) -> dict | None:
+    of, at, held = getattr(_records, "held", None) or (lambda: None, 0.0, {})
+    if of() is not store or time.monotonic() - at > RECORD_SECONDS:
+        load(store)
+        held = _records.held[2]
+    return held.get(agent)
 
 
 def last_ruled(store, case_id: str) -> dict | None:
@@ -281,6 +299,7 @@ def _counts(records: dict[str, dict]) -> dict[str, dict]:
 def recount(store) -> int:
     """Make the counts say what the `absorbed` rows say. Nothing is added to an old count, so running it again after a stop,
     or twice at once, does no harm. Returns how many counts were not right."""
+    _records.held = None
     held = store.select("memory", {"kind": ("in", ["absorbed", *COUNTS])})
     want = _counts({m["scope"]: m["value"] for m in held if m["kind"] == "absorbed"})
     have = {m["memory_id"]: m for m in held if m["kind"] != "absorbed"}
@@ -327,7 +346,7 @@ def rebuild(store, cfg) -> int:
 
 def ceiling(store, agent: str, minimum: int = 8) -> float | None:
     """The confidence an agent has earned: its hit rate so far, with a small allowance. None until there is a record."""
-    cal = _get(store, "calibration", agent, None)
+    cal = _record(store, agent)
     if not cal or cal["n"] < minimum:
         return None
     return min(0.99, cal["hits"] / cal["n"] + 0.1)
