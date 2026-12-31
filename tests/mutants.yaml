@@ -462,3 +462,124 @@ mutants:
         wait
   tests:
   - tests/test_scale.py
+# Eighteen planted by an attacker who had not seen this list, against the tests of that day: eight survived the whole suite.
+- name: verifier_as_of_now
+  file: agents/verifier/agent.py
+  about: the figure is checked as of now and not of the day it was given
+  old: asked.question, ctx.turn["time"], asked)
+  new: asked.question, __import__("core.util",fromlist=["x"]).iso(), asked)
+  source: attack
+- name: lineage_as_of_now
+  file: agents/lineage/agent.py
+  about: the tables are judged by their state now and not on the day of the answer
+  old: asset_health(asset, turn["time"])
+  new: asset_health(asset, __import__("core.util",fromlist=["x"]).iso())
+  source: attack
+- name: diagnoser_variants_as_of_now
+  file: agents/diagnoser/agent.py
+  about: another period is checked as of now and not of the day of the question
+  old: ctx.platform.verify(variant.question, turn["time"])
+  new: ctx.platform.verify(variant.question, None)
+  source: attack
+- name: rollback_never_undoes
+  file: core/approvals.py
+  about: a rollback says it was undone and undoes nothing
+  old: undone = bool(platform.undo(fix))
+  new: undone = True
+  source: attack
+  tests:
+  - tests/test_hardening.py
+- name: sends_other_text
+  file: core/approvals.py
+  about: another text than the approved one leaves
+  old: sent = platform.send(fix, case)
+  new: 'sent = platform.send({**fix, "draft": "Something nobody approved."}, case)'
+  source: attack
+- name: prove_unknown_counts_as_pass
+  file: core/fixes.py
+  about: a fix after which no figure can be read counts as proved
+  old: failing["after_pass"] += a == "pass"
+  new: failing["after_pass"] += a != "fail"
+  source: attack
+- name: watch_judges_on_one_turn
+  file: core/fixes.py
+  about: one answer after the hand-off settles whether a fix helped
+  old: 'if len(after) < 3:'
+  new: 'if len(after) < 1:'
+  source: attack
+- name: recall_told_us_ignored
+  file: core/recalls.py
+  about: a person who complained is told about their own complaint
+  old: 'if sig.get("thumb") == "down":'
+  new: 'if False:'
+  source: attack
+  tests:
+  - tests/test_stage4_ledger_recalls.py
+- name: recall_recheck_as_of_now
+  file: core/recalls.py
+  about: an old answer is checked against the figure of today
+  old: platform.verify(question.question, turn["time"], question)
+  new: platform.verify(question.question, None, question)
+  source: attack
+- name: second_look_never_suspends
+  file: core/review.py
+  about: an overturned verdict leaves automatic sending on
+  old: approvals.suspend_for_case(store, cfg, case_id, "a verdict was overturned on a second look")
+  new: pass
+  source: attack
+  tests:
+  - tests/test_stage5_living.py
+- name: base_is_the_best_evidence
+  file: rules/engine.py
+  about: a chain of evidence is as strong as its strongest part
+  old: base = min(b[n]
+  new: base = max(b[n]
+  source: attack
+- name: bonus_doubled
+  file: rules/rules.yaml
+  about: agreement between agents counts double
+  old: 'corroboration_bonus: 0.04'
+  new: 'corroboration_bonus: 0.08'
+  source: attack
+  tests:
+  - tests/test_friday.py
+- name: silent_failures_unseen
+  file: intake/pipeline.py
+  about: an answer that failed without a complaint opens no case
+  old: 'if newly_down or silent:'
+  new: 'if newly_down:'
+  source: attack
+  tests:
+  - tests/test_friday.py
+- name: first_variant_only
+  file: agents/diagnoser/agent.py
+  about: only the first other period is tried
+  old: if v.kind == kind][:4]
+  new: if v.kind == kind][:1]
+  source: attack
+- name: supervisor_hardly_ever_dissents
+  file: config/arbiter.yaml
+  about: the supervisor has to be all but certain before a person is called
+  old: 'dissent_belief: 0.8'
+  new: 'dissent_belief: 0.99'
+  source: attack
+- name: removed_agent_called_source
+  file: agents/diagnoser/agent.py
+  about: a wrong agent is called a wrong source
+  old: sub = "wrong_agent" if lacked.startswith("agent:") or lacked == turn.get("agent") else "wrong_source"
+  new: sub = "wrong_source"
+  source: attack
+- name: overturn_keeps_old_sub_cause
+  file: core/review.py
+  about: an overruled verdict keeps the old cause
+  old: '{"verdict": verdict, "sub_cause": sub_cause, "confidence": 0.99, "rule"'
+  new: '{"verdict": verdict, "sub_cause": current.get("sub_cause"), "confidence": 0.99, "rule"'
+  source: attack
+  tests:
+  - tests/test_contracts.py
+- name: older_thumb_wins
+  file: intake/pipeline.py
+  about: a later change of mind is ignored
+  old: '>= s["thumb_time"]):'
+  new: '<= s["thumb_time"]):'
+  source: attack

@@ -262,8 +262,8 @@ def run(s: Scenario, reruns: bool = False, rules: str = "current", keep: bool = 
 
 
 def strikes(s: Scenario, reruns=(False, True), facts: dict | None = None) -> bool:
-    """Does the planned outage happen while the case is worked, in each of these modes? One that waits for a call nobody makes tests nothing."""
-    return all(run(s, r, facts=facts if k == 0 else None).struck is not False for k, r in enumerate(reruns))
+    """Does the planned outage happen while the case is worked, in each of these modes and under both sets of rules? One that waits for a call nobody makes tests nothing."""
+    return all(run(s, r, k, facts=facts).struck is not False for r in reruns for k in ("current", "v2"))
 
 
 def read(s: Scenario, st, p) -> Result:

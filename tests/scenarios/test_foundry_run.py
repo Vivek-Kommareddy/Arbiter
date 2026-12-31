@@ -125,8 +125,8 @@ def test_nothing_visible_can_be_replaced_from_elsewhere(tmp_path):
 
 @pytest.mark.parametrize("name", [n for n in families.FAMILIES if "outage" in n])
 def test_a_planned_outage_happens_in_every_scenario_and_mode_it_is_counted_in(name):
-    rows, _ = run.measure([name], 25, 1, seed=6, modes=[(False, "current"), (True, "current"), (True, "v2")])
-    assert len(rows) == 25 * (3 if families.FAMILIES[name].reruns == (False, True) else 2) and all(r["struck"] for r in rows)
+    rows, _ = run.measure([name], 25, 1, seed=6, modes=[(False, "current"), (False, "v2"), (True, "current"), (True, "v2")])
+    assert len(rows) == 25 * (4 if families.FAMILIES[name].reruns == (False, True) else 2) and all(r["struck"] for r in rows)
     places = {json.loads(r["scenario"])["outage"] for r in rows}
     assert places == ({"ask"} if name == "rerun_outage" else {"verify", "describe", "asset_health", "resolve", "store"})
     waits = Scenario(faults=plant("window:previous"), outage="ask", outage_at=1)              # with reruns off nobody asks
@@ -166,7 +166,7 @@ def test_the_harness_leaves_the_source_tables_as_they_were():
 
 
 def test_reports_measured_apart_are_put_together_and_one_mode_is_never_counted_twice():
-    line = lambda reruns: {"family": "control", "reruns": reruns, "rules": "current", "distinct": 600}  # noqa: E731
+    line = lambda reruns: {"family": "control", "reruns": reruns, "rules": "current", "distinct": 600, "idle": 0}  # noqa: E731
     off, on = ({"distinct_inputs": 600, "seed": 0, "measured": day, "families": [line(x)]} for day, x in (("2026-01-02", False), ("2026-01-01", True)))
     alone = {"distinct_inputs": 0, "seed": 0, "measured": "2026-01-03", "families": [], "relations": [{"relation": "sql_rewritten", "reruns": False, "rules": "current"}]}
     both = run.merged([alone, off, on])

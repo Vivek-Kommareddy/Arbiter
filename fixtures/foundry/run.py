@@ -218,7 +218,7 @@ def report(rows: list[dict], times: dict, expected=(), seed: int = 0) -> dict:
 
 def merged(reports: list[dict]) -> dict:
     """Several reports of the same size as one, for the list of known failures: the modes and the relations may be measured apart."""
-    if len({r["seed"] for r in reports}) != 1 or len({(f["family"], f["distinct"]) for r in reports for f in r["families"]}) != len({f["family"] for r in reports for f in r["families"]}):
+    if len({r["seed"] for r in reports}) != 1 or len({(f["family"], f["distinct"] + f["idle"]) for r in reports for f in r["families"]}) != len({f["family"] for r in reports for f in r["families"]}):
         raise ValueError("the reports are not of the same size and seed")
     out = {**next(r for r in reports if r["families"]), "measured": min(r["measured"] for r in reports), "families": [], "relations": []}
     for key, name in (("families", "family"), ("relations", "relation")):

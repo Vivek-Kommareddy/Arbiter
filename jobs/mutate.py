@@ -2,20 +2,29 @@
 
     python -m jobs.mutate --jobs 4 --out mutants.json
     python -m jobs.mutate --only quality_check_removed --full
+    python -m jobs.mutate --random 60 --seed 3 --jobs 4
 
 Takes the faults of tests/mutants.yaml one at a time. Each is put into a fresh copy of the code outside the repository,
 and the tests run there and stop at the first failure: the scenario tests, and the test files the fault names. With
 `--full` a fault they miss meets the whole suite. A fault that no test notices survives, and needs a written reason (`survives`) in that file.
 
 Only a failing test counts as noticing. A fault that happens to hide a known failure has not been noticed: the tests run
-with ARBITER_PLANTED=1, and then a known failure that does not show is no reason to fail (fixtures/foundry/run.py). Code that cannot be imported, a fault whose place in the code is gone, and a suite
-that already fails without any fault are reported as such and count for nothing. Needs no workspace and no network.
+with ARBITER_PLANTED=1, and then a known failure that does not show is no reason to fail (fixtures/foundry/run.py). Code
+that cannot be imported, a fault whose place in the code is gone, and a suite that already fails without any fault are
+reported as such and count for nothing. Needs no workspace and no network.
+
+The list was written, or added to, by people who then wrote tests for it, so its rate says how well the tests hold what is on
+the list and not how good they are. `--random` answers that: it draws places in the product's code by chance, breaks each
+(a comparison, a condition, a number, a step left out) and runs the whole suite. Some of those change nothing anybody could
+see, so its rate is a lower bound. Every survivor is printed with its line.
 """
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -29,7 +38,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tests" / "mutants.yaml"
-QUICK = [["tests/scenarios/test_foundry_rules.py"], ["tests/scenarios/test_foundry_held.py"]]        # then the files a fault names, then:
+QUICK = [["tests/scenarios/test_foundry_rules.py"], ["tests/scenarios/test_foundry_held.py"], ["tests/scenarios/test_foundry_places.py"]]        # then the files a fault names, then:
 SLOWER = [["tests/scenarios/test_foundry_sequences.py"]]
 WHOLE = ["tests", "agents"]                      # every folder that holds tests
 LEAVE = shutil.ignore_patterns("node_modules", ".git", "__pycache__", ".pytest_cache", "screens", "screenshots", "dist", "*.db")
@@ -41,8 +50,56 @@ def load(path: Path = MANIFEST) -> list[dict]:
     return yaml.safe_load(path.read_text())["mutants"]
 
 
+PRODUCT = ("core", "agents", "rules", "board", "intake", "app")
+OPPOSITE = {ast.Lt: "<=", ast.LtE: "<", ast.Gt: ">=", ast.GtE: ">", ast.Eq: "!=", ast.NotEq: "==", ast.In: "not in", ast.NotIn: "in", ast.Is: "is not", ast.IsNot: "is"}
+
+
+def breakable(text: str) -> list[dict]:
+    """Every place in a Python file that can be broken in one way: where it starts and ends in the file's bytes, and what comes there instead."""
+    lines, starts, out = text.encode().split(b"\n"), [0], []
+    for line in lines:
+        starts.append(starts[-1] + len(line) + 1)
+    span = lambda n: (starts[n.lineno - 1] + n.col_offset, starts[n.end_lineno - 1] + n.end_col_offset)  # noqa: E731
+    raw = text.encode()
+    code = lambda n: raw[slice(*span(n))].decode()  # noqa: E731
+    add = lambda n, kind, new: out.append({"line": n.lineno, "kind": kind, "start": span(n)[0], "end": span(n)[1], "new": new})  # noqa: E731
+    tree = ast.parse(text)
+    inside = {id(c) for n in ast.walk(tree) if isinstance(n, ast.JoinedStr) for c in ast.walk(n)}          # a formatted text has no places of its own
+    for n in ast.walk(tree):
+        if id(n) in inside:
+            continue
+        if isinstance(n, ast.Compare) and len(n.ops) == 1:
+            add(n, "comparison", f"({code(n.left)} {OPPOSITE[type(n.ops[0])]} {code(n.comparators[0])})")
+        elif isinstance(n, ast.BoolOp):
+            add(n, "condition", "(" + (" or " if isinstance(n.op, ast.And) else " and ").join(f"({code(v)})" for v in n.values) + ")")
+        elif isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
+            add(n, "condition", f"bool({code(n.operand)})")
+        elif isinstance(n, ast.If):
+            add(n.test, "condition", "False")
+        elif isinstance(n, ast.Constant) and type(n.value) in (int, float):
+            add(n, "number", repr(n.value + 1 if type(n.value) is int else n.value * 1.5 + 0.1))
+        elif isinstance(n, ast.Expr) and isinstance(n.value, ast.Call):
+            add(n, "step left out", "None")
+    return out
+
+
+def drawn(n: int, seed: int, root: Path = ROOT) -> list[dict]:
+    """`n` places in the product's code, each place as likely as any other. The same seed on the same code gives the same places."""
+    places = []
+    for f in sorted(p for folder in PRODUCT for p in (root / folder).rglob("*.py") if not p.name.startswith("test_") and "node_modules" not in p.parts):
+        name = f.relative_to(root).as_posix()
+        places += [{**b, "file": name} for b in breakable(f.read_text())]
+    out = []
+    for b in random.Random(seed).sample(places, n):
+        out.append({**b, "name": f"{b['file']}:{b['line']}", "source": "random", "about": f"{b['kind']}: {b['new'][:80]}"})
+    return out
+
+
 def planted(text: str, m: dict) -> str | None:
     """The file with the fault in it, or None when its place is gone or no longer unique."""
+    if "start" in m:
+        raw = text.encode()
+        return (raw[:m["start"]] + m["new"].encode() + raw[m["end"]:]).decode()
     return text.replace(m["old"], m["new"]) if text.count(m["old"]) == 1 and m["old"] != m["new"] else None
 
 
@@ -93,6 +150,8 @@ def main(argv=None) -> int:
     a = argparse.ArgumentParser(prog="python -m jobs.mutate", description="Plant known faults one at a time and see whether the tests notice.")
     a.add_argument("--jobs", type=int, default=2)
     a.add_argument("--only", action="append", help="only this fault; may be repeated")
+    a.add_argument("--random", type=int, default=0, metavar="N", help="break N places of the product's code drawn by chance, against the whole suite, in place of the list")
+    a.add_argument("--seed", type=int, default=0, help="which places --random draws")
     a.add_argument("--full", action="store_true", help="a fault the quick tests miss meets the whole suite")
     a.add_argument("--seconds", type=float, default=1800, help="how long one step may take before it counts as hung")
     a.add_argument("--out", help="write the results as JSON")
@@ -100,6 +159,8 @@ def main(argv=None) -> int:
     mutants = [m for m in load() if not o.only or m["name"] in o.only]
     if o.only and len(mutants) != len(set(o.only)):
         a.error("no such fault: " + ", ".join(sorted(set(o.only) - {m["name"] for m in mutants})))
+    if o.random:
+        mutants, o.full = drawn(o.random, o.seed), True
     clean = trial(None, o.full, o.seconds, sorted({f for m in mutants for f in m.get("tests") or []}))
     if clean["result"] != "survived":
         print(f"the tests do not pass without any fault, so nothing can be learned: {clean['result']} {clean['why']}")
@@ -109,7 +170,7 @@ def main(argv=None) -> int:
         for r in pool.map(lambda m: trial(m, o.full, o.seconds), mutants):
             results.append(r)
             print(f"{r['result']:9} {r['name']:36} {r.get('seconds', 0):>6}s  {r['why'][:120]}", flush=True)
-    rep = {"measured": date.today().isoformat(), "suite": "whole" if o.full else "quick", "clean_seconds": clean["seconds"], **summary(results), "results": results}
+    rep = {"measured": date.today().isoformat(), "suite": "whole" if o.full else "quick", "places": f"random, seed {o.seed}" if o.random else MANIFEST.name, "clean_seconds": clean["seconds"], **summary(results), "results": results}
     print(json.dumps({k: v for k, v in rep.items() if k != "results"}))
     if o.out:
         Path(o.out).write_text(json.dumps(rep, indent=1))

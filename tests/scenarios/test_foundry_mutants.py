@@ -1,4 +1,5 @@
 """The planted faults and the job that plants them. The faults themselves are run by `python -m jobs.mutate`, nightly."""
+import ast
 import re
 import shutil
 
@@ -42,8 +43,8 @@ def test_the_bar_is_ninety_five_percent_and_a_reason_for_the_rest(results, met):
     assert mutate.summary(rows)["met"] is met
 
 
-def test_a_fault_that_hides_a_known_defect_has_not_been_noticed(tmp_path, monkeypatch):
-    """The figure behind a date is a known defect. A fault that happens to step over the date must not count as caught by that test."""
+def test_a_fault_that_hides_a_known_defect_has_not_been_noticed(tmp_path):
+    """Here a scenario that ends well stands in the library as an open defect, just as if a planted fault were hiding the defect."""
     copy = tmp_path / "code"
     shutil.copytree(mutate.ROOT, copy, ignore=mutate.LEAVE)
     test = copy / "tests" / "scenarios" / "test_foundry_held.py"
@@ -69,3 +70,16 @@ def test_every_file_the_foundry_speaks_of_exists():
     places = [*(mutate.ROOT / "fixtures" / "foundry").glob("*.py"), *(mutate.ROOT / "jobs").glob("*.py"), *(mutate.ROOT / "tests" / "scenarios").glob("*.py")]
     named = {(p.name, m) for p in places for m in re.findall(r"\b((?:tests|fixtures|jobs|core|agents|rules)/[\w/]+\.(?:py|yaml|json))\b", p.read_text())}
     assert len(named) >= 5 and not [x for x in named if not (mutate.ROOT / x[1]).exists()]
+
+
+def test_places_drawn_by_chance_are_the_same_again_and_each_one_changes_the_code():
+    places = mutate.drawn(120, 5)
+    assert places == mutate.drawn(120, 5) != mutate.drawn(120, 6)
+    assert len({(p["file"], p["start"], p["new"]) for p in places}) == 120 and len({p["file"] for p in places}) > 20
+    assert {p["kind"] for p in places} == {"comparison", "condition", "number", "step left out"}
+    assert not [p for p in places if p["file"].split("/")[-1].startswith("test_") or p["file"].split("/")[0] not in mutate.PRODUCT]
+    for p in places:
+        text = (mutate.ROOT / p["file"]).read_text()
+        assert ast.dump(ast.parse(mutate.planted(text, p))) != ast.dump(ast.parse(text)), p["name"]
+    small = {(b["kind"], b["new"]) for b in mutate.breakable("if not é and x < 3:\n    go(1)\n")}
+    assert small == {("condition", "False"), ("condition", "((not é) or (x < 3))"), ("condition", "bool(é)"), ("comparison", "(x <= 3)"), ("number", "4"), ("step left out", "None"), ("number", "2")}
