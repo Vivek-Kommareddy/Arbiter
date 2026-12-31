@@ -27,9 +27,11 @@ os.environ.setdefault("ARBITER_MODE", "sim")
 from fixtures.foundry import bounds, families, oracle  # noqa: E402
 from fixtures.foundry.spec import Scenario  # noqa: E402
 
-KNOWN = Path(__file__).resolve().parents[2] / "tests" / "scenarios" / "known_failures.yaml"
+TESTS = Path(__file__).resolve().parents[2] / "tests" / "scenarios"
+KNOWN, HELD, DEFECTS = TESTS / "known_failures.yaml", TESTS / "held.json", TESTS / "regressions.yaml"
 NEEDED, MOST = 600, 1                       # the bar: at least this many distinct cases a family, and at most this many escapes
 CONTROL_RIGHT = 0.95
+LOAD = {"rate": 60, "hours": 1, "workers": 2}
 OUTCOMES = ("right", "asked", "wrong", "partial", "unasked", "stuck")
 
 
@@ -95,6 +97,33 @@ def measure(names: list[str], each: int, jobs: int = 1, seed: int = 0, modes=((F
     place = {text: k for k, (_, text) in enumerate(cases)}
     rows.sort(key=lambda r: (place[r["scenario"]], modes.index((r["reruns"], r["rules"]))))
     return rows, {"draw_seconds": round(drawn, 1), "seconds": round(time.time() - began, 1), "jobs": jobs}
+
+
+def _relation(task) -> tuple:
+    from fixtures.foundry import relations
+    name, reruns, rules, *rest = task
+    return (name, reruns, rules), relations.broken(name, rest[0], rest[1], reruns, rules, *rest[2:])
+
+
+def measure_relations(n: int, jobs: int = 1, seed: int = 0, modes=((False, "current"), (True, "current"))) -> list[dict]:
+    """Every metamorphic relation on `n` pairs, for each mode."""
+    from fixtures.foundry.relations import RELATIONS
+    parts = max(1, n // 25)
+    tasks = [(name, reruns, rules, n, seed, k, parts) for reruns, rules in modes for name in RELATIONS for k in range(parts)]
+    pool = multiprocessing.get_context("spawn").Pool(jobs) if jobs > 1 else None
+    try:
+        done = list(pool.imap(_relation, tasks) if pool else map(_relation, tasks))
+    finally:
+        if pool:
+            pool.terminate()
+            pool.join()
+    got: dict = {}
+    for key, (tried, found) in done:
+        line = got.setdefault(key, [0, []])
+        line[0] += tried
+        line[1] += found
+    return [{"relation": name, "criterion": RELATIONS[name].criterion, "reruns": reruns, "rules": rules, "pairs": k, "broken": len(found), "rate": _share(len(found), k), "at_most": round(bounds.upper(len(found), k), 4),
+             "met": not found, "examples": found[:2]} for (name, reruns, rules), (k, found) in got.items()]
 
 
 def _share(k: int, n: int) -> float:
@@ -168,6 +197,16 @@ def report(rows: list[dict], times: dict) -> dict:
             "examples": {k: v[:3] for k, v in examples.items()}}
 
 
+def load_escapes() -> dict:
+    """The same short load test the suite runs: verdicts on the older demo company that nobody was asked to check and that are not whole."""
+    import contextlib
+    import io
+    from jobs import loadtest
+    with contextlib.redirect_stdout(io.StringIO()):
+        r = loadtest.run(**LOAD)
+    return {"criterion": "1", "rate": _share(r["escapes"], r["verdicts_checked"]), "escapes": r["escapes"], "of": r["verdicts_checked"], "about": "the load test on the demo company: wrong, or a second cause missing, and nobody was asked"}
+
+
 def write_known(rep: dict, path: Path = KNOWN) -> int:
     """The failures of today, dated, with the rate measured. A line goes away only when a run as large meets the bar."""
     import yaml
@@ -178,8 +217,45 @@ def write_known(rep: dict, path: Path = KNOWN) -> int:
     head = ("# Scenario families that do not meet the bar yet: NOT MET, with the rate measured on the date below.\n"
             "# Written by `python -m fixtures.foundry.run --write-known`, never by hand. The tests fail when a family listed here gets\n"
             "# worse, and when one passes and is still listed. `rate` is the share of escapes: wrong or incomplete, and nobody was asked.\n")
-    path.write_text(head + yaml.safe_dump({"measured": rep["measured"], "commit": commit, "distinct_inputs": rep["distinct_inputs"], "failures": rows}, sort_keys=False, width=200))
-    return len(rows)
+    moved = [{k: r[k] for k in ("relation", "criterion", "reruns", "rules", "rate", "broken", "pairs", "at_most")} for r in rep.get("relations") or [] if not r["met"]]
+    path.write_text(head + yaml.safe_dump({"measured": rep["measured"], "commit": commit, "distinct_inputs": rep["distinct_inputs"], "failures": rows, "relations": moved, "load_test": rep.get("load_test")}, sort_keys=False, width=200))
+    return len(rows) + len(moved)
+
+
+def write_held(rows: list[dict], each: int = 12, path: Path = HELD) -> int:
+    """The regression library: scenarios answered rightly today, which must stay so. One for every distinct way the board can
+    look, and `each` plain ones for every true cause. The oracle says what is right; no verdict of today is written down."""
+    kept, seen, groups = [], set(), collections.Counter()
+    for r in rows:
+        settled = r["outcome"] == "right"
+        if not (settled or r["outcome"] == "asked" and r["correct"]) or r["rules"] != "current" or r["family"] == "outage" or r["family"] not in families.FAMILIES:
+            continue
+        t = oracle.truth(Scenario.from_json(r["scenario"]))
+        group = "+".join(sorted(t.causes)) or "/".join(sorted(t.allowed))
+        plain = r["family"] in ("control", "right_answer", "proposed_causes") and settled and groups[group, r["reruns"]] < each
+        if plain or r["behaviour"] not in seen:
+            groups[group, r["reruns"]] += plain
+            seen.add(r["behaviour"])
+            kept.append({"group": group, "plain": plain, "correct": r["correct"], "reruns": r["reruns"], "scenario": json.loads(r["scenario"])})
+    path.write_text('{"about": "Scenarios Arbiter got right on the date below. Written by python -m fixtures.foundry.run --write-held; invented data only.",\n "measured": '
+                    + json.dumps(date.today().isoformat()) + ',\n "held": [\n' + ",\n".join(json.dumps(k) for k in kept) + "\n]}\n")
+    return len(kept)
+
+
+def close_fixed(path: Path = DEFECTS) -> tuple[list[str], list[str]]:
+    """Mark the open defects that no longer escape, reruns off or on, as closed. Returns those closed now, and closed ones that came back."""
+    import yaml
+    from fixtures.foundry import harness
+    text, closed, back = path.read_text(), [], []
+    for d in yaml.safe_load(text)["defects"]:
+        fine = not any(harness.run(Scenario.from_json(json.dumps(d["scenario"])), r).outcome in oracle.ESCAPES + ("stuck",) for r in (False, True))
+        if fine and d["open"]:
+            closed.append(d["name"])
+            text = text.replace(f"- name: {d['name']}\n  about: {json.dumps(d['about'])}\n  open: true\n", f"- name: {d['name']}\n  about: {json.dumps(d['about'])}\n  open: false\n")
+        elif not fine and not d["open"]:
+            back.append(d["name"])
+    path.write_text(text)
+    return closed, back
 
 
 def table(rep: dict) -> str:
@@ -191,6 +267,7 @@ def table(rep: dict) -> str:
     for p in rep["pooled"]:
         out.append(f"pooled, reruns {'on' if p['reruns'] else 'off'}, {p['rules']} rules: {p['escapes']} escapes of {p['distinct']} ({p['escape_rate']:.1%}, at most {p['at_most']:.2%}), {p['to_a_person']:.0%} to a person")
     out += [f"  {g['inputs']:>6} inputs  {g['structures']:>6} structures  {g['behaviours']:>5} behaviours  {g['passing_inputs']:>6} passing" for g in rep["growth"]]
+    out += [f"  {r['relation']:24} reruns {'on' if r['reruns'] else 'off':3} {r['rules']:8} {r['broken']:>5} of {r['pairs']} pairs broken  {'met' if r['met'] else 'NOT MET'}" for r in rep.get("relations") or []]
     return "\n".join(out)
 
 
@@ -207,10 +284,17 @@ def main(argv=None) -> int:
     a.add_argument("--replay", help="one scenario as JSON, or @file")
     a.add_argument("--shrink", action="store_true", help="make failing examples as small as they get")
     a.add_argument("--write-known", action="store_true", help="write tests/scenarios/known_failures.yaml from this run")
+    a.add_argument("--write-held", action="store_true", help="write tests/scenarios/held.json: scenarios answered rightly in this run")
+    a.add_argument("--close-fixed", action="store_true", help="close the defects of tests/scenarios/regressions.yaml that no longer occur, and stop")
+    a.add_argument("--relations", type=int, default=0, help="also try every metamorphic relation on this many pairs")
     a.add_argument("--strict", action="store_true", help="exit 1 when a family does not meet the bar")
     o = a.parse_args(argv)
     modes = [(r, k) for k in (("current", "v2") if o.rules == "both" else (o.rules,)) for r in {"off": (False,), "on": (True,), "both": (False, True)}[o.reruns]]
     from fixtures.foundry import shrink
+    if o.close_fixed:
+        closed, back = close_fixed()
+        print(f"closed: {', '.join(closed) or 'none'}\ncame back: {', '.join(back) or 'none'}")
+        return int(bool(back))
     if o.replay:
         text = Path(o.replay[1:]).read_text() if o.replay.startswith("@") else o.replay
         print(json.dumps([shrink.explain(Scenario.from_json(text), r, k, small=o.shrink) for r, k in modes], indent=1, default=str))
@@ -221,6 +305,8 @@ def main(argv=None) -> int:
         a.error(f"no such family: {', '.join(unknown)}")
     rows, times = measure(names, o.each or max(1, -(-o.scenarios // len(names))), o.jobs, o.seed, modes, say=lambda text: print(text, file=sys.stderr, flush=True))
     rep = report(rows, times)
+    if o.relations:
+        rep["relations"] = measure_relations(o.relations, o.jobs, o.seed, modes)
     if o.shrink:
         for key, found in list(rep["examples"].items()):
             _, outcome, reruns, rules = key.split("/")
@@ -229,8 +315,11 @@ def main(argv=None) -> int:
     if o.out:
         Path(o.out).write_text(json.dumps(rep, indent=1, default=str))
     if o.write_known:
+        rep["load_test"] = load_escapes()
         print(f"{write_known(rep)} lines written to {KNOWN.name}")
-    return int(o.strict and not all(f["met"] for f in rep["families"]))
+    if o.write_held:
+        print(f"{write_held(rows)} scenarios written to {HELD.name}")
+    return int(o.strict and not all(x["met"] for x in rep["families"] + rep.get("relations", [])))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 # Planted faults in the product's own code. `python -m jobs.mutate` puts in one at a time, in a copy, and runs the tests:
 # a fault that no test notices is a hole in the tests. Those with `source: review` were planted by the reviews; ten of the
 # twelve survived the tests of that day. `old` must occur exactly once in `file`; when the code moves on, plant it again.
+# `tests` names the older test files that know the place best; they run after the scenario tests.
 # `survives` is the written reason for a fault that is not caught.
 mutants:
 - name: quality_check_removed
@@ -45,6 +46,8 @@ mutants:
   old: 'judge_tolerance: 0.02'
   new: 'judge_tolerance: 0.08'
   source: review
+  tests:
+  - tests/test_stage3_reach_proof.py
 - name: changed_before_any_age
   file: config/arbiter.yaml
   about: a change a hundred days ago counts as just before
@@ -82,6 +85,9 @@ mutants:
     if False:
                             continue
   source: review
+  tests:
+  - tests/test_stage3_reach_proof.py
+  - tests/test_hardening.py
 - name: sql_never_corroborates
   file: rules/engine.py
   about: the SQL no longer adds to confidence
@@ -107,11 +113,11 @@ mutants:
   about: a verdict of low confidence goes ahead without a person
   old: or confidence < threshold or bool(asks)
   new: or bool(asks)
-- name: data_wrong_before_ai_wrong
+- name: quarrel_before_bad_table
   file: rules/rules.yaml
-  about: the order of the rules changes
-  old: 'order: [ai_wrong_failed_turn, ai_wrong, data_wrong,'
-  new: 'order: [ai_wrong_failed_turn, data_wrong, ai_wrong,'
+  about: teams that quarrel over a bad table hide that it is bad
+  old: data_wrong, org_disagrees, belief_wrong]
+  new: org_disagrees, data_wrong, belief_wrong]
 - name: data_wrong_without_check
   file: rules/rules.yaml
   about: a bad table is blamed without checking the answer
@@ -146,11 +152,15 @@ mutants:
   about: a cause no admin has approved is acted on
   old: 'if v["sub_cause"] and v["sub_cause"] not in active_sub_causes(store):'
   new: 'if False:'
+  tests:
+  - tests/test_contracts.py
 - name: held_case_goes_on
   file: core/pipeline.py
   about: FRIDAY's hold is ignored
   old: 'if held and v["rule"] != "known_pattern":'
   new: 'if False:'
+  tests:
+  - tests/test_friday.py
 - name: freshness_ignored
   file: agents/lineage/agent.py
   about: a stale table counts as healthy
@@ -166,6 +176,9 @@ mutants:
   about: a table is judged by its state today, not when the answer was given
   old: ctx.platform.asset_health(asset, turn["time"])
   new: ctx.platform.asset_health(asset)
+  tests:
+  - tests/test_stage1_foundation.py
+  - tests/test_hardening.py
 - name: verifier_date_dropped
   file: agents/verifier/agent.py
   about: the check is made against today's data and today's last month
@@ -206,6 +219,10 @@ mutants:
   about: a literal from the SQL enters a finding
   old: found if _PERIOD.fullmatch(found) else "other_value"
   new: found
+  tests:
+  - tests/test_guardrails.py
+  - tests/test_contracts.py
+  - tests/test_hardening.py
 - name: access_error_as_tool_error
   file: agents/diagnoser/agent.py
   about: a refused permission is called a tool error
@@ -221,16 +238,22 @@ mutants:
   about: a failure that a service identity cannot repeat is still blamed on a table
   old: 'if base["judge"] == "pass":'
   new: 'if False:'
+  tests:
+  - tests/test_stage3_reach_proof.py
 - name: missing_page_certain
   file: agents/diagnoser/agent.py
   about: a guess by elimination is stated with near certainty
   old: '"asset": target, "experiment": "ontology_lookup"}, ev, 0.6, cost)'
   new: '"asset": target, "experiment": "ontology_lookup"}, ev, 0.9, cost)'
+  tests:
+  - tests/test_stage3_reach_proof.py
 - name: window_match_is_metric
   file: agents/diagnoser/agent.py
   about: the two coincidence tests name each other's cause
   old: (("time_window", "wrong_time_window", "window_match"), ("neighbor_metric", "wrong_metric_definition", "metric_match"))
   new: (("time_window", "wrong_metric_definition", "window_match"), ("neighbor_metric", "wrong_time_window", "metric_match"))
+  tests:
+  - tests/test_stage3_reach_proof.py
 - name: negative_sign_lost
   file: core/util.py
   about: a loss is read as a profit
@@ -248,6 +271,8 @@ mutants:
   about: one rerun decides instead of a majority of three
   old: n = int(ctx.cfg.threshold("reruns_per_variant", 3))
   new: n = 1
+  tests:
+  - tests/test_stage3_reach_proof.py
 - name: error_judged_unknown
   file: agents/base.py
   about: a rerun that failed counts as right
@@ -257,16 +282,24 @@ mutants:
   new: |2-
         if answer.status != "ok":
             return "pass"
+  tests:
+  - tests/test_stage3_reach_proof.py
 - name: free_text_accepted
   file: board/findings.py
   about: a finding may hold any text
   old: '            _check(shape[k], k, v)'
   new: '            pass'
+  tests:
+  - tests/test_guardrails.py
+  - tests/test_contracts.py
 - name: unknown_field_accepted
   file: board/findings.py
   about: a finding may hold fields nobody declared
   old: '            if k not in shape:'
   new: '            if False:'
+  tests:
+  - tests/test_guardrails.py
+  - tests/test_contracts.py
 - name: sends_while_stopped
   file: core/approvals.py
   about: fixes leave while the stop is on
@@ -276,6 +309,8 @@ mutants:
   new: |-
     if not cfg.flag("outbound"):
             return fix
+  tests:
+  - tests/test_stage5_living.py
 - name: sends_while_outbound_off
   file: core/approvals.py
   about: fixes leave although outbound was never switched on
@@ -285,26 +320,38 @@ mutants:
   new: |-
     if controls.halted(store):
             return fix
+  tests:
+  - tests/test_stage2_verdicts.py
 - name: second_decision_taken
   file: core/approvals.py
   about: a decision can be taken twice, or on a draft that already left
   old: 'if fix["state"] != "awaiting_approval":'
   new: 'if False:'
+  tests:
+  - tests/test_stage2_verdicts.py
+  - tests/test_hardening.py
 - name: short_reason_accepted
   file: core/approvals.py
   about: an approval needs no written reason
   old: 'if len((reason or "").strip()) < MIN_REASON:'
   new: 'if False:'
+  tests:
+  - tests/test_stage2_verdicts.py
+  - tests/test_hardening.py
 - name: retry_of_anything
   file: core/approvals.py
   about: a rejected fix can be sent again
   old: 'if not fix or fix["state"] != "failed":'
   new: 'if not fix:'
+  tests:
+  - tests/test_hardening.py
 - name: retries_for_ever
   file: core/approvals.py
   about: a send that keeps failing is repeated for ever
   old: 0 < tries < MAX_HANDOFF_TRIES
   new: 0 < tries
+  tests:
+  - tests/test_hardening.py
 - name: old_verdict_stays
   file: core/pipeline.py
   about: two verdicts are live on one case
@@ -315,36 +362,54 @@ mutants:
   about: a case whose fix was rejected waits for nobody
   old: 'if any(f["state"] == "rejected" for f in primaries):'
   new: 'if False:'
+  tests:
+  - tests/test_stage2_verdicts.py
 - name: rejection_moves_nothing
   file: core/approvals.py
   about: a rejection leaves its case where it was
   old: '    nudge(store, fix["case_id"])        # a rejection moves'
   new: '    # a rejection moves'
+  tests:
+  - tests/test_stage2_verdicts.py
+  - tests/test_hardening.py
 - name: auto_without_proof
   file: core/approvals.py
   about: auto mode sends a fix that failed its proof
   old: ok = proof.get("status") == "passed"
   new: ok = True
+  tests:
+  - tests/test_stage5_living.py
 - name: auto_after_failure
   file: core/approvals.py
   about: auto mode repeats what did not hold
   old: '"name": "first_attempt", "ok": not failed_before'
   new: '"name": "first_attempt", "ok": True'
+  tests:
+  - tests/test_stage5_living.py
+  - tests/test_hardening.py
 - name: regressions_ignored
   file: core/fixes.py
   about: a fix that breaks other questions passes its proof
   old: '"passed" if improved and bench["regressions"] == 0 else "failed"'
   new: '"passed" if improved else "failed"'
+  tests:
+  - tests/test_stage3_reach_proof.py
+  - tests/test_stage5_living.py
 - name: no_gain_passes
   file: core/fixes.py
   about: a fix that changes nothing passes its proof
   old: improved = failing["after_pass"] > failing["before_pass"]
   new: improved = failing["after_pass"] >= failing["before_pass"]
+  tests:
+  - tests/test_stage3_reach_proof.py
 - name: silence_is_success
   file: core/fixes.py
   about: too few answers after a fix are judged all the same
   old: 'if len(after) < 3:'
   new: 'if len(after) < 0:'
+  tests:
+  - tests/test_stage5_living.py
+  - tests/test_depth.py
 - name: superseded_precedent_used
   file: rules/precedents.py
   about: a ruling that was replaced still decides
@@ -359,22 +424,32 @@ mutants:
   about: an overturned verdict is learned as the truth
   old: 'if v["reviewer"] and v["review_outcome"] == "confirmed":'
   new: 'if v["reviewer"]:'
+  tests:
+  - tests/test_friday.py
 - name: review_outside_review
   file: core/review.py
   about: a verdict can be reviewed at any moment
   old: 'if case is None or case["state"] != "review":'
   new: 'if case is None:'
+  tests:
+  - tests/test_stage2_verdicts.py
+  - tests/test_hardening.py
 - name: small_team_named
   file: agents/tracer/agent.py
   about: a team of fewer than five people is named
   old: |2
             down = {privacy.safe_team(store, t, floor) for t in down}
   new: ''
+  tests:
+  - tests/test_hardening.py
 - name: lease_not_checked
   file: core/queue.py
   about: two workers hold the same case
   old: 'if mine and mine["lease_owner"] == token:      # another'
   new: 'if mine:      # another'
+  tests:
+  - tests/test_scale.py
+  - tests/test_hardening.py
 - name: never_set_aside
   file: core/queue.py
   about: a case that keeps failing is tried for ever
@@ -384,3 +459,5 @@ mutants:
   new: |2-
         dead = False
         wait
+  tests:
+  - tests/test_scale.py

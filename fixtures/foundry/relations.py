@@ -95,6 +95,7 @@ def _other(name):
 
 RELATIONS: dict[str, Relation] = {
     "renamed_company": Relation("another company's names over the same rows", lambda s, r: replace(s, company=(s.company + WORLDS * r.randint(1, 11)) % (WORLDS * 12)), exactly),
+    "another_company": Relation("another company: other names for its columns too, and other rows", lambda s, r: replace(s, company=(s.company + r.randint(1, WORLDS - 1)) % (WORLDS * 12)), unchanged),
     "other_amounts": Relation("the same rows, with larger or smaller amounts", lambda s, r: replace(s, scale=(s.scale + r.randint(1, 4)) % 5), exactly),
     "rows_in_another_order": Relation("intake reads the same rows in another order", _shuffled, exactly),
     "two_batches": Relation("the same rows land in two runs of intake", _in_two, exactly),
@@ -104,6 +105,8 @@ RELATIONS: dict[str, Relation] = {
     "answer_reworded": Relation("the same figure in another sentence", _other("wording"), unchanged),
     "figure_reformatted": Relation("the same figure in another number style", _other("number"), unchanged),
     "question_reworded": Relation("the same question in other words", _other("question"), unchanged),
+    "investigated_later": Relation("the case is worked three days later, when the tables have been put right", lambda s, r: replace(s, delay=0 if s.delay else 72), unchanged, "8",
+                                    base=("control", "right_answer", "fault_and_bad_table", "upstream", "harmless_change")),
     "stale_table_added": Relation("an unrelated stale table is cited too", lambda s, r: replace(s, decoy="stale_unrelated"), _no_surer, base=("control", "proposed_causes", "two_faults")),
     "fault_removed": Relation("the same question without its fault", lambda s, r: replace(s, faults=(), page="found", definitions=1, conversation="single"), _nobody_blamed, base=("control", "proposed_causes", "two_faults", "unmodelled")),
 }
@@ -128,9 +131,9 @@ def pairs(name: str, n: int, seed: int = 0):
     return out
 
 
-def broken(name: str, n: int, seed: int = 0, reruns: bool = False, rules: str = "current") -> tuple[int, list[dict]]:
-    """How many pairs were tried, and those that break the relation."""
-    rel, found, tried = RELATIONS[name], [], pairs(name, n, seed)
+def broken(name: str, n: int, seed: int = 0, reruns: bool = False, rules: str = "current", part: int = 0, of: int = 1) -> tuple[int, list[dict]]:
+    """How many pairs were tried, and those that break the relation. `part` of `of` takes a share of the same pairs."""
+    rel, found, tried = RELATIONS[name], [], pairs(name, n, seed)[part::of]
     for s, after in tried:
         a = harness.run(s, reruns, rules)
         b = harness.run(after, reruns, rules) if isinstance(after, Scenario) else harness.run(s, reruns, rules, **after)

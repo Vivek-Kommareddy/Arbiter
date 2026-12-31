@@ -11,7 +11,8 @@ def test_the_planted_faults_are_distinct_and_still_have_a_place_in_the_code(not_
     assert sum(m.get("source") == "review" for m in MUTANTS) == 12
     gone = []
     for m in MUTANTS:
-        assert set(m) <= {"name", "file", "about", "old", "new", "source", "survives"} and m["about"] and m["old"] != m["new"], m["name"]
+        assert set(m) <= {"name", "file", "about", "old", "new", "source", "tests", "survives"} and m["about"] and m["old"] != m["new"], m["name"]
+        assert all((mutate.ROOT / f).exists() for f in m.get("tests") or []), m["name"]
         path = mutate.ROOT / m["file"]
         if not path.exists() or mutate.planted(path.read_text(), m) is None:
             gone.append(m["name"])

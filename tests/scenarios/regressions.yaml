@@ -1,0 +1,141 @@
+# The regression library, part one: every defect the foundry found, made as small as it gets. Part two is held.json.
+# `open: true` means it still goes wrong and nobody is asked: it is reported as NOT MET and is expected to fail. A defect that
+# is fixed is closed for good with `python -m fixtures.foundry.run --close-fixed`; one that is closed may never come back.
+measured: '2026-12-31'
+defects:
+- name: figure_after_the_date
+  about: "A date in the sentence is read as the answer's figure, so a right answer is called wrong"
+  open: true
+  scenario: {"company": 49, "wording": "as_of"}
+- name: figure_after_a_date_range
+  about: "The first number of a date range is read as the figure"
+  open: true
+  scenario: {"company": 11, "wording": "range_note"}
+- name: thirty_days_is_not_the_figure
+  about: "The 30 of 'in the last 30 days' is read as the figure"
+  open: true
+  scenario: {"company": 67, "window": "last_30_days"}
+- name: bare_table_name
+  about: "The same certified table written without its catalogue is called a wrong source"
+  open: true
+  scenario: {"faults": [{"how": "neighbour", "kind": "measure"}], "sql": "bare_table"}
+- name: group_by_all_total
+  about: "A sum of grouped sums is called a wrong measure"
+  open: true
+  scenario: {"metric": "row_count", "sql": "group_by_all", "window": "last_30_days"}
+- name: missing_page_called_wrong_metric
+  about: "No definition page exists, and the case is called a wrong metric"
+  open: true
+  scenario: {"faults": [{"how": "neighbour", "kind": "knowledge"}], "page": "absent"}
+- name: wrong_join_called_wrong_source
+  about: "Lines counted twice by a join are called a wrong source"
+  open: true
+  scenario: {"faults": [{"how": "lines", "kind": "join"}], "sql": "bare_table"}
+- name: wrong_aggregate_called_wrong_metric
+  about: "A wrong aggregate is called a wrong metric"
+  open: true
+  scenario: {"faults": [{"how": "other", "kind": "aggregate"}], "metric": "customers"}
+- name: missing_status_filter
+  about: "A missing status filter is given another cause"
+  open: true
+  scenario: {"company": 58, "faults": [{"how": "no_status", "kind": "filter"}]}
+- name: other_segment
+  about: "An answer about another segment is called a wrong period"
+  open: true
+  scenario: {"company": 67, "faults": [{"how": "other_segment", "kind": "filter"}], "segment": "region"}
+- name: source_and_measure
+  about: "A wrong source and a wrong measure: only the source is named"
+  open: true
+  scenario: {"faults": [{"how": "neighbour", "kind": "measure"}, {"how": "legacy", "kind": "source"}]}
+- name: agent_and_measure
+  about: "A wrong agent and a wrong measure: only the agent is named"
+  open: true
+  scenario: {"faults": [{"how": "desk", "kind": "agent"}, {"how": "neighbour", "kind": "measure"}]}
+- name: agent_and_stale_table
+  about: "A wrong agent over a stale table: the table is dropped"
+  open: true
+  scenario: {"faults": [{"how": "desk", "kind": "agent"}, {"how": "quarter", "kind": "stale"}]}
+- name: source_and_duplicates
+  about: "A raw source over rows loaded twice: the rows are dropped"
+  open: true
+  scenario: {"faults": [{"how": "quarter", "kind": "duplicates"}, {"how": "raw", "kind": "source"}]}
+- name: period_and_unit
+  about: "A wrong period and a wrong unit: the unit is dropped"
+  open: true
+  scenario: {"company": 22, "faults": [{"how": "thousands", "kind": "unit"}, {"how": "to_date", "kind": "window"}]}
+- name: two_definitions_called_ai_wrong
+  about: "Two certified definitions, and the AI is blamed for using one of them"
+  open: true
+  scenario: {"definitions": 2, "faults": [{"how": "other", "kind": "definition"}]}
+- name: checker_reads_another_period
+  about: "The checker answers for another period and the right answer is called wrong"
+  open: true
+  scenario: {"checker": "other_period", "company": 52}
+- name: checker_off_by_a_factor
+  about: "The checker is off by a constant factor and the right answer is called wrong"
+  open: true
+  scenario: {"checker": "factor_1_1", "sql": "bare_table"}
+- name: reload_is_not_damage
+  about: "The table was rebuilt with the same rows, and is blamed"
+  open: true
+  scenario: {"change": "reload"}
+- name: new_column_is_not_damage
+  about: "A column was added to the table, and the table is blamed"
+  open: true
+  scenario: {"change": "add_column"}
+- name: restore_is_not_damage
+  about: "The table was restored to what it was, and is blamed"
+  open: true
+  scenario: {"change": "restore"}
+- name: unrelated_stale_table
+  about: "A stale table that has nothing to do with the figure is blamed for it"
+  open: true
+  scenario: {"decoy": "stale_unrelated"}
+- name: stale_three_steps_up
+  about: "The stale table is three steps upstream, and another one is blamed"
+  open: true
+  scenario: {"decoy": "stale_unrelated", "faults": [{"how": "depth_3", "kind": "upstream_stale"}]}
+- name: side_column_is_not_the_origin
+  about: "A stale table feeds only a comment column, and is blamed for the figure"
+  open: true
+  scenario: {"decoy": "stale_side_column", "faults": [{"how": "depth_1", "kind": "upstream_stale"}]}
+- name: currency_is_outside_the_list
+  about: "Currencies are not converted, which no cause covers: it is given a cause from the list"
+  open: true
+  scenario: {"company": 1, "faults": [{"how": "currency", "kind": "unmodelled"}]}
+- name: person_sees_other_rows
+  about: "The person is allowed to see fewer rows, and the right answer is called wrong"
+  open: true
+  scenario: {"access": "row_filter", "company": 49}
+- name: dropped_segment
+  about: "The segment that was asked for is missing from the SQL, and the period is blamed"
+  open: true
+  scenario: {"company": 35, "faults": [{"how": "no_segment", "kind": "filter"}], "segment": "region"}
+- name: dropped_segment_page_missed
+  about: "The segment is dropped and the page was not found: a missing page is blamed"
+  open: true
+  scenario: {"faults": [{"how": "no_segment", "kind": "filter"}], "page": "missed", "segment": "tier"}
+- name: window_with_page_missed
+  about: "The page exists but was not found, and is called missing"
+  open: true
+  scenario: {"faults": [{"how": "missing", "kind": "window"}], "page": "missed"}
+- name: thousands_called_a_wrong_period
+  about: "The figure is stated in thousands, and the period is blamed"
+  open: true
+  scenario: {"company": 8, "faults": [{"how": "thousands", "kind": "unit"}]}
+- name: lost_context_called_a_wrong_period
+  about: "A follow-up forgot the segment, and the period is blamed"
+  open: true
+  scenario: {"company": 56, "conversation": "follow_up", "faults": [{"how": "segment", "kind": "context"}], "segment": "region"}
+- name: renamed_column_in_a_step
+  about: "A column renamed in a first step of the SQL is called a wrong measure"
+  open: true
+  scenario: {"faults": [{"how": "rolling", "kind": "window"}], "sql": "renamed"}
+- name: european_figure
+  about: "A figure written 1.234.567,89 is misread and the wrong cause follows"
+  open: true
+  scenario: {"company": 31, "faults": [{"how": "most", "kind": "stale"}], "number": "european"}
+- name: agent_and_sparse_context
+  about: "The wrong agent answered, and with little context the period is blamed"
+  open: true
+  scenario: {"clock": "leap_day", "company": 1, "context": "sparse", "faults": [{"how": "desk", "kind": "agent"}], "segment": "region", "window": "last_quarter"}

@@ -4,10 +4,11 @@
     python -m jobs.mutate --only quality_check_removed --full
 
 Takes the faults of tests/mutants.yaml one at a time. Each is put into a fresh copy of the code outside the repository,
-and the tests run there and stop at the first failure. The quick tests run first; with `--full` a fault they miss meets
-the whole suite. A fault that no test notices survives, and needs a written reason (`survives`) in that file.
+and the tests run there and stop at the first failure: the scenario tests, and the test files the fault names. With
+`--full` a fault they miss meets the whole suite. A fault that no test notices survives, and needs a written reason (`survives`) in that file.
 
-Only a failing test counts as noticing. Code that cannot be imported, a fault whose place in the code is gone, and a suite
+Only a failing test counts as noticing, and the tests of defects that are still open are left out: a fault that happens to
+hide a known defect has not been noticed. Code that cannot be imported, a fault whose place in the code is gone, and a suite
 that already fails without any fault are reported as such and count for nothing. Needs no workspace and no network.
 """
 from __future__ import annotations
@@ -28,8 +29,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tests" / "mutants.yaml"
-QUICK = [["tests/scenarios/test_foundry_held.py"], ["tests/scenarios/test_foundry_sequences.py", "tests/test_contracts.py", "tests/test_friday.py", "tests/test_guardrails.py"],
-         ["tests/test_stage1_foundation.py", "tests/test_stage2_verdicts.py", "tests/test_stage3_reach_proof.py", "tests/test_hardening.py"]]
+QUICK = [["tests/scenarios/test_foundry_rules.py"], ["tests/scenarios/test_foundry_held.py", "-k", "not defect"]]        # then the files a fault names, then:
+SLOWER = [["tests/scenarios/test_foundry_sequences.py"]]
 LEAVE = shutil.ignore_patterns("node_modules", ".git", "__pycache__", ".pytest_cache", "screens", "screenshots", "dist", "*.db")
 NEEDED = 0.95
 CAUGHT = ("killed", "hung")
@@ -58,8 +59,10 @@ def _pytest(where: str, files: list[str], seconds: float) -> tuple[str, str]:
     return ("green", "") if r.returncode == 0 else ("broken", why)
 
 
-def trial(m: dict | None, steps: list[list[str]], seconds: float) -> dict:
-    """One fault (or none, to see that the suite is green without one)."""
+def trial(m: dict | None, full: bool, seconds: float, also: list[str] = ()) -> dict:
+    """One fault (or none, to see that every test used is green without one)."""
+    named = list(m.get("tests") or []) if m else list(also)
+    steps = QUICK + ([named] if named else []) + SLOWER + ([["tests"]] if full else [])
     out, began, where = {"name": m["name"] if m else "no fault", "source": (m or {}).get("source"), "about": (m or {}).get("about", "")}, time.time(), tempfile.mkdtemp(prefix="arbiter-mutant-")
     try:
         copy = Path(where) / "code"
@@ -96,14 +99,13 @@ def main(argv=None) -> int:
     mutants = [m for m in load() if not o.only or m["name"] in o.only]
     if o.only and len(mutants) != len(set(o.only)):
         a.error("no such fault: " + ", ".join(sorted(set(o.only) - {m["name"] for m in mutants})))
-    steps = QUICK + ([["tests"]] if o.full else [])
-    clean = trial(None, steps, o.seconds)
+    clean = trial(None, o.full, o.seconds, sorted({f for m in mutants for f in m.get("tests") or []}))
     if clean["result"] != "survived":
         print(f"the tests do not pass without any fault, so nothing can be learned: {clean['result']} {clean['why']}")
         return 2
     results = []
     with ThreadPoolExecutor(o.jobs) as pool:
-        for r in pool.map(lambda m: trial(m, steps, o.seconds), mutants):
+        for r in pool.map(lambda m: trial(m, o.full, o.seconds), mutants):
             results.append(r)
             print(f"{r['result']:9} {r['name']:36} {r.get('seconds', 0):>6}s  {r['why'][:120]}", flush=True)
     rep = {"measured": date.today().isoformat(), "suite": "whole" if o.full else "quick", "clean_seconds": clean["seconds"], **summary(results), "results": results}
