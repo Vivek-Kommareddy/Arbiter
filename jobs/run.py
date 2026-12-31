@@ -15,6 +15,7 @@ from agents.auditor import agent as auditor  # noqa: E402
 from agents.librarian import agent as librarian  # noqa: E402
 from agents.sentinel import agent as sentinel  # noqa: E402
 from board import grants  # noqa: E402
+from board.schema import SCHEMA_VERSION  # noqa: E402
 from core import benchmark, fixes, gate, ledger, living, pipeline  # noqa: E402
 from core.config import Config, effective  # noqa: E402
 from core.platform import get_platform  # noqa: E402
@@ -22,7 +23,6 @@ from core.store import open_store  # noqa: E402
 from intake import pipeline as intake  # noqa: E402
 
 
-SCHEMA_VERSION = 3      # raise when board/schema.py changes; the setup job must run before the new code does
 log = logging.getLogger("arbiter")
 
 
@@ -90,7 +90,8 @@ def job(name: str, store, cfg) -> dict:
         added = store.ensure_schema()       # creates what is missing and adds new columns; never drops or rewrites
         from core.log import set_setting
         set_setting(store, "schema.version", {"version": SCHEMA_VERSION, "columns_added": added}, "install")
-        return {"tables": "ready", "schema_version": SCHEMA_VERSION, "columns_added": added, "installed": install_settings(store, cfg), "grants": grants.statements(eff)}
+        from core import learning
+        return {"tables": "ready", "schema_version": SCHEMA_VERSION, "columns_added": added, "memory_rebuilt": learning.upgrade(store, eff), "installed": install_settings(store, cfg), "grants": grants.statements(eff)}
     if name == "gate":
         return gate.check(store, cfg)
     if name == "intake":

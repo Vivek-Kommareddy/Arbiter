@@ -1,19 +1,34 @@
-# A proposed rule set for the champion and challenger comparison (Operations, Compare).
-# It is replayed over past cases and compared with the live rules; it decides nothing.
-# This example tries the data rule before the AI rule, to see how many verdicts would move.
-version: "2026.12-challenger-1"
+# Rule set 2: a proposal. It decides nothing until an admin approves it after a scored replay.
+# Operations, Compare replays it over past cases beside the live rules (rules/rules.yaml).
+#
+# What it changes: an unhealthy table is blamed only when it is shown to change the figure; an answer that
+# follows another certified definition is a disagreement, not an error; a right figure with a wrong unit is the
+# AI's error; nothing is called wrong where a policy may limit who sees what; and a cause found by elimination
+# or by a matching figure always goes to a person.
+#
+# Derived names: `.material` means material is yes. `.affects` means affects_measure is not no.
+# `definition_match.other` means a non-default definition matches the answer and the default does not.
+version: "2027.01-2"
 # Rules are tried in this order; the first whose evidence is on the board fires.
-order: [ai_wrong_failed_turn, data_wrong, ai_wrong, org_disagrees, belief_wrong]
+order: [ai_wrong_failed_turn, org_other_definition, ai_wrong, ai_wrong_presentation, data_wrong, org_disagrees, belief_wrong]
 rules:
   ai_wrong_failed_turn:
     verdict: ai_wrong
     needs: [context_cause.status]          # the turn failed outright: access gap, tool error or timeout
+  org_other_definition:
+    verdict: org_disagrees
+    needs: [definition_match.other]
   ai_wrong:
     verdict: ai_wrong
     needs: [answer_incorrect, context_cause]
+    not: [visibility_scoped.affects]
+  ai_wrong_presentation:
+    verdict: ai_wrong
+    sub_cause: presentation_error
+    needs: [unit_or_scale_mismatch.wrong]
   data_wrong:
     verdict: data_wrong
-    needs: [answer_correct, source_unhealthy]
+    needs: [answer_correct, source_unhealthy.material]
   org_disagrees:
     verdict: org_disagrees
     needs_any: [rating_split.team_lines, dual_definition]
@@ -21,7 +36,9 @@ rules:
   belief_wrong:
     verdict: belief_wrong
     needs: [answer_correct, source_healthy, stated_expectation]
-    not: [source_unhealthy]
+    not: [source_unhealthy, visibility_scoped.affects]
+# Any of these on the board sends the verdict to a person. A plus sign means both.
+review_if: [context_cause.elimination, context_cause.coincidence, check_conflict, intermittent, answer_unverifiable+rating_split.team_lines]
 confidence:
   corroboration_bonus: 0.04     # each further finding that agrees
   contradiction_penalty: 0.15   # each finding that disagrees

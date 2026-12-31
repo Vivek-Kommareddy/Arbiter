@@ -5,6 +5,8 @@ from pathlib import Path
 
 import yaml
 
+from core.reasoning import other_definition
+
 RULES_PATH = Path(__file__).with_name("rules.yaml")
 
 
@@ -12,10 +14,32 @@ def load_rules(path=None) -> dict:
     return yaml.safe_load(Path(path or RULES_PATH).read_text())
 
 
-def _board(findings: list[dict]) -> dict[str, dict]:
-    """The latest finding of each claim type, plus the derived evidence names rules use."""
-    b: dict[str, dict] = {}
+def active_rules(store) -> dict:
+    """The rule set that decides today. Until a rule set can be approved in the app, that is the file."""
+    return load_rules()
+
+
+class Board(dict):
+    """The latest finding of each claim type, plus the derived evidence names rules use.
+
+    `lists` keeps every finding of a claim: a case can have several causes, several unhealthy tables and several
+    differences in its SQL, and one entry per claim would silently drop all but the last."""
+
+    def __init__(self):
+        super().__init__()
+        self.lists: dict[str, list[dict]] = {}
+
+    def some(self, name: str, claim: str, test) -> None:
+        """Put `name` on the board when any finding of `claim` passes the test."""
+        hit = next((v for v in self.lists.get(claim, []) if test(v)), None)
+        if hit:
+            self[name] = hit
+
+
+def _board(findings: list[dict]) -> Board:
+    b = Board()
     for f in findings:
+        b.lists.setdefault(f["claim"], []).append({**(f["value"] or {}), "_confidence": f["confidence"]})
         if f["claim"] == "context_cause" and "context_cause" in b and b["context_cause"]["_confidence"] > f["confidence"]:
             continue      # two agents named a cause: the better-evidenced one stands
         b[f["claim"]] = {**(f["value"] or {}), "_confidence": f["confidence"]}
@@ -31,13 +55,22 @@ def _board(findings: list[dict]) -> dict[str, dict]:
     exp = b.get("stated_expectation")
     if exp and exp.get("direction") in (None, "none"):
         b.pop("stated_expectation")
+    # What rule set 2027.01-2 asks for (rules/challenger.yaml). The live rules use none of these.
+    for basis in ("elimination", "coincidence"):
+        if cause and cause.get("basis") == basis:
+            b["context_cause." + basis] = cause
+    b.some("source_unhealthy.material", "source_unhealthy", lambda v: v.get("material") == "yes")
+    b.some("visibility_scoped.affects", "visibility_scoped", lambda v: v.get("affects_measure") != "no")
+    b.some("unit_or_scale_mismatch.wrong", "unit_or_scale_mismatch", lambda v: v.get("stated") == "wrong")
+    if other_definition(b.lists.get("definition_match", [])):
+        b.some("definition_match.other", "definition_match", lambda v: v.get("matches"))
     return b
 
 
 def _expectation_agrees(b: dict) -> bool | None:
     """Does the person's stated expectation point the same way as the Verifier's correction?"""
     exp, wrong = b.get("stated_expectation"), b.get("answer_incorrect")
-    if not exp or not wrong or exp.get("direction") not in ("higher", "lower"):
+    if not exp or not wrong or exp.get("direction") not in ("higher", "lower") or wrong.get("verified_value") is None or wrong.get("answer_value") is None:
         return None
     truth_is_higher = wrong["verified_value"] > wrong["answer_value"]
     return truth_is_higher == (exp["direction"] == "higher")
@@ -45,8 +78,13 @@ def _expectation_agrees(b: dict) -> bool | None:
 
 def decide(findings: list[dict], rules: dict | None = None, precedents: list[dict] | None = None,
            review_threshold: float = 0.7) -> dict:
+    """The first rule whose evidence is on the board gives the verdict.
+
+    `contributing` (every cause the evidence carries) and `basis` are part of the result's shape and still empty.
+    `review_reasons` names the rule set's own `review_if` conditions that hold; the live rules have none."""
     rules = rules or load_rules()
     b = _board(findings)
+    asks = [c for c in rules.get("review_if") or [] if all(n in b for n in c.split("+"))]
     conf = rules.get("confidence", {})
     precedents = precedents or []
     cited = [p["precedent_id"] for p in precedents]
@@ -54,7 +92,7 @@ def decide(findings: list[dict], rules: dict | None = None, precedents: list[dic
     binding = next((p for p in precedents if p.get("binding") and p.get("state") == "active"), None)
     if binding:
         return _result(binding["verdict"], binding.get("sub_cause"), conf.get("binding_precedent", 0.95), "binding_precedent",
-                       rules, cited, ["precedent"], [], review_threshold)
+                       rules, cited, ["precedent"], [], review_threshold, asks)
 
     for name in rules["order"]:
         rule = rules["rules"][name]
@@ -100,18 +138,19 @@ def decide(findings: list[dict], rules: dict | None = None, precedents: list[dic
         same = [p for p in precedents if p.get("verdict") == verdict]
         if same:
             confidence += conf.get("precedent_bonus", 0.03)
-        sub = b["context_cause"].get("sub_cause") if verdict == "ai_wrong" else None
-        return _result(verdict, sub, confidence, name, rules, cited, support, against, review_threshold)
+        sub = rule.get("sub_cause") or b.get("context_cause", {}).get("sub_cause") if verdict == "ai_wrong" else None
+        return _result(verdict, sub, confidence, name, rules, cited, support, against, review_threshold, asks)
 
-    return _result("unresolved", None, 0.3, "none", rules, cited, [], [], review_threshold)
+    return _result("unresolved", None, 0.3, "none", rules, cited, [], [], review_threshold, asks)
 
 
-def _result(verdict, sub, confidence, rule, rules, cited, support, against, threshold) -> dict:
+def _result(verdict, sub, confidence, rule, rules, cited, support, against, threshold, asks) -> dict:
     confidence = round(max(0.05, min(0.99, confidence)), 3)
-    review = verdict in rules.get("always_review", []) or confidence < threshold
+    review = verdict in rules.get("always_review", []) or confidence < threshold or bool(asks)
     return {"verdict": verdict, "sub_cause": sub, "confidence": confidence, "rule": rule,
             "rules_version": rules.get("version", "?"), "precedents": cited,
-            "support": {"for": support, "against": against}, "needs_review": review}
+            "support": {"for": support, "against": against}, "needs_review": review,
+            "contributing": [], "basis": None, "review_reasons": asks}
 
 
 def follow_up_would_decide(findings: list[dict]) -> bool:

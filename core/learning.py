@@ -27,6 +27,8 @@ from core import reasoning, util
 from core.log import activity, set_setting, setting
 
 ACTOR = "friday"
+MEMORY_VERSION = 2          # raise it when the variables or the meaning of the counts change: memory is then rebuilt from the cases
+COUNTED = ("prior", "likelihood", "calibration", "playbook", "lesson", "absorbed")      # everything `absorb` writes
 CONFIRMED = ("handed_off", "watching", "confirmed")
 
 
@@ -73,8 +75,12 @@ def implied(finding: dict) -> list[str] | None:
         return ["ai_wrong:" + v["sub_cause"]]
     if c == "source_unhealthy":
         return ["data_wrong"]
-    if c == "sql_diff" and v.get("kind") in ("source", "measure", "window", "agent"):
-        return ["ai_wrong:" + {"source": "wrong_source", "measure": "wrong_metric_definition", "window": "wrong_time_window", "agent": "wrong_agent"}[v["kind"]]]
+    if c == "sql_diff" and v.get("kind") in reasoning.SQL_CAUSES:
+        return ["ai_wrong:" + reasoning.SQL_CAUSES[v["kind"]]]
+    if c == "unit_or_scale_mismatch" and v.get("stated") == "wrong":
+        return ["ai_wrong:presentation_error"]
+    if c in ("context_lost", "context_overcarried"):
+        return ["ai_wrong:lost_context"]
     if c == "deep_dive" and v.get("outcome") == "supports":
         return [v.get("hypothesis")]
     if c == "dual_definition":
@@ -83,11 +89,11 @@ def implied(finding: dict) -> list[str] | None:
 
 
 def signature(outcomes: dict) -> str:
-    keep = ("status", "verifier", "forensic", "cause", "source", "definitions", "expectation", "split")
+    keep = ("status", "verifier", "forensic", "context", "units", "reconcile", "definition", "repair", "variation", "cause", "source", "definitions", "expectation", "split")
     return "|".join(f"{k}={outcomes[k]}" for k in keep if k in outcomes)
 
 
-def absorb(store, cfg, case_id: str) -> dict | None:
+def absorb(store, cfg, case_id: str, quiet: bool = False) -> dict | None:
     """Fold one confirmed case into memory. Safe to call again: a case is counted once, and re-counted if its truth changes."""
     case = store.get("cases", case_id)
     known = truth_for(store, case) if case else None
@@ -96,8 +102,7 @@ def absorb(store, cfg, case_id: str) -> dict | None:
     truth, how = known
     before = _get(store, "absorbed", case_id, None)
     findings = store.select("findings", {"case_id": case_id}, order="created_at asc")
-    turn = store.get("turns", case["turn_id"]) or {}
-    outcomes = reasoning.observe(findings, turn)
+    outcomes = reasoning.observe(findings, store.get("turns", case["turn_id"]))       # a turn past retention settles nothing
     record = {"truth": truth, "domain": case["domain"] or "*", "outcomes": outcomes,
               "agents": {f["finding_id"]: [f["agent"], round(f["confidence"], 2), truth in (implied(f) or [])] for f in findings if implied(f)}}
     if before == record:
@@ -142,6 +147,8 @@ def absorb(store, cfg, case_id: str) -> dict | None:
         _put(store, "lesson", signature(outcomes) or case_id, {"rule": was["rule"], "said": reasoning.hypothesis_of(was["verdict"], was["sub_cause"]), "truth": truth,
                                                               "cases": sorted(set(_get(store, "lesson", signature(outcomes) or case_id, {}).get("cases", []) + [case_id]))[:20]}, 1.0)
     _put(store, "absorbed", case_id, record, 1.0)
+    if quiet:           # a rebuild says so once, not once per case
+        return record
     n = sum(_get(store, "prior", "*", {}).values())
     messages.post(store, case_id, ACTOR, "all", "learn", {"what": "overturned verdict" if overturned else "confirmed case", "scope": case["domain"] or "all domains", "truth": truth, "n": n, "source": how})
     activity(store, ACTOR, "memory.absorbed", case_id, {"truth": truth, "source": how})
@@ -150,11 +157,31 @@ def absorb(store, cfg, case_id: str) -> dict | None:
 
 def sweep(store, cfg) -> dict:
     """Absorb every confirmed case not yet absorbed, then look for proposals. Run after reviews and nightly."""
+    upgrade(store, cfg)
     done = 0
     for case in store.select("cases"):
         if absorb(store, cfg, case["case_id"]):
             done += 1
     return {"absorbed": done, "proposals": propose(store, cfg), "memory": store.count("memory")}
+
+
+def upgrade(store, cfg) -> int | None:
+    """Rebuild memory when it was counted by older code. Older counts hold causes that were counted twice, so they are
+    never carried over: the stored cases are counted again. None when memory is already current. Safe to run again after a stop."""
+    if (setting(store, "memory.version", None) or 0) >= MEMORY_VERSION:
+        return None
+    n = rebuild(store, cfg) if store.count("memory", {"kind": "absorbed"}) else 0
+    set_setting(store, "memory.version", MEMORY_VERSION, ACTOR)
+    return n
+
+
+def rebuild(store, cfg) -> int:
+    """Forget every count and learn again from the cases themselves. A case whose turn is past retention still counts
+    its truth; the experiments it no longer holds are not counted. Returns how many cases were learned from."""
+    store.delete("memory", {"kind": ("in", list(COUNTED))})
+    n = sum(1 for case in store.select("cases", order="opened_at asc") if absorb(store, cfg, case["case_id"], quiet=True))
+    activity(store, ACTOR, "memory.rebuilt", "memory", {"cases": n, "version": MEMORY_VERSION})
+    return n
 
 
 def ceiling(store, agent: str, minimum: int = 8) -> float | None:

@@ -31,8 +31,20 @@ def record(store, case: dict, verdict: dict, decision: str, binding: bool = Fals
     store.insert("precedents", {
         "precedent_id": pid, "pattern_key": case["pattern_key"], "domain": case.get("domain"), "verdict": verdict["verdict"],
         "sub_cause": verdict.get("sub_cause"), "decision": decision, "binding": binding, "cases": [case["case_id"]],
-        "case_count": 1, "state": "active", "supersedes": supersedes, "decided_at": util.iso(), "last_seen": util.iso()})
+        "case_count": 1, "state": "active", "supersedes": supersedes, "decided_at": util.iso(), "last_seen": util.iso(), "scope": "pattern"})
     activity(store, actor, "precedent.recorded", pid, {"case_id": case["case_id"], "binding": binding})
+    return pid
+
+
+def record_ruling(store, metric: str, domain: str | None, decision: str, by: str, reason: str, effective_from: str | None = None, expires_at: str | None = None) -> str:
+    """Keep a governance ruling on a whole metric, with who made it and when it applies.
+
+    It is on record and decides nothing yet: verdicts still follow rulings on one question pattern (`for_case`)."""
+    pid = util.new_id("prec")
+    store.insert("precedents", {"precedent_id": pid, "pattern_key": None, "domain": domain, "verdict": "org_disagrees", "decision": decision, "binding": True, "cases": [],
+                                "case_count": 0, "state": "active", "decided_at": util.iso(), "last_seen": util.iso(), "scope": "metric", "metric": metric,
+                                "effective_from": effective_from or util.iso(), "expires_at": expires_at})
+    activity(store, by, "precedent.ruling", pid, {"metric": metric, "reason": reason})
     return pid
 
 

@@ -135,7 +135,7 @@ def baseline(store, items: list[dict] | None = None) -> dict | None:
 
 
 def current_setup(store, cfg) -> tuple[dict, float, list[str]]:
-    return engine.load_rules(), cfg.threshold("review_confidence", 0.7), list(setting(store, "rules.always_review", []) or [])
+    return engine.active_rules(store), cfg.threshold("review_confidence", 0.7), list(setting(store, "rules.always_review", []) or [])
 
 
 def run(store, cfg, label: str, subject: str = "current", rules: dict | None = None, threshold: float | None = None, by: str = "evals",

@@ -14,7 +14,7 @@ from rules import engine
 # ---- champion and challenger -----------------------------------------------------
 def champion_challenger(store, challenger: dict, champion: dict | None = None) -> dict:
     """Run a new rule set silently on past cases with known verdicts before it replaces the current one."""
-    champion = champion or engine.load_rules()
+    champion = champion or engine.active_rules(store)
     truth = {}
     for v in store.select("verdicts", order="created_at asc"):
         if v["rule"] == "human_review":
