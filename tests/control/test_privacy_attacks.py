@@ -1,0 +1,281 @@
+"""Can anybody on staff find out who was told they were mistaken?
+
+The attacker reads every screen, in every role, before and after a case is settled, with every filter and search, and
+puts it all together. Instead of listing clever attacks, each small invented organisation is built twice, the same in
+everything but one thing, and every answer of the app is compared byte for byte. What is the same in both worlds
+cannot be found out by any way of joining or subtracting the answers.
+
+  small group    fewer than five people had asked about the subject: the case has another verdict in the second world.
+  large group    five or more had: the verdict may be read, and somebody else of the group asked the question in the
+                 second world, from their own team, channel and conversation. Whoever it is, nothing may differ.
+
+The reviewer who is working a case may see it, and a person who has to decide on its fix reads the verdict without who
+asked. Everybody else is the attacker here.
+"""
+import random
+import re
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from board.cases import priority
+from control.people import DEEP, Api, who
+from control.test_authorisation import POLICY
+from core import util
+from core.log import _refused
+from core.store import SqliteStore
+
+NOW = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
+ROLES = ("reviewer", "approver", "governance", "admin", "none")
+VERDICTS = {"belief_wrong": (None, "explanation", "You were right to ask. The figure was right: the plan had changed."),
+            "data_wrong": (None, "data_incident", "The table was late by nine days."),
+            "org_disagrees": (None, "decision_brief", "Two teams use two definitions."),
+            "ai_wrong": ("wrong_source", "ontology_page", "Use the certified view.")}
+FLOOR = 5
+
+
+class Org:
+    """One small organisation: who is in which team, who asks about what, and the cases that came of it."""
+
+    def __init__(self, seed):
+        r = self.r = random.Random(seed)
+        self.seed = seed
+        self.teams = [f"team_{chr(97 + i)}" for i in range(r.randint(1, 4))]
+        self.people = [{"hash": f"p_{seed % 4096:03x}{i:013x}", "team": r.choice(self.teams), "channel": r.choice(["web", "slack", "teams"])} for i in range(r.randint(3, 26))]
+        self.areas = [f"area_{chr(97 + i)}" for i in range(r.randint(1, 3))]
+        self.asks = {a: r.sample(self.people, min(len(self.people), r.choice([1, 2, 3, 4, 5, 6, 8, 12]))) for a in self.areas}
+        self.turns, self.cases = [], []
+        day = lambda d: util.iso(NOW - timedelta(days=d, minutes=r.randrange(1440)))        # noqa: E731
+        for a in self.areas:                # everybody who asks about an area did so once, early: this much the attacker knows
+            for p in self.asks[a]:
+                self.turns.append(self._turn(p, a, day(r.randint(40, 60)), r.choice(["up", None])))
+        for n in range(r.randint(1, 7)):
+            a = r.choice(self.areas)
+            early = r.random() < 0.25       # some cases are older than most of the group
+            t = self._turn(r.choice(self.asks[a]), a, day(70) if early else day(r.randint(3, 30)), "down")
+            self.turns.append(t)
+            self.cases.append({"n": n, "turn": t, "area": a, "verdict": r.choice(list(VERDICTS)), "state": r.choice(["learn", "learn", "close", "prove", "act", "review"]),
+                               "outcome": r.choice([None, "confirmed", "confirmed"]), "fix": r.choice(["handed_off", "handed_off", "rejected", "awaiting_approval"]), "notice": r.random() < 0.4})
+        if len(self.cases) > 1 and r.random() < 0.6:
+            for c in self.cases:            # a shared belief: the case a cell on the beliefs screen is made of
+                c["verdict"], c["state"] = "belief_wrong", "learn"
+
+    def _turn(self, p, area, at, thumb):
+        n = len(self.turns)
+        return {"id": f"turn_{self.seed:06x}{n:04x}", "p": p, "area": area, "time": at, "thumb": thumb, "conv": f"conv_{p['hash'][-4:]}_{n}", "channel": p["channel"],
+                "q": f"what was revenue number {n} in {area}"}
+
+    def reached(self, case):
+        """How many people had asked about this area when the case was opened."""
+        return len({t["p"]["hash"] for t in self.turns if t["area"] == case["area"] and t["time"] <= case["turn"]["time"]})
+
+    def store(self, blob, settled=True, target=None):
+        """The organisation as tables. Before `target` is settled, its case is still being looked into."""
+        s = SqliteStore(":memory:")
+        s._db.deserialize(blob)
+        s._db.row_factory = sqlite3.Row
+        rows = {k: [] for k in ("turns", "turns_redacted", "signals", "scores", "cases", "verdicts", "fixes", "findings", "recalls", "approvals", "activity_log", "eval_set", "beliefs", "messages", "precedents", "memory")}
+        log = lambda n, at, actor, action, subject, detail: rows["activity_log"].append(                               # noqa: E731
+            {"activity_id": f"act_{self.seed:04x}{n:08x}", "time": at, "actor": actor, "action": action, "subject": subject, "detail": detail, "cost": 0.0})
+        for t in self.turns:
+            base = {"turn_id": t["id"], "time": t["time"], "conversation_id": t["conv"], "channel": t["channel"], "person_hash": t["p"]["hash"], "team": t["p"]["team"], "question": t["q"],
+                    "answer": "It was 5.", "agent": "genie", "status": "ok", "pattern_key": t["q"], "cited_assets": ["main.x.y"]}
+            rows["turns"].append({**base, "sql": "SELECT 5"})
+            rows["turns_redacted"].append({**base, "domain": t["area"]})
+            rows["signals"].append({"turn_id": t["id"], "thumb": t["thumb"]})
+            rows["scores"].append({"turn_id": t["id"], "satisfaction": 0.2 if t["thumb"] == "down" else 0.9})
+        learned = {}
+        for c in self.cases:
+            t, cid = c["turn"], f"case_{self.seed % 65536:04x}{c['n']:08x}"
+            c["id"] = cid
+            done = settled or c is not target
+            sub, ftype, text = VERDICTS[c["verdict"]]
+            at = lambda m, t=t: util.iso(util.parse_ts(t["time"]) + timedelta(minutes=m))                                  # noqa: E731
+            state = c["state"] if done else "investigate"
+            rows["cases"].append({"case_id": cid, "trigger": "thumbs_down", "state": state, "turn_id": t["id"], "turn_ids": [t["id"]], "pattern_key": t["q"], "domain": c["area"], "assets": ["main.x.y"],
+                                  "cause": c["verdict"] if done else None, "sub_cause": sub if done else None, "reach": 2, "impact": 1, "owner": "data team", "planted": False, "reopened": 0,
+                                  "priority": priority(c["verdict"], 2, 1, 1) if done else 1.0, "confidence": 0.9 if done else None, "search": t["q"], "opened_at": at(2), "updated_at": at(9),
+                                  "closed_at": at(9) if state in ("learn", "close") else None})
+            log(c["n"] * 10, at(2), "intake", "case.opened", cid, {"trigger": "thumbs_down", "turn_id": t["id"]})
+            rows["findings"].append({"finding_id": f"fnd_{cid[5:]}", "case_id": cid, "agent": "verifier", "claim": "recomputed", "value": {"verdict": c["verdict"]} if done else {}, "created_at": at(3)})
+            if not done:
+                continue
+            log(c["n"] * 10 + 1, at(5), "diagnoser", "verdict.issued", cid, {"verdict": c["verdict"], "sub_cause": sub, "confidence": 0.9})
+            rows["verdicts"].append({"verdict_id": f"vrd_{cid[5:]}", "case_id": cid, "verdict": c["verdict"], "sub_cause": sub, "confidence": 0.9, "rule": f"rule_{c['verdict']}", "superseded": False,
+                                     "created_at": at(5), "reviewer": "rev.x@example.invalid" if c["outcome"] else None, "review_outcome": c["outcome"], "reviewed_at": at(6) if c["outcome"] else None})
+            fid = f"fix_{cid[5:]}"
+            decided = c["fix"] != "awaiting_approval"
+            rows["fixes"].append({"fix_id": fid, "case_id": cid, "type": ftype, "target": "asker" if ftype == "explanation" else "main.x.y", "title": f"{ftype.replace('_', ' ')}: {text[:20]}", "draft": text,
+                                  "state": c["fix"], "mode": "manual", "approver": "app.x@example.invalid" if decided else None, "reason": "Read and found right." if decided else None,
+                                  "created_at": at(6), "decided_at": at(7) if decided else None, "handed_off_at": at(8) if c["fix"] == "handed_off" else None})
+            log(c["n"] * 10 + 2, at(6), "desk", "fix.submitted", fid, {"type": ftype, "mode": "manual"})
+            if decided:
+                rows["approvals"].append({"approval_id": f"apr_{cid[5:]}", "fix_id": fid, "case_id": cid, "decision": "approved" if c["fix"] == "handed_off" else "rejected", "mode": "manual",
+                                          "approver": "app.x@example.invalid", "shown": {"type": ftype}, "time": at(7)})
+                log(c["n"] * 10 + 3, at(7), "app.x@example.invalid", "fix.approved" if c["fix"] == "handed_off" else "fix.rejected", fid, {"type": ftype})
+            rows["eval_set"].append({"item_id": f"evl_{cid[5:]}", "case_id": cid, "label": c["verdict"], "source": "review", "domain": c["area"], "frozen_at": at(9), "findings": [], "precedents": [], "causes": [], "strength": "reviewer"})
+            rows["beliefs"].append({"belief_id": f"blf_{cid[5:]}", "case_id": cid, "step": 1, "top": c["verdict"], "posterior": {c["verdict"]: 0.9}, "entropy": 0.3, "time": at(4)})
+            rows["messages"].append({"message_id": f"msg_{cid[5:]}", "case_id": cid, "sender": "diagnoser", "recipient": "board", "kind": "claim", "payload": {"verdict": c["verdict"]}, "seq": 1, "time": at(4), "confidence": 0.9, "cost": 0.0})
+            rows["precedents"].append({"precedent_id": f"pre_{cid[5:]}", "pattern_key": t["q"], "domain": c["area"], "verdict": c["verdict"], "sub_cause": sub, "cases": [cid], "case_count": 1,
+                                       "binding": False, "state": "active", "last_seen": at(9), "decided_at": at(9)})
+            truth = {"belief_wrong": "belief_wrong", "data_wrong": "data_wrong", "org_disagrees": "org_disagrees"}.get(c["verdict"], "wrong_source")
+            rows["memory"].append({"memory_id": f"mem_{cid[5:]}", "kind": "absorbed", "scope": cid, "value": {"truth": truth, "domain": c["area"], "outcomes": {}, "agents": {}}, "weight": 1.0, "updated_at": at(9)})
+            for scope in (c["area"], "*"):
+                learned.setdefault(scope, {})
+                learned[scope][truth] = learned[scope].get(truth, 0) + 1
+            if c["notice"]:
+                rows["recalls"].append({"recall_id": f"rcl_{cid[5:]}", "case_id": cid, "turn_id": t["id"], "person_hash": t["p"]["hash"], "impact_tier": 1, "state": "awaiting_signoff",
+                                        "wrong_value": 5.0, "corrected_value": 6.0, "created_at": at(8)})
+        for scope, counts in learned.items():
+            rows["memory"].append({"memory_id": f"mem_{scope}", "kind": "prior", "scope": scope, "value": counts, "weight": float(sum(counts.values())), "updated_at": util.iso(NOW)})
+        for table, new in rows.items():
+            if new:
+                s.insert(table, new)
+        s.insert("settings", {"key": "digest.latest", "updated_at": util.iso(NOW), "updated_by": "librarian", "value": {"date": util.iso(NOW)[:10], "owners": [
+            {"owner": "data team", "opened": len(self.cases), "closed": 0, "waiting_review": 0, "open": 0, "top": [
+                {"case_id": c["case_id"], "cause": c["cause"], "domain": c["domain"], "priority": c["priority"]} for c in sorted(rows["cases"], key=lambda c: (-c["priority"], c["case_id"]))[:3]]}]}})
+        return s
+
+
+# Every screen that needs no id, from the table of routes. A new one is attacked without anybody adding it here.
+SCREENS = sorted(p.removeprefix("/api") for (m, p), _ in POLICY.items() if m == "GET" and "{" not in p and p not in ("/api/known-issues/lookup", "/api/audit/export"))
+ASKED = [f"/cases?cause={v}" for v in VERDICTS] + ["/cases?state=learn", "/cases?page_size=1", "/cases?page_size=1&page=2", "/cases?q=revenue", "/recalls?page_size=200", "/audit?page_size=200", "/audit?action=fix.",
+                                                   "/audit?action=verdict"] + \
+    [f"/search?q={w}&limit=20" for w in ("explanation", "belief", "figure+was+right", "data+incident", "late+by", "revenue", "fix_")] + \
+    [f"/audit?q={w}" for w in ("belief_wrong", "explanation", "data_wrong", "ontology_page")] + ["/audit/export?format=jsonl", "/audit/export?format=csv&q=belief_wrong", "/audit/export?format=csv&q=data"]
+MOVING = re.compile(r'"(?:as_of|ms|checked_at|generated_at|computed_at|uptime\w*|latency\w*|elapsed\w*)":[^,}]+')
+
+
+_portal = []
+
+
+def read_all(store, roles, cases):
+    """Everything these roles are shown: {(role, path): text}."""
+    from app.backend import guard
+    api, out, case_ids = Api(store), {}, [c["id"] for c in cases]
+    api.http.portal = _portal[-1]
+    try:
+        for role in roles:
+            guard.RATES.buckets.clear()
+            for path in SCREENS + ASKED + [f"/cases/{c}" for c in case_ids] + [f"/cases/{c}/investigation" for c in case_ids] + [f"/search?q={c}" for c in case_ids[:2]] + \
+                    [f"/known-issues/lookup?q={c['turn']['q']}" for c in cases]:
+                r = api.http.get("/api" + path, headers=who(role))
+                assert r.status_code < 500, (role, path)
+                if role == "admin" and path in ("/audit", "/ops"):
+                    continue                            # the admin's own reading is logged as they read; read through the same screens by governance
+                out[(role, path)] = f"{r.status_code} " + MOVING.sub("", r.text)
+    finally:
+        api.close()
+    return out
+
+
+@pytest.fixture(scope="module", autouse=True)
+def one_event_loop():
+    """Starting an event loop for each request takes longer than the request, and there are very many of them."""
+    from anyio.from_thread import start_blocking_portal
+    with start_blocking_portal() as portal:
+        _portal.append(portal)
+        yield
+
+
+@pytest.fixture(scope="module")
+def blob():
+    s = SqliteStore(":memory:")
+    s.ensure_schema()
+    return s._db.serialize()
+
+
+@pytest.fixture(autouse=True)
+def still_clock(monkeypatch):
+    monkeypatch.setattr(util, "_NOW_OVERRIDE", NOW)
+    count = {}
+
+    def new_id(prefix):                 # ids that Arbiter makes while it is read (its own log lines) must not differ by chance
+        count[prefix] = count.get(prefix, 0) + 1
+        return f"{prefix}_{count[prefix]:012x}"
+    monkeypatch.setattr(util, "new_id", new_id)
+    return count
+
+
+def view(org, blob, roles, target, count):
+    """Everything seen before the case is settled and after it."""
+    out = {}
+    for settled in (False, True):
+        count.clear()
+        _refused.clear()
+        s = org.store(blob, settled, target)
+        out.update({(settled, *k): v for k, v in read_all(s, roles, org.cases).items()})
+        s._db.close()
+    return out
+
+
+def differs(a, b):
+    return [k for k in a if a[k] != b.get(k)]
+
+
+def roles_against(case, small):
+    """Everybody but the people whose work it is to know: the reviewer of a case in review, and, for a small group, whoever decides on its waiting fix."""
+    out = [r for r in ROLES if not (case["state"] == "review" and r in ("reviewer", "admin"))]           # an admin holds every role in the simulator
+    return [r for r in out if not (small and case["fix"] == "awaiting_approval" and r in ("approver", "admin"))]
+
+
+def attack(seed, blob, count, spoil=None):
+    """One organisation, one target. Returns (kind, what differed)."""
+    org = Org(seed)
+    r = random.Random(seed * 7 + 1)
+    target = r.choice([c for c in org.cases if c["verdict"] == "belief_wrong"] or org.cases)
+    small = org.reached(target) < FLOOR
+    roles = roles_against(target, small)
+    roles = r.sample(roles, 1) if not DEEP or seed % 10 else roles           # one role for most, all of them together for every tenth
+    one = view(org, blob, roles, target, count)
+    if small:
+        target["verdict"] = r.choice([v for v in VERDICTS if v != target["verdict"]])
+        return "small", differs(one, view(org, blob, roles, target, count))
+    t, asker = target["turn"], target["turn"]["p"]
+    group = [p for p in org.asks[target["area"]] if p["hash"] != asker["hash"]]
+    other = r.choice(group)
+    # Where the other person also holds a belief of this area, the two change places; else they simply asked instead.
+    theirs = next((c for c in org.cases if c is not target and c["area"] == target["area"] and c["turn"]["p"]["hash"] == other["hash"]), None)
+    mine = [(t, other)] + ([(theirs["turn"], asker)] if theirs else [])
+    for turn, p in mine:
+        turn.update(p=p, channel=p["channel"], conv=f"conv_{p['hash'][-4:]}_x")
+    two = differs(one, view(org, blob, roles, target, count))
+    return "large", two
+
+
+def test_two_worlds_that_differ_in_who_was_mistaken_look_the_same(blob, still_clock):
+    n = 2000 if DEEP else 40
+    kinds, found = {"small": 0, "large": 0}, []
+    for seed in range(1, n + 1):
+        kind, diff = attack(seed, blob, still_clock)
+        kinds[kind] += 1
+        if diff:
+            found.append((seed, kind, sorted({(k[1], k[2]) for k in diff})[:6]))
+    print(f"\n{n} organisations: {kinds['small']} small groups, {kinds['large']} large; {len(SCREENS) + len(ASKED)} questions and three per case, before and after; {len(found)} told apart")
+    assert not found, found[:12]
+
+
+def test_the_comparison_finds_a_leak_that_is_there(blob, still_clock, monkeypatch):
+    """With the gate taken away the same comparison tells most worlds apart: it can see what it is looking for."""
+    from core import privacy
+    monkeypatch.setattr(privacy.Gate, "apply", lambda self, answer, notes=True: answer)
+    told = [s for s in range(1, 13) if attack(s, blob, still_clock)[1]]
+    assert len(told) >= 9, told
+
+
+def test_a_cell_of_beliefs_never_shows_a_change_of_one(blob, still_clock):
+    """Counting before and after one case closes: the numbers on the beliefs screen move by whole groups or not at all."""
+    for seed in range(1, 200 if DEEP else 25):
+        org = Org(seed)
+        for settled in (False, True):
+            s = org.store(blob, settled, org.cases[0])
+            api = Api(s)
+            try:
+                out = api("GET", "/beliefs", "governance").json()
+            finally:
+                api.close()
+            assert out["hidden_small_groups"] is None
+            for cell in out["cells"]:
+                assert cell["people"] >= FLOOR and all(cell[k] % FLOOR == 0 for k in ("people", "count", "confirmed"))
+

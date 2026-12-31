@@ -9,7 +9,12 @@ outside party or in a real workspace.
 | Guarantee | Where | Test |
 |---|---|---|
 | Every route that shows or changes anything about cases needs a role. A signed-in person with no role sees `/api/me`, their own feedback and a known-issue lookup. | `app/backend/main.py` | `test_app_api.py` |
-| The role picker header works only on the simulator. | `app/backend/auth.py` | `test_app_api.py` |
+| The role picker header works only on the simulator. In a workspace a person is who their token says, never who a header says. | `app/backend/auth.py` | `control/test_http.py` |
+| A new route without a line in a hand-written table of who may use it fails the tests. | `tests/control/test_authorisation.py` | the same |
+| A yes is `true` and nothing else, in a request, in a stored setting and in the compliance file. An unknown field is refused. | `app/backend/guard.py`, `core/config.py` | `control/test_wrong_values.py` |
+| A change is started by the app's own pages, as JSON, in at most 64 KB. Every answer carries a content policy and may not be framed. | `app/backend/guard.py` | `control/test_http.py` |
+| A refusal is logged, in summary: the 1st, 10th, 100th of an hour. One alert is raised when a person opens the raw questions of more than 40 cases in a day. | `core/log.py`, `main.py` | `control/test_findings.py` |
+| What staff type is redacted and kept in one restricted table. The log and the export hold its id. | `core/privacy.py` | `control/test_canaries.py` |
 | Raw questions, answers and SQL are returned only to a reviewer, read with the reviewer's own token, and the view is logged after it succeeds. | `main.py` `case` | `test_app_api.py` |
 | A source table location is a plain or back-quoted name. Comments, spaces and extra parts are refused. The same check guards asset names taken from trace data. | `core/store.py` `check_location` | `test_hardening.py`, `test_guardrails.py` |
 | Board SQL is built from schema column names and bound parameters only. | `core/store.py` | `test_guardrails.py` |
@@ -18,6 +23,108 @@ outside party or in a real workspace.
 | Keys built from questions are built from the redacted text. | `core/fixes.py`, `agents/base.py` | `test_hardening.py` |
 | A belief cell is shown only when five different people are in it, and never links to a case. A team smaller than five is not named. | `app/backend/views.py`, `core/privacy.py` | `test_hardening.py` |
 | An error kept in the board is the kind of error only, never its text. | `core/queue.py` | `test_scale.py` |
+
+## Who may do what, and with whom
+
+One person can never take a text of their own out of the workspace. These rules
+are in `core/duties.py`, and every route asks there.
+
+| Nobody may | after they |
+|---|---|
+| review a case, rule on its definition, or decide on its fix | raised one of its complaints |
+| decide on the fix of a case | changed that case's verdict |
+| take the second look at a case | reviewed it, or decided on one of its fixes |
+| approve a change | asked for it |
+
+A reviewer who *confirmed* a verdict may still decide on the fix: only a
+changed verdict bars them. To forbid that too, give the two roles to different
+people.
+
+These changes wait for a second admin, for seven days at most: turning outbound
+or auto mode on; choosing auto for a fix type, unlocking one, or lowering its
+threshold; clearing a compliance check; releasing the stop switch; approving a
+rule change that sends fewer verdicts to a person; erasing a person's records. A
+request is void once what it would change has changed. **Turning something off
+never waits**, and anyone on staff may press the stop switch.
+
+`duties.two_person: false` in the configuration file lets one person do both
+parts, for a team of one. The app cannot change it. Each time it matters it is
+logged as `duties.one_person` and shown as an open incident.
+
+## Decisions and sending
+
+- A decision, a review, an approval of a change and a decision on a proposal are
+  each one conditional write. Of two people who decide at once one succeeds, and
+  the other is told who did.
+- The approver's browser sends the digest of the text it showed. Another text is
+  not approved. The digest is checked again before the fix is claimed for sending
+  and once more after. A text that changed goes back to the desk with an alert,
+  and auto mode never passes it a second time.
+- A send that ended without an answer is never repeated by Arbiter. The fix
+  waits as `check_at_target` until a person has looked.
+- Tested by running every order in which two approvers and a worker, or an
+  approver, a worker and somebody who edits a field, can reach the database
+  (`tests/control/test_interleavings.py`). That is on the local store. How a
+  Delta table settles two writes at once is untested (U51).
+
+## The sealed log
+
+The job `seal` covers the activity log, 200 rows at a time, with a chain of
+digests signed with a key that only the seal identity can read
+(`ARBITER_SEAL_KEY`). The job `verify_audit` recomputes everything, and names the
+rows that were changed, removed, added or moved. It also holds the approvals
+table against the log.
+
+What it does not show:
+
+- A change made before the row was sealed. A row is sealed about an hour after it
+  is written. Rows older than the first seal are sealed as they stood then.
+- The newest seals and their rows cut off together. Keep the `head` that each run
+  prints, and give it back as `expect_head`.
+- Anything, to somebody who holds the key and can write the tables. Keep the two
+  apart.
+
+## Who was mistaken
+
+"You were mistaken" is something Arbiter may conclude about a person, so what can
+be found out about it is limited in one place (`core/privacy.py`, `Gate`). Every
+JSON answer and the audit export pass there, for every route.
+
+- Beside a case, nobody but the reviewer working it sees the team, the channel,
+  the conversation or the hour a question came from.
+- When fewer than five people had asked about a subject at the time a case was
+  opened, its verdict is withheld, **whatever it is**: hiding only one kind would
+  tell which kind it was. Totals and searches leave such a case out.
+- The counts on the beliefs screen are rounded down to a multiple of five.
+
+Tested by building each invented organisation twice, the same in all but who
+asked or what the verdict was, and comparing every answer
+(`tests/control/test_privacy_attacks.py`). What this leaves open:
+
+- **An approver or admin with a fix to decide on reads its verdict, in a group of
+  any size.** Nobody can approve a text they may not read. They do not see who
+  asked.
+- **Question text is shown after redaction.** Somebody who recognises a colleague's
+  way of asking knows who asked.
+- **How many** drafts a case had, and when, can be read from the audit trail, and
+  so can the kind of a decision that only one kind of verdict leads to.
+- Figures about agents (calibration, uncertainty) are over all cases.
+- Everybody of a group of exactly five may turn out to have been mistaken, and
+  then the group's size protects nobody.
+
+## Erasing one person
+
+An admin asks for it, a second admin approves it, and `core/erasure.py` removes
+the person's questions, answers and everything written about them, by hash. A
+legal hold stops it, for one person or for everyone; governance or an admin places
+a hold, and only governance lifts one. In a workspace the app may not remove raw
+questions, so the job `erasure` does it.
+
+The activity log, approvals and seals stay whole. They hold ids, digests and
+closed-list values. What staff typed is redacted, kept in the restricted table
+`staff_notes`, and blanked when it is about an erased case. Source tables are
+read-only to Arbiter: remove the record there first, or intake may read it again.
+The history that Delta keeps of a table still holds removed rows until `VACUUM`.
 
 ## Redaction: what was measured
 
@@ -98,8 +205,9 @@ are all taken from what stage 2 stored. A withheld text is withheld everywhere.
    only where model output is read by another model; no rule reads it.
 5. **Outbound connectors are plain webhooks.** The fix id is sent as an
    `Idempotency-Key`; whether the receiver honours it is up to the receiver.
-6. **No rate limiting, no CSRF token, no audit of reads** other than restricted
-   views. The app relies on the Databricks Apps front door for sign-in.
+6. **The limit on requests is kept in the app's own process.** It slows a
+   script down (600 reads and 120 changes a minute for one person). It is not a
+   wall, and two copies of the app each count for themselves.
 7. **Secrets.** None are in the repository. Jobs read a secret scope at start;
    that path is written and untested (U32).
 8. **The raw question leaves the restricted tier in two places.** The verifier
@@ -107,14 +215,15 @@ are all taken from what stage 2 stored. A withheld text is withheld everywhere.
    and visible to anyone who can view that job; the ontology lookup receives
    it too. Both need the real question to do their work. Restrict view rights
    on the verifier job to the verifier and intake identities.
-9. **Who the caller is comes from the Databricks Apps front door.** The app
-   trusts the `x-forwarded-email` header and assumes nothing reaches it except
-   through that proxy. It does not check the forwarded token against the
-   email. Do not expose the app's port any other way.
-10. **The compliance gate is cleared by an admin in the app.** The name of the
-    compliance owner is typed; the admin who recorded it, and when, is taken
-    from their sign-in and logged. If your policy needs the compliance owner
-    to do it themselves, keep the gate in `config/compliance.*.yaml` and
+9. **Who the caller is comes from the token the platform forwards.** The app
+   asks the workspace whose token it is, and refuses when the forwarded address
+   says otherwise. The answer is kept for five minutes, so a person who is taken
+   out of a role in the workspace may keep it that long. Never tried against a
+   real workspace (U49).
+10. **The compliance gate is cleared by two admins in the app.** The name of
+    the compliance owner is typed; the admins who asked and approved, and when,
+    are taken from their sign-in and logged. If your policy needs the compliance
+    owner to do it themselves, keep the gate in `config/compliance.*.yaml` and
     clear it by a reviewed change to that file.
 11. **Retention.** Raw and redacted turns, findings, reruns and model notes are
     deleted after `privacy.retention_days`, and closed cases lose their
@@ -123,4 +232,5 @@ are all taken from what stage 2 stored. A withheld text is withheld everywhere.
     questions (raw, restricted tier, harvested only from questions redaction
     did not change) and the activity log.
 12. **The known-issue lookup** tells any signed-in person whether a question
-    matches an open problem, and that problem's cause. It shows no one's text.
+    matches an open problem, and that problem's cause. It shows no one's text, and
+    it says nothing about a case whose verdict is withheld.

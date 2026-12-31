@@ -19,6 +19,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import time
 from collections import Counter
 
@@ -236,7 +237,13 @@ def _filters(actor, action, subject, since, until, q) -> dict:
             "since": _when(since, "since"), "until": _when(until, "until", end=True), "q": (q or "").strip()}
 
 
-def _where(store, f: dict, params: list, before: str | None = None) -> str:
+def _hidden(store, user) -> list[str]:
+    """The cases, and their fixes, whose verdict this person may not see (core/privacy.py)."""
+    cases = list(privacy.Gate(store, user, views.FLOOR).closed_cases())
+    return cases + [x["fix_id"] for x in store.select("fixes", {"case_id": ("in", cases)}, columns=["fix_id"])] if cases else []
+
+
+def _where(store, f: dict, params: list, before: str | None = None, hidden: list[str] = ()) -> str:
     """The filters as SQL, built by the store from schema column names and bound parameters only.
 
     The store's own `where` takes one condition per column; a time range needs two, and free text over the JSON
@@ -251,23 +258,25 @@ def _where(store, f: dict, params: list, before: str | None = None) -> str:
                       ("time", ("<=", before) if before else None)):
         if cond is not None:
             pieces.append(store._where("activity_log", {col: cond}, params)[len(" WHERE "):])
+    if f["q"] and hidden:       # an entry found by words this person may not read would tell them the words are there
+        pieces.append("(subject IS NULL OR subject NOT IN (" + ", ".join(f"'{h}'" for h in sorted(hidden) if re.fullmatch(r"(?:case|fix)_[0-9a-z]+", h)) + "))")
     if f["q"]:
         params.append("%" + json.dumps(like(f["q"]))[1:-1] + "%")
         pieces.append(f"detail LIKE {store._ph(len(params) - 1)}")
     return " WHERE " + " AND ".join(pieces) if pieces else ""
 
 
-def _read(store, f: dict, limit: int, offset: int, before: str | None = None) -> list[dict]:
+def _read(store, f: dict, limit: int, offset: int, before: str | None = None, hidden: list[str] = ()) -> list[dict]:
     params: list = []
-    sql = (f"SELECT {', '.join(LOG_COLUMNS)} FROM {store._table('activity_log')}" + _where(store, f, params, before) +
+    sql = (f"SELECT {', '.join(LOG_COLUMNS)} FROM {store._table('activity_log')}" + _where(store, f, params, before, hidden) +
            f" ORDER BY time DESC, activity_id DESC LIMIT {int(limit)} OFFSET {int(offset)}")
     cols = TABLES["activity_log"]["columns"]
     return [{c: store._dec(cols[c], r.get(c)) for c in LOG_COLUMNS} for r in store._run(sql, params)]
 
 
-def _count(store, f: dict, before: str | None = None) -> int:
+def _count(store, f: dict, before: str | None = None, hidden: list[str] = ()) -> int:
     params: list = []
-    return int(store._run(f"SELECT COUNT(*) AS n FROM {store._table('activity_log')}" + _where(store, f, params, before), params)[0]["n"])
+    return int(store._run(f"SELECT COUNT(*) AS n FROM {store._table('activity_log')}" + _where(store, f, params, before, hidden), params)[0]["n"])
 
 
 def _entry(row: dict) -> dict:
@@ -285,8 +294,9 @@ def audit(actor: str | None = None, action: str | None = None, subject: str | No
     need(user, *AUDITORS)
     f = _filters(actor, action, subject, since, until, q)
     page, page_size = max(1, min(main.PAGE_MAX, page)), max(1, min(AUDIT_PAGE_MAX, page_size))
-    total = _count(main.STORE, f)
-    rows = _read(main.STORE, f, page_size, (page - 1) * page_size)
+    hidden = _hidden(main.STORE, user) if f["q"] else []
+    total = _count(main.STORE, f, None, hidden)
+    rows = _read(main.STORE, f, page_size, (page - 1) * page_size, None, hidden)
     sample = main.STORE.select("activity_log", columns=["actor", "action"], order="time desc", limit=FACET_SAMPLE)
     actions = Counter(r["action"] for r in sample)
     groups = Counter(a.split(".")[0] for a in actions.elements())
@@ -321,7 +331,8 @@ def audit_export(format: str = "csv", actor: str | None = None, action: str | No
     if format not in ("csv", "jsonl"):
         raise HTTPException(400, "format is csv or jsonl")
     store, f = main.STORE, _filters(actor, action, subject, since, until, q)
-    matched = _count(store, f)
+    hidden = _hidden(store, user) if f["q"] else []
+    matched = _count(store, f, None, hidden)
     rows_out = min(matched, EXPORT_MAX)
     activity(store, user["email"], "audit.exported", "", {"format": format, "filters": {k: v for k, v in f.items() if v}, "matched": matched,
                                                           "rows": rows_out, "truncated": matched > EXPORT_MAX, "cap": EXPORT_MAX})
@@ -335,7 +346,7 @@ def audit_export(format: str = "csv", actor: str | None = None, action: str | No
             csv.writer(buf).writerow(LOG_COLUMNS)
             yield buf.getvalue()
         while sent < EXPORT_MAX:
-            rows = _read(store, f, min(EXPORT_CHUNK, EXPORT_MAX - sent), offset, before)
+            rows = _read(store, f, min(EXPORT_CHUNK, EXPORT_MAX - sent), offset, before, hidden)
             if not rows:
                 break
             offset += len(rows)
@@ -397,19 +408,21 @@ def search(q: str = "", limit: int = 6, user=Depends(current_user)):
         return {"q": text, "groups": groups, "total": sum(len(g["items"]) for g in groups)}
 
     if text.startswith("case_") or text.startswith("case-"):
-        cases = store.select("cases", {"case_id": ("like", text.replace("%", "") + "%")}, order="priority desc, opened_at desc", limit=limit)
+        cases = store.select("cases", {"case_id": ("like", text.replace("%", "") + "%")}, order="opened_at desc", limit=limit)
     else:
-        cases = store.select("cases", {"search": ("like", "%" + text.replace("%", "").replace("_", " ") + "%"), "planted": False}, order="priority desc, opened_at desc", limit=limit)
+        cases = store.select("cases", {"search": ("like", "%" + text.replace("%", "").replace("_", " ") + "%"), "planted": False}, order="opened_at desc", limit=limit)
         have = {c["case_id"] for c in cases}
         if len(cases) < limit:
-            cases += [c for c in store.select("cases", {"pattern_key": ("like", needle), "planted": False}, order="priority desc, opened_at desc", limit=limit)
+            cases += [c for c in store.select("cases", {"pattern_key": ("like", needle), "planted": False}, order="opened_at desc", limit=limit)
                       if c["case_id"] not in have][:limit - len(cases)]
     if cases:
         groups.append({"type": "case", "label": "Cases", "items": [
             {"id": c["case_id"], "title": c["question"], "sub": " · ".join(x for x in (c["case_id"], c["state"], (c["cause"] or "").replace("_", " "), c["domain"]) if x),
              "to": f"/cases/{c['case_id']}"} for c in views.case_rows(store, cases)]})
 
-    fixes = store.select("fixes", {"fix_id" if text.startswith("fix") else "title": ("like", (text.replace("%", "") + "%") if text.startswith("fix") else needle)},
+    # A title found by its words, for a case whose verdict is withheld, would tell the verdict.
+    titled = store if text.startswith("fix_") else privacy.Gate(store, user, views.FLOOR).without("fixes")
+    fixes = titled.select("fixes", {"fix_id" if text.startswith("fix") else "title": ("like", (text.replace("%", "") + "%") if text.startswith("fix") else needle)},
                          columns=["fix_id", "case_id", "title", "type", "state"], order="created_at desc", limit=limit)
     if fixes:
         groups.append({"type": "fix", "label": "Fixes", "items": [

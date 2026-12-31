@@ -452,7 +452,7 @@ def _fill(value, texts: dict[str, str]):
 WHO = ("team", "channel", "conversation_id", "person_hash")                 # what narrows a question down to a person
 WHEN = ("answered_at",)                                                     # and the minute it was asked
 SAYS = ("cause", "sub_cause", "verdict", "confidence", "priority", "rule", "posterior", "top", "payload", "text", "title", "label", "draft", "target", "type",
-        "note", "policy", "proof", "auto_checks", "patch", "decision", "hold", "deep", "reviewed", "detail", "message", "corrected_value", "wrong_value", "trials", "entropy")
+        "note", "policy", "digest", "proof", "auto_checks", "patch", "decision", "hold", "deep", "reviewed", "detail", "message", "corrected_value", "wrong_value", "trials", "entropy")
 SAYS_LISTS = ("verdicts", "fixes", "findings", "evidence", "timeline", "recalls", "precedents", "messages", "beliefs", "lead", "deep_dive", "guard", "notes", "reruns")
 SMALL = "small_group"
 
@@ -471,8 +471,9 @@ class Gate:
         self._fix_case: dict[str, str] = {}
 
     # -- who had asked about what, and when ------------------------------------------------------------------------
-    def _reached(self) -> tuple[dict[str, str], str | None]:
-        """For each subject, the moment the fifth different person had asked about it; and the same for everyone together."""
+    def _reached(self) -> tuple[dict[str, str], str | None, str | None]:
+        """For each subject, the moment the fifth different person had asked about it; the same for everyone
+        together; and the moment after which no case can be small (None while some subject has not reached five)."""
         from core import util
         at = util.now().timestamp()
         hit = getattr(self.store, "_reached_floor", None)
@@ -485,7 +486,8 @@ class Gate:
                 for seen in (first.setdefault(t["domain"] or "unknown", {}), everyone):
                     seen[t["person_hash"]] = min(seen.get(t["person_hash"], t["time"]), t["time"])
         fifth = lambda seen: sorted(seen.values())[self.floor - 1] if len(seen) >= self.floor else None    # noqa: E731
-        out = ({d: f for d, seen in first.items() if (f := fifth(seen))}, fifth(everyone))
+        by_subject = {d: f for d, seen in first.items() if (f := fifth(seen))}
+        out = (by_subject, fifth(everyone), max(by_subject.values()) if by_subject and len(by_subject) == len(first) else None)
         try:
             self.store._reached_floor = (self.floor, at, self.store.count("turns_redacted"), out)
         except AttributeError:
@@ -499,7 +501,7 @@ class Gate:
         rows = {c["case_id"]: c for c in self.store.select("cases", {"case_id": ("in", ids)}, columns=["case_id", "turn_id", "state", "cause", "domain", "opened_at"])}
         turns = {t["turn_id"]: t for t in self.store.select("turns_redacted", {"turn_id": ("in", [c["turn_id"] for c in rows.values() if c["turn_id"]])},
                                                             columns=["turn_id", "domain", "person_hash", "time"])} if rows else {}
-        reached, all_reached = self._reached()
+        reached, all_reached, _ = self._reached()
         waiting = {f["case_id"] for f in self.store.select("fixes", {"case_id": ("in", list(rows)), "state": ("in", ["awaiting_approval", "approved", "failed", "check_at_target"])},
                                                            columns=["case_id"])} if self.roles & {"approver", "admin"} and rows else set()
         looks = set((self.store.get("settings", "audit.queue") or {}).get("value") or []) if "reviewer" in self.roles else set()
@@ -523,9 +525,16 @@ class Gate:
 
     def closed_cases(self, where: dict | None = None) -> dict[str, dict]:
         """Every case matching `where` whose verdict this viewer may not see, for lists and counts made from verdicts."""
-        rows = {c["case_id"]: c for c in self.store.select("cases", where, columns=["case_id", "cause", "opened_at", "planted"])}
+        settled = self._reached()[2]
+        early = {"opened_at": ("<", settled)} if settled else {}        # every case opened later has five people beside it
+        rows = {c["case_id"]: c for c in self.store.select("cases", {**early, **(where or {})}, columns=["case_id", "cause", "opened_at", "planted"])}
         self._load(rows)
         return {i: c for i, c in rows.items() if self.small(i)}
+
+    def without(self, *tables):
+        """The store to count from for this viewer: rows of a case whose verdict they may not see are not in `tables`."""
+        closed = self.closed_cases()
+        return Without(self.store, closed, tables) if closed else self.store
 
     # -- one answer -------------------------------------------------------------------------------------------------
     def apply(self, answer, notes: bool = True):
@@ -537,6 +546,8 @@ class Gate:
         def ids(v, key=""):
             if isinstance(v, dict):
                 for k, x in v.items():
+                    if _case_like(k):
+                        cases.add(k)
                     ids(x, k)
             elif isinstance(v, (list, tuple)):
                 for x in v:
@@ -571,7 +582,7 @@ class Gate:
             return v
         case_id = self._case_of(v) or inside
         c = self._cases.get(case_id) if case_id else None
-        out = {k: self._walk(x, case_id) for k, x in v.items()}
+        out = {k: self._walk(x, k if k in self._cases else case_id) for k, x in v.items()}         # {"case_…": {…}} names its case in the key
         if c is None:
             return out
         if not c["reviewing"]:
@@ -580,7 +591,7 @@ class Gate:
                     out[k] = None
             for k in WHEN + (("time",) if "turn_id" in out and "question" in out else ()):
                 if isinstance(out.get(k), str):
-                    out[k] = None if c["belief"] else out[k][:10]
+                    out[k] = None if c["belief"] or c["small"] else out[k][:10]
         if c["small"] and not c["reviewing"] and not c["deciding"]:
             for k in SAYS:
                 if k in out:
@@ -592,6 +603,29 @@ class Gate:
                 out["sub"] = "withheld"
             out["withheld"] = SMALL
         return out
+
+
+class Without:
+    """A store to read from, in which some cases have no rows in the tables named. For screens that count verdicts: what
+    one person may not see on a case must not be found by subtracting one total from another. Everything else passes through."""
+
+    def __init__(self, store, cases, tables=("verdicts",)):
+        self._store, self._cases, self._tables = store, set(cases), set(tables)
+
+    def __getattr__(self, name):
+        return getattr(self._store, name)
+
+    def select(self, table, where=None, order=None, limit=None, columns=None, offset=None):
+        if table not in self._tables:
+            return self._store.select(table, where, columns=columns, order=order, limit=limit, offset=offset)
+        by = "scope" if table == "memory" else "case_id"
+        rows = self._store.select(table, where, columns=columns and list(dict.fromkeys([*columns, by])), order=order)
+        rows = [r for r in rows if r[by] not in self._cases][offset or 0:]
+        rows = rows if limit is None else rows[:limit]
+        return rows if not columns or by in columns else [{k: r[k] for k in columns} for r in rows]
+
+    def count(self, table, where=None):
+        return len(self.select(table, where)) if table in self._tables else self._store.count(table, where)
 
 
 def project(row: dict, viewer, cohort: int | None = None, floor: int = 5) -> dict:

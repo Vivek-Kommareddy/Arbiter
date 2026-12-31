@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 import re
 import sys
-from datetime import timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -240,17 +239,12 @@ def me(user=Depends(current_user)):
 @app.get("/api/overview")
 def overview(user=Depends(current_user)):
     need(user, *STAFF)
-    out = views.overview(STORE, cfg(), platform())
-    closed = [c for c in privacy.Gate(STORE, user, views.FLOOR).closed_cases().values() if not c["planted"] and c["cause"]]
-    if closed:          # a total that moves when one such case closes would say what its verdict was
-        for c in closed:
-            out["verdict_totals"][c["cause"]] = max(0, out["verdict_totals"].get(c["cause"], 0) - 1)
-            start = util.parse_ts(c["opened_at"])
-            week = next((w for w in out["verdict_mix"] if w["week"] == (start - timedelta(days=start.weekday())).strftime("%Y-%m-%d")), None)
-            if week:
-                week[c["cause"]] = max(0, week.get(c["cause"], 0) - 1)
-        out["verdicts_withheld"] = privacy.SMALL
-    return out
+    return views.overview(_counted(user, "verdicts"), cfg(), platform())
+
+
+def _counted(user: dict, *tables):
+    """The store without what this person may not see in `tables`: a total that moves when one case closes would say what its verdict was."""
+    return privacy.Gate(STORE, user, views.FLOOR).without(*tables)
 
 
 def _page(page: int, page_size: int) -> tuple[int, int]:
@@ -277,9 +271,10 @@ def cases(state: str | None = None, cause: str | None = None, domain: str | None
     elif q:
         where["search"] = ("like", "%" + q.replace("%", "").replace("_", " ") + "%")
     page, page_size = _page(page, page_size)
-    hidden = privacy.Gate(STORE, user, views.FLOOR).closed_cases(where) if cause else {}
-    if hidden:          # finding a case by a verdict this person may not see would be seeing it
-        found = [c["case_id"] for c in STORE.select("cases", where, columns=["case_id"], order="priority desc, opened_at desc") if c["case_id"] not in hidden]
+    hidden = privacy.Gate(STORE, user, views.FLOOR).closed_cases(where)
+    if hidden:          # finding a case by a verdict this person may not see would be seeing it, and so would its place in the order: these stand last
+        found = STORE.select("cases", where, columns=["case_id"], order="priority desc, opened_at desc")
+        found = [c["case_id"] for c in found if c["case_id"] not in hidden] + ([] if cause else sorted(hidden, key=lambda i: (hidden[i]["opened_at"] or "", i), reverse=True))
         total, some = len(found), found[(page - 1) * page_size:page * page_size]
         rows = sorted(STORE.select("cases", {"case_id": ("in", some)}), key=lambda c: some.index(c["case_id"]))
     else:
@@ -332,7 +327,8 @@ def acknowledge(recall_id: str, user=Depends(current_user)):
 
 @app.get("/api/known-issues/lookup")
 def known_issue(q: str, user=Depends(current_user)):
-    return living.known_issue(STORE, cfg(), q)
+    # "No known issue" about a case that was settled would say, by elimination, that the asker was mistaken: a small group's case is not looked at.
+    return living.known_issue(_counted(user, "cases"), cfg(), q[:2000])
 
 
 @app.get("/api/ledger")
@@ -356,7 +352,7 @@ def recall_register(page: int = 1, page_size: int = 50, state: str | None = None
 @app.get("/api/beliefs")
 def beliefs(user=Depends(current_user)):
     need(user, *STAFF)
-    out = views.beliefs(STORE, cfg())
+    out = views.beliefs(_counted(user, "verdicts"), cfg())
     step = max(1, views.FLOOR)
     for cell in out["cells"]:
         # Rounded down to the floor: an exact count that moves by one when one case closes says whose case it was.
@@ -369,7 +365,7 @@ def beliefs(user=Depends(current_user)):
 @app.get("/api/contested")
 def contested(user=Depends(current_user)):
     need(user, *STAFF)
-    out = views.contested(STORE, cfg())
+    out = views.contested(_counted(user, "verdicts"), cfg())
     for item in out["items"]:
         raters = _raters(item["case_id"])
         for side, thumb in (("teams_accept", "up"), ("teams_reject", "down")):      # five people of a team must have said it, not five be in the team
@@ -390,7 +386,10 @@ def _raters(case_id: str) -> dict[tuple, set]:
 @app.get("/api/inbox")
 def inbox(user=Depends(current_user)):
     need(user, *STAFF)
-    return views.inbox(STORE, cfg(), platform())
+    out, gate = views.inbox(STORE, cfg(), platform()), privacy.Gate(STORE, user, views.FLOOR)
+    for d in (out["digest"] or {}).get("owners") or []:         # ranked by what the verdict weighs: a place in it would tell the verdict
+        d["top"] = [t for t in d["top"] if not gate.small(t["case_id"])]
+    return out
 
 
 # ---- reviewers and approvers ------------------------------------------------------------
@@ -416,7 +415,8 @@ def second_look(case_id: str, body: SecondLook, user=Depends(current_user)):
 @app.get("/api/desk")
 def desk(user=Depends(current_user)):
     need(user, "approver", "admin", "reviewer", "governance")
-    out = views.desk(STORE, cfg())
+    out, gate = views.desk(STORE, cfg()), privacy.Gate(STORE, user, views.FLOOR)
+    out["waiting"].sort(key=lambda f: gate.small(f["case_id"]))         # these stand last: their place by priority would tell the verdict
     for f in out["waiting"] + out["held"] + out["decided"]:
         f["digest"] = approvals.digest(f)           # of the text in this very answer: what the approver sends back
     unsure = STORE.select("fixes", {"state": "check_at_target"}, order="decided_at desc", limit=200)
@@ -490,7 +490,7 @@ def rule_on_definition(case_id: str, body: Ruling, user=Depends(current_user)):
 @app.get("/api/ops")
 def ops(user=Depends(current_user)):
     need(user, "admin", "reviewer", "approver")
-    out = views.ops(STORE, cfg(), platform())
+    out = views.ops(_counted(user, "verdicts"), cfg(), platform())
     out["activity"] = activity_log.visible(STORE, user, out["activity"])
     return out
 
@@ -601,7 +601,7 @@ def alerts_seen(user=Depends(current_user)):
 def approval_modes(user=Depends(current_user)):
     need(user, *STAFF)
     c = cfg()
-    return {"master": c.flag("auto_mode"), "outbound": c.flag("outbound"), "reruns": c.flag("reruns"), "types": approvals.earned_autonomy(STORE, BASE),
+    return {"master": c.flag("auto_mode"), "outbound": c.flag("outbound"), "reruns": c.flag("reruns"), "types": approvals.earned_autonomy(_counted(user, "fixes", "verdicts"), BASE),
             "can_edit": "admin" in user["roles"]}
 
 
@@ -742,7 +742,7 @@ def case_investigation(case_id: str, user=Depends(current_user)):
     if "reviewer" in user["roles"]:
         restricted = STORE.with_token(user["token"]) if user.get("token") and hasattr(STORE, "with_token") else STORE if BASE.sim else None
     try:
-        out = agents_view.investigation(STORE, case_id, restricted)
+        out = {"case_id": case_id, **agents_view.investigation(STORE, case_id, restricted)}
         if restricted is not None:
             _raw_read(user, case_id, {"what": "model notes"})
         return out
@@ -779,11 +779,14 @@ def learning_view(user=Depends(current_user)):
 
 
 def _learning(user: dict) -> dict:
-    out = agents_view.learning(STORE, cfg())
+    out = agents_view.learning(_counted(user, "memory"), cfg())
     closed = privacy.Gate(STORE, user, views.FLOOR).closed_cases()
-    if closed:          # the same as for the totals on the overview
+    if closed:          # what was added up over many cases cannot be counted again without some of them: it is withheld where they are in it
         small = {(STORE.get("cases", i) or {}).get("domain") for i in closed} | {"*"}
-        out["truths"] = [t for t in out["truths"] if t["hypothesis"] != "belief_wrong"]
+        for p in out["playbooks"]:
+            if str(p["key"]).split("|")[0] in small:
+                p["truth"] = None
+        out["lessons"] = [x for x in out["lessons"] if not set(x.get("cases") or []) & set(closed)]
         for p in out["priors"]:
             if p["domain"] in small:
                 p.update(counts=None, shift=[])
@@ -832,11 +835,7 @@ def retry_work(work_id: str, user=Depends(current_user)):
 @app.get("/api/quality")
 def quality(user=Depends(current_user)):
     need(user, "admin", "governance", "approver", "reviewer")
-    out = agents_view.quality(STORE, cfg())
-    if privacy.Gate(STORE, user, views.FLOOR).closed_cases():
-        out["set"]["labels"] = [r for r in out["set"]["labels"] if r["label"] != "belief_wrong"]
-        out["withheld"] = privacy.SMALL
-    return out
+    return agents_view.quality(_counted(user, "eval_set"), cfg())
 
 
 @app.post("/api/quality/run")
