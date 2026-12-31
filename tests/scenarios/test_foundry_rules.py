@@ -115,6 +115,15 @@ def test_a_table_changed_weeks_before_the_answer_is_not_to_blame():
     assert r.said.verdict != "data_wrong", "a change a month old explains nothing"
 
 
+def test_every_table_the_answer_cites_is_looked_at():
+    """The first one is sound. The second stopped loading: whether that matters is for the rules, but it has to be on the board."""
+    r = harness.run(Scenario(decoy="stale_unrelated"), keep=True)
+    st = r.detail["store"]
+    cited, seen = st.get("turns", "t1")["cited_assets"], [f["value"] for f in st.select("findings") if f["claim"] in ("source_unhealthy", "source_healthy", "source_unknown")]
+    st._db.close()
+    assert len(cited) == 2 and cited[1] in {v.get("asset") for v in seen} | {a for v in seen for a in v.get("assets") or []}
+
+
 @pytest.mark.parametrize("kind", ["stale:half", "duplicates:half", "measure:neighbour"])
 def test_a_case_worked_three_days_later_ends_the_same(kind):
     """By then the table has been put right. The answer is judged against what it could have known."""
