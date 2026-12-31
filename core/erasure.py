@@ -70,7 +70,8 @@ def expire_notes(store, cfg, held_back: dict | None) -> int:
     """Take the words out of old notes. What staff typed is the reason behind a decision, so it outlives the question by a
     time of its own (`privacy.staff_notes_days`), counted from the note, and never goes while its case is open. The row
     stays, because the log, the approvals and the verdicts name it. Rows that say who asked are no notes: only an erasure
-    removes those, or the person could not be found again. So is the reason for a hold that still stands."""
+    removes those, or the person could not be found again. What still stands keeps its words: a hold, and a ruling that
+    decides later cases."""
     days = max(float(cfg.get("privacy.staff_notes_days", 365) or 365), float(cfg.get("privacy.retention_days", 90) or 90))
     old = [n for n in store.select("staff_notes", {"created_at": ("<", util.ago(days=days)), "erased": False}, columns=["note_id", "subject"]) if not n["note_id"].startswith(privacy.ASKER)]
     if not old:
@@ -80,7 +81,8 @@ def expire_notes(store, cfg, held_back: dict | None) -> int:
     keep = {c["case_id"] for c in store.select("cases", {"case_id": ("in", ids)}, columns=["case_id", "state"]) if c["state"] not in ("learn", "close")} | set((held_back or {}).get("cases") or [])
     if setting(store, HOLD) not in (None, {}):
         keep.add(HOLD)
-    go = [n["note_id"] for n in old if about.get(n["subject"], n["subject"]) not in keep]
+    standing = {p["decision"] for p in store.select("precedents", {"state": ("in", ["active", "proposed"])}, columns=["decision"])}
+    go = [n["note_id"] for n in old if about.get(n["subject"], n["subject"]) not in keep and n["note_id"] not in standing]
     if go:
         store.update("staff_notes", {"note_id": ("in", go)}, {"text": None, "digest": None, "erased": True})
     return len(go)

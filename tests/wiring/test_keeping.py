@@ -87,3 +87,14 @@ def test_a_case_says_which_metric_it_is_about(make_world):
 @pytest.mark.parametrize("said", ["$7.989B", "The total was $7.989B.", "7.989 B", "€7.989bn", "7.989 billion", "It was 7.989B USD.", "$7,989M", "Net shipment value last month was $7.989B."])
 def test_a_billion_written_as_a_letter_is_a_billion(said):
     assert util.extract_number(said) == answer.read(said).value == pytest.approx(7.989e9)
+
+
+def test_a_ruling_that_still_binds_keeps_its_words(aged, cfg):
+    """What governance decided is stored as a note about a case, and later cases are settled by it."""
+    long = util.ago(days=500)
+    for state in ("active", "retired"):
+        note = privacy.staff_text(aged, "c_b", GOV, f"Net revenue is after refunds ({state})")
+        aged.update("staff_notes", {"note_id": note}, {"created_at": long})
+        aged.insert("precedents", {"precedent_id": state, "decision": note, "state": state, "binding": True, "cases": ["c_b"]})
+    intake.retention(aged, cfg)
+    assert {w for w in words(aged) if w.startswith("Net revenue")} == {"Net revenue is after refunds (active)"}
