@@ -6,7 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from core import util
+from agents.base import Ctx
+from core import fixes, util
+from core.config import effective
 from core.platform import Interval, Platform, RecomputeSpec, Unavailable
 from fixtures.foundry import calendar as cal
 from fixtures.foundry import crosscheck, families, harness, oracle, render, world
@@ -234,6 +236,39 @@ def test_the_checker_reads_the_table_as_it_was_and_the_health_check_as_of_the_tu
     assert [e.operation for e in q.history(q.c.table["certified"], util.iso(q.at))].count("data_load") >= 12
 
 
+def test_a_call_with_a_date_answers_as_of_that_date_and_one_without_as_of_now(platform):
+    """Before the fault, at the question, after the repair, and now. A product that judges by a later state must see another state."""
+    s, days = scenario("stale:half", delay=720), util.timedelta
+    p = platform(s)
+    table, spec = p.c.table["certified"], RecomputeSpec(p.c.table["certified"], p.c.col["amount"], "sum", Interval(*_dates(p)), {p.c.col["status"]: p.c.status["complete"]})
+    at = {"before": p.at - days(days=60), "asked": p.at, "repaired": p.at + days(hours=360), "now": p.at + days(hours=720)}
+    fresh = {k: p.asset_health(table, util.iso(m)).fresh for k, m in at.items()}
+    assert fresh == {"before": True, "asked": False, "repaired": True, "now": True} and p.asset_health(table).fresh is True
+    figure = {k: p.recompute(spec, util.iso(m)).value for k, m in at.items()}
+    assert figure["asked"] < 0.97 * figure["repaired"] and figure["repaired"] == figure["now"] == p.recompute(spec).value and figure["before"] is None        # nothing was booked yet
+    # "Last month" is another month a month later: the checker says which one it took.
+    told = platform(replace(s, told="period"))
+    asked, later = (told.verify(told.text, util.iso(at[k])) for k in ("asked", "now"))
+    assert (asked.period_start, later.period_start) == ("2025-04-01", "2025-05-01") and asked.value != later.value == told.verify(told.text).value
+    named = platform(scenario("stale:half", delay=720, window="named_month", told="period"))
+    assert {named.verify(named.text, util.iso(at[k])).period_start for k in ("asked", "now")} == {"2025-03-01"}, "a month called by its name stays that month"
+
+
+@pytest.mark.parametrize("faults, decoy, delay", [(("stale:half",), "none", 72), (("units_changed:half",), "none", 6), (("partial:half",), "none", 720), ((), "stale_after_period", 72), ((), "none", 720)])
+def test_the_health_of_a_table_and_its_history_tell_one_story(faults, decoy, delay, platform):
+    p = platform(scenario(*faults, decoy=decoy, delay=delay))
+    table = p.c.table["certified"]
+    whole = p.history(table)
+    for hours in (-200, -10, 0, delay // 3, delay // 2 + 1, delay):
+        m = util.iso(p.at + util.timedelta(hours=hours))
+        seen, h = p.history(table, m), p.asset_health(table, m)
+        assert seen == [e for e in whole if e.at <= m] and [e.version for e in seen] == sorted({e.version for e in seen})
+        age = (util.parse_ts(m) - util.parse_ts(seen[-1].at)).total_seconds() / 3600
+        assert h.fresh is (age < 30), (hours, age)
+        if h.changed_hours_before is not None:
+            assert util.iso(util.parse_ts(m) - util.timedelta(hours=h.changed_hours_before)) in [e.at for e in seen if e.operation == "schema_change"]
+
+
 def _dates(p):
     period = cal.period(p.s.window, p.at.date(), p.s.fiscal)
     return period.start, period.end
@@ -281,6 +316,53 @@ def test_the_right_patch_fixes_an_empty_one_does_nothing_and_a_wrong_or_wide_one
     if kind in ("measure", "aggregate"):
         wide = answers(p, {**patch, "metric": "*"}, [own, *beside])
         assert wide[own] and not all(wide[i] for i in beside), "said of every measure, it breaks the others"
+
+
+@pytest.mark.parametrize("fault", [f"{k}:{h}" for k in sorted(PART) for h in FAULTS[k] if (k, h) != ("unit", "fraction")])
+def test_the_right_patch_breaks_no_question_that_was_answered_rightly(fault, platform):
+    """The same measure over other periods and segments, and other measures. Every one that was right stays right."""
+    kind = fault.split(":")[0]
+    p = platform(scenario(fault, segment="tier" if fault == "filter:extra_region" else "region"))
+    own = p.intent
+    others = [replace(own, window=w) for w in ("last_quarter", "ytd", "last_year", "last_30_days", "named_month")] + [replace(own, segment=None, value=None), replace(own, value="c" if own.segment == "region" else "z")] \
+        + [replace(own, metric=m) for m in ("row_count", "avg_amount", "customers")]
+    patch = {"part": PART[kind], "to": p.certified_words(own)[PART[kind]], "metric": p.c.token[own.metric]}
+    before, after = answers(p, None, [own, *others]), answers(p, patch, [own, *others])
+    assert not before[own] and after[own]
+    assert not [i for i in others if before[i] and not after[i]]
+
+
+def test_a_patch_of_the_period_speaks_of_one_period_unless_it_says_every(platform):
+    p = platform(scenario("window:previous"))
+    own, year = p.intent, replace(p.intent, window="ytd")
+    patch = {"part": "window", "to": "last_month", "metric": p.c.token["net_amount"]}
+    assert answers(p, patch, [own, year]) == {own: True, year: True} == answers(p, {**patch, "window": "last_month"}, [own, year])
+    assert answers(p, {**patch, "window": "*"}, [own, year]) == {own: True, year: False}, "last month for every question breaks the year to date"
+    assert answers(p, {**patch, "to": "last_year", "window": "last_month"}, [own, year]) == {own: False, year: True}, "the wrong period in place of the wrong period"
+    assert answers(p, {**patch, "to": "last_year"}, [own, year]) == {own: False, year: True}
+
+
+@pytest.mark.parametrize("fault", ["window:previous", "window:missing", "measure:neighbour", "aggregate:other", "filter:no_status"])
+@pytest.mark.parametrize("wide", [False, True])
+def test_the_products_own_proof_passes_the_right_patch_and_fails_a_wide_one(fault, wide):
+    """With the same measure for the year to date in the benchmark. The proof does not hand the patch on yet, so the test does."""
+    kind = fault.split(":")[0]
+    r = harness.run(scenario(fault), True, keep=True)
+    st, p = r.detail["store"], r.detail["platform"]
+    try:
+        util.set_clock(p.at + util.timedelta(hours=1))
+        other = replace(p.intent, window="ytd") if kind == "window" else Intent("row_count" if kind == "aggregate" else "customers", p.s.window)
+        st.insert("benchmark", {"benchmark_id": "b1", "question": p.issue(other), "pattern_key": "kept", "verified_value": p.figure(p.plan(other)), "assets": [], "state": "active", "created_at": util.iso()})
+        patch = {"part": PART[kind], "to": p.certified_words(p.intent)[PART[kind]], "metric": p.c.token[p.intent.metric]} | ({} if not wide else {"window": "*"} if kind == "window" else {"metric": "*"})
+        real = p.ask
+        p.ask = lambda question, identity=None, candidate_fix=None: real(question, identity, {**candidate_fix, "patch": patch} if candidate_fix else None)
+        case = next(c for c in st.select("cases") if c["turn_id"] == "t1")
+        st.insert("fixes", {"fix_id": "fx", "case_id": case["case_id"], "type": "agent_instruction", "title": "t", "target": "t", "draft": "d", "state": "drafted", "created_at": util.iso()})
+        proof = fixes.prove(Ctx(st, effective(harness.base(), st), p, case), st.get("fixes", "fx"), {"sub_cause": oracle.CAUSE[kind].split("/")[1]})
+        assert proof["improved"] and (proof["status"], proof["benchmark"]["regressions"]) == (("failed", 1) if wide else ("passed", 0))
+    finally:
+        util.set_clock(None)
+        st._db.close()
 
 
 def test_a_sent_patch_stays_in_force_until_it_is_undone(platform):

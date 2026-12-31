@@ -15,7 +15,7 @@ from fixtures.foundry import calendar as cal
 from fixtures.foundry.plan import Plan
 from fixtures.foundry.spec import DATA, Scenario
 
-FIRST, LAST = date(2022, 9, 1), date(2025, 7, 31)
+FIRST, LAST = date(2022, 9, 1), date(2025, 9, 30)     # two months past the last question: a case may be worked a month later
 RATES = {"USD": 1.0, "EUR": 1.9, "JPY": 1.4}          # invented, and all on one side of one so that a missing conversion always shows
 WORLDS = 6                                            # sets of rows; a company takes one of them
 SHARE = {"quarter": 0.25, "half": 0.5, "most": 0.8}

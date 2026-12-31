@@ -81,9 +81,8 @@ def planted(s: Scenario, cfg=None) -> dict:
             raise NotPlanted("the period was still open when the load stopped")
     if s.how("source") == "raw" and s.has("upstream_stale"):
         raise NotPlanted("the answer was read from the upstream table itself")
-    true = p.figure(p.plan(i), None if s.delay else when) if not s.has(*DATA) else None
     p.broken = False
-    true = p.figure(p.plan(i), when)
+    true = p.figure(p.plan(i, when), when)
     p.broken = True
     given = p.genie(i, when, standalone=False, person=True)
     if true is None or abs(true) < 1e-9:
