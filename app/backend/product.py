@@ -85,10 +85,10 @@ def decide_group(body: Together, user=Depends(current_user)):
         raise HTTPException(400, "Not every one of these fixes is waiting for a decision any more. Nothing was decided: load the list again.")
     if None in groups or len(groups) != 1:
         raise HTTPException(400, "Only fixes with the same type, verdict, cause, table and proof can be decided together, and never a recall notice or an explanation. Nothing was decided.")
-    out = []
+    group, out = groups.pop(), []
     for fix_id, seen in digests.items():
         try:        # the draft itself was not opened one by one, and the record says so
-            fix = approvals.decide(store, main.BASE, main.platform(), fix_id, user["email"], body.decision, body.reason, seen, None, [f"group:{groups_id(groups)}"])
+            fix = approvals.decide(store, main.BASE, main.platform(), fix_id, user["email"], body.decision, body.reason, seen, None, [f"group:{group}"])
             pipeline.carry_on(store, main.BASE, main.platform(), fix["case_id"])
             out.append({"fix_id": fix_id, "ok": True, "state": (store.get("fixes", fix_id) or fix)["state"], "detail": None})
         except ValueError as exc:
@@ -96,10 +96,6 @@ def decide_group(body: Together, user=Depends(current_user)):
             out.append({"fix_id": fix_id, "ok": False, "state": (store.get("fixes", fix_id) or {}).get("state"), "detail": said[:1].upper() + said[1:] + ("" if said.endswith(".") else ".")})
     done = sum(r["ok"] for r in out)
     return {"results": out, "decided": done, "refused": len(out) - done}
-
-
-def groups_id(groups: set) -> str:
-    return next(iter(groups))
 
 
 # ---- whose work it is ----------------------------------------------------------------------------------------------------
