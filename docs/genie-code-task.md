@@ -68,7 +68,7 @@ the control that matters. Do not skip the probe.
   `route_failed`: nothing is said about the answer. A run that was skipped,
   cancelled or timed out by the platform is an outage: the case waits.
 
-## The second route: a certified metric view (untested.md: U6, U43)
+## The second route: a certified metric view (untested.md: U5, U44)
 
 With `metric_view_verifier` on, Arbiter answers simple questions itself with one
 read-only query as `arbiter-verifier`. It needs that identity's login in the
