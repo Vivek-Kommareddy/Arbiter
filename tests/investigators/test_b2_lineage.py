@@ -183,6 +183,12 @@ def test_a_failed_check_is_cleared_only_over_the_whole_period_and_more_than_a_da
         assert [s["material"] for s in values(found, "source_unhealthy")] == ["unknown"]
 
 
+def test_a_history_of_one_day_is_held_to_its_oldest_version(store, cfg):
+    for versions, said in ((loads((3, "data_load", doubled()), (10, "data_load", rows())), "yes"), (loads((3, "data_load", doubled())), "unknown")):
+        found = ran(Lineage(), scene(_clean(store), cfg, None, 100.0, [right()], health=flagged(3), versions=versions))
+        assert [s["material"] for s in values(found, "source_unhealthy")] == [said]
+
+
 def test_the_figure_of_one_day_is_held_to_the_only_version_that_had_it(store, cfg):
     """Yesterday's sales, a load this morning and a changed unit after it. The version from the day before has nothing of yesterday."""
     day = AT.date()

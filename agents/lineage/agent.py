@@ -224,8 +224,7 @@ class _Look:
         if s.depth and not failed and written[-1] <= s.since:
             return "no"                    # the answer's table has not been written since: nothing of it has arrived there
         older = [n for n, t in enumerate(written) if t < s.since]
-        short = not older                      # all that is on record is from the last day: the oldest of it will have to do
-        older = older or ([0] if len(written) > 1 else [])
+        older = older or ([0] if len(written) > 1 else [])      # all that is on record is from the last day: the oldest of it will have to do
         if not older:
             return "unknown"
         end = min(self.window.end, self.at.date())             # today is never whole
@@ -242,7 +241,7 @@ class _Look:
         far = full[0] if full else first - 1       # the oldest version that had the whole period, or else the one before
         held, early = self._pair(written, far) if far >= 0 else (None, None)
         if same:                                   # the check failed, and may have been failing for longer than a day
-            return "unknown" if held is None else "yes" if not figures.same(held, early, self.tol) else "no" if full and not short else "unknown"
+            return "unknown" if held is None else "yes" if not figures.same(held, early, self.tol) else "no" if full else "unknown"
         between = self._figure(self._closed(written[far]), self._just(written, first)) if held is not None else None
         if between is not None and figures.same(held, early, self.tol) and not figures.same(held, between, self.tol):
             return "no" if full or not failed else "unknown"       # as it was before: the version in between was the odd one, and it has been put right

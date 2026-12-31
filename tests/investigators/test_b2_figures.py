@@ -248,6 +248,12 @@ def test_no_row_is_told_from_no_answer(store, cfg):
         assert bench.empty({**bench.mix(), **clauses}) is said, (change, clauses)
 
 
+def test_a_period_without_a_figure_is_empty_and_that_takes_one_figure_to_see(store, cfg):
+    ctx = scene(_new(store), cfg, None, 5.0, cost=0.1)
+    bench = figures.Bench(ctx, figures.read(ctx), 0.1)
+    assert bench.empty({**bench.mix(), "window": Interval(date(2024, 1, 1), date(2024, 2, 1))}) is True and bench.cost == 0.1
+
+
 def test_dates_with_two_readings_are_settled_by_the_one_that_gives_the_answer(store, cfg):
     sql = STATEMENTS["as certified"][0].replace("o.sold_on >= DATE '2025-07-01' AND o.sold_on < DATE '2025-08-01'", "o.sold_on BETWEEN '2025-07-01' AND '2025-07-31'")
     short = total(rows(), spec(window=Interval(date(2025, 7, 1), date(2025, 7, 31))))
