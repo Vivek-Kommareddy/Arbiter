@@ -173,7 +173,7 @@ def test_a_sum_that_cannot_be_afforded_whole_is_not_begun():
 
 
 def test_the_pieces_of_a_period_cover_it_once():
-    """2,000 periods: every start in 2024 crossed with lengths from two days to two years."""
+    """1,640 periods: every ninth day of 2024 crossed with lengths from two days to two years."""
     for k in range(0, 366, 9):
         for days in (2, 3, 7, 8, 9, 15, 28, 29, 30, 31, 32, 45, 59, 60, 61, 90, 91, 92, 120, 181, 182, 183, 184, 200, 250, 300, 330, 350, 364, 365, 366, 367, 400, 450, 500, 550, 600, 650, 700, 731):
             w = Interval(date(2024, 1, 1) + timedelta(days=k), date(2024, 1, 1) + timedelta(days=k + days))
