@@ -1,75 +1,68 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { api, useApi, words } from "../api";
+import { Link } from "react-router-dom";
+import { call, post, useApi } from "../api";
 import { can, useMe } from "../App";
 import { HeatGrid } from "../charts";
-import { Banner, Button, Chip, Empty, Glass, Loading, Modal, Problem, ReasonBox, StateChip, useToast } from "../ui";
-import { PageHead } from "./common";
+import { count, day, fig, num, person } from "../format";
+import { Ask, Banner, Button, Chip, Empty, Field, Glass, Head, pending, Segmented, useKept, When } from "../ui";
+import { words } from "../words";
+import { PageHead, shortId, Table } from "./common";
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function Beliefs() {
-  const { data, error, reload } = useApi("/beliefs");
-  if (error && !data) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading />;
-  const cell = (t: string, p: string) => data.cells.find((c: any) => c.team === t && c.topic === p)?.count || 0;
+  const r = useApi("/beliefs"), d = r.data;
+  const head = <PageHead title="Belief gaps">Sometimes the answer is right and the expectation is not. This is where shared knowledge has a gap, by team and topic, never by person.</PageHead>;
+  if (!d) return <div className="page">{head}{pending(r)}</div>;
+  const cell = (t: string, p: string) => d.cells.find((c: any) => words(c.team) === t && words(c.topic) === p)?.count || 0;
   return (
-    <div className="page">
-      <PageHead title="Belief gaps">Sometimes the answer is right and the expectation is not. These are gaps in shared knowledge, shown by team and topic only.</PageHead>
-      <Banner icon="lock">{data.note} Groups smaller than {data.floor} people are never shown{data.hidden_small_groups ? `; ${data.hidden_small_groups} group${data.hidden_small_groups === 1 ? " is" : "s are"} hidden for that reason` : ""}.</Banner>
-      <Glass>
-        <h2 style={{ marginBottom: 12 }}>Where expectations and certified answers differ</h2>
-        {data.cells.length ? <HeatGrid rows={data.teams} cols={data.topics} cell={cell} rowLabel="Team" colLabel="Topic" /> : <Empty>No belief gap has been recorded.</Empty>}
-        <p className="faint" style={{ fontSize: 12, marginTop: 10 }}>Darker means more cases. Every belief verdict is reviewed by a person before any explanation is sent.</p>
-      </Glass>
+    <div className="page">{head}
+      <Banner icon="lock">{d.note} Groups of fewer than {d.floor} people are not shown{d.rounded_down_to ? `, and every count is rounded down to a multiple of ${d.rounded_down_to}` : ""}.</Banner>
+      <Glass label="Belief gaps"><Head title="Where people expect another figure than the certified one">Darker means more cases. A person reads every such verdict before an explanation is sent.</Head>
+        {d.cells.length ? <HeatGrid rows={d.teams.map(words)} cols={d.topics.map(words)} cell={cell} rowLabel="Team" colLabel="topic" /> : <Empty icon="belief">No gap is recorded for a group large enough to be shown.</Empty>}</Glass>
     </div>
   );
 }
 
-function RulingModal({ item, onClose, done }: { item: any; onClose: () => void; done: () => void }) {
-  const [decision, setDecision] = useState("");
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const toast = useToast();
-  const send = async () => {
-    setBusy(true);
-    try { await api(`/contested/${item.case_id}/decide`, { method: "POST", body: { decision, reason } }); toast("Decision recorded. It binds later cases about this metric."); done(); }
-    catch (e: any) { toast(e.message, "critical"); } finally { setBusy(false); }
-  };
+/* A ruling: which definition holds. It decides nothing until an admin has approved it. */
+function Rule({ m, onClose, done }: { m: any; onClose: () => void; done: () => void }) {
+  const [text, setText, forget] = useKept(`rule:${m.metric}`, ""), [wide, setWide] = useState(false), [from, setFrom] = useState(""), [until, setUntil] = useState("");
+  const only = m.ruling_scope?.kind === "pattern", iso = (d: string) => (d ? new Date(d + "T00:00:00").toISOString() : null);
   return (
-    <Modal title={`Settle the definition of ${words(item.metric)}`} onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" icon="scale" disabled={busy || decision.trim().length < 10 || reason.trim().length < 10} onClick={send}>Record the decision</Button></>}>
-      <div className="field"><label>The decision <span className="faint">(the definition that holds from now on)</span></label><textarea className="textarea" value={decision} onChange={(e) => setDecision(e.target.value)} placeholder="For example: campaign ROI is net revenue over spend, attributed on last touch." /></div>
-      <ReasonBox value={reason} onChange={setReason} />
-    </Modal>
+    <Ask title={`Which definition of ${m.label || words(m.metric)} holds`} go="Put it to an admin" icon="scale" keep={`ruling:${m.metric}`} ready={text.trim().length >= 10} onClose={onClose} wide
+      send={async (reason) => {
+        const r = only ? (await call(`/contested/${m.cases[0]}/decide`, { method: "POST", body: { decision: text.trim(), reason } })).body : await post("/governance/rulings", { metric: m.metric, domain: wide ? null : m.domain, decision: text.trim(), reason, effective_from: iso(from), expires_at: iso(until) });
+        forget(); done(); return r?.sentence || (only ? "Recorded. It holds for this question." : "Recorded. An admin has to approve it before it decides anything."); }}>
+      {m.ruling_scope?.sentence && <Banner tone={only ? "warning" : "info"}>{only && <b>Only this exact question is settled. </b>}{m.ruling_scope.sentence}</Banner>}
+      <Field label="The definition that holds from now on"><textarea className="textarea" value={text} onChange={(e) => setText(e.target.value)} placeholder="For example: net revenue is after refunds, from the certified table." rows={3} maxLength={4000} /></Field>
+      {!only && <><div className="grid cols-2" style={{ gap: 12 }}><Field label="Holds from" hint="Empty: at once"><input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field><Field label="Holds until" hint="Empty: until replaced"><input className="input" type="date" value={until} onChange={(e) => setUntil(e.target.value)} /></Field></div>
+        {m.domain && <label className="row"><input type="checkbox" checked={wide} onChange={(e) => setWide(e.target.checked)} />For every subject area, not only {words(m.domain)}</label>}</>}
+    </Ask>
   );
 }
 
-export function Contested() {
-  const me = useMe();
-  const go = useNavigate();
-  const { data, error, reload } = useApi("/contested");
-  const [open, setOpen] = useState<string | null>(null);
-  const [ruling, setRuling] = useState<any>(null);
-  if (error && !data) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading />;
+export function Metrics() {
+  const me = useMe(), r = useApi("/governance/metrics"), d = r.data, [pick, setPick] = useState<any>(null), [show, setShow] = useState<"open" | "all">("open");
+  const head = <PageHead title="Metric definitions" actions={d && <Segmented label="Which metrics" value={show} onChange={setShow} options={[{ value: "open", label: "Not settled" }, { value: "all", label: "All" }]} />}>When teams rate the same answer differently, neither the answer nor the data is wrong: the organization has two definitions. Arbiter does not pick one. Data governance rules, and an admin approves the ruling.</PageHead>;
+  if (!d) return <div className="page">{head}{pending(r)}</div>;
+  const list = d.metrics.filter((m: any) => show === "all" || !m.ruling);
   return (
-    <div className="page">
-      <PageHead title="Contested definitions">When teams rate the same answer differently, the AI is not wrong and neither is the data: the organization has two definitions. Arbiter does not pick one. It writes a brief and data governance decides.</PageHead>
-      {data.items.length ? <div className="grid">{data.items.map((i: any) => (
-        <Glass key={i.case_id}>
-          <div className="row between wrap"><div><div style={{ fontWeight: 600, fontSize: 16 }}>{words(i.metric) || i.question}</div><div className="faint" style={{ fontSize: 12.5 }}>{i.question} · {i.ratings} ratings · {i.definitions} definitions in use</div></div>
-            <div className="row">{i.decision ? <Chip tone="good" icon="check">decided</Chip> : <Chip tone="warning" icon="scale">awaiting governance</Chip>}<StateChip state={i.state} /></div></div>
-          <div className="grid cols-2" style={{ marginTop: 14 }}>
-            <div><h3 style={{ marginBottom: 8 }}>Teams that accept the answer</h3><div className="row wrap">{i.teams_accept.map((t: string) => <Chip key={t} tone="good">{words(t)}</Chip>)}{!i.teams_accept.length && <span className="faint">none shown</span>}</div></div>
-            <div><h3 style={{ marginBottom: 8 }}>Teams that reject it</h3><div className="row wrap">{i.teams_reject.map((t: string) => <Chip key={t} tone="serious">{words(t)}</Chip>)}{!i.teams_reject.length && <span className="faint">none shown</span>}</div></div>
+    <div className="page">{head}
+      {list.length ? list.map((m: any) => (
+        <Glass key={`${m.metric}:${m.domain}`} label={m.label || words(m.metric)} className="stack">
+          <Head title={cap(m.label || words(m.metric))} aside={m.ruling ? <Chip tone="good" icon="check">Settled</Chip> : m.waiting ? <Chip tone="warning" icon="clock">Waits for an admin</Chip> : <Chip tone="warning" icon="scale">Waits for a ruling</Chip>}>{m.domain ? `${cap(words(m.domain))}. ` : ""}{count(m.case_count, "case")}, {num(m.open_cases)} open{m.last_seen ? <>. Last seen <When iso={m.last_seen} /></> : null}</Head>
+          {m.ruling && <Banner tone="good" icon="scale"><b>{m.ruling.decision}</b> Since {day(m.ruling.effective_from || m.ruling.decided_at)}{m.ruling.expires_at ? `, until ${day(m.ruling.expires_at)}` : ""}{m.ruling.domain ? `, for ${words(m.ruling.domain)}` : ", for every subject area"}.</Banner>}
+          {m.waiting && <Banner tone="warning" icon="clock"><b>{m.waiting.decision}</b> Proposed by {person(m.waiting.proposed_by)}, <When iso={m.waiting.created_at} />. <Link className="link" to="/learning">An admin decides on the learning page</Link></Banner>}
+          <div className="grid cols-21" style={{ alignItems: "start" }}>
+            <div><h3 style={{ marginBottom: 8 }}>{m.definitions_sentence || "The definitions"}</h3>
+              {m.definitions.length > 0 && <Table label="Certified definitions" head={["Table", "Worked out as", "Owner", { name: "Gives", r: true }]}>{m.definitions.map((x: any) => <tr key={x.id}><td className="mono">{x.source}</td><td>{[x.aggregate, words(x.measure)].filter(Boolean).join(" of ")}{x.is_default && <div><Chip tone="accent">Used unless told otherwise</Chip></div>}</td><td>{x.owner ? words(x.owner) : <span className="faint">Nobody named</span>}</td><td className="r num">{fig(x.value)}</td></tr>)}</Table>}</div>
+            <div><h3 style={{ marginBottom: 8 }}>How teams rated it</h3>{m.teams.length > 0 && <ul className="list">{m.teams.map((t: any) => <li key={t.team} className="row between"><span>{cap(words(t.team))}</span><Chip tone={t.accepts && t.rejects ? "warning" : t.accepts ? "good" : "serious"}>{t.accepts && t.rejects ? "Both ways" : t.accepts ? "Accepts it" : "Rejects it"}</Chip></li>)}</ul>}<p className="small faint" style={{ marginTop: 6 }}>{m.teams_sentence}</p></div>
           </div>
-          {i.decision && <div style={{ marginTop: 14 }}><Banner icon="scale"><b>Governance decision.</b> {typeof i.decision === "string" ? i.decision : i.decision.decision || i.decision.summary || JSON.stringify(i.decision)}</Banner></div>}
-          {open === i.case_id && i.brief && <div className="draft" style={{ marginTop: 14 }}>{i.brief.draft}</div>}
-          <div className="row between wrap" style={{ marginTop: 14 }}>
-            <div className="row">{i.brief && <Button size="sm" kind="ghost" onClick={() => setOpen(open === i.case_id ? null : i.case_id)}>{open === i.case_id ? "Hide the brief" : "Read the decision brief"}</Button>}<Button size="sm" kind="ghost" icon="arrow" onClick={() => go(`/cases/${i.case_id}`)}>Open the case</Button></div>
-            {can(me, "governance") && !i.decision && <Button kind="primary" icon="scale" onClick={() => setRuling(i)}>Record a decision</Button>}
-          </div>
-        </Glass>))}</div> : <Empty>No definition is contested.</Empty>}
-      <p className="faint" style={{ fontSize: 12, paddingLeft: 4 }}>Teams with fewer than {data.floor} raters are not named.</p>
-      {ruling && <RulingModal item={ruling} onClose={() => setRuling(null)} done={() => { setRuling(null); reload(); }} />}
+          <div className="row between wrap"><details><summary>{count(m.case_count, "case")} about it</summary><p className="row wrap">{m.cases.map((c: string) => <Link key={c} className="link mono small" to={`/cases/${c}`}>{shortId(c)}</Link>)}{m.case_count > m.cases.length && <span className="small faint">and {num(m.case_count - m.cases.length)} more</span>}</p></details>
+            {can(me, "governance", "admin") && !m.waiting && <Button kind={m.ruling ? "" : "primary"} icon="scale" onClick={() => setPick(m)}>{m.ruling ? "Rule again" : "Rule on it"}</Button>}</div>
+        </Glass>)) : <Glass><Empty icon="scale">{show === "open" ? "Every metric with two definitions is settled." : "No metric has two definitions."}</Empty></Glass>}
+      <p className="small faint">Teams with fewer than {d.floor} raters are not named.{d.some_withheld ? " Some metrics are left out: too few people asked." : ""}</p>
+      {pick && <Rule m={pick} onClose={() => setPick(null)} done={r.reload} />}
     </div>
   );
 }

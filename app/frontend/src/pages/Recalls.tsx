@@ -1,37 +1,30 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { clock, useApi, VERDICTS, words } from "../api";
-import { Empty, Glass, Loading, Pager, Pips, Problem, Segmented, Stat, StateChip } from "../ui";
-import { PageHead } from "./common";
+import { useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
+import { useApi } from "../api";
+import { clock, fig, num, person } from "../format";
+import { Empty, Glass, Pager, pending, Pips, Stat, StateChip } from "../ui";
+import { codes, say, words } from "../words";
+import { PageHead, Table } from "./common";
 
+const STATES: [string, string, string, string][] = [["awaiting_signoff", "Wait for sign-off", "desk", "var(--warning)"], ["notified", "Told", "recall", "var(--s1)"], ["acknowledged", "Read by the person", "check", "var(--good)"], ["corrected", "Corrected without a notice", "info", "var(--s-neutral)"]];
 export function Recalls() {
-  const [page, setPage] = useState(1);
-  const [state, setState] = useState("");
-  const { data, error, reload } = useApi(`/recalls?page=${page}${state ? `&state=${state}` : ""}`);
-  const go = useNavigate();
-  if (error && !data) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading />;
-  const n = (s: string) => data.counts[s] || 0;
+  const [q, setQ] = useSearchParams(), state = q.get("state") || "", page = Number(q.get("page")) || 1;
+  const r = useApi(`/recalls?page=${page}${state ? `&state=${state}` : ""}`), d = r.data;
+  const set = (n: Record<string, string>) => setQ(Object.fromEntries(Object.entries({ state, page: "1", ...n }).filter(([k, v]) => v && !(k === "page" && v === "1"))));
+  const head = <PageHead title="Recall register">When a cause is confirmed, Arbiter finds every earlier answer that was wrong for the same reason. People who shared or scheduled one get a notice once its owner has signed it off. The rest are corrected without one.</PageHead>;
+  if (!d) return <div className="page">{head}{pending(r)}</div>;
   return (
-    <div className="page">
-      <PageHead title="Recall register">When a cause is confirmed, Arbiter finds every earlier answer that was wrong for the same reason. Answers that were shared or scheduled get a notice after the owner signs off; the rest are corrected quietly.</PageHead>
-      <div className="grid cols-4">
-        <Stat label="Awaiting sign-off" value={n("awaiting_signoff")} color="var(--warning)" icon="desk" />
-        <Stat label="Notified" value={n("notified")} color="var(--s1)" icon="recall" />
-        <Stat label="Acknowledged" value={n("acknowledged")} color="var(--good)" icon="check" />
-        <Stat label="Corrected without notice" value={n("corrected")} sub="low-impact answers" color="var(--s-neutral)" icon="info" />
-      </div>
-      <Glass>
-        <div className="row between" style={{ marginBottom: 12 }}>
-          <Segmented label="State" value={state} onChange={(v) => { setState(v); setPage(1); }} options={[{ value: "", label: "All" }, { value: "awaiting_signoff", label: "Awaiting sign-off" }, { value: "notified", label: "Notified" }, { value: "acknowledged", label: "Acknowledged" }, { value: "corrected", label: "Corrected quietly" }]} />
-          <span className="faint num" style={{ fontSize: 12.5 }}>{data.total.toLocaleString()} answer{data.total === 1 ? "" : "s"}</span>
-        </div>
-        {data.recalls.length ? <div style={{ overflowX: "auto" }}><table className="t"><thead><tr><th>Question</th><th>Team</th><th>Answered</th><th>Was</th><th>Should be</th><th>Impact</th><th>Cause</th><th>State</th><th>Signed off by</th></tr></thead><tbody>
-          {data.recalls.map((r: any) => (
-            <tr key={r.recall_id} style={{ cursor: "pointer" }} onClick={() => go(`/cases/${r.case_id}`)}><td style={{ maxWidth: 300 }}>{r.question || "–"}</td><td>{words(r.team)}</td><td className="faint">{clock(r.answered_at)}</td>
-              <td className="num" style={{ textDecoration: "line-through", color: "var(--ink3)" }}>{r.wrong_value ?? "–"}</td><td className="num"><b>{r.corrected_value ?? "–"}</b></td><td><Pips value={r.impact_tier} /></td>
-              <td>{VERDICTS[r.cause]?.short || "–"}</td><td><StateChip state={r.state} /></td><td className="faint">{r.signed_off_by || "–"}</td></tr>))}
-        </tbody></table><Pager page={data.page} pages={data.pages} total={data.total} size={data.page_size} onPage={setPage} noun="answer" /></div> : <Empty>No recalls yet. A recall is raised when a fix is confirmed and earlier answers share its cause. Outbound actions must be on for notices to be sent.</Empty>}
+    <div className="page">{head}
+      <div className="grid cols-4">{STATES.map(([k, label, icon, color]) => <Stat key={k} label={label} value={d.counts[k] || 0} color={color} icon={icon} />)}</div>
+      <Glass label="Recalled answers" className="stack">
+        <div className="row between wrap"><select className="select" style={{ width: 280 }} aria-label="State" value={state} onChange={(e) => set({ state: e.target.value })}><option value="">Every state</option>{codes("recall_state").map((s) => <option key={s} value={s}>{say("recall_state", s)}{d.counts[s] ? ` (${num(d.counts[s])})` : ""}</option>)}</select></div>
+        {d.recalls.length ? <>
+          <Table label="Recalled answers" head={["Question", { name: "It said", r: true }, "It should be", "Impact", "State", "Signed off by"]}>{d.recalls.map((x: any) => (
+            <tr key={x.recall_id}><td style={{ minWidth: 240 }}><Link className="link plain" to={`/cases/${x.case_id}`}>{x.question || "The question was removed"}</Link><div className="small faint">{clock(x.answered_at)}{x.team ? `, team ${words(x.team)}` : ""}</div></td>
+              <td className="r num struck">{fig(x.wrong_value)}</td><td style={{ minWidth: 170 }}>{x.corrected_value != null && <b className="num">{fig(x.corrected_value)}</b>}{(x.sentence || x.corrected_value == null) && <div className="small faint">{x.sentence || say("recall_reason", x.reason || "unknown")}</div>}</td>
+              <td><Pips value={x.impact_tier} /></td><td><StateChip kind="recall_state" state={x.state} /></td><td>{x.signed_off_by ? person(x.signed_off_by) : <span className="faint">Nobody yet</span>}</td></tr>))}</Table>
+          <Pager page={d.page} pages={d.pages} total={d.total} size={d.page_size} onPage={(p) => set({ page: String(p) })} noun="answer" /></>
+          : <Empty icon="recall">{state ? "No answer is in this state." : "Nothing was recalled yet. A recall begins when a cause is confirmed and earlier answers share it. Notices leave only while sending is on."}</Empty>}
       </Glass>
     </div>
   );

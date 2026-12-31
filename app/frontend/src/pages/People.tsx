@@ -1,63 +1,79 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { api, clock, pct, useApi, VERDICTS, words } from "../api";
+import { Link, useSearchParams } from "react-router-dom";
+import { post, useApi } from "../api";
+import { useMe } from "../App";
 import { RangeBar } from "../charts";
-import { Banner, Button, Chip, Empty, Glass, Loading, Problem, Segmented, StateChip, useToast } from "../ui";
+import { clock, count, day, fig, hours, num, pct } from "../format";
+import { Ask, Button, Chip, Empty, Field, Glass, Head, Pager, pending, StateChip, useToast, When } from "../ui";
+import { say, words } from "../words";
 import { CaseItem, PageHead } from "./common";
 
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const trustColor = (v: number) => (v < 0.6 ? "var(--critical)" : v < 0.75 ? "var(--warning)" : "var(--good)");
+
 export function Inbox() {
-  const { data, error, reload } = useApi("/inbox");
-  const [owner, setOwner] = useState<string | null>(null);
-  const go = useNavigate();
-  if (error && !data) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading />;
-  if (!data.owners.length) return <div className="page"><PageHead title="Owner inbox" /><Empty>No owner has anything waiting.</Empty></div>;
-  const cur = data.owners.find((o: any) => o.owner === owner) || data.owners[0];
-  const dig = data.digest.owners.find((o: any) => o.owner === cur.owner);
+  const r = useApi("/inbox"), d = r.data, [q, setQ] = useSearchParams(), [page, setPage] = useState(1), [more, setMore] = useState(false);
+  const head = <PageHead title="Owner inbox">What each team that owns tables needs to know: their tables, the cases against them and the reports sent to them.</PageHead>;
+  if (!d) return <div className="page">{head}{pending(r)}</div>;
+  if (!d.owners.length) return <div className="page">{head}<Glass><Empty icon="inbox">Nothing waits for any owner.</Empty></Glass></div>;
+  const cur = d.owners.find((o: any) => o.owner === q.get("owner")) || d.owners[0], dig = d.digest?.owners.find((o: any) => o.owner === cur.owner), size = 15, cases = cur.cases.slice((page - 1) * size, page * size);
   return (
-    <div className="page">
-      <PageHead title="Owner inbox">What each owning team needs to know this morning: their assets, the cases against them and the incidents raised.</PageHead>
-      <Segmented label="Owner" value={cur.owner} onChange={setOwner} options={data.owners.map((o: any) => ({ value: o.owner, label: `${words(o.owner)} (${o.cases.length})` }))} />
-      {dig && <Glass><div className="row between wrap"><h2>Morning digest · {data.digest.date}</h2><div className="row wrap"><Chip>{dig.opened} opened in 24 h</Chip><Chip tone="good" icon="check">{dig.closed} closed</Chip><Chip tone="warning" icon="warn">{dig.waiting_review} waiting for review</Chip><Chip>{dig.open} open</Chip></div></div></Glass>}
-      <div className="grid cols-12">
-        <div className="grid" style={{ alignContent: "start" }}>
-          <Glass><h2 style={{ marginBottom: 12 }}>Assets you own</h2>
-            {cur.assets.length ? <div className="stack" style={{ gap: 12 }}>{cur.assets.map((a: any) => (
-              <div key={a.asset}><div className="row between"><span className="mono" style={{ fontSize: 12, overflow: "hidden", textOverflow: "ellipsis" }}>{a.asset}</span><b className="num">{pct(a.trust)}</b></div>
-                <div style={{ margin: "6px 0 4px" }}><RangeBar value={a.trust} low={a.low} high={a.high} color={a.trust < 0.6 ? "var(--critical)" : a.trust < 0.75 ? "var(--warning)" : "var(--good)"} /></div>
-                <div className="faint" style={{ fontSize: 11.5 }}>{words(a.type)} · {a.volume} observations{a.fresh == null ? "" : a.fresh ? " · fresh" : ` · stale (${Math.round(a.age_hours)} h)`}</div></div>))}</div> : <Empty>No scored assets.</Empty>}
-          </Glass>
-          <Glass><h2 style={{ marginBottom: 12 }}>Data incidents</h2>
-            {cur.incidents.length ? <div className="list">{cur.incidents.map((i: any) => <button key={i.fix_id} className="item" onClick={() => go(`/cases/${i.case_id}`)}><span className="q">{i.title}</span><span className="meta"><StateChip state={i.state} /><span>{clock(i.created_at)}</span></span></button>)}</div> : <Empty>No incident raised.</Empty>}
-          </Glass>
+    <div className="page">{head}
+      <Glass label="Owner" className="stack">
+        <Field label="Owner"><select className="select" style={{ maxWidth: 360 }} value={cur.owner} onChange={(e) => { setQ({ owner: e.target.value }); setPage(1); setMore(false); }}>{d.owners.map((o: any) => <option key={o.owner} value={o.owner}>{cap(words(o.owner))}: {count(o.cases.length, "case")}</option>)}</select></Field>
+        {dig && <div><h2 style={{ marginBottom: 10 }}>The day of {day(d.digest.date)}</h2><dl className="sums"><div><dt>Opened</dt><dd className="num">{num(dig.opened)}</dd></div><div><dt>Closed</dt><dd className="num">{num(dig.closed)}</dd></div><div><dt>Wait for a reviewer</dt><dd className="num">{num(dig.waiting_review)}</dd></div><div><dt>Open in all</dt><dd className="num">{num(dig.open)}</dd></div></dl></div>}
+      </Glass>
+      <div className="grid cols-21">
+        <Glass label="Cases" pad={false}><div style={{ padding: "20px 22px 4px" }}><Head title="Cases against these tables" /></div>{cases.length ? <><div className="list">{cases.map((c: any) => <CaseItem key={c.case_id} c={c} />)}</div><div style={{ padding: "12px 16px" }}><Pager page={page} pages={Math.ceil(cur.cases.length / size)} total={cur.cases.length} size={size} onPage={setPage} /></div></> : <Empty icon="check">No open case.</Empty>}</Glass>
+        <div className="grid">
+          <Glass label="Tables"><Head title="Tables and agents they own" />{cur.assets.length ? <ul className="stack">{cur.assets.map((a: any) => (
+            <li key={a.asset} className="stack tight"><div className="row between"><span className="mono small">{a.asset}</span><b className="num">{pct(a.trust, 0)}</b></div><RangeBar value={a.trust} low={a.low} high={a.high} color={trustColor(a.trust)} /><span className="small faint">{cap(words(a.type))}, {count(a.volume, "observation")}{a.fresh == null ? "" : a.fresh ? ", fresh" : `, ${hours(a.age_hours)} old: out of date`}</span></li>))}</ul> : <Empty>None has a score yet.</Empty>}</Glass>
+          <Glass label="Reports"><Head title="Reports sent to them" aside={num(cur.incidents.length)} />{cur.incidents.length ? <><ul className="list">{cur.incidents.slice(0, more ? 60 : 8).map((i: any) => <li key={i.fix_id} style={{ padding: "9px 0" }} className="stack tight"><Link className="link plain" to={`/desk/${i.fix_id}`}>{i.title}</Link><span className="row wrap"><StateChip kind="fix_state" state={i.state} /><span className="small faint"><When iso={i.created_at} /></span></span></li>)}</ul>{cur.incidents.length > 8 && <button type="button" className="link" onClick={() => setMore(!more)}>{more ? "Show fewer" : cur.incidents.length > 60 ? "Show the latest 60" : `Show all ${cur.incidents.length}`}</button>}</> : <Empty>None.</Empty>}</Glass>
         </div>
-        <Glass><h2 style={{ marginBottom: 12 }}>Cases against your assets</h2>{cur.cases.length ? <div className="list">{cur.cases.slice(0, 30).map((c: any) => <CaseItem key={c.case_id} c={c} />)}</div> : <Empty>No open case.</Empty>}</Glass>
       </div>
     </div>
   );
 }
 
-export function MyFeedback() {
-  const { data, error, reload } = useApi("/my-feedback");
-  const go = useNavigate();
-  const toast = useToast();
-  if (error && !data) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading />;
-  const ack = async (id: string) => { try { await api(`/recalls/${id}/acknowledge`, { method: "POST" }); toast("Thank you. Acknowledged."); reload(); } catch (e: any) { toast(e.message, "critical"); } };
+/* What became of a person's own feedback. They cannot reply in Genie One: nobody would read it. They can say here that
+   the answer is still wrong, in three choices and no free text. */
+function StillWrong({ f, about, onClose, done }: { f: any; about: string[]; onClose: () => void; done: () => void }) {
+  const [what, setWhat] = useState(""), [dir, setDir] = useState(""), [value, setValue] = useState("");
+  const n = value.trim() === "" ? null : Number(value.replace(/[, ]/g, ""));
   return (
-    <div className="page">
-      <PageHead title="My feedback">What happened to each thumb you gave. Only you can see this page.</PageHead>
-      {data.recalls.map((r: any) => (
-        <Banner key={r.recall_id} tone="warning" icon="recall"><b>An answer you received was wrong.</b> It said <span className="num" style={{ textDecoration: "line-through" }}>{r.wrong_value}</span>; the correct value is <b className="num">{r.corrected_value}</b>.
-          {r.state === "notified" ? <button className="chip" style={{ marginLeft: 8 }} onClick={() => ack(r.recall_id)}>Acknowledge</button> : <Chip tone="good" icon="check">acknowledged</Chip>}</Banner>))}
-      <Glass>
-        {data.feedback.length ? <div className="list">{data.feedback.map((f: any) => (
-          <div key={f.turn_id} className="item" style={{ cursor: f.case_id ? "pointer" : "default" }} onClick={() => f.case_id && go(`/cases/${f.case_id}`)}>
-            <div className="row between"><span className="q">{f.question}</span><Chip tone={f.thumb === "down" ? "critical" : "good"} icon={f.thumb === "down" ? "thumbDown" : "check"}>thumbs {f.thumb}</Chip></div>
-            <div className="meta"><span>{clock(f.time)}</span>{f.case_id ? <><span>·</span><StateChip state={f.state} />{f.verdict && <Chip color={VERDICTS[f.verdict]?.color}>{VERDICTS[f.verdict]?.label}</Chip>}</> : f.thumb === "down" ? <span>· being picked up</span> : <span>· thank you</span>}</div>
-            {f.reply && <div className="draft" style={{ marginTop: 6 }}>{f.reply}</div>}
-          </div>))}</div> : <Empty>You have not rated an answer yet. A thumbs-down in Genie One opens a case here.</Empty>}
-      </Glass>
+    <Ask title="It is still wrong" go="Tell Arbiter" icon="send" reason={false} keep={`still:${f.turn_id}`} ready={!!what && !Number.isNaN(n as number)} onClose={onClose}
+      send={async () => { await post(`/my-feedback/${f.turn_id}/still-wrong`, { about: what, direction: dir || null, expected_value: n }); done(); return "Thank you. The case is open again and a person reads it."; }}>
+      <p className="muted">{f.question}</p>
+      <fieldset className="choices"><legend>What is wrong with it</legend>{about.map((a) => <label key={a}><input type="radio" name="about" checked={what === a} onChange={() => setWhat(a)} /><span>{say("still_wrong", a)}</span></label>)}</fieldset>
+      <div className="grid cols-2" style={{ gap: 12 }}><Field label="The right figure is" hint="If you know"><select className="select" value={dir} onChange={(e) => setDir(e.target.value)}><option value="">I do not know</option><option value="higher">Higher</option><option value="lower">Lower</option></select></Field>
+        <Field label="About" hint={Number.isNaN(n as number) ? "Digits only" : "If you know"}><input className="input num" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} placeholder="1200" /></Field></div>
+    </Ask>
+  );
+}
+
+const TONE: Record<string, any> = { fixed: "good", thanks: "good", answer_was_right: "accent", with_person: "warning", table_was_wrong: "serious", not_settled: "warning" };
+export function MyFeedback() {
+  const r = useApi("/my-feedback"), d = r.data, me = useMe(), toast = useToast(), [pick, setPick] = useState<any>(null);
+  const staff = me.roles.length > 0;
+  const head = <PageHead title="My feedback">What became of every thumb you gave. Only you can see this page.</PageHead>;
+  if (!d) return <div className="page">{head}{pending(r)}</div>;
+  const seen = async (id: string) => { try { await post(`/recalls/${id}/acknowledge`); toast("Thank you. Marked as read."); r.reload(); } catch (e: any) { toast(e.message, "critical"); } };
+  return (
+    <div className="page">{head}
+      {d.recalls.map((x: any) => (
+        <Glass key={x.recall_id} label="A wrong answer you received" className="stack recall">
+          <Head title="An answer you received was wrong" aside={x.state === "notified" ? <Button size="sm" icon="check" onClick={() => seen(x.recall_id)}>I have read this</Button> : <StateChip kind="recall_state" state={x.state} />}>{x.question || "The question was removed when its time was up."}{x.notified_at ? <> Told <When iso={x.notified_at} />.</> : null}</Head>
+          <div className="row wrap" style={{ gap: 28 }}>{x.wrong_value != null && <div><span className="lab">It said</span><div className="big num struck">{fig(x.wrong_value)}</div></div>}{x.corrected_value != null && <div><span className="lab">It should be</span><div className="big num">{fig(x.corrected_value)}</div></div>}</div>
+          {x.sentence && <p>{x.sentence}</p>}
+        </Glass>))}
+      {d.feedback.length ? d.feedback.map((f: any) => (
+        <Glass key={f.turn_id} label={f.question || "Your feedback"} className="stack">
+          <Head title={f.question || "The question was removed when its time was up"} aside={<Chip tone={f.thumb === "down" ? "serious" : "good"} icon={f.thumb === "down" ? "thumbDown" : "check"}>You gave a thumbs {f.thumb}</Chip>}>{clock(f.time)}</Head>
+          <div className="row top"><Chip tone={TONE[f.status] || "accent"}>{say("feedback", f.status || f.state)}</Chip><div className="grow">{f.sentence && <p>{f.sentence}</p>}{f.next && <p className="muted small">{f.next}</p>}</div></div>
+          {f.reply && <div><span className="lab">What was sent to you{f.reply_at ? <>, <When iso={f.reply_at} /></> : null}</span><div className="draft" style={{ marginTop: 6 }}>{f.reply}</div></div>}
+          {(f.may_say_still_wrong || f.still_wrong || (staff && f.case_id)) && <div className="row wrap">{f.may_say_still_wrong && <Button icon="undo" onClick={() => setPick(f)}>It is still wrong</Button>}{f.still_wrong && <span className="small faint">You said it is still wrong{f.still_wrong.about ? `: ${say("still_wrong", f.still_wrong.about).toLowerCase()}` : ""}.</span>}{staff && f.case_id && <Link className="link" to={`/cases/${f.case_id}`}>Open the case</Link>}</div>}
+        </Glass>)) : <Glass><Empty icon="me">You have not rated an answer yet. A thumbs-down in Genie One is followed up here.</Empty></Glass>}
+      {pick && <StillWrong f={pick} about={d.about || []} onClose={() => setPick(null)} done={r.reload} />}
     </div>
   );
 }

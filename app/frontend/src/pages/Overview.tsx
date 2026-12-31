@@ -1,101 +1,68 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { api, num, pct, VERDICTS, VERDICT_ORDER, words } from "../api";
-import { LiquidGauge, TrendLine, TrustMap, VerdictBars } from "../charts";
-import { Banner, Button, Chip, Empty, Glass, Loading, Problem, Stat } from "../ui";
+import { FormEvent, useState } from "react";
+import { Link } from "react-router-dom";
+import { api, VERDICT_ORDER } from "../api";
+import { TrendLine, TrustMap, VerdictBars, LiquidGauge } from "../charts";
+import { count, num, pct, units } from "../format";
+import { Banner, Button, Chip, Empty, Glass, Head, pending, Stat } from "../ui";
+import { say, says } from "../words";
 import { CaseItem, Lifecycle, PageHead } from "./common";
 
 function KnownIssue() {
-  const [q, setQ] = useState("");
-  const [res, setRes] = useState<any>(null);
-  const [busy, setBusy] = useState(false);
-  const go = useNavigate();
-  const ask = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!q.trim()) return;
-    setBusy(true);
-    try { setRes(await api(`/known-issues/lookup?q=${encodeURIComponent(q)}`)); } catch (err: any) { setRes({ error: err.message }); } finally { setBusy(false); }
-  };
+  const [q, setQ] = useState(""), [res, setRes] = useState<any>(null), [busy, setBusy] = useState(false);
+  const ask = async (e: FormEvent) => { e.preventDefault(); if (!q.trim()) return; setBusy(true); try { setRes(await api(`/known-issues/lookup?q=${encodeURIComponent(q)}`)); } catch (x: any) { setRes({ error: x.message }); } setBusy(false); };
   return (
-    <Glass style={{ alignSelf: "start" }}>
-      <h2>Known-issue lookup</h2>
-      <p className="muted" style={{ fontSize: 13, margin: "4px 0 12px" }}>Before trusting an answer, check whether questions like it are already under investigation.</p>
-      <form className="row" onSubmit={ask}>
-        <input className="input" placeholder="Type a question as you would ask Genie One" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Question to look up" />
-        <Button kind="primary" icon="search" type="submit" disabled={busy}>Check</Button>
-      </form>
-      {res && (res.error ? <div style={{ marginTop: 12 }}><Banner tone="critical">{res.error}</Banner></div> : res.known_issue ? (
-        <div style={{ marginTop: 12 }}><Banner tone="warning"><b>Known issue ({VERDICTS[res.kind]?.label.toLowerCase() || "under investigation"}).</b> {res.advice}{" "}
-          <button className="chip" onClick={() => go(`/cases/${res.case_id}`)}>Open the case</button></Banner></div>
-      ) : <div style={{ marginTop: 12 }}><Banner>No open issue matches this question.</Banner></div>)}
+    <Glass label="Known issues">
+      <Head title="Is it a known issue?">Before you trust an answer, see whether questions like it are being looked at.</Head>
+      <form className="row" onSubmit={ask}><input className="input" placeholder="A question, as you would ask it" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Question to look up" /><Button kind="primary" icon="search" type="submit" disabled={busy || !q.trim()} title="Look it up" /></form>
+      {res && <div style={{ marginTop: 12 }}>{res.error ? <Banner tone="critical" live>{res.error}</Banner> : res.known_issue ? <Banner tone="warning" live><b>Known issue{res.kind ? `: ${says("verdict", res.kind)}` : ""}.</b> {res.advice} <Link className="link" to={`/cases/${res.case_id}`}>Open the case</Link></Banner> : <Banner live>No open issue matches this question.</Banner>}</div>}
     </Glass>
   );
 }
 
+const SWITCHES = [["reruns", "Reruns"], ["outbound", "Sending fixes"], ["auto_mode", "Auto mode"]] as const;
 export function Overview({ data }: { data: any }) {
   const d = data.data;
-  if (data.error && !d) return <Problem error={data.error} retry={data.reload} />;
-  if (!d) return <Loading rows={4} />;
-  const k = d.kpis, counts = Object.fromEntries(d.states.map((s: any) => [s.state, s.count]));
-  const total = VERDICT_ORDER.reduce((s, v) => s + (d.verdict_totals[v] || 0), 0);
+  const head = <PageHead title="How far can Genie One be trusted today?" name="Overview">Every thumbs-down and every silent failure becomes a case. Each ends in one of five verdicts, a fix that was tested, and the decision of a person.</PageHead>;
+  if (!d) return <div className="page">{head}{pending(data, 4)}</div>;
+  const k = d.kpis, v = d.value, counts = Object.fromEntries(d.states.map((s: any) => [s.state, s.count])), total = VERDICT_ORDER.reduce((s, x) => s + (d.verdict_totals[x] || 0), 0);
+  /* The period a figure covers is the server's to say: it stands beside the figure or not at all. */
+  const over = (...keys: string[]) => { const w = keys.map((x) => d.windows?.[x]).find(Boolean); return w ? w.charAt(0).toUpperCase() + w.slice(1) : null; };
+  const under = (w: string | null, s: string) => (w ? `${w}. ${s}` : s);
+  const unseen = d.alerts.filter((a: any) => !a.seen), first: any[] = d.first || [];
   return (
-    <div className="page">
-      <PageHead title="How much can Genie One be trusted today?">Every thumbs-down and every silent failure becomes a case. Each case ends in one of five verdicts, a proven fix, and a person's decision.</PageHead>
-      {d.controls.stopped && <Banner tone="critical" icon="stop"><b>The stop switch is on.</b> Nothing leaves Arbiter and no fix is handed off until an admin turns it off.</Banner>}
-      {d.controls.safe_mode && <Banner tone="warning"><b>Safe mode.</b> A critical dependency failed its health check, so reruns and outbound actions are paused.</Banner>}
-      {(() => {
-        const open = d.alerts.filter((a: any) => !a.seen);
-        if (!open.length) return null;
-        const kinds: Record<string, number> = {};
-        open.forEach((a: any) => { kinds[a.kind] = (kinds[a.kind] || 0) + 1; });
-        return <Banner tone="warning"><b>{open.length}{open.length >= 8 ? " or more" : ""} alert{open.length === 1 ? "" : "s"} not seen yet:</b> {Object.entries(kinds).map(([k, n]) => `${words(k)}${n > 1 ? ` ×${n}` : ""}`).join(", ")}. Latest: {open[0].message} <Link to="/incidents">Open incidents</Link></Banner>;
-      })()}
-
+    <div className="page">{head}
+      {d.controls.stopped && <Banner tone="critical" icon="stop"><b>The stop switch is on.</b> Nothing leaves Arbiter until two admins release it.</Banner>}
+      {d.controls.safe_mode && <Banner tone="warning"><b>Safe mode.</b> Something Arbiter depends on failed its check, so reruns and sending are paused.</Banner>}
+      {unseen.length > 0 && <Banner tone="warning"><b>{count(unseen.length, "alert")} nobody has seen{unseen.length >= 8 ? ", or more" : ""}.</b> The latest: {unseen[0].message} <Link className="link" to="/incidents">Open the incidents</Link></Banner>}
       <div className="grid cols-4">
-        <Stat label="Satisfaction estimate" value={pct(k.satisfaction)} sub={`${num(k.turns)} turns · ${k.thumbs_up} up · ${k.thumbs_down} down`} color="var(--s1)" icon="pulse"><LiquidGauge value={k.satisfaction} size={74} label="Satisfaction" /></Stat>
-        <Stat label="Open cases" value={k.open_cases} sub={`${k.awaiting_review} waiting for a reviewer`} color="var(--s3)" icon="cases" />
-        <Stat label="Awaiting approval" value={k.awaiting_approval} sub="fixes drafted, proven where needed" color="var(--warning)" icon="desk" />
-        <Stat label="Silent failures found" value={k.silent_failures} sub={`${k.recalls_pending} recall${k.recalls_pending === 1 ? "" : "s"} pending`} color="var(--s2)" icon="thumbDown" />
+        <Stat label="Satisfaction" value={pct(k.satisfaction, 0)} sub={under(over("satisfaction", "turns"), `${num(k.turns)} answers, ${num(k.thumbs_up)} up, ${num(k.thumbs_down)} down`)} color="var(--s1)" icon="pulse"><LiquidGauge value={k.satisfaction} size={70} label="Satisfaction" /></Stat>
+        <Stat label="Waiting for approval" value={k.awaiting_approval} sub="Fixes that need a decision" color="var(--warning)" icon="desk" to="/desk" />
+        <Stat label="Open cases" value={k.open_cases} sub={`${num(k.awaiting_review)} wait for a reviewer`} color="var(--s3)" icon="cases" to="/cases" />
+        <Stat label="Silent failures" value={k.silent_failures} sub={under(over("silent_failures"), "Wrong answers that nobody reported")} color="var(--s2)" icon="hidden" to="/cases" />
       </div>
-
-      <Glass>
-        <div className="row between" style={{ marginBottom: 6 }}><h2>Where cases are in their life</h2><span className="faint" style={{ fontSize: 12 }}>count of cases in each state</span></div>
-        <Lifecycle counts={counts} />
-      </Glass>
-
-      <div className="grid cols-2">
-        <Glass><h2>Satisfaction, last 30 days</h2><p className="muted" style={{ fontSize: 12.5, margin: "2px 0 10px" }}>An estimate from explicit thumbs and behaviour signals, per day.</p><TrendLine data={d.trend} /></Glass>
-        <Glass><h2>Verdicts issued</h2><p className="muted" style={{ fontSize: 12.5, margin: "2px 0 10px" }}>{total} verdicts. Most complaints are not the AI's fault alone; each verdict has a different owner.</p><VerdictBars data={d.verdict_mix} /></Glass>
-      </div>
-
       <div className="grid cols-21">
-        <Glass><h2>Demand and trust by domain</h2><p className="muted" style={{ fontSize: 12.5, margin: "2px 0 10px" }}>Where people ask the most, and how far the answers there can be trusted.</p><TrustMap data={d.demand} /></Glass>
+        <Glass label="First in line" pad={false}><div style={{ padding: "20px 22px 4px" }}><Head title="First in line" aside={<Link className="link" to="/cases">All cases</Link>}>The open cases with the highest priority: cause, reach and impact together.</Head></div>
+          {first.length ? <div className="list">{first.map((c: any) => <CaseItem key={c.case_id} c={c} />)}</div> : <Empty icon="check">{d.first ? "No case is open." : "This list is not available."}</Empty>}</Glass>
         <div className="grid">
-          <Glass>
-            <h2>Value, last {d.value.days} days</h2>
-            <dl className="kv" style={{ marginTop: 10 }}>
-              <dt>Trusted answers</dt><dd className="num">{num(d.value.trusted_answers)} of {num(d.value.turns)}</dd>
-              <dt>Cost per trusted answer</dt><dd className="num">{d.value.cost_per_trusted_answer} units</dd>
-              <dt>Settled without an analyst</dt><dd className="num">{d.value.settled_without_analyst}</dd>
-              <dt>Decisions protected by recalls</dt><dd className="num">{d.value.decisions_protected}</dd>
-              <dt>Investigation spend</dt><dd className="num">{d.value.spend} units</dd>
-            </dl>
-          </Glass>
-          <Glass>
-            <h2>Switches</h2>
-            <div className="row wrap" style={{ marginTop: 10 }}>
-              <Chip tone={d.controls.reruns ? "good" : ""} icon={d.controls.reruns ? "check" : "lock"}>Reruns {d.controls.reruns ? "on" : "off"}</Chip>
-              <Chip tone={d.controls.outbound ? "good" : ""} icon={d.controls.outbound ? "check" : "lock"}>Outbound {d.controls.outbound ? "on" : "off"}</Chip>
-              <Chip tone={d.controls.auto_mode ? "accent" : ""} icon={d.controls.auto_mode ? "auto" : "lock"}>Auto mode {d.controls.auto_mode ? "on" : "off"}</Chip>
-            </div>
-            <p className="faint" style={{ fontSize: 12, marginTop: 10 }}>All three ship switched off. An admin turns them on under Admin.</p>
-          </Glass>
+          <KnownIssue />
+          <Glass label="Value"><Head title="What it brought" aside={over("value") || `Last ${v.days} days`} />
+            <dl className="kv"><dt>Trusted answers</dt><dd className="num">{num(v.trusted_answers)} of {num(v.turns)}</dd><dt>Cost of each</dt><dd className="num">{units(v.cost_per_trusted_answer)}</dd><dt>Settled without an analyst</dt><dd className="num">{num(v.settled_without_analyst)}</dd>
+              {v.recall_notices_sent != null ? <><dt>Recall notices</dt><dd className="num">{num(v.recall_notices_sent)} sent, {num(v.recall_notices_read)} read</dd></> : null}
+              {k.approved_by_person != null && <><dt>Fixes approved</dt><dd className="num">{num(k.approved_by_person)} by a person, {num(k.approved_auto)} in auto mode</dd></>}
+              <dt>Cases closed</dt><dd className="num">{num(k.closed)}{k.closed_ever != null ? `, ${num(k.closed_ever)} ever` : ""}</dd><dt>Spent on investigating</dt><dd className="num">{units(v.spend)}</dd></dl></Glass>
         </div>
       </div>
-
+      <Glass label="Cases at each step"><Head title="Where the cases are" aside={over("states") || "Now"}>How many stand at each step.</Head><Lifecycle counts={counts} /></Glass>
+      <div className="grid cols-2">
+        <Glass label="Satisfaction over time"><Head title="Satisfaction" aside={over("trend")}>For each day, estimated from thumbs and from what people did next.</Head><TrendLine data={d.trend} /></Glass>
+        <Glass label="Verdicts over time"><Head title="Verdicts" aside={over("verdict_mix")}>{num(total)} in all. A complaint is often not the fault of the answer: each verdict has another owner.</Head><VerdictBars data={d.verdict_mix} /></Glass>
+      </div>
       <div className="grid cols-21">
-        <Glass><h2 style={{ marginBottom: 12 }}>Highest-priority cases</h2>{d.recent.length ? <div className="list">{d.recent.map((c: any) => <CaseItem key={c.case_id} c={c} />)}</div> : <Empty>No open cases.</Empty>}</Glass>
-        <KnownIssue />
+        <Glass label="Demand and trust"><Head title="Demand and trust" aside={over("demand")}>Where people ask the most, and how far the answers there can be trusted.</Head><TrustMap data={d.demand} /></Glass>
+        <div className="grid">
+          <Glass label="Switches"><Head title="Switches">All of them are delivered off.</Head><ul className="list">{SWITCHES.map(([key, label]) => <li key={key} className="row between"><span>{label}</span><Chip tone={d.controls[key] ? "accent" : ""} icon={d.controls[key] ? "check" : "lock"}>{d.controls[key] ? "On" : "Off"}</Chip></li>)}</ul></Glass>
+          <Glass label="Changed most recently" pad={false}><div style={{ padding: "20px 22px 0" }}><Head title="Changed most recently" /></div><ul className="list" style={{ padding: "0 22px 12px" }}>{d.recent.slice(0, 5).map((c: any) => <li key={c.case_id} style={{ padding: "9px 0" }}><Link className="link plain" to={`/cases/${c.case_id}`}>{c.question || "The question was removed"}</Link><div className="small faint">{c.withheld ? "Withheld: a small group" : c.cause ? say("verdict", c.cause) : say("case_state", c.state)}</div></li>)}</ul></Glass>
+        </div>
       </div>
     </div>
   );
