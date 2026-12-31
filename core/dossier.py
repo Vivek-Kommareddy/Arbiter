@@ -72,9 +72,18 @@ def num(v) -> str:
     return f"{v:,.2f}".rstrip("0").rstrip(".")
 
 
+# What a sentence cannot be said without. An older or half-filled finding is named as one instead of read out with holes in it.
+NEEDS = {"stated_expectation": ["direction"], "answer_unverifiable": ["reason"], "context_cause": ["sub_cause"], "no_context_cause": ["experiments"], "intermittent": ["passes", "runs"], "experiment": ["name", "subject"],
+         "source_unhealthy": ["asset"], "source_healthy": ["assets"], "source_changed": ["asset"], "source_unknown": ["asset"], "dual_definition": ["metric", "definitions"], "definition_match": ["definition"],
+         "visibility_scoped": ["asset"], "minimal_repair": ["clause"], "no_single_repair": ["tried"], "gap_part": ["part"], "failure_region": ["tested", "failed", "rounds"],
+         "impact": ["tier", "follow_ups", "similar_turns"], "rating_split": ["ratings"], "deep_dive": ["hypothesis", "outcome", "rank"], "sql_diff": ["kind"], "fix_conflict": ["asset", "with_definition"], "skipped": ["reason"]}
+
+
 def describe(f: dict) -> str:
     """One sentence for one finding, from its typed values."""
     v, c = f.get("value") or {}, f["claim"]
+    if any(v.get(k) in (None, "", []) for k in NEEDS.get(c, ())) or (c == "sql_diff" and v.get("kind") != "none" and not (v.get("expected") or v.get("found"))):
+        return f"{W(c).capitalize()}: a part of what was found is not on record."
     if c == "answer_incorrect":
         return f"Recomputed {num(v.get('verified_value'))} from the certified route; the answer said {num(v.get('answer_value'))}" + \
                (f", {float(v['difference']):.0%} apart (tolerance {float(v.get('tolerance') or 0):.0%})." if v.get("difference") is not None else ".")
@@ -90,12 +99,12 @@ def describe(f: dict) -> str:
         if v.get("kind") == "none":
             return f"The SQL matches the certified route: {W(v.get('found_measure') or 'the measure')} from {v.get('found_source') or ', '.join(v.get('tables') or []) or 'the certified table'}."
         if v.get("kind") == "agent":
-            return f"The question was answered by {v.get('found')}; the certified route sends it to {v.get('expected')}."
+            return f"The question was answered by {v.get('found') or 'an agent that is not on record'}; the certified route sends it to {v.get('expected') or 'another one'}."
         if v.get("kind") == "unclear":
             return "Part of the SQL could not be compared with the certified route, so nothing is concluded from it."
         if v.get("kind") in SQL_KIND:
             return f"{SQL_KIND[v['kind']]}."
-        return f"The SQL used {W(v.get('kind'))} {v.get('found')}; the certified route uses {v.get('expected')}."
+        return f"The SQL used {W(v.get('kind'))} {v.get('found') or 'that could not be read'}; the certified route uses {v.get('expected') or 'another'}."
     if c == "sql_unavailable":
         return {"no_sql": "The trace holds no SQL for this turn.", "no_definition": "No certified route exists to compare the SQL with.", "unparsed": "The SQL could not be read.",
                 "unknown_syntax": "The SQL uses syntax that could not be read, so it was not compared.", "bound_parameter": "The SQL holds a parameter whose value is not in the trace.",
@@ -108,10 +117,11 @@ def describe(f: dict) -> str:
         return f"The answer varies from run to run: right in {v.get('passes', 0)} of {v.get('runs', 0)} runs" + \
                (f", between {num(v['low'])} and {num(v['high'])}." if v.get("low") is not None and v.get("high") is not None else ".")
     if c == "source_unhealthy":
-        what = {"freshness": f"is stale: last loaded {num(v.get('age_hours'))} hours before the answer", "quality": "failed a quality check",
-                "changed_just_before": f"changed {num(v.get('age_hours'))} hours before the answer",
+        hours = f"{num(v['age_hours'])} hours" if v.get("age_hours") is not None else None
+        what = {"freshness": f"is stale: last loaded {hours} before the answer" if hours else "had not been updated when the answer was given", "quality": "failed a quality check",
+                "changed_just_before": f"changed {hours or 'shortly'} before the answer",
                 "schema_change": "had its columns changed before the answer", "partial_load": "was only partly loaded", "null_spike": "holds far more empty values than usual",
-                "duplicate_keys": "holds the same key more than once"}.get(v.get("check"), W(v.get("check")))
+                "duplicate_keys": "holds the same key more than once"}.get(v.get("check"), W(v.get("check")) or "was not sound")
         moved = {"yes": " That changed the figure.", "no": " That did not change the figure."}.get(v.get("material"), "")
         return f"{v.get('asset')} {what}." + moved
     if c == "source_healthy":

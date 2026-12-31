@@ -1,0 +1,142 @@
+"""The other new routes, asked as the people who use them: governance by metric, the quality page's actions, one's own feedback, and
+what a small group's case may not give away."""
+import pytest
+
+from control.people import A1, A2, GOV, REV, WHY, Api
+from core import privacy, util
+from product import stores
+
+AT = "2026-12-01T10:00:00.000Z"
+RULING = {"decision": "Net revenue is after refunds.", "reason": WHY}
+
+
+def _dispute(s, n, metric, domain, raters, state="learn", ups=0, team="sales"):
+    """A case about a contested definition: `raters` people of one team rated the answer down, `ups` of another rated it up."""
+    ids = [f"q{n}_{i}" for i in range(raters + ups)]
+    s.insert("cases", {"case_id": f"case_{n}", "state": state, "turn_id": ids[0], "turn_ids": ids, "cause": "org_disagrees", "metric": metric, "domain": domain, "assets": ["main.a.b"], "pattern_key": f"key {n}",
+                       "opened_at": AT, "updated_at": AT, "planted": False, "priority": 1.0, "confidence": 0.9})
+    s.insert("verdicts", {"verdict_id": f"v_{n}", "case_id": f"case_{n}", "verdict": "org_disagrees", "confidence": 0.9, "superseded": False, "created_at": AT})
+    s.insert("turns_redacted", [{"turn_id": t, "time": AT, "person_hash": f"p_{n}_{i}", "team": team if i < raters else "finance", "question": f"What was figure {n}?", "answer": "5.", "pattern_key": f"key {n}", "domain": domain} for i, t in enumerate(ids)])
+    s.insert("signals", [{"turn_id": t, "thumb": "down" if i < raters else "up"} for i, t in enumerate(ids)])
+    s.insert("findings", {"finding_id": f"d{n}", "case_id": f"case_{n}", "agent": "reconciler", "claim": "dual_definition", "value": {"metric": metric or "unknown_metric", "definitions": 2}, "evidence": [], "confidence": 0.9, "created_at": AT})
+
+
+@pytest.fixture()
+def api():
+    s = stores.empty()
+    _dispute(s, 1, "net_revenue", "finance", 6, state="review", ups=5)
+    _dispute(s, 2, "net_revenue", "finance", 5, ups=5)
+    _dispute(s, 3, "net_revenue", "sales", 5, ups=5)
+    _dispute(s, 4, None, "claims", 5, ups=5)
+    a = Api(s)
+    from app.backend import guard
+    guard.RATES.buckets.clear()
+    yield a
+    a.close()
+
+
+def test_one_item_for_each_metric_with_what_a_ruling_would_reach(api):
+    got = api("GET", "/governance/metrics", "governance", GOV).json()
+    by = {m["metric"] or m["label"]: m for m in got["metrics"]}
+    assert set(by) == {"net_revenue", "unknown_metric"}
+    m = by["net_revenue"]
+    assert (m["case_count"], m["open_cases"], m["domain"], m["domains"]) == (3, 1, None, ["finance", "sales"]) and m["definitions_sentence"].startswith("2 certified")
+    assert m["ruling_scope"] == {"kind": "metric", "cases_now": 1, "sentence": m["ruling_scope"]["sentence"]} and "in every subject area" in m["ruling_scope"]["sentence"]
+    assert by["unknown_metric"]["ruling_scope"]["kind"] == "pattern" and "only this exact question" in by["unknown_metric"]["ruling_scope"]["sentence"]       # the metric is not on the case: a ruling would not find it
+    assert m["teams"] == [{"team": "finance", "accepts": True, "rejects": False}, {"team": "sales", "accepts": False, "rejects": True}]
+
+
+@pytest.mark.parametrize("raters", [1, 4, 5])
+def test_a_team_is_named_only_when_enough_of_it_rated(raters):
+    s = stores.empty()
+    _dispute(s, 1, "net_revenue", "finance", raters, ups=5)
+    a = Api(s)
+    try:
+        teams = {t["team"] for t in a("GET", "/governance/metrics", "admin", A1).json()["metrics"][0]["teams"]}
+        assert teams == ({"finance", "sales"} if raters >= 5 else {"finance"})
+    finally:
+        a.close()
+
+
+def test_a_ruling_waits_for_an_admin_and_then_decides_its_metric(api):
+    made = api("POST", "/governance/rulings", "governance", GOV, {"metric": "net_revenue", "domain": "finance", "effective_from": "2026-12-01", **RULING})
+    assert made.status_code == 202 and made.json()["state"] == "waiting"
+    m = next(x for x in api("GET", "/governance/metrics", "governance", GOV).json()["metrics"] if x["metric"] == "net_revenue")
+    assert m["ruling"] is None and m["waiting"]["proposal_id"] == made.json()["proposal_id"] and m["waiting"]["proposed_by"] == GOV and "refunds" in m["waiting"]["decision"]
+    assert api("POST", "/governance/rulings", "governance", GOV, {"metric": "net_revenue", "domain": "finance", **RULING}).status_code == 400      # one is waiting
+    done = api("POST", f"/learning/proposals/{made.json()['proposal_id']}/decide", "admin", A1, {"decision": "approved", "reason": WHY})
+    assert done.status_code in (200, 202), done.text
+    if done.status_code == 202:
+        change = next(r for r in api("GET", "/changes", "admin", A2).json()["requests"] if r["state"] == "waiting")
+        assert api("POST", f"/changes/{change['request_id']}/decide", "admin", A2, {"decision": "approved", "reason": WHY}).status_code == 200
+    assert api.store.select("precedents")[0]["binding"]
+    p = next(x for x in api("GET", "/learning", "admin", A1).json()["proposals"])
+    assert p["sentence"] == "Settle what net revenue means in finance from 2026-12-01."
+
+
+def test_a_ruling_that_would_settle_nothing_is_refused(api):
+    ask = lambda role="governance", email=GOV, **k: api("POST", "/governance/rulings", role, email, {"metric": "net_revenue", **RULING, **k}).status_code       # noqa: E731
+    assert ask(metric="something_else") == 404 and ask(domain="claims") == 404 and ask(decision="ok") == 400 and ask(effective_from="soon") == 400 and ask("reviewer", REV) == 403
+    api.store.update("turns_redacted", {"turn_id": "q3_1"}, {"person_hash": privacy.hash_person(GOV, api.main.BASE)})
+    assert ask() == 403         # nobody rules on their own complaint
+    assert api.store.select("proposals") == [] and api.store.select("precedents") == []
+
+
+def test_another_rule_set_is_only_proposed(api):
+    q = api("GET", "/quality", "admin", A1).json()
+    now, other = (next(r for r in q["rule_sets"] if r["in_use"] is x) for x in (True, False))
+    assert q["may_go_back"] is False and all(r["kind"] in ("current", "what_if", "proposal", "evidence") for r in q["history"])
+    out = api("POST", "/quality/rule-set", "admin", A1, {"version": other["version"]})
+    assert out.status_code == 202, out.text
+    assert next(r for r in api("GET", "/quality", "admin", A1).json()["rule_sets"] if r["in_use"])["version"] == now["version"]
+    p = next(x for x in api("GET", "/learning", "admin", A1).json()["proposals"] if x["kind"] == "rule_set")
+    assert other["version"] in p["sentence"] and now["version"] in p["sentence"] and p["sentence"].endswith(".")
+    assert api("POST", "/quality/rule-set", "admin", A1, {"version": "../../secret"}).status_code == 404
+
+
+def test_still_wrong_is_for_ones_own_question_and_leaves_no_name(api):
+    me = "asker@example.invalid"
+    api.store.update("turns_redacted", {"turn_id": "q2_0"}, {"person_hash": privacy.hash_person(me, api.main.BASE)})
+    ask = lambda email, body, turn="q2_0": api("POST", f"/my-feedback/{turn}/still-wrong", "none", email, body)     # noqa: E731
+    row = api("GET", "/my-feedback", "none", me).json()["feedback"][0]
+    assert row["may_say_still_wrong"] and row["status"] == "definitions_differ"
+    assert ask("other@example.invalid", {"about": "period"}).status_code == 404 and ask(me, {"about": "period"}, "q1_0").status_code == 404
+    for bad in ({"about": "everything"}, {"about": "period", "note": "words"}, {"about": "period", "expected_value": "many"}, {}):
+        assert ask(me, bad).status_code == 422, bad
+    out = ask(me, {"about": "definition", "direction": "higher", "expected_value": 7})
+    assert out.status_code == 200 and out.json()["status"] == "looking_again" and api.store.get("cases", "case_2")["state"] == "investigate"
+    assert ask(me, {"about": "period"}).status_code == 409
+    log = str(api.store.select("activity_log"))
+    assert me not in log and privacy.hash_person(me, api.main.BASE) not in log
+
+
+def test_the_case_of_a_small_group_is_not_given_away_by_the_new_pages():
+    """One person's question. Staff who may not see its verdict learn nothing about it from the desk, a filter, a count or governance."""
+    s = stores.empty()
+    _dispute(s, 1, "net_revenue", "a small subject", 1, state="prove")
+    _dispute(s, 2, "net_revenue", "finance", 6, state="prove")
+    for n in (1, 2):
+        s.insert("fixes", {"fix_id": f"fix_{n}", "case_id": f"case_{n}", "type": "decision_brief", "state": "awaiting_approval", "title": "t", "draft": f"Draft {n}", "target": "x", "created_at": util.iso(), "cause": "org_disagrees"})
+    a = Api(s)
+    try:
+        for role in ("reviewer", "governance"):
+            got = a("GET", "/desk/items", role).json()
+            assert [r["fix_id"] for r in got["items"]] == ["fix_2"] and got["total"] == got["counts"]["waiting"] == 1 and got["some_withheld"]
+            assert a("GET", "/desk/items/fix_1", role).status_code == 404 and a("GET", "/desk/items/fix_2", role).status_code == 200
+            assert a("GET", "/desk/items/fix_2", role).json()["next_id"] is None
+            m = a("GET", "/governance/metrics", role).json()["metrics"]
+            assert [x["case_count"] for x in m] == [1] and m[0]["cases"] == ["case_2"]
+        assert a("POST", "/assignments", "reviewer", REV, {"item_type": "fix", "item_id": "fix_1", "assignee": REV}).status_code == 404
+    finally:
+        a.close()
+
+
+def test_every_page_answers_on_an_empty_workspace():
+    a = Api(stores.empty())
+    try:
+        for path in ("/desk/items", "/desk/items?list=held", "/desk/items?list=decided&order=due", "/governance/metrics", "/delegations", "/overview", "/my-feedback", "/quality", "/learning", "/ops", "/recalls", "/meta", "/desk"):
+            r = a("GET", path)
+            assert r.status_code == 200, (path, r.text)
+        assert a("GET", "/desk/items").json()["pages"] == 1 and a("GET", "/desk/items?page=0").status_code in (200, 400, 422)
+    finally:
+        a.close()
