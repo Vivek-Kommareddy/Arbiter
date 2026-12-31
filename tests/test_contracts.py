@@ -198,7 +198,7 @@ def test_a_literal_from_the_sql_never_reaches_a_finding(stage2):
     route = ctx.context()
 
     def found(where):
-        ctx.turn = {**ctx.turn, "status": "ok", "agent": route.agent, "sql": f"SELECT SUM(t.{route.measure}) FROM {route.source} t WHERE {where}"}
+        ctx.turn = {**ctx.turn, "status": "ok", "agent": route.agent, "sql": f"SELECT AVG(t.{route.measure}) FROM {route.source} t WHERE {where}"}
         return friday.ROSTER["forensic"].run(ctx)[0].value
     for where in ("t.period = 'Dana Whitfield'", "t.period = 'dana_whitfield'", "t.period = '4111 1111 1111 1111'", "t.order_date >= 'Dana Whitfield'",
                   f"t.period = '{route.window}' AND t.region = 'Dana Whitfield'"):
@@ -354,7 +354,7 @@ def test_setup_goes_through_on_an_empty_database_and_on_an_older_one(monkeypatch
 
 def test_text_past_its_time_is_removed_from_every_restricted_table_or_kept_for_a_reason(store, cfg):
     from intake.pipeline import retention
-    kept = {"activity_log", "benchmark", "eval_set", "recalls", "staff_notes"}      # the record itself, labelled sets, and notes that wait for a legal-hold rule
+    kept = {"activity_log", "benchmark", "eval_set", "recalls"}      # the record itself, and labelled sets
     store.insert("spans", [{"span_id": "old", "started_at": util.ago(days=365)}, {"span_id": "new", "started_at": util.iso()}])
     removed = retention(store, cfg)
     assert {t for t, spec in TABLES.items() if spec["tier"] == RESTRICTED} == kept | (set(removed) & {t for t, spec in TABLES.items() if spec["tier"] == RESTRICTED})

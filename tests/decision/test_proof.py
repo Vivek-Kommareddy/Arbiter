@@ -37,7 +37,14 @@ class Bench:
         return [{"benchmark_id": b, "question": b, "verified_value": 1.0, "pattern_key": b, "assets": []} for b in self.bench]
 
     def update(self, table, where, values):
-        self.kept.update(values)
+        if table == "fixes":
+            self.kept.update(values)
+        return 1
+
+    def insert(self, table, row):
+        """The step written down and its log entry (core/intents.py)."""
+
+    insert_absent = insert
 
     def rerun(self, ctx, question, expected, purpose, fix_id=None, accept_clarification=False, phase="", candidate_fix=None):
         p = self.odds[question][phase == "after"]
