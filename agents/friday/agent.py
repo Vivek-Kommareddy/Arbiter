@@ -220,20 +220,25 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     top, p = belief.ranked()[0]
     messages.post(store, case_id, NAME, "all", "plan", {"steps": order, "reason": settled or ("playbook" if favourite else "information_gain"), "top": top, "p": round(p, 3),
                                                          "budget": float(cfg.get("budget.case_cost_cap", 8.0))})
+    board = ctx.findings()      # read again after each agent that ran, and only then
+    worthless = lambda a: not settled and reasoning.EXPERIMENTS[a]["cost"] > 0 and a != "verifier" and not worth.could_matter(  # noqa: E731
+        a, board, rules, ruled, threshold, hold, ctx.failed_turn(), approved, **_about(ctx))
     ran: set[str] = set(idle)
     ran_ok: list[str] = []
     while remaining and step < 2 * len(ROSTER):
         ready = [a for a in remaining if all(d in ran or d not in ROSTER or (settled and d in SETTLED_SKIPS) for d in reasoning.EXPERIMENTS[a]["after"])]
         if not ready:
             break
-        agent = _order(belief, ready, favourite)[0]
+        # What cannot matter on this board may matter on the next one: an agent is left out only when no other is left to run first.
+        queue = _order(belief, ready, favourite)
+        agent = next((a for a in queue if not worthless(a)), None)
+        useless, agent = agent is None, agent or queue[0]
         remaining.remove(agent)
         ran.add(agent)
         gain, est = belief.gain(agent), reasoning.EXPERIMENTS[agent]["cost"]
         skip = _skip_reason(store, cfg, ctx, belief, agent, total_cost, est)
-        if not skip and est > 0 and agent != "verifier" and not settled:
-            if not worth.could_matter(agent, ctx.findings(), rules, ruled, threshold, hold, ctx.failed_turn(), approved, **_about(ctx)):
-                skip = "cannot_change_the_outcome"
+        if useless and not skip:
+            skip = "cannot_change_the_outcome"
         if skip:
             messages.post(store, case_id, NAME, agent, "skip", {"agent": agent, "reason": skip, "gain": gain})
             if skip == "agent_suspended":
@@ -265,12 +270,13 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
         total_cost += cost
         messages.post(store, case_id, agent, NAME, "report", {"claims": [r["claim"] for r in rows], "detail": _detail(rows)},
                       confidence=max([r["confidence"] for r in rows], default=None), cost=cost, reply_to=sent)
-        belief.update(reasoning.observe(ctx.findings(), turn))
+        board = ctx.findings()
+        belief.update(reasoning.observe(board, turn))
         _snapshot(store, case_id, step, agent, belief)
         (top, p), (second, p2) = belief.ranked()[:2]
         messages.post(store, case_id, NAME, "all", "belief", {"top": top, "p": round(p, 3), "runner_up": second, "p2": round(p2, 3),
                                                               "entropy": round(belief.entropy(), 3), "moved": round(belief.entropy() - before, 3)})
-    findings = ctx.findings()
+    findings = board
     for a, b in contradictions(findings):
         strike(store, case_id, NAME, "contradiction", "held_for_a_person", {"between": [a, b]}, severity="note")
         hold.append("contradiction")

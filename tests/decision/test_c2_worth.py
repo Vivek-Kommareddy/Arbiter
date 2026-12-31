@@ -1,4 +1,6 @@
 """Paid agents run only when something they could find would change the outcome."""
+import random
+
 import pytest
 
 from agents.friday import agent as friday
@@ -17,6 +19,7 @@ def f(claim, c=0.9, **value):
 
 RIGHT, WRONG = f("answer_correct", answer_value=100.0, verified_value=100.0), f("answer_incorrect", answer_value=80.0, verified_value=100.0)
 PROVEN = f("context_cause", 0.88, sub_cause="wrong_source", asset=T, experiment="access_removed")
+SURE = f("context_cause", 0.95, sub_cause="wrong_source", asset=T, experiment="access_removed")
 FAILED = f("context_cause", sub_cause="access_gap", asset=T, experiment="status")
 UNCHECKED = f("answer_unverifiable", reason="no_number")
 
@@ -28,6 +31,7 @@ UNCHECKED = f("answer_unverifiable", reason="no_number")
     ("analyst", [WRONG], [], False, True), ("analyst", [WRONG, PROVEN], [], False, False), ("analyst", [UNCHECKED], [], False, False), ("analyst", [FAILED], [], True, False),
     ("repairer", [WRONG, PROVEN], [], False, True), ("repairer", [WRONG, PROVEN], ["agent_crashed"], False, False),
     ("repairer", [WRONG, f("context_cause", 0.85, sub_cause="wrong_time_window", experiment="window_match")], [], False, True),
+    ("diagnoser", [WRONG, SURE], ["agent_crashed"], False, True),      # a second cause changes no verdict, and is one more thing to fix
     ("diagnoser", [WRONG], ["agent_crashed"], False, True), ("diagnoser", [], [], True, True),
     ("reconciler", [WRONG, PROVEN], [], False, True), ("reconciler", [RIGHT], [], False, True), ("reconciler", [FAILED], [], True, False),
     ("hunter", [WRONG, PROVEN], ["compound_cause"], False, True)])      # how far it reaches is written into the fix
@@ -40,6 +44,31 @@ def test_what_is_worth_paying_for(agent, board, held, failed, worthwhile, which)
 def test_an_agent_whose_question_does_not_arise_says_so_itself(agent):
     """It costs nothing there, and what it says ("not applicable") is evidence that belief uses."""
     assert worth.could_matter(agent, [RIGHT], RULES["live"], [], 0.7, [])
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_an_agent_that_cannot_matter_yet_waits_for_what_the_others_find(make_world, monkeypatch, seed):
+    """Whatever order learned beliefs give, no agent is left out whose finding would have held the case at the end."""
+    from test_c2_holds import Says
+
+    from core import pipeline
+    order = random.Random(seed).sample(list(friday.ROSTER), len(friday.ROSTER))
+    if seed == 0:       # the order that lost the evidence: the Reconciler, when all that is known is a wrong figure
+        order.sort(key=lambda a: a != "reconciler")
+    seen = {}
+    for always in (False, True):
+        with monkeypatch.context() as m:
+            m.setattr(friday, "_order", lambda belief, agents, favourite: sorted(agents, key=order.index))
+            m.setitem(friday.ROSTER, "reconciler", Says(friday.ROSTER["reconciler"], ("check_conflict", {"between": "second_route"}, 0.9)))
+            m.setitem(friday.ROSTER, "forensic", Says(friday.ROSTER["forensic"], ("sql_unavailable", {"reason": "no_sql"}, 0.9)))      # nothing names a cause before the Diagnoser
+            if always:
+                m.setattr(worth, "could_matter", lambda *a, **k: True)
+            w = make_world(reruns=True)
+            case = w.case_for("D1")
+            pipeline.advance(w.store, w.base, w.platform, case["case_id"])
+            v = w.verdict(case["case_id"])
+            seen[always] = v["verdict"], v["sub_cause"], "check_conflict" in v["review_reasons"], v["skipped_review"]
+    assert seen[False] == seen[True] == ("ai_wrong", "wrong_source", True, False)
 
 
 def test_every_paid_agent_but_the_verifier_has_its_answers_listed_and_each_fits_its_charter():

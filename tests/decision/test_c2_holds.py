@@ -5,6 +5,10 @@ from agents.friday import agent as friday
 from agents.friday import holds
 from board.schema import HOLD_REASONS, PROPOSED_SUB_CAUSES
 from core import pipeline, reasoning
+from core.log import set_setting
+from fixtures.foundry import harness
+from fixtures.foundry.platform import ScenarioPlatform
+from fixtures.foundry.spec import Scenario
 from rules import engine
 
 T, RAW = "main.sales.orders", "main.sales.orders_raw"
@@ -18,7 +22,7 @@ def diff(kind="none", quality="exact", tables=(T,)):
 
 
 def part(name, outcome="different", expected=None, found=None, **more):
-    return ("sql_part", {"part": name, "outcome": outcome, "relation": "other", **({"expected": expected} if expected else {}), **({"found": found} if found else {}), **more}, 0.88)
+    return ("sql_part", {"part": name, "outcome": outcome, "relation": "other" if outcome == "different" else "none", **({"expected": expected} if expected else {}), **({"found": found} if found else {}), **more}, 0.88)
 
 
 def cause(sub, experiment="sql_forensics", c=0.88, asset=T, **more):
@@ -42,6 +46,19 @@ NO_PAGE = cause("missing_knowledge", "ontology_lookup", 0.75)
 SPLIT = ("rating_split", {"follows_team_lines": True, "ratings": 8}, 0.85)
 OTHER = [("definition_match", {"definition": "b", "matches": True, "is_default": False}, 0.9), ("definition_match", {"definition": "a", "matches": False, "is_default": True}, 0.9)]
 MATCH = ("experiment", {"name": "metric_match", "outcome": "supports"}, 0.9)
+TWICE = ("answer_incorrect", {**WRONG[1], "routes_agree": 2}, 0.92)      # a second route gives the checked figure too
+DUAL = ("dual_definition", {"definitions": 2}, 0.9)
+
+
+def off(answer, verified):
+    return ("answer_incorrect", {"answer_value": answer, "verified_value": verified}, 0.9)
+
+
+def unread(name, **more):
+    """A part of the statement that nobody could judge, as Forensic posts it."""
+    return part(name, "cannot_tell", **more)
+
+
 
 # (what is on the board, the reasons a person is asked for)
 BOARDS = {
@@ -55,12 +72,26 @@ BOARDS = {
     "a second part that could not be told": (WINDOW + [part("filter", "cannot_tell", "region", "region")], {"compound_cause"}),
     "a part the route does not describe": (WINDOW + [part("aggregate", "cannot_tell", found="sum")], set()),
     "a measure nobody defined beside a wrong period": (WINDOW + [part("measure", "cannot_tell", found="gross")], {"compound_cause"}),
+    "a named cause, and groups kept or left out by a HAVING": (SOURCE + [unread("rows")], {"compound_cause"}),
+    "the wrong agent, and a join that may repeat rows": ([WRONG, diff("agent"), part("agent", expected="agent:a", found="agent:b"), unread("join", relation="fan_out_possible", found="main.sales.lines"), cause("wrong_agent", asset="agent:b")],
+                                                         {"compound_cause"}),
+    "a condition the route does not know, which may be the period": (SOURCE + [unread("filter", relation="extra", found="is_last_month")], {"compound_cause"}),
+    "a condition, and a route that says nothing about conditions": (SOURCE + [unread("filter", found="region")], set()),
+    "one table taken away puts it right, whatever could not be read": ([WRONG, diff("unclear"), unread("rows"), cause("wrong_source", "access_removed", asset=RAW)], set()),
+    "rows counted on another table, and rows are to be counted": (SOURCE[:3] + [part("measure", "cannot_tell", "order_id", "all_rows"), part("aggregate", "same", "count", "count"), SOURCE[-1]], set()),
+    "rows counted on another table, and nobody says what is to be counted": (SOURCE[:3] + [part("measure", "cannot_tell", "amount", "all_rows"), unread("aggregate", found="count"), SOURCE[-1]], {"compound_cause"}),
+    "two wrong tables, nothing read": ([WRONG, cause("wrong_source", "access_removed", asset=RAW), cause("wrong_source", "access_removed", asset="main.x.z")], {"compound_cause"}),
     "a statement read only in part": ([WRONG, diff("unclear", "partial"), part("window"), cause("wrong_agent", asset="agent:b")], {"compound_cause"}),
     "a wrong period on a bad table, both proven": (WINDOW + [sick("yes")], set()),
     "a bad table and a statement that departs": ([RIGHT, diff("window"), part("window"), sick("yes")], {"compound_cause", "check_conflict"}),
     "two parts of the gap": ([WRONG, cause("wrong_source", "access_removed")] + [("gap_part", {"part": p, "share": 0.5}, 0.9) for p in ("window", "source")], {"compound_cause"}),
     "one part of the gap": ([WRONG, cause("wrong_source", "access_removed"), ("gap_part", {"part": "source", "share": 1.0}, 0.9), ("gap_part", {"part": "window", "share": 0.01}, 0.9)], set()),
-    "no page, and a statement clean wherever it can be compared": (UNDEFINED + [NO_PAGE], set()),
+    "no page, and a statement clean wherever it can be compared": (UNDEFINED + [NO_PAGE], {"cause_by_elimination"}),      # a wrong check looks the same
+    "the same, called an experiment": (UNDEFINED + [cause("missing_knowledge", "ontology_lookup", 0.85, basis="experiment")], {"cause_by_elimination"}),
+    "the same, and a second route to the checked figure": ([TWICE, *UNDEFINED[1:], NO_PAGE], set()),
+    "the same, and the figure of another metric": (UNDEFINED + [NO_PAGE, MATCH], set()),
+    "two routes, and a described part that could not be told": ([TWICE, *UNDEFINED[1:], unread("filter", expected="region"), NO_PAGE], {"cause_by_elimination"}),
+    "two routes, and a HAVING": ([TWICE, *UNDEFINED[1:], unread("rows"), NO_PAGE], {"cause_by_elimination"}),
     "no page, and nothing read": ([WRONG, NO_PAGE], {"cause_by_elimination"}),
     "what is left over": ([WRONG, cause("wrong_metric_definition", "ontology_lookup", 0.75)], {"cause_by_elimination"}),
     "a question with two readings, not compared": ([WRONG, cause("should_have_asked", "ambiguity")], {"cause_by_elimination"}),
@@ -85,11 +116,17 @@ BOARDS = {
     "a missing million on another table": ([("answer_incorrect", {"answer_value": 13.4, "verified_value": 9_100_000.0}, 0.9), *SOURCE[1:]], {"ambiguous_number"}),
     "an average where a sum was asked for": ([("answer_incorrect", {"answer_value": 90.0, "verified_value": 900_000.0}, 0.9), diff("aggregate"), TABLE, part("aggregate", expected="sum", found="avg"),
                                               cause("wrong_aggregation", "access_removed")], set()),
+    "a hundred times too small, exactly": ([off(1.0, 100.0), *WINDOW[1:]], {"ambiguous_number"}),
+    "a hundred times too large, as it was rounded": ([off(10_000.0, 99.6), *WINDOW[1:]], {"ambiguous_number"}),
+    "ninety times too small": ([off(1.0, 90.0), *WINDOW[1:]], set()),
+    "nothing, where there was something": ([off(0.0, 100.0), *WINDOW[1:]], set()),
+    "figures no ratio can be taken of": ([off(1e300, 1e-30), *WINDOW[1:]], {"ambiguous_number"}),
     "a figure ten times too small": ([("answer_incorrect", {"answer_value": 10.0, "verified_value": 100.0}, 0.9), *WINDOW[1:]], set()),
     "a wrong unit": ([RIGHT, ("source_healthy", {}, 0.85), ("unit_or_scale_mismatch", {"factor": 1000, "stated": "missing"}, 0.9)], {"ambiguous_number"}),
     "a bad table that moved the figure": ([RIGHT, sick("yes")], set()),
     "a bad table nobody tied to the figure": ([RIGHT, sick()], {"source_material_unknown"}),
     "a table that changed and did not matter": ([RIGHT, sick("no")], {"source_material_unknown"}),
+    "a bad table the statement never read, and the data is blamed": ([RIGHT, diff(), sick(asset="main.hr.staff")], {"source_material_unknown"}),
     "beside a proven cause, a bad table that did not matter": (WINDOW + [sick("no")], set()),
     "beside a proven cause, a bad table the statement never read": (WINDOW + [sick(asset="main.hr.staff")], set()),
     "beside a proven cause, a bad table above the one it read": (WINDOW + [sick("unknown", asset="main.hr.staff", depth=2)], {"source_material_unknown"}),
@@ -99,6 +136,13 @@ BOARDS = {
     "an answer that comes and goes": (WINDOW + [("intermittent", {"passes": 1, "runs": 3}, 0.9)], {"intermittent"}),
     "rows left out": ([WRONG, diff("partial_rows"), TABLE, part("rows"), cause("wrong_metric_definition", "ontology_lookup", 0.75)], {"unmodelled_evidence", "cause_by_elimination"}),
     "no one change puts it right": (WINDOW + [("no_single_repair", {"tried": 6}, 0.9)], {"unmodelled_evidence"}),
+    "a twentieth of the gap nobody can explain": (WINDOW + [("gap_part", {"part": "unexplained", "share": 0.05}, 0.9)], {"unmodelled_evidence"}),
+    "next to nothing nobody can explain": (WINDOW + [("gap_part", {"part": "unexplained", "share": 0.049}, 0.9)], set()),
+    "another table, and with the certified one the figure is right": (SOURCE + [("gap_part", {"part": "unexplained", "share": 1.0}, 0.9), ("minimal_repair", {"clause": "source", "matches": True, "alternatives": 1}, 0.9)], set()),
+    "another table, and nobody could try the certified one": (SOURCE + [("gap_part", {"part": "unexplained", "share": 1.0}, 0.9)], {"unmodelled_evidence"}),
+    "one of two changes would do, and a part unexplained": (SOURCE + [("gap_part", {"part": "unexplained", "share": 1.0}, 0.9), ("minimal_repair", {"clause": "source", "matches": True, "alternatives": 2}, 0.9)], {"unmodelled_evidence"}),
+    "a named cause, and something seen that has no name": (WINDOW + [("no_context_cause", {"observation": "rows"}, 0.7)], {"unmodelled_evidence"}),
+    "a named cause, and nothing else seen": (WINDOW + [("no_context_cause", {"observation": "none"}, 0.7)], set()),
     "part of the gap nobody can explain": (WINDOW + [("gap_part", {"part": "unexplained", "share": 0.4}, 0.9)], {"unmodelled_evidence"}),
     "the figure of another certified definition": (WINDOW[:1] + [cause("wrong_metric_definition", "access_removed")] + OTHER, {"compound_cause", "answer_matches_other_definition"}),
     "two definitions, another measure, nothing compared": ([WRONG, diff("measure"), TABLE, part("measure", expected="net", found="gross"), cause("wrong_metric_definition"), ("dual_definition", {"definitions": 2}, 0.9)],
@@ -108,6 +152,13 @@ BOARDS = {
     "teams that disagree over a right answer": ([RIGHT, SPLIT], set()),
     "teams that disagree over an answer nobody checked": ([SPLIT], {"unverified_split"}),
     "a split read from four thumbs": ([RIGHT, ("rating_split", {"follows_team_lines": True, "ratings": 4}, 0.85)], {"unverified_split"}),
+    "a split read from five": ([RIGHT, ("rating_split", {"follows_team_lines": True, "ratings": 5}, 0.85)], {"unverified_split"}),
+    "a split read from six": ([RIGHT, ("rating_split", {"follows_team_lines": True, "ratings": 6}, 0.85)], set()),
+    "two definitions, and nothing to check the answer by": ([("answer_unverifiable", {"reason": "no_number"}, 0.9), DUAL], {"cause_by_elimination"}),
+    "two definitions, and a right answer": ([RIGHT, ("source_healthy", {}, 0.85), DUAL], {"cause_by_elimination"}),
+    "two definitions, and teams that disagree over a right answer": ([RIGHT, DUAL, SPLIT], set()),
+    "two definitions, teams that disagree, and no check": ([DUAL, SPLIT], {"unverified_split"}),
+    "two definitions, and the figure of the other one": ([("answer_unverifiable", {"reason": "route_failed"}, 0.9), DUAL, *OTHER], set()),
     "a split that chance explains": ([RIGHT, ("rating_split", {"follows_team_lines": True, "ratings": 30, "strength": "unclear"}, 0.85)], {"unverified_split"}),
 }
 
@@ -138,6 +189,14 @@ def test_a_second_reading_of_the_answer_that_finds_another_figure_is_held():
     assert look(*WINDOW, turn={"answer": "Net revenue was 95 last month."}, metric="net_revenue")[1] == {"ambiguous_number"}
 
 
+def test_the_reading_of_a_verifier_that_knew_the_question_is_not_done_again():
+    """Two figures in the answer: today's Verifier takes one without knowing the metric. One that did know it says how many routes agree."""
+    turn = {"answer": "Across 12 branches and 340 accounts, active accounts for silver was 80."}
+    assert look(*WINDOW, turn=turn, metric="active_accounts")[1] == {"ambiguous_number"}
+    assert look(TWICE, *WINDOW[1:], turn=turn, metric="active_accounts")[1] == set()
+    assert look(*WINDOW, turn={"answer": "| Measure | Value |\n|---|---|\n| Net revenue | 80 |"}, metric="net_revenue")[1] == set(), "one figure, and it is the checked one"
+
+
 def test_an_approved_cause_may_stand_beside_another():
     board = WINDOW + [part("filter", expected="region")]
     assert look(*board, approved=engine.SUB_CAUSES)[1] == set() and PROPOSED_SUB_CAUSES
@@ -154,6 +213,17 @@ def test_every_cause_the_statement_shows_stands_beside_the_verdict_and_one_mista
     assert [(c["cause"], c["asset"]) for c in v["contributing"]] == [("data_wrong", T), ("data_wrong", RAW)] and v["basis"] == "experiment"
     assert named(RIGHT, sick("yes"), diff("window"), part("window")) == [], "a right figure has no cause in its statement"
     assert named(*WINDOW[:1], diff("unclear", "partial"), part("window"), cause("wrong_source", "access_removed")) == [], "a statement read in part accuses nobody"
+    assert named(WRONG, diff("agent", "partial"), part("agent", expected="agent:a", found="agent:b"), cause("wrong_time_window", "access_removed")) == ["ai_wrong:wrong_agent"], "but which agent answered is known"
+    assert named(DUAL, diff("measure"), part("measure", expected="net", found="gross"), part("aggregate", expected="sum", found="avg"), part("window")) == ["ai_wrong:wrong_time_window"], "by its own definition the measure is right"
+
+
+def test_each_wrong_table_is_a_cause_of_its_own_and_one_table_under_two_names_is_one():
+    v, _ = look(WRONG, cause("wrong_source", "access_removed", asset=RAW), cause("wrong_source", "access_removed", 0.8, asset="main.x.z"))
+    assert [(c["cause"], c["asset"]) for c in v["contributing"]] == [("ai_wrong:wrong_source", "main.x.z")]
+    short = [WRONG, diff("source", tables=[RAW]), part("source", expected=T, found="orders_raw"), cause("wrong_source", asset=RAW)]
+    assert look(*short)[0]["contributing"] == [] and look(*short[:3], cause("wrong_source", asset="main.sales.other_orders_raw"))[0]["contributing"], "a name that only ends alike is another table"
+    assert look(*short[:3], cause("wrong_source", asset=None))[0]["contributing"] == [], "which table is not known: no second one is made up"
+    assert look(WRONG, cause("wrong_time_window", asset=T), cause("wrong_time_window", asset=RAW))[0]["contributing"] == [], "one period, whatever table it stands on"
 
 
 def test_unclear_sql_is_not_a_difference_found():
@@ -215,3 +285,47 @@ def test_a_cause_that_does_not_say_how_it_was_established_is_held_and_crashes_no
     assert holds.reasons(board, v) == ["compound_cause"]
     v["contributing"] = [{"cause": "ai_wrong:wrong_source", "basis": "experiment"}]
     assert holds.reasons(board, v) == []
+
+
+def _worked(monkeypatch, scenario=None, says=None, rows=None, prepare=None, reruns=False):
+    """One invented complaint through intake, FRIDAY and the verdict. `says` replaces agents by stand-ins: {name: [claims]}."""
+    for name, claims in (says or {}).items():
+        monkeypatch.setitem(friday.ROSTER, name, Says(friday.ROSTER[name], *claims))
+    r = harness.run(Scenario.from_json({"faults": [["window", "previous"]], **(scenario or {})}), reruns, change=rows, prepare=prepare)
+    return r.said, set(r.reasons)
+
+
+STATED = {"verifier": [WRONG], "context_keeper": [], "lineage": [("source_healthy", {}, 0.85)]}
+
+
+def test_friday_tells_the_holds_how_much_conversation_came_before(monkeypatch):
+    for conversation, want in (("single", False), ("follow_up", True)):
+        said, why = _worked(monkeypatch, {"conversation": conversation, "segment": "region"}, {"context_keeper": []})
+        assert said.primary == "ai_wrong/wrong_time_window" and ("unmodelled_evidence" in why) == want, conversation
+
+
+def test_friday_tells_the_holds_what_was_asked_for_and_what_was_said(monkeypatch):
+    def answers(text):
+        def rows(d):
+            next(t for t in d["traces"] if t["trace_id"] == "t1")["response"]["answer"] = text
+        return rows
+    asked = Scenario.from_json({"faults": [["window", "previous"]]})
+    name = ScenarioPlatform(harness.base(), None, asked).c.token["net_amount"].replace("_", " ")
+    assert "ambiguous_number" not in _worked(monkeypatch, says=STATED, rows=answers(f"Gross churn was 95 and {name} was 80."))[1], "the metric's name tells which figure it is"
+    assert "ambiguous_number" in _worked(monkeypatch, says=STATED, rows=answers(f"Gross churn was 80 and {name} was 95."))[1]
+
+
+def test_friday_tells_the_holds_which_causes_an_admin_approved(monkeypatch):
+    two = {"faults": [["filter", "extra_region"], ["window", "previous"]]}
+    approve = lambda st, p: set_setting(st, "rules.sub_causes", ["wrong_filter"], "admin@example.invalid")  # noqa: E731
+    said, why = _worked(monkeypatch, two)
+    assert "compound_cause" in why and {c for c, _ in said.contributing} == {"ai_wrong/wrong_filter"}
+    assert "compound_cause" not in _worked(monkeypatch, two, prepare=approve)[1]
+
+
+def test_a_case_that_a_ruling_covers_is_not_held_for_what_people_have_judged_already(monkeypatch):
+    from rules import precedents
+    ruling = [{"precedent_id": "p1", "binding": True, "state": "active", "verdict": "org_disagrees", "sub_cause": None, "decided_at": "2020-01-01T00:00:00Z"}]
+    monkeypatch.setattr(precedents, "for_case", lambda store, case: ruling)
+    said, why = _worked(monkeypatch)
+    assert said.verdict == "org_disagrees" and not why and not said.reviewed

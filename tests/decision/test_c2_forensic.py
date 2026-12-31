@@ -46,3 +46,17 @@ def test_a_plain_total_is_no_breakdown_so_a_clean_statement_can_be_called_clean(
     diff = [f["value"] for f in store.select("findings", {"claim": "sql_diff"})]
     store._db.close()
     assert diff and diff[0]["kind"] == kind and diff[0]["quality"] == "exact"
+
+
+def test_what_the_statement_leaves_in_doubt_is_told_apart_from_what_the_route_does_not_say():
+    """Both read `cannot_tell`. Only the first is a doubt about this case, and only its `relation` says so."""
+    route = CertifiedRoute(T, "amount", "sum", JULY, {}, time_column="day")
+    july = "day >= '2025-07-01' AND day < '2025-07-31'"
+    may_be = parts(f"SELECT SUM(amount) FROM {T} WHERE {july} AND is_last_month = true", route)["filter"]
+    assert (may_be.outcome, may_be.relation) == ("cannot_tell", "extra")
+    two = parts(f"SELECT SUM(amount) AS a, SUM(CASE WHEN region = 'west' THEN amount END) AS b FROM {T} WHERE {july}", route)["filter"]
+    assert (two.outcome, two.why, two.relation) == ("cannot_tell", "several_figures", "other")
+    route.unknown = ["filters"]
+    for more in ("", " AND region = 'west'"):
+        silent = parts(f"SELECT SUM(amount) FROM {T} WHERE {july}{more}", route)["filter"]
+        assert (silent.outcome, silent.relation) == ("cannot_tell", "none")

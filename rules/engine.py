@@ -13,6 +13,7 @@ from pathlib import Path
 
 import yaml
 
+from board.findings import CLAIMS
 from board.schema import SUB_CAUSES, VERDICTS
 from core.log import setting
 from core.reasoning import SQL_KINDS, other_definition
@@ -25,6 +26,13 @@ SLOT_PARTS = {"metric": "measure", "window": "window", "segment": "filter", "gra
 GUESSES = {"window_match": "coincidence", "metric_match": "coincidence", "deep_dive": "coincidence", "ontology_lookup": "elimination",
            "ambiguity": "elimination"}      # that a question can be read two ways does not show that this answer took the other one
 ROW_COUNT = ("all_rows", "row_count")
+# Every name a rule may ask for: the claims, and what `board` derives from them.
+DERIVED = ("sql_diff.found", "context_cause.status", "context_cause.elimination", "context_cause.coincidence", "rating_split.team_lines", "source_unhealthy.material",
+           "visibility_scoped.affects", "unit_or_scale_mismatch.wrong", "definition_match.other")
+EVIDENCE = frozenset(CLAIMS) | set(DERIVED)
+SHAPE = {"version", "order", "rules", "review_if", "confidence", "always_review"}
+RULE_SHAPE = {"verdict", "sub_cause", "needs", "needs_any", "not"}
+NUMBERS = {"corroboration_bonus", "contradiction_penalty", "max_bonus", "precedent_bonus", "binding_precedent"}
 
 
 @lru_cache(maxsize=8)
@@ -40,20 +48,24 @@ def load_rules(path=None) -> dict:
 
 
 def valid_rules(rules) -> bool:
-    """Can this engine run the rule set as it stands? One it cannot run must never decide by falling through to nothing."""
+    """Can this engine run the rule set as it stands? One it cannot run must never decide by falling through to nothing.
+    A misspelt word counts: evidence that no board can hold leaves its rule silent, and as a guard it guards nothing."""
     words = lambda v: isinstance(v, list) and all(isinstance(x, str) and x for x in v)  # noqa: E731
+    known = lambda v: words(v) and set(v) <= EVIDENCE  # noqa: E731
     if not isinstance(rules, dict) or not isinstance(rules.get("version"), str) or not rules["version"] or not isinstance(rules.get("rules"), dict) \
-            or not words(rules.get("order")) or not rules["order"] or len(set(rules["order"])) != len(rules["order"]):
+            or not words(rules.get("order")) or not rules["order"] or len(set(rules["order"])) != len(rules["order"]) \
+            or set(rules) - SHAPE:
         return False
     for name in rules["order"]:
         r = rules["rules"].get(name)
-        if not isinstance(r, dict) or r.get("verdict") not in VERDICTS or r.get("sub_cause") not in (None, *SUB_CAUSES) \
-                or not all(words(r.get(k, [])) for k in ("needs", "needs_any", "not")) or not (r.get("needs") or r.get("needs_any")):
+        if not isinstance(r, dict) or set(r) - RULE_SHAPE or r.get("verdict") not in VERDICTS or r.get("sub_cause") not in (None, *SUB_CAUSES) \
+                or not all(known(r.get(k, [])) for k in ("needs", "needs_any", "not")) or not (r.get("needs") or r.get("needs_any")):
             return False
-    if "unresolved" not in (rules.get("always_review") or []) or not words(rules["always_review"]) or not words(rules.get("review_if") or []):
+    always, asks = rules.get("always_review"), rules.get("review_if") or []
+    if not words(always) or "unresolved" not in always or set(always) - set(VERDICTS) or not words(asks) or not known([n for c in asks for n in c.split("+")]):
         return False
     numbers = rules.get("confidence", {})
-    return isinstance(numbers, dict) and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in numbers.values())
+    return isinstance(numbers, dict) and not set(numbers) - NUMBERS and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in numbers.values())
 
 
 @lru_cache(maxsize=8)
@@ -131,6 +143,12 @@ def _expectation_agrees(b: dict) -> bool | None:
     return truth_is_higher == (exp["direction"] == "higher")
 
 
+def same_table(a: str, b: str) -> bool:
+    """One table, though one of the names leaves the catalog or the schema out."""
+    a, b = a.lower(), b.lower()
+    return a == b or a.endswith("." + b) or b.endswith("." + a)
+
+
 # ---- every cause the evidence carries --------------------------------------------------------------
 def read_whole(b: Board) -> bool:
     """Was the whole statement read? Only then can a difference in it accuse, or the lack of one clear."""
@@ -150,8 +168,23 @@ def departures(b: Board) -> dict[str, list[dict]]:
 
 
 def doubts(b: Board) -> dict[str, dict]:
-    """{part: its row} for every part of the statement that could not be told."""
-    return {p["part"]: p for p in b.lists.get("sql_part", []) if p.get("outcome") == "cannot_tell"}
+    """{part: its row} for every part of the statement that could not be told against what the route says of it.
+
+    A period, a condition or a calculation the route is silent about cannot be told in any case of this workspace, and says
+    nothing about this one. The rows and the joins are the statement's own: a HAVING or a join that may repeat rows is in
+    doubt whatever the route says. So is any part Forensic gives a suspicion for (`relation`)."""
+    return {p["part"]: p for p in b.lists.get("sql_part", []) if p.get("outcome") == "cannot_tell"
+            and (p["part"] in ("rows", "join") or p.get("expected") or p.get("expected_start") or p.get("relation") not in (None, "none"))}
+
+
+def undefined(b: Board) -> bool:
+    """Does the statement add up something the route has no word for?"""
+    return any(p["part"] == "measure" and p.get("outcome") == "cannot_tell" and not p.get("expected") for p in b.lists.get("sql_part", []))
+
+
+def check_confirmed(b: Board) -> bool:
+    """Was the figure the answer was held against reached by a second route as well?"""
+    return any((v.get("routes_agree") or 0) > 1 for v in b.lists.get("answer_incorrect", []))
 
 
 def shown_causes(b: Board) -> dict[str, dict]:
@@ -184,13 +217,14 @@ def basis_of(cause: dict, b: Board) -> str | None:
     sub, given = cause.get("sub_cause"), cause.get("basis")
     if sub in shown_causes(b) or sub in repaired(b):
         return "experiment"
-    if sub == "missing_knowledge" and cause.get("experiment") == "ontology_lookup" and read_whole(b) and not departures(b):
-        # No page defines the metric, and the statement follows the route wherever the route says anything.
-        untold = doubts(b).values()
-        if untold and not any(p.get("expected") or p.get("expected_start") for p in untold):
-            return "experiment"
-    if cause.get("experiment") == "ambiguity" and any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in b.lists.get("experiment", [])):
+    other = any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in b.lists.get("experiment", []))
+    if other and cause.get("experiment") == "ambiguity":
         return "experiment"      # the figure is the one the other reading gives
+    if sub == "missing_knowledge" and cause.get("experiment") == "ontology_lookup":
+        # That no page defines the metric does not show that this answer is wrong: where the statement follows the route in all the
+        # route says, a wrong check looks the same. It takes the figure of another metric, or a second route to the checked figure.
+        clean = read_whole(b) and not departures(b) and not doubts(b) and undefined(b)
+        return "experiment" if clean and (other or check_confirmed(b)) else "elimination"
     return given or (GUESSES.get(cause["experiment"], "experiment") if cause.get("experiment") else None)
 
 
@@ -199,7 +233,8 @@ def _causes(b: Board, right: bool) -> list[dict]:
     out: list[dict] = []
 
     def add(cause, asset, basis, confidence):
-        same = next((c for c in out if c["cause"] == cause and (cause != "data_wrong" or c["asset"] == asset)), None)
+        # Two unsound tables, or two wrong ones, are two things to put right. A second wrong period is the same one again.
+        same = next((c for c in out if c["cause"] == cause and (cause not in ("data_wrong", "ai_wrong:wrong_source") or not (c["asset"] and asset) or same_table(c["asset"], asset))), None)
         if same is None:
             out.append({"cause": cause, "asset": asset or None, "basis": basis, "confidence": round(confidence, 3)})
         elif basis == "experiment" != same["basis"]:

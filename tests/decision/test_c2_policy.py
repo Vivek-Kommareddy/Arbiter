@@ -2,7 +2,7 @@
 
 The policy below is what a reviewer would write down for the two rule sets: who is blamed on which evidence, how sure
 that is, which other causes stand beside it, and why a person has to look. It shares no code with rules/engine.py or
-agents/friday/holds.py. A board is a choice on each of eight axes; the full product is 40,320 boards for each rule set.
+agents/friday/holds.py. A board is a choice on each of eight axes; the full product is 75,600 boards for each rule set.
 A normal run draws 2,500 of them, ARBITER_DEEP=1 takes all.
 """
 import itertools
@@ -22,6 +22,7 @@ T, U = "main.sales.orders", "main.sales.orders_raw"
 # axis -> choice -> the findings it puts on the board: (claim, value, confidence)
 CHECK = {"correct": [("answer_correct", {"answer_value": 100.0, "verified_value": 100.0}, 0.9)],
          "incorrect": [("answer_incorrect", {"answer_value": 80.0, "verified_value": 100.0}, 0.92)],
+         "incorrect_twice": [("answer_incorrect", {"answer_value": 80.0, "verified_value": 100.0, "routes_agree": 2}, 0.92)],
          "unverifiable": [("answer_unverifiable", {"reason": "no_route"}, 0.8)], "silent": []}
 CAUSE = {"none": [], "failed": [("context_cause", {"sub_cause": "access_gap", "asset": T, "experiment": "status"}, 0.9)],
          "tested": [("context_cause", {"sub_cause": "wrong_source", "asset": U, "experiment": "access_removed"}, 0.88)],
@@ -39,7 +40,9 @@ def _sql(kind, *parts):
 
 SQL = {"unread": [], "clean": _sql("none", ("source", "same", T, T), ("window", "same", None, None)),
        "window": _sql("window", ("source", "same", T, T), ("window", "different", None, None)),
-       "window_and_filter": _sql("window", ("window", "different", None, None), ("filter", "different", "region", "region"))}
+       "window_and_filter": _sql("window", ("window", "different", None, None), ("filter", "different", "region", "region")),
+       "window_and_having": _sql("window", ("window", "different", None, None), ("rows", "cannot_tell", None, None)),
+       "undefined": _sql("unclear", ("source", "same", T, T), ("window", "same", None, None), ("measure", "cannot_tell", None, "gross"))}
 TABLES = {"silent": [], "healthy": [("source_healthy", {"assets": [T]}, 0.85)], "bad": [("source_unhealthy", {"asset": T, "check": "freshness", "material": "yes"}, 0.9)],
           "bad_unproven": [("source_unhealthy", {"asset": T, "check": "freshness"}, 0.9)], "bad_harmless": [("source_unhealthy", {"asset": T, "check": "changed_just_before", "material": "no"}, 0.8)]}
 TEAMS = {"one": [], "split": [("rating_split", {"ratings": 9, "follows_team_lines": True, "strength": "clear"}, 0.85)],
@@ -59,13 +62,15 @@ def findings(board: dict) -> list[dict]:
 # ---- the second policy -------------------------------------------------------------------------------
 LEADS = {"failed": ("access_gap", 90, "experiment"), "tested": ("wrong_source", 88, "experiment"), "matched": ("wrong_time_window", 85, "coincidence"),
          "left_over": ("missing_knowledge", 75, "elimination"), "unapproved": ("wrong_filter", 80, "experiment"), "two": ("wrong_source", 88, "experiment")}
-SHOWS = {"unread": set(), "clean": set(), "window": {"wrong_time_window"}, "window_and_filter": {"wrong_time_window", "wrong_filter"}}
+SHOWS = {"unread": set(), "clean": set(), "undefined": set(), "window": {"wrong_time_window"}, "window_and_having": {"wrong_time_window"}, "window_and_filter": {"wrong_time_window", "wrong_filter"}}
 
 
 def policy(b: dict, v2: bool) -> dict:
     """What a careful reviewer would conclude. Percentages are whole numbers, so nothing is rounded on the way."""
     lead, sure, basis = LEADS.get(b["cause"], (None, None, None))
-    figure, sick, limited = b["check"], b["table"].startswith("bad"), b["seen"] == "filtered"
+    figure, sick, limited = b["check"].removesuffix("_twice"), b["table"].startswith("bad"), b["seen"] == "filtered"
+    if b["cause"] == "left_over" and b["sql"] == "undefined" and b["check"] == "incorrect_twice":
+        basis = "experiment"      # nobody wrote down what was added up, all the rest is as certified, and two routes say the figure is wrong
     blamed = b["table"] == "bad" if v2 else sick
     if b["cause"] == "failed":
         verdict, base = "ai_wrong", 90
@@ -99,8 +104,11 @@ def policy(b: dict, v2: bool) -> dict:
 
 def reasons(b: dict, said: dict, v2: bool) -> set[str]:
     """Why a person has to look at that conclusion."""
-    verdict, shown, wrong, out = said["verdict"], SHOWS[b["sql"]], b["check"] == "incorrect", set()
+    verdict, shown, wrong, out = said["verdict"], SHOWS[b["sql"]], b["check"].startswith("incorrect"), set()
     proven = said["basis"] == "experiment"
+    # Something in the statement that nobody could judge: it may hold a cause of its own. That nobody defined the measure is the cause itself, where that is the verdict.
+    unjudged = b["sql"] == "window_and_having" or b["sql"] == "undefined" and said["sub_cause"] != "missing_knowledge"
+    tested = b["cause"] in ("tested", "two", "unapproved")      # taking that one thing away put the figure right
     if verdict == "unresolved":
         out |= {"compound_cause"} if len(said["beside"]) > 1 else set()
     elif verdict == "data_wrong" and shown:
@@ -108,7 +116,11 @@ def reasons(b: dict, said: dict, v2: bool) -> set[str]:
     elif said["beside"]:         # two causes may go on together only when each is proven, each is approved and the statement was read
         guess = "wrong_time_window" in said["beside"] and "wrong_time_window" not in shown or b["cause"] == "left_over" and verdict != "ai_wrong"
         strange = "wrong_filter" in said["beside"]
-        out |= {"compound_cause"} if not proven or guess or strange or b["sql"] == "unread" else set()
+        out |= {"compound_cause"} if not proven or guess or strange or b["sql"] == "unread" or unjudged else set()
+    elif verdict == "ai_wrong" and wrong and proven and unjudged and not tested:
+        out.add("compound_cause")
+    if verdict == "org_disagrees" and b["teams"] == "dual":      # two definitions exist: nothing shows that this answer follows the other one
+        out.add("cause_by_elimination")
     if verdict == "ai_wrong":
         out |= {"elimination": {"cause_by_elimination"}, "coincidence": {"cause_by_coincidence"}}.get(said["basis"], set())
     if wrong and b["sql"] == "clean" or b["check"] == "correct" and shown:
@@ -136,7 +148,7 @@ def test_the_engine_and_the_second_policy_agree_on_every_board(which):
         assert said == want, (b, got)
         why = holds.reasons(board, got)
         assert set(why) == reasons(b, want, v2) and len(set(why)) == len(why), (b, got, why)
-        asks = {"live": False, "v2": v2 and bool({"cause_by_elimination", "cause_by_coincidence"} & set(why)) or b["check"] == "unverifiable" and b["teams"] == "split"}[which]
+        asks = {"live": False, "v2": want["verdict"] == "ai_wrong" and bool({"cause_by_elimination", "cause_by_coincidence"} & set(why)) or b["check"] == "unverifiable" and b["teams"] == "split"}[which]
         weak = v2 and want["verdict"] != "ai_wrong" and b["cause"] in ("left_over", "matched") and not (b["cause"] == "matched" and SHOWS[b["sql"]])
         assert got["needs_review"] == (want["verdict"] in ("belief_wrong", "unresolved") or want["confidence"] < 0.7 or asks or weak), (b, got)
         met.add((want["verdict"], want["sub_cause"], want["basis"], *sorted(why)))

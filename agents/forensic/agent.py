@@ -21,6 +21,7 @@ from core.platform import CertifiedRoute
 
 _NAME = re.compile(r"(agent:)?[A-Za-z0-9_$\-]+(\.[A-Za-z0-9_$\-]+){0,3}")
 _ID_SAFE = re.compile(r"[^A-Za-z0-9_.:\-/ ]")
+SILENT = ("not_known", "not_stated", "not_read", "segment_column_not_stated")      # the route does not say, or nothing was read: no doubt about this statement
 UNREAD = {"no_sql": "no_sql", "bound_parameter": "bound_parameter", "dynamic_table": "dynamic_table", "not_a_query": "not_a_query", "too_large": "too_large"}
 
 
@@ -50,12 +51,17 @@ def _told(parts: list, shape, asked: str | None) -> list:
 
     A ratio of two totals is an expression whose parts were not added up one by one: until the calculation itself was
     read, it cannot be called another measure. A statement that names the very period that was asked for is about that
-    period: when the dates still disagree, it is the calendars that differ, and the statement is not at fault."""
+    period: when the dates still disagree, it is the calendars that differ, and the statement is not at fault.
+
+    What cannot be told because of the statement, and not because the route is silent, says so by its `relation`: a condition
+    that may be one too many, or something that may be otherwise. Without it the two look the same on the board."""
     unread = any(p.part == "aggregate" and p.outcome == "cannot_tell" and p.why == "several_aggregates" for p in parts)
     named = asked and any(periods.named(lit) and periods.spell(lit) == periods.spell(asked) for lit in shape.periods)
     for p in parts:
         if p.outcome == "different" and (p.part == "measure" and p.found == "expression" and unread or p.part == "window" and named):
             p.outcome, p.relation, p.why = "cannot_tell", "none", "several_aggregates" if p.part == "measure" else "calendar_not_stated"
+        if p.outcome == "cannot_tell" and p.relation == "none" and not p.expected and not p.expected_window and p.why not in SILENT:
+            p.relation = "extra" if p.found and p.part == "filter" else "other"
     return parts
 
 

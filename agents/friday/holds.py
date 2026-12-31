@@ -27,9 +27,9 @@ def _names(cause: str) -> str:
 def _scale_slip(answer, verified) -> bool:
     """Are two figures so far apart that a unit, not a query, is the likely reason? 13.4 against 13,400,000 is a missing "million"
     more often than another table, and the table that differs as well must not hide it."""
-    if not answer or not verified:
+    if not (answer and verified and math.isfinite(answer) and math.isfinite(verified)):
         return False
-    return abs(math.log10(abs(verified / answer))) >= math.log10(FAR) - 0.005      # a rounded figure is not exactly a power of ten away
+    return abs(math.log10(abs(verified)) - math.log10(abs(answer))) >= math.log10(FAR) - 0.005      # a rounded figure is not exactly a power of ten away
 
 
 def _compound(b, v: dict, approved) -> bool:
@@ -41,12 +41,12 @@ def _compound(b, v: dict, approved) -> bool:
         return len(beside) > 1
     if v["verdict"] == "data_wrong" and seen:
         return True
-    # A part the route says nothing about cannot be compared in any case of this workspace: it is no doubt about this one. A
-    # measure nobody defined is: the wrong figure may come from there.
-    doubts = {p: d for p, d in doubts.items() if d.get("expected") or d.get("expected_start") or p == "measure" and v["sub_cause"] != "missing_knowledge"}
+    if engine.undefined(b) and v["sub_cause"] != "missing_knowledge":      # the wrong figure may come from there
+        doubts.setdefault("measure", {})
     if {"source", "agent"} & set(seen) and "measure" in doubts:      # on another table a column has to be judged by its name
         m = doubts["measure"]
-        if m.get("expected") and m.get("found") in (m["expected"], *engine.ROW_COUNT):
+        counted = m.get("found") in engine.ROW_COUNT and any(p.get("part") == "aggregate" and p.get("outcome") == "same" for p in b.lists.get("sql_part", []))
+        if m.get("expected") and (m.get("found") == m["expected"] or counted):      # a count of rows is right where rows are to be counted
             doubts = {p: d for p, d in doubts.items() if p != "measure"}
     if beside:
         settled = v["basis"] == "experiment" and all(c.get("basis") == "experiment" and _names(c["cause"]) in (*approved, "data_wrong") for c in beside)
@@ -62,18 +62,28 @@ def _compound(b, v: dict, approved) -> bool:
 
 def _touches(sick: dict, b) -> bool:
     """Could this table have moved the figure? Not when the whole statement was read and the table is not in it."""
-    read, asset = [t.lower() for t in b.get("sql_diff", {}).get("tables") or []], (sick.get("asset") or "").lower()
+    read, asset = b.get("sql_diff", {}).get("tables") or [], sick.get("asset")
     if not (engine.read_whole(b) and read and "other_value" not in read and asset) or sick.get("depth"):
         return True
-    return any(asset == t or asset.endswith("." + t) or t.endswith("." + asset) for t in read)      # a statement may leave the catalog or schema out
+    return any(engine.same_table(asset, t) for t in read)
 
 
 def _misread(turn: dict, metric: str | None, checked: dict | None) -> bool:
-    """Read again with the metric's name at hand, does the answer hold another figure than the one that was checked, or no single one?"""
-    if not checked or checked.get("answer_value") is None or not turn.get("answer"):
+    """Read again with the metric's name at hand, does the answer hold another figure than the one that was checked, or no single one?
+
+    A Verifier that counts the routes that agree has read the answer with the whole question at hand: that is the better reading."""
+    if not checked or checked.get("answer_value") is None or checked.get("routes_agree") or not turn.get("answer"):
         return False
     frame = answer.read(turn["answer"], metric, checked.get("unit"))
-    return bool(frame.ambiguous) or frame.value is not None and util.same_number(frame.value, checked["answer_value"], 0.001) is False
+    figures = frame.candidates if frame.ambiguous else [frame.value]
+    return any(x is not None and util.same_number(x, checked["answer_value"], 0.001) is False for x in figures)
+
+
+def _unexplained(b, v: dict) -> bool:
+    """Is a part of the gap left that nobody can explain? What another table adds cannot be worked out, so the Repairer reports it as
+    unexplained. When the same statement on the certified table gives the certified figure, that table is the explanation."""
+    whole = engine.repaired(b) & {v["sub_cause"], "wrong_source" if v["sub_cause"] == "wrong_agent" else None}
+    return not whole and any(p.get("part") == "unexplained" and abs(p.get("share") or 0) >= SHARE for p in b.lists.get("gap_part", []))
 
 
 def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict | None = None, metric: str | None = None, turns_used: int = 1) -> list[str]:
@@ -85,7 +95,11 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
     hold = []
     if _compound(b, v, approved):
         hold.append("compound_cause")
-    if verdict == "ai_wrong" and v["basis"] == "elimination":
+    split = b.get("rating_split.team_lines")
+    clear = split and right and (split.get("strength") or ("clear" if (split.get("ratings") or 0) >= CLEAR_RATINGS else "unclear")) == "clear"
+    follows_other = "definition_match.other" in b
+    # That a second definition exists does not show that this answer follows it, or that anybody disagrees.
+    if verdict == "ai_wrong" and v["basis"] == "elimination" or verdict == "org_disagrees" and not split and not follows_other:
         hold.append("cause_by_elimination")
     if verdict == "ai_wrong" and v["basis"] == "coincidence":
         hold.append("cause_by_coincidence")
@@ -104,13 +118,12 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
         hold.append("intermittent")
     dropped = turns_used > 1 and wrong and set(seen) & {"measure", "window", "filter"} and not {"resolved_request", "context_lost", "context_overcarried"} & set(b)
     if set(seen) & {"grain", "rows"} or dropped or verdict == "ai_wrong" and (
-            "no_single_repair" in b or any(p.get("part") == "unexplained" and abs(p.get("share") or 0) >= SHARE for p in b.lists.get("gap_part", []))):
+            "no_single_repair" in b or _unexplained(b, v) or any(c.get("observation") not in (None, "none") for c in b.lists.get("no_context_cause", []))):
         hold.append("unmodelled_evidence")
-    if "definition_match.other" in b and verdict != "org_disagrees" or "dual_definition" in b and "measure" in seen and not b.lists.get("definition_match"):
+    if follows_other and verdict != "org_disagrees" or "dual_definition" in b and "measure" in seen and not b.lists.get("definition_match"):
         hold.append("answer_matches_other_definition")
     if any(t.get("outcome") == "broke" for t in b.lists.get("sceptic_test", [])):
         hold.append("sceptic_broke_it")
-    split = b.get("rating_split.team_lines")
-    if verdict == "org_disagrees" and split and not (right and (split.get("strength") or ("clear" if (split.get("ratings") or 0) >= CLEAR_RATINGS else "unclear")) == "clear"):
+    if verdict == "org_disagrees" and split and not clear and not follows_other:
         hold.append("unverified_split")
     return hold
