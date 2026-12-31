@@ -140,3 +140,47 @@ def test_every_page_answers_on_an_empty_workspace():
         assert a("GET", "/desk/items").json()["pages"] == 1 and a("GET", "/desk/items?page=0").status_code in (200, 400, 422)
     finally:
         a.close()
+
+
+@pytest.fixture(scope="module")
+def shared():
+    from conftest import World
+    a = Api(World(investigate=True).store)
+    yield a
+    a.close()
+
+
+def _shape(want, got, at, missing, seen):
+    """Every field the page of the API promises, looked for in the answer. A null or an empty list tells nothing: another row may."""
+    if isinstance(want, dict) and isinstance(got, dict):
+        for k, v in want.items():
+            if k.startswith("..."):
+                continue
+            seen.add(f"{at}.{k}")
+            if k not in got:
+                missing.add(f"{at}.{k}")
+            else:
+                _shape(v, got[k], f"{at}.{k}", missing, seen)
+    elif isinstance(want, list) and want and isinstance(got, list):
+        for row in got:
+            _shape(want[0], row, at + "[]", missing, seen)
+
+
+def test_the_answers_have_the_shape_the_page_of_the_api_promises(shared):
+    """The interface is written from docs/api-changes.md, so the examples there are read and held against the app."""
+    import json
+    import re
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[2] / "docs" / "api-changes.md").read_text().split("# First wave")[0]
+    parts = [(re.search(r"`GET (/api/[^`]+)`", p.splitlines()[0]), re.search(r"```json\n(.*?)```", p, re.S)) for p in re.split(r"^##+ ", text, flags=re.M)[1:]]
+    said = {head[1]: json.loads(example[1]) for head, example in parts if head and example}
+    assert set(said) == {"/api/meta", "/api/desk/items", "/api/desk/items/{fix_id}", "/api/my-feedback", "/api/governance/metrics", "/api/overview"}
+    missing, seen = set(), set()
+    for path, want in said.items():
+        ids = [r["fix_id"] for r in shared("GET", "/desk/items?page_size=100").json()["items"]] if "{" in path else [""]
+        for i in ids:
+            r = shared("GET", path[4:].replace("{fix_id}", i))
+            assert r.status_code == 200
+            _shape(want, r.json(), path, missing, seen)
+    assert missing == set()
+    print(f"\n{len(seen)} promised fields found")
