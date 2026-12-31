@@ -154,6 +154,7 @@ _ACTIONS = ["work.dead", "work.requeued", "work.retry", "work.lease_expired", "f
             "breaker.opened", "breaker.closed", "reconcile.repaired", "backup.restored"]
 # Targets that already have an incident of their own: they raise its severity instead of opening a second one.
 _TARGET_SET_ASIDE, _TARGET_INTAKE = "Cases set aside after every retry failed", "Minutes since intake last read the sources"
+_TARGET_CHECKS = "Checks of benchmark questions set aside after every retry failed"
 _TARGET_PEAK, _TARGET_OLDEST = "Peak responses in one hour, against the design rate", "Oldest case waiting to be worked"
 
 
@@ -720,8 +721,8 @@ def _targets(store, cfg, bucket, alerts) -> None:
         if a["kind"] == "service_target":
             m = re.match(r"Service target missed: (.+?) is ", a["message"] or "")
             past.setdefault(m.group(1) if m else "unknown", []).append(a)
-    # Two targets describe incidents that already exist. Their alerts join that incident instead of opening another.
-    for name, kind in ((_TARGET_SET_ASIDE, "set_aside"), (_TARGET_INTAKE, "intake")):
+    # Three targets describe incidents that already exist. Their alerts join that incident instead of opening another.
+    for name, kind in ((_TARGET_SET_ASIDE, "set_aside"), (_TARGET_CHECKS, "set_aside"), (_TARGET_INTAKE, "intake")):
         own = [b for b in bucket.of(kind) if b.active] or bucket.of(kind)
         if own:
             for a in past.pop(name, []):
@@ -739,7 +740,7 @@ def _targets(store, cfg, bucket, alerts) -> None:
                  "Time to a verdict, 95th percentile": "The usual cause: slow reruns or a slow warehouse.",
                  "Share of investigations held for a person": "The usual cause: evidence is missing (reruns are off, or an agent is suspended) or the review threshold is high.",
                  _TARGET_PEAK: "Real volume passed the rate this deployment is sized for. Nothing breaks at once.",
-                 _TARGET_SET_ASIDE: "Cases failed every retry and wait for a person.", _TARGET_INTAKE: "Intake has not read the sources recently."}.get(name, "")
+                 _TARGET_SET_ASIDE: "Cases failed every retry and wait for a person.", _TARGET_CHECKS: "What changed under these benchmark questions was not checked.", _TARGET_INTAKE: "Intake has not read the sources recently."}.get(name, "")
         b.cause = reading + usual
         b.severity, b.why = ("minor", "above the design rate; nothing breaks at once") if name == _TARGET_PEAK else ("major", "a service target in the configuration is missed")
         if name == _TARGET_OLDEST:

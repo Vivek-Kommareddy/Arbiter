@@ -85,7 +85,10 @@ def failed(name: str, result: dict) -> str | None:
         return "service targets missed: " + ", ".join(result["breached"])
     if name in ("worker", "investigate"):
         if result.get("failed_dead") or result.get("set_aside_by_reaper"):
-            return "a case was set aside after every retry failed"
+            checks = result.get("checks_set_aside", 0)
+            cases = result.get("failed_dead", 0) + result.get("set_aside_by_reaper", 0) > checks
+            what = ["a case"] * cases + ["a check of a benchmark question"] * bool(checks)
+            return f"{' and '.join(what)} {'were' if len(what) > 1 else 'was'} set aside after every retry failed"
         if result.get("store_away") or result.get("left_leased") or result.get("failed_unrecorded"):
             return "Arbiter's own tables could not be reached. Nothing is lost: the next run goes on from here"
         if result.get("trouble"):

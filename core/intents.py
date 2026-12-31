@@ -54,7 +54,8 @@ def _move(store, table: str, where: dict, values: dict, stamp: str = "updated_at
     if all(row[k] == v for k, v in values.items() if v is None or isinstance(v, (str, int))):
         return True
     # Finished later: the move had been made if the row is still where it went. Whoever moves it on finishes this step first.
-    return again and row["state"] == values["state"] and (row[stamp] or "") >= values[stamp]
+    # A table that does not keep that time has only its state to say so: what else the step wrote may have been changed since.
+    return again and row["state"] == values["state"] and (stamp not in SCHEMA[table]["columns"] or (row[stamp] or "") >= values[stamp])
 
 
 def _log(store, id: str, time: str, actor: str, action: str, subject: str = "", detail: dict | None = None, cost: float = 0.0) -> None:

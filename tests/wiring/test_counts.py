@@ -119,6 +119,37 @@ def test_a_long_list_never_goes_out_in_one_statement(store):
     assert not store.count("cases", {"search": "q"}) and max(sent) <= 11
 
 
+def test_figures_over_a_long_list_are_those_of_one_statement():
+    """Twenty boards, four ways to group, every kind of figure at once: read in pieces of seven and in one go."""
+    asked = {"first": ("min", "opened_at"), "last": ("max", "opened_at"), "subjects": ("distinct", "domain"), "weight": ("sum", "priority"), "states": ("distinct", "state")}
+    for seed in range(200 if DEEP else 20):
+        s, r = board(seed), random.Random(seed)
+        ids = [c["case_id"] for c in s.select("cases")]
+        for i in r.sample(ids, 12):
+            s.update("cases", {"case_id": i}, {"priority": float(r.randint(1, 9))})         # the others have none: a sum over nothing is nothing, not zero
+        for by in ([], ["state"], ["domain", "planted"], ["day"]):
+            for where in ({"case_id": ("in", ids + ids[:3])}, {"case_id": ("in", ids[3:]), "domain": ("in", SUBJECTS[:3] * 4)}, {"case_id": ("in", [f"none{i}" for i in range(9)])}):
+                s.max_in, sent, real = 500, [], s._run
+                whole = s.group("cases", by, asked, where)
+                s.max_in, s._run = 7, lambda sql, params: sent.append(len(params)) or real(sql, params)
+                pieces = s.group("cases", by, asked, where)
+                s._run = real
+                key = lambda row: str([row[b] for b in by])  # noqa: E731
+                assert sorted(pieces, key=key) == sorted(whole, key=key), (seed, by)
+                assert max(sent) <= 14, "two lists, each of seven at most"
+
+
+def test_a_list_that_can_be_read_only_once_is_read_once(store):
+    store.insert("cases", [{"case_id": f"c{i}", "state": "learn", "priority": 1.0} for i in range(5)])
+    once = lambda: {"case_id": ("in", (f"c{i}" for i in range(5)))}  # noqa: E731
+    assert store.count("cases", once()) == store.total("cases", "priority", once()) == len(store.select("cases", once())) == store.group("cases", [], None, once())[0]["n"] == 5
+    assert store.claim("cases", {**once(), "state": "learn"}, {"state": "close"}, "note") and store.update("cases", once(), {"priority": 2.0}) == 5
+    store.delete("cases", once())
+    assert not store.count("cases")
+    with pytest.raises(StoreError, match="may not be split"):
+        store.claim("cases", {"case_id": ("in", [str(i) for i in range(store.max_in + 1)]), "state": "learn"}, {"state": "close"}, "note")
+
+
 def test_the_statements_a_warehouse_gets_are_ones_it_can_read():
     """Nothing here has run on a real workspace (docs/untested.md): the text is parsed as that dialect, no more."""
     import sqlglot

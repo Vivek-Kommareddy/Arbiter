@@ -93,6 +93,17 @@ def test_what_the_view_hides_accuses_nobody(change):
     assert set(got.values()) <= {"same", "cannot_tell"} and "cannot_tell" in got.values(), got
 
 
+def test_on_the_view_its_joins_are_its_own_business():
+    got = compared(f"SELECT MEASURE(revenue) FROM {VIEW} WHERE {WHEN} AND area = 'north'", the_route())
+    assert got["join"] == "same" and got["filter"] == "same"
+
+
+def test_a_condition_on_a_joined_table_is_not_said_to_be_one_on_the_base():
+    text = TEXT.replace("status = 'booked'", "customers.status = 'booked'").replace("  - {name: credit, expr: SUM(customers.credit)}\n", "")
+    b = the_route(text).on_base
+    assert "filters" in b.unknown and b.measure is None
+
+
 def test_a_measure_on_a_joined_table_is_not_said_to_be_a_column_of_the_base():
     b = the_route().on_base
     assert b.measure is None and {"measure", "aggregate", "filters"} <= set(b.unknown)
@@ -112,7 +123,7 @@ def test_the_ontology_may_name_the_date_column():
 
 
 # ---- cleared and accused against what the two statements return ------------------------------------------
-FILTERS = ["status = 'booked'", "status IN ('booked')", "status <> 'open'", "NOT is_test", "is_deleted = 0", "status = 'booked' AND net_amount > 0", "region = 'north'", "region = 'south'", "region = 'north' AND status = 'booked'", None]
+FILTERS = ["status = 'booked'", "status IN ('booked')", "status <> 'open'", "NOT is_test", "is_deleted = 0", "status = 'booked' AND net_amount > 0", "region = 'north'", "region = 'south'", "region = 'north' AND status = 'booked'", "region IN ('north', 'south')", None]
 ALSO = ["", "status = 'booked'", "status = 'open'", "status IN ('booked', 'open')", "status <> 'open'", "status <> 'booked'", "status IS NOT NULL", "region = 'south'", "is_test = 0", "is_deleted = 0"]
 NAMES = [{}, {"status": "state"}, {"region": "zone", "status": "stage"}]          # what the view calls a column of the table, where it is not the same word
 
@@ -151,7 +162,7 @@ def renamed(text, names):
 
 @pytest.mark.parametrize("own", FILTERS)
 def test_what_is_cleared_is_right_and_what_is_accused_is_wrong(own):
-    """Ten conditions a view may add by itself, three ways it may name its columns, ten conditions a statement may carry, with and
+    """Ten conditions a view may add by itself, or none, three ways it may name its columns, ten conditions a statement may carry, with and
     without the region that was asked for, on the view and on the table: 120 different statements for each view condition, run on invented rows."""
     told = Counter()
     for names in NAMES:

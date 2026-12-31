@@ -85,8 +85,104 @@ def test_a_ruling_cut_short_and_given_again_is_one_ruling(bare, cfg, monkeypatch
             pipeline.review(s, cfg, None, "case_1", WHO, outcome, WHY)
         for n, s in cut_short(bare, monkeypatch, step, lambda s: s.get("cases", "case_1")["state"] == "review" and step(s)):
             v = s.get("verdicts", "v1")
-            assert s.get("cases", "case_1")["state"] == state and v["review_outcome"] == outcome and logged(s, "verdict.confirmed") == 1, (outcome, n)
+            assert s.get("cases", "case_1")["state"] == state and v["review_outcome"] == outcome and logged(s, "verdict.confirmed") == 1 and not logged(s, "verdict.reason_corrected"), (outcome, n)
             assert s.count("memory", {"kind": "absorbed"}) == (outcome == "confirmed")
+
+
+def test_a_corrected_reason_takes_the_place_of_the_first(bare, cfg, monkeypatch):
+    """The first click is cut short at every write, then the same person says the same with other words, and clicks once more."""
+    from core import privacy
+    monkeypatch.setattr(pipeline, "carry_on", lambda *a: "")
+    second = "Checked again: the figure belongs to another table."
+    step = lambda s, why=WHY: s.get("cases", "case_1")["state"] == "review" and pipeline.review(s, cfg, None, "case_1", WHO, "confirmed", why)  # noqa: E731
+    judged = 0
+    for n, s in cut_short(bare, monkeypatch, step, lambda s: None):
+        first = s.get("verdicts", "v1")["review_reason"]
+        again = s.get("cases", "case_1")["state"] == "review"
+        step(s, second)
+        note = s.get("verdicts", "v1")["review_reason"]
+        assert privacy.note_texts(s, [note])[note] == (second if again else WHY) and logged(s, "verdict.confirmed") == 1, n
+        swapped = s.select("activity_log", {"action": "verdict.reason_corrected"})
+        assert [a["detail"] for a in swapped] == ([{"from": first, "reason": note}] if first and again else []), "both notes are named, and only when there were two"
+        judged += len(swapped)
+    assert judged > 3
+
+
+def test_a_step_finished_after_somebody_changed_the_row_is_finished(bare, cfg, monkeypatch):
+    """A table without a time of the last change: the state alone tells that the move was made."""
+    bare.insert("fixes", {"fix_id": "f1", "case_id": "case_1", "type": "reply", "title": "t", "draft": "d", "target": "x", "state": "drafted", "created_at": util.iso()})
+    for n, s in cut_short(bare, monkeypatch, lambda s: approvals.submit(s, cfg, None, "f1"), lambda s: None):
+        moved = s.get("fixes", "f1")["state"] == "awaiting_approval"
+        s.update("fixes", {"fix_id": "f1"}, {"mode": "auto"})
+        intents.replay(s, "case_1")
+        assert logged(s, "fix.submitted") == (1 if moved or s.get("fixes", "f1")["state"] == "awaiting_approval" else 0) and not s.count("intents", {"state": "open"}), n
+
+
+def test_a_step_whose_row_went_elsewhere_is_not_finished(bare):
+    """Rejected in the meantime: the log does not say that it was submitted."""
+    bare.insert("fixes", {"fix_id": "f1", "case_id": "case_1", "type": "reply", "state": "rejected", "created_at": util.iso()})
+    intents.begin(bare, "fix.submit", "case_1", "awaiting_approval", [{"do": "move", "table": "fixes", "where": {"fix_id": "f1", "state": "drafted"}, "values": {"state": "awaiting_approval"}}, intents.log(WHO, "fix.submitted", "f1")])
+    assert intents.replay(bare, "case_1") == 1 and not logged(bare, "fix.submitted")
+
+
+def test_a_proof_never_brings_back_a_fix_that_moved_on(world, monkeypatch):
+    s, case = world.store, world.case_for("D2")
+    s.insert("fixes", {"fix_id": "f9", "case_id": case["case_id"], "type": "agent_instruction", "title": "t", "target": "t", "draft": "d", "state": "drafted", "created_at": util.iso()})
+
+    def taken_back(ctx, *a, **k):
+        s.update("fixes", {"fix_id": "f9"}, {"state": "rejected", "reason": "withdrawn: the verdict was overturned"})
+        return {"judge": "pass", "cost": 0.0}
+    monkeypatch.setattr(fixes, "rerun", taken_back)
+    fixes.prove(Ctx(s, effective(world.base, s), world.platform, s.get("cases", case["case_id"])), s.get("fixes", "f9"), {"sub_cause": "wrong_metric_definition"})
+    f = s.get("fixes", "f9")
+    assert f["state"] == "rejected" and not f["proof"] and not s.count("activity_log", {"action": "fix.proved", "subject": "f9"})
+
+
+@pytest.fixture()
+def shipped(bare):
+    """A fix whose watch has ended with a clear result: it did harm."""
+    bare.update("cases", {}, {"state": "learn", "updated_at": util.ago(days=20)})
+    bare.insert("fixes", {"fix_id": "f1", "case_id": "case_1", "type": "ontology_page", "title": "t", "draft": "d", "target": "t", "state": "watching", "mode": "manual", "created_at": util.ago(days=21), "handed_off_at": util.ago(days=20),
+                          "watch_until": util.ago(days=6), "watch_result": {"verdict": "harmed", "helped": False, "final": True}})
+    return bare
+
+
+def test_a_case_a_fix_reopened_is_in_the_log_before_the_fix_is_settled(shipped, cfg, monkeypatch):
+    def step(s):
+        try:
+            fixes.watch(s, cfg, None)
+        except fixes.WatchIncomplete:       # the store failed under one fix: the next run takes it up
+            raise StoreUnavailable("injected") from None
+    for n, s in cut_short(shipped, monkeypatch, step, step):
+        assert (logged(s, "case.reopened"), s.get("cases", "case_1")["reopened"], s.get("fixes", "f1")["state"]) == (1, 1, "confirmed"), n
+
+
+def test_a_fix_is_not_settled_when_its_case_was_not_reopened(shipped, cfg, monkeypatch):
+    """Somebody else moved the case in that moment. The fix stays watched, the job ends red, and the next run does it."""
+    from board import cases
+    with monkeypatch.context() as patch:
+        patch.setattr(cases, "reopen", lambda *a, **k: None)
+        with pytest.raises(fixes.WatchIncomplete):
+            fixes.watch(shipped, cfg, None)
+        assert shipped.get("fixes", "f1")["state"] == "watching"
+    fixes.watch(shipped, cfg, None)
+    assert shipped.get("fixes", "f1")["state"] == "confirmed" and shipped.get("cases", "case_1")["state"] == "investigate"
+
+
+def test_an_agents_record_is_read_again_after_a_ruling_and_after_two_minutes(store, cfg):
+    put = lambda n: store.upsert("memory", {**learning._row("calibration", "verifier", {"n": n}, 0.0)})  # noqa: E731
+    put(1)
+    assert learning._record(store, "verifier") == {"n": 1}
+    put(2)
+    assert learning._record(store, "verifier") == {"n": 1}, "read once for a whole investigation"
+    learning.recount(store)         # no ruling backs that row, so it goes
+    assert learning._record(store, "verifier") is None
+    put(3)
+    of, at, held = learning._records.held
+    learning._records.held = (of, at - 119, held)
+    assert learning._record(store, "verifier") is None
+    learning._records.held = (of, at - 121, held)
+    assert learning._record(store, "verifier") == {"n": 3}
 
 
 def test_a_second_ruling_is_a_second_entry(bare, cfg, monkeypatch):

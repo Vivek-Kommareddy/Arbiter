@@ -1,7 +1,10 @@
 """How long things are kept: what staff typed, what a legal hold covers, and what a case says its metric is."""
+from datetime import timedelta
+
 import pytest
 
-from core import answer, erasure, pipeline, privacy, util
+from core import answer, erasure, health, pipeline, privacy, util
+from core.config import effective
 from core.log import setting
 from intake import pipeline as intake
 
@@ -74,6 +77,13 @@ def test_a_hold_for_one_person_keeps_theirs_and_no_one_elses(aged, cfg):
     assert any((setting(aged, erasure.HOLD)["people"] or {}).values())
 
 
+def test_why_a_hold_was_placed_is_kept_while_it_stands(aged, cfg):
+    erasure.hold(aged, cfg, GOV, True, "A regulator has asked for the records", "p_a")
+    aged.update("staff_notes", {"subject": erasure.HOLD}, {"created_at": util.ago(days=500)})
+    intake.retention(aged, cfg)
+    assert "A regulator has asked for the records" in words(aged)
+
+
 def test_a_case_says_which_metric_it_is_about(make_world):
     """A ruling about a metric finds its cases by this column, and nothing wrote it."""
     w = make_world(investigate=False)
@@ -98,3 +108,11 @@ def test_a_ruling_that_still_binds_keeps_its_words(aged, cfg):
         aged.insert("precedents", {"precedent_id": state, "decision": note, "state": state, "binding": True, "cases": ["c_b"]})
     intake.retention(aged, cfg)
     assert {w for w in words(aged) if w.startswith("Net revenue")} == {"Net revenue is after refunds (active)"}
+
+
+def test_a_watch_nobody_read_is_reported(store, cfg):
+    store.insert("fixes", [{"fix_id": f"f{i}", "case_id": f"c{i}", "type": "reply", "state": state, "created_at": util.ago(days=30), "watch_until": until}
+                           for i, (state, until) in enumerate((("watching", util.ago(hours=50)), ("watching", util.ago(hours=2)), ("watching", util.iso(util.now() + timedelta(days=1))), ("confirmed", util.ago(days=9))))])
+    snap = health.snapshot(store, effective(cfg, store))
+    assert snap["watches"] == {"ended_not_read": 2, "longest_hours": 50.0, "fixes": ["f0", "f1"]}
+    assert [t["ok"] for t in snap["targets"] if t["name"].startswith("Longest a fix has waited")] == [False]

@@ -293,7 +293,7 @@ slo:
   time_to_verdict_p95_minutes: 30     # from a case opening to its first verdict
   intake_age_minutes: 45              # intake runs every 15 minutes; three missed runs is a miss
   oldest_queued_minutes: 20           # nothing waits in the queue longer than this
-  set_aside_max: 0                    # cases that failed every retry
+  set_aside_max: 0                    # cases that failed every retry; the same limit holds for checks of benchmark questions
   held_for_person_share_max: 0.35     # share of investigations FRIDAY sends to a person
   design_rate_per_hour: 500           # responses an hour this deployment is sized for
   decide_hours: 48                    # a fix waiting on the approval desk

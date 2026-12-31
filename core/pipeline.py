@@ -386,7 +386,8 @@ def _check(store, cfg, platform, item, beat) -> str:
         try:
             result = sentinel.run_check(store, cfg, platform, item)
         except sentinel.Blocked as exc:
-            raise queue.NotNow(exc.dependency) from exc
+            # A case may wait for the checker by name as well, after an outage. That is over when it answers; this is over when it may run.
+            raise queue.NotNow(queue.CHECKER if exc.dependency == "verifier" else exc.dependency) from exc
     beat(True)
     return result
 

@@ -14,12 +14,27 @@ def _written_reason(reason: str) -> None:
     privacy.reason_given(reason)
 
 
-def _judge(store, current: dict, reviewer: str, outcome: str, note: str) -> None:
-    """Take the judgement on this verdict, once. The note's id is the token: of two reviewers one succeeds."""
+def _judge(store, current: dict, reviewer: str, outcome: str, note: str) -> str:
+    """Take the judgement on this verdict, once, and say when. The note's id is the token: of two reviewers one succeeds."""
+    at = util.iso()
     here = {"verdict_id": current["verdict_id"], "superseded": False, "review_outcome": current["review_outcome"], "review_reason": current["review_reason"]}
-    if not store.claim("verdicts", here, {"reviewer": reviewer, "review_outcome": outcome, "review_reason": note, "reviewed_at": util.iso()}, "review_reason"):
+    if not store.claim("verdicts", here, {"reviewer": reviewer, "review_outcome": outcome, "review_reason": note, "reviewed_at": at}, "review_reason"):
         now = store.get("verdicts", current["verdict_id"]) or {}
         raise duties.Moved(f"this verdict was already judged by {now.get('reviewer') or 'somebody else'}: {now.get('review_outcome') or 'it was replaced'}")
+    return at
+
+
+def _put_again(store, case_id: str, current: dict, reviewer: str, reason: str) -> str:
+    """The words a person gives when they repeat a ruling that was cut short. The same words are the same note. Other words
+    replace them, and the log names both notes: nothing a person typed is dropped without a trace."""
+    was = current["review_reason"]
+    if privacy.same_words(store, was, reason):
+        return was
+    note = privacy.staff_text(store, case_id, reviewer, reason)
+    intents.run(store, "verdict.reason", case_id, None, [
+        {"do": "update", "table": "verdicts", "where": {"verdict_id": current["verdict_id"], "review_reason": was}, "values": {"review_reason": note}},
+        intents.log(reviewer, "verdict.reason_corrected", case_id, {"from": was, "reason": note})])
+    return note
 
 
 def _named(verdict: str | None, sub_cause: str | None, current: dict) -> str | None:
@@ -75,18 +90,17 @@ def review(store, cfg, platform, case_id: str, reviewer: str, outcome: str, reas
     if outcome == "overturned":
         sub_cause = _named(verdict, sub_cause, current)
     # The same person ruling the same way on a case that has not moved since: their first click was cut short. It is one
-    # ruling, with the words it was first given.
+    # ruling, and if they give other words this time, those are its reason.
     again = outcome != "overturned" and (current["reviewer"], current["review_outcome"]) == (reviewer, outcome) and (current["reviewed_at"] or "") >= (case["updated_at"] or "")
-    note = current["review_reason"] if again else privacy.staff_text(store, case_id, reviewer, reason)
+    note = _put_again(store, case_id, current, reviewer, reason) if again else privacy.staff_text(store, case_id, reviewer, reason)
     if outcome == "overturned":
         _overturn(store, case, current, reviewer, note, verdict, sub_cause)
         hit = approvals.suspend_for_case(store, cfg, case_id, "a verdict was overturned by a reviewer")
         activity(store, reviewer, "verdict.overturned", case_id, {"from": current["verdict"], "to": verdict, "reason": note, "auto_suspended": hit})
     else:
-        if not again:
-            _judge(store, current, reviewer, outcome, note)
+        at = current["reviewed_at"] if again else _judge(store, current, reviewer, outcome, note)
         intents.run(store, "verdict.confirm", case_id, None, [
-            intents.log(reviewer, "verdict.confirmed", case_id, {"verdict": current["verdict"], "reason": note, **({} if outcome == "confirmed" else {"outcome": outcome})}, once=f"{current['verdict_id']} {note}")])
+            intents.log(reviewer, "verdict.confirmed", case_id, {"verdict": current["verdict"], "reason": note, **({} if outcome == "confirmed" else {"outcome": outcome})}, once=f"{current['verdict_id']} {at}")])
     learning.absorb(store, cfg, case_id)         # a person's ruling is what the system learns from
     approvals.withdraw_unsent(store, case_id, reviewer, "the case was reviewed", types=("follow_up",))      # an unanswered follow-up question
     current_ones = current_fixes(store, case_id)

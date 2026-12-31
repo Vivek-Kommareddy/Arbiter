@@ -62,7 +62,7 @@ re-enables itself.
 | setup | by hand, after each deploy | setup (creates tables, adds new columns, records the schema version), gate |
 | intake | every 15 minutes | intake |
 | workers | every 10 minutes | `worker_1`, `worker_2`, `worker_3` side by side; each takes no new case after 8 minutes |
-| hourly | hourly, at :07 | pulse, sentinel, watch, reconcile, health. `sentinel` only puts the benchmark questions that are due in the queue; the workers check them, after the cases |
+| hourly | hourly, at :07 | pulse, sentinel, watch, reconcile, health. `sentinel` only puts the benchmark questions that are due in the queue. A worker takes one only when no case is due |
 | nightly | 02:20 UTC | benchmark, ledger, then two branches: learning, evals; and librarian, auditor, retention, backup |
 | seal | hourly, at :45 | seal. Runs under its own identity (`seal_sp`) with its own secret scope |
 | verify_audit | 04:15 UTC | verify_audit: reads the whole log again and checks every seal and every decision. Same identity |
@@ -92,7 +92,7 @@ variable `notify`) is the only thing that reaches you without opening the app.
 | A job crashed | Jobs screen | failure mail |
 | Something Arbiter depends on is down | alert, once per outage; System health; Incidents | **nothing**, unless a case waits longer than `queue.max_wait_hours` (12): then failure mail from the hourly job |
 | The records do not agree and could not be repaired | alert, once a day per rule; Incidents | failure mail from the hourly job |
-| A case was set aside after every retry | System health, Set aside; alert | failure mail from the worker task |
+| A case or a check was set aside after every retry | System health, Set aside; alert | failure mail from the worker task |
 | A service target was missed | System health; alert, once a day per target | failure mail from the hourly job |
 | The nightly evaluation got worse | Quality; alert | failure mail from the nightly job |
 | A fix could not be sent, or a send was interrupted | alert; the fix shows `failed` | **nothing** |
@@ -131,9 +131,9 @@ Nothing is lost while a case is set aside. It is simply not being worked.
 |---|---|---|
 | Oldest case waiting to be worked | The workers job is paused or failing; or more distinct problems than three workers can clear | Check the workers job's last runs. If it is healthy and the queue keeps growing, add `worker_4`, `worker_5` in `databricks.yml` and deploy. |
 | Time to a verdict (cases an outage held up are shown but not counted: the outage has its own alert) | Slow reruns or a slow warehouse | System health, "Working time of one investigation". If one investigation takes minutes, see `docs/scale.md`, "If the warehouse is too slow". |
-| Cases set aside | See above | |
+| Cases set aside; checks of benchmark questions set aside | See "A case or a check was set aside" | |
 | Longest a case has waited for something outside Arbiter | An outage of more than 12 hours, or one case whose own request always times out | System health names the service. If it answers others, open the case and review it by hand. |
-| Longest a check of a benchmark question has waited | The workers have more cases than they can clear, or the checker does not answer | System health, Checks, says what they wait for. With reruns off the checks wait on purpose and this target is not counted. |
+| Longest a check of a benchmark question has waited | The workers have more cases than they can clear, the checker does not answer, or no checker may run | System health, Checks, says what they wait for. `no_checker`: reruns are on and no checker is switched on or cleared (Admin, Feature switches). The checks go on by themselves within the hour after that is put right. With reruns off, or the day's budget spent, they wait on purpose and this target is not counted. |
 | Longest a fix has waited for its result after its watch ended | The `watch` task fails for one fix | Search its log for the fix. The job stays red and one alert names the fix until it is solved. |
 | Records that do not agree and could not be repaired | See "The records do not agree" | |
 | Share held for a person | Evidence is missing (reruns off, an agent suspended) or the review threshold is high | FRIDAY page for suspensions; Admin, Feature switches for reruns. |

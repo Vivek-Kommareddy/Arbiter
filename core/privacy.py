@@ -424,6 +424,12 @@ def staff_text(store, subject: str, author: str, text: str) -> str:
     return Kept(note)
 
 
+def same_words(store, note_id: str | None, text: str) -> bool:
+    """Whether a note holds what this person typed now. Also told once its words have been removed."""
+    kept = store.get("staff_notes", note_id or "") or {}
+    return kept.get("digest") == hashlib.sha256((redact((text or "").strip()) or "")[:MAX_NOTE].encode()).hexdigest()
+
+
 ASKER = "asker_"
 
 

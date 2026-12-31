@@ -18,7 +18,8 @@ same case at the same time.
   doubling) and is tried again. After `queue.max_attempts`, whether it failed or
   its worker died, the case is set aside, raises an alert, and waits for a person.
 * **Kinds.** Most rows are cases (`advance`). `sentinel_check` is one benchmark question to ask again because
-  something it depends on changed. While reruns are off or spent for the day, all of these wait by name.
+  something it depends on changed. Nobody waits for one, so a worker takes it only when no case is due. While reruns are off
+  or spent for the day, or no checker may run, all of these wait by name.
 * **Outage.** An attempt that failed because something did not answer says
   nothing about the case. It goes back with its attempts untouched and waits for
   that dependency (`waiting_on`, core/breaker.py) or, if the dependency still
@@ -36,14 +37,16 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
-from core import breaker, controls, intents, obs, util
+from core import benchmark, breaker, controls, intents, obs, util
 from core.config import effective
 from core.log import activity
 from core.platform import TRANSIENT, Unavailable
 from core.store import StoreUnavailable, WriteConflict
 
 OPEN = ("queued", "leased")
-HANDLES = ("advance", "sentinel_check")     # the kinds of work a worker knows how to do (core/pipeline.py)
+HANDLES = ("advance", "sentinel_check")     # the kinds of work a worker knows how to do (core/pipeline.py), cases first. `ready` sorts by the word itself
+CHECKER = "checker"         # what checks wait for by name when no checker may run at all. A checker that does not answer is the dependency "verifier"
+CHECKER_MINUTES = 60        # how long before one check tries again whether a checker may run now
 ASIDE = {"advance": "A case failed {n} times and was set aside. It needs a person (System health, Set aside).",
          "sentinel_check": "A check of a benchmark question failed {n} times and was set aside: what changed was not checked (System health, Set aside)."}
 RETRY_AFTER = {"sentinel_check": 3600}      # seconds before the first retry where it is not `queue.backoff_seconds`: a checker that failed needs more than a minute
@@ -172,26 +175,26 @@ def reap(store, cfg=None) -> int:
 
 
 def _rank(w: dict) -> float:
-    """Higher goes first. One hour of waiting counts as much as twice the priority: the order between two rows never
+    """Higher goes first among rows of one kind. One hour of waiting counts as much as twice the priority: the order between two rows never
     changes while they wait, and a row that arrives later overtakes an old one only if it is that much more important."""
     since = util.parse_ts(w["created_at"]).timestamp() / 3600 if w["created_at"] else 0.0
     return math.log2(max(w["priority"] or 0, 0.01)) - since
 
 
 def ready(store, limit: int) -> list[dict]:
-    """Queued rows that may run now, in the order they should. Rows waiting out a retry or an outage are not in the
-    way, except that one row goes ahead as the test when a dependency's pause is over.
+    """Queued rows that may run now, in the order they should: cases, then checks. Rows waiting out a retry or an outage
+    are not in the way, except that one row goes ahead as the test when a dependency's pause is over.
 
     Of a long queue only the most important and the oldest rows are read. A row between them can be passed over by at
     most log2(highest / lowest priority) hours, because the oldest are always looked at."""
     where = {"state": "queued", "waiting_on": None, "not_before": ("due", util.iso())}
-    rows = store.select("work", where, order="priority desc, created_at asc", limit=limit)
+    rows = store.select("work", where, order="kind asc, priority desc, created_at asc", limit=limit)
     if len(rows) == limit:          # there are more: the oldest may matter more than what is at the top
-        rows += store.select("work", where, order="created_at asc", limit=limit)
+        rows += store.select("work", where, order="kind asc, created_at asc", limit=limit)
     for dep, b in breaker.status(store).items():
         if b["due"]:
-            rows += store.select("work", {"state": "queued", "waiting_on": dep}, order="priority desc, created_at asc", limit=1)
-    rows = sorted({w["work_id"]: w for w in rows}.values(), key=lambda w: (-_rank(w), w["work_id"]))
+            rows += store.select("work", {"state": "queued", "waiting_on": dep}, order="kind asc, priority desc, created_at asc", limit=1)
+    rows = sorted({w["work_id"]: w for w in rows}.values(), key=lambda w: (w["kind"], -_rank(w), w["work_id"]))
     return rows[:limit]
 
 
@@ -205,9 +208,15 @@ def release(store, dependency: str) -> int:
 
 
 def out(store, cfg=None) -> set[str]:
-    """What rows may be waiting for by name and cannot have yet: a dependency whose breaker is not closed, and reruns
-    while they are not allowed."""
-    return set(breaker.status(store)) | ({"reruns"} if cfg is not None and controls.reruns_allowed(store, effective(cfg, store)) else set())
+    """What rows may be waiting for by name and cannot have yet: a dependency whose breaker is not closed, reruns while
+    they are not allowed, and a checker while none is switched on or one said within the hour that it may not run."""
+    away = set(breaker.status(store))
+    if cfg is not None:
+        cfg = effective(cfg, store)
+        away |= ({"reruns"} if controls.reruns_allowed(store, cfg) else set()) | ({CHECKER} if not benchmark.can_check(cfg) else set())
+    if CHECKER not in away and store.count("work", {"state": "queued", "waiting_on": CHECKER, "updated_at": (">", util.ago(minutes=CHECKER_MINUTES))}):
+        away.add(CHECKER)
+    return away
 
 
 def release_ready(store, cfg=None) -> int:
@@ -227,7 +236,8 @@ def claim(store, cfg, worker: str, want: int = 1) -> list[dict]:
         rows = ready(store, want * 4 + 8)
         if not rows:
             break
-        shift = sum(worker.encode()) % min(len(rows), 4)       # workers start at different rows, so they collide less
+        alike = sum(w["kind"] == rows[0]["kind"] for w in rows)
+        shift = sum(worker.encode()) % min(alike, 4)           # workers start at different rows, so they collide less, and none starts at a check while a case is due
         for w in rows[shift:] + rows[:shift]:
             if len(got) >= want:
                 break
@@ -420,7 +430,10 @@ def work(store, cfg, platform, handler, worker: str = "worker-1", limit: int = 2
             # Only the kind of error is kept with the case. The reference leads to the frames in the job log.
             ref = obs.failure(exc)
             try:
-                count(f"failed_{fail(store, cfg, item, type(exc).__name__, started, _version(store, item), ref)}")
+                became = fail(store, cfg, item, type(exc).__name__, started, _version(store, item), ref)
+                count(f"failed_{became}")
+                if became == "dead" and item["kind"] != "advance":
+                    count("checks_set_aside")
             except TRANSIENT as gone:
                 back.append((item, gone))
                 count("failed_unrecorded")
@@ -444,7 +457,7 @@ def _version(store, item) -> str | None:
 def drain(store, cfg, platform, handler, workers: int = 1, limit: int = 200, seconds: float | None = None) -> dict:
     """Run several workers side by side and add up what they did."""
     try:
-        before = store.count("work", {"state": "dead"})
+        before = set_aside(store)
         reap(store, cfg)
     except StoreUnavailable:            # the workers wait for the store themselves; expired leases keep until the next run
         before = None
@@ -459,12 +472,20 @@ def drain(store, cfg, platform, handler, workers: int = 1, limit: int = 200, sec
     return total | _set_aside_since(store, before, total)
 
 
-def _set_aside_since(store, before: int | None, total: dict) -> dict:
-    """Cases the reaper set aside in this run (their worker died), so the job that ran it can say so."""
+def set_aside(store) -> dict[str, int]:
+    """How much of each kind of work was set aside and waits for a person."""
+    return {g["kind"]: g["n"] for g in store.group("work", ["kind"], where={"state": "dead"})}
+
+
+def _set_aside_since(store, before: dict | None, total: dict) -> dict:
+    """What the reaper set aside in this run (its worker died), so the job that ran it can say so. `checks_set_aside` is how
+    many of all that this run set aside were checks and not cases."""
     if before is None or total.get("store_away"):
         return {}
-    more = store.count("work", {"state": "dead"}) - before - total.get("failed_dead", 0)
-    return {"set_aside_by_reaper": more} if more > 0 else {}
+    now, checks = set_aside(store), total.get("checks_set_aside", 0)
+    more = {k: n - before.get(k, 0) - (total.get("failed_dead", 0) - checks if k == "advance" else checks) for k, n in now.items()}
+    by_reaper, of_checks = sum(n for n in more.values() if n > 0), sum(n for k, n in more.items() if n > 0 and k != "advance")
+    return {**({"set_aside_by_reaper": by_reaper} if by_reaper else {}), **({"checks_set_aside": checks + of_checks} if of_checks else {})}
 
 
 def depth(store) -> dict:
