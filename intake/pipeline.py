@@ -10,6 +10,7 @@ import hashlib
 from datetime import timedelta
 
 from board.cases import domain_of, open_case
+from board.schema import TABLES as SCHEMA
 from core import privacy, util
 from core.config import effective
 from core.log import activity, set_setting, setting
@@ -236,33 +237,40 @@ def _read_all(store, cfg, kind):
 
 
 def retention(store, cfg) -> dict:
-    """Time-to-live of the restricted tier. Deleting a conversation does not delete its trace, so Arbiter must."""
+    """Time-to-live of the restricted tier. Deleting a conversation does not delete its trace, so Arbiter must. What a legal
+    hold covers stays (core/erasure.py)."""
+    from core import backup, erasure
     cfg = effective(cfg, store)
     days = cfg.get("privacy.retention_days", 90)
     cutoff = util.ago(days=days)
-    removed = {}
+    removed, hold = {}, erasure.on_hold(store)
+    if hold and hold["all"]:
+        removed["copies"] = backup.clear(store, cfg)
+        activity(store, ACTOR, "retention.run", "", {"cutoff": cutoff, "removed": removed, "held": "everything"})
+        return removed
+    keep = lambda table: {} if not hold else {k: ("not in", hold[w]) for k, w in (("turn_id", "turns"), ("case_id", "cases")) if k in SCHEMA[table]["columns"]}  # noqa: E731
     # Everything that holds question or answer text, raw or redacted. Redaction can miss an identifier, so the
-    # redacted copies are not kept longer than the raw ones. `staff_notes` waits for a rule: what staff typed is the reason
-    # behind a decision, and its erasure must respect a legal hold (docs/enterprise-plan.md 2.12).
+    # redacted copies are not kept longer than the raw ones. What staff typed has a time of its own (`expire_notes`).
     for table, col in (("turns", "time"), ("turns_redacted", "time"), ("findings", "created_at"), ("reruns", "created_at"), ("deliberations", "time"),
                        ("spans", "started_at")):
-        removed[table] = store.count(table, {col: ("<", cutoff)})
+        cond = {**keep(table), col: ("<", cutoff)}
+        removed[table] = store.count(table, cond)
         if removed[table]:
-            store.delete(table, {col: ("<", cutoff)})
+            store.delete(table, cond)
     # Operational history that only grows: attempts, read alerts, the spend ledger, finished agent threads, steps that
     # were carried out, measurements and the shares behind old signals.
     for table, col, where in (("work_runs", "finished_at", {}), ("alerts", "time", {"seen": True}), ("spend", "time", {}), ("messages", "time", {}),
                               ("intents", "updated_at", {"state": "done"}), ("metrics", "at", {}), ("intake_shares", "at", {})):
-        cond = {col: ("<", cutoff), **where}
+        cond = {**(keep(table) if table in ("messages", "intake_shares") else {}), col: ("<", cutoff), **where}
         removed[table] = store.count(table, cond)
         if removed[table]:
             store.delete(table, cond)
     old = store.select("cases", {"opened_at": ("<", cutoff), "state": ("in", ["learn", "close"])}, columns=["case_id", "search"])
-    old = [c["case_id"] for c in old if c["search"]]
+    old = [c["case_id"] for c in old if c["search"] and c["case_id"] not in set((hold or {}).get("cases") or [])]
     if old:                                     # a closed case keeps its verdict and its record, not the question text
         store.update("cases", {"case_id": ("in", old)}, {"search": None})
     removed["case_text"] = len(old)
-    from core import backup
+    removed["staff_notes"] = erasure.expire_notes(store, cfg, hold)
     removed["copies"] = backup.clear(store, cfg)        # they hold the same text, and backups may have stopped
-    activity(store, ACTOR, "retention.run", "", {"cutoff": cutoff, "removed": removed})
+    activity(store, ACTOR, "retention.run", "", {"cutoff": cutoff, "removed": removed, **({"held": "some people"} if hold else {})})
     return removed

@@ -182,6 +182,7 @@ privacy:
     - New Mexico
     - New Hampshire
   retention_days: 90         # time-to-live of the restricted tier
+  staff_notes_days: 365      # how long the words staff typed are kept once their case is closed; never shorter than the line above
   hash_salt_env: ARBITER_HASH_SALT
 
 # ---- Feature flags ------------------------------------------------------------

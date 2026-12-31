@@ -27,7 +27,7 @@ _PART = r"(?:[A-Za-z_][A-Za-z0-9_]*|`[A-Za-z0-9_][A-Za-z0-9_\- ]*`)"
 _COPY = re.compile(r"(\w+)__copy_([a-z0-9]{6,40})")
 _LOCATION = re.compile(rf"^{_PART}(?:\.{_PART}){{0,2}}$")
 _mine = threading.local()
-_OPS = {"=", "!=", "<", "<=", ">", ">=", "in", "due", "like"}
+_OPS = {"=", "!=", "<", "<=", ">", ">=", "in", "not in", "due", "like"}
 
 
 class StoreError(RuntimeError):
@@ -182,6 +182,12 @@ class Store:
                     params.append(self._enc(cols[col], v))
                     marks.append(self._ph(len(params) - 1))
                 parts.append(f"{col} IN ({', '.join(marks)})")
+            elif op == "not in":        # a row that names nothing is not one of them
+                marks = []
+                for v in val:
+                    params.append(self._enc(cols[col], v))
+                    marks.append(self._ph(len(params) - 1))
+                parts.append(f"({col} IS NULL OR {col} NOT IN ({', '.join(marks)}))" if marks else "1 = 1")
             elif op == "due":           # not set, or in the past
                 params.append(self._enc(cols[col], val))
                 parts.append(f"({col} IS NULL OR {col} <= {self._ph(len(params) - 1)})")

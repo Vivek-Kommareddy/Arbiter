@@ -71,6 +71,8 @@ def _enrich(store, cfg, platform, case) -> bool:
         more["domain"] = context.domain
     if context.owner:
         more["owner"] = context.owner
+    if context.metric:              # the key a ruling about a metric is looked up by (rules/precedents.py)
+        more["metric"] = context.metric
     set_state(store, case["case_id"], "investigate", ACTOR, was=case["state"], **more)
     return True
 
