@@ -37,7 +37,7 @@ class ContextKeeper(Agent):
         if not earlier or ctx.failed_turn():
             return out
         shape = self._read(ctx, ctx.turn)
-        if shape is None:               # whether anything was dropped cannot be seen: the request is on record, and nothing is called clear
+        if shape is None:               # whether anything was dropped cannot be seen, so nothing is called clear
             return [Finding(self.name, "skipped", {"reason": "not_applicable"})] if asked.changed else out
         value = shape.values[0][0]
         followed = asked.changed or asked.turns_used > 1

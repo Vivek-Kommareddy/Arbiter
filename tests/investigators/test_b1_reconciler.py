@@ -65,6 +65,12 @@ def test_sql_that_differs_or_cannot_be_read_explains_nothing_about_the_check(sql
     assert "check_conflict" not in found
 
 
+@pytest.mark.parametrize("unknown", ["filters", "window", "measure"])
+def test_a_route_that_is_not_known_in_every_part_cannot_show_that_the_sql_follows_it(unknown):
+    found, _ = work(answer=700, check=1000, path=route(unknown=[unknown]))
+    assert not any(v["between"] == "sql_matches_route" for v in found.get("check_conflict", []))
+
+
 def test_two_routes_that_differ_are_a_conflict_whether_the_answer_follows_one_or_none():
     found, _ = work(answer=1000, check=1300, sql=None)
     assert found["check_conflict"] == [{"between": "second_route", "gap": round(300 / 1300, 4)}]
@@ -157,6 +163,13 @@ def test_the_budget_is_never_passed_and_no_test_is_begun_that_cannot_be_finished
         paid = run(R, c)["_cost"]          # the charter is held by `run`
         assert found["_cost"] <= 0.8 and paid <= 0.8, price
     assert "does_not_reconcile" in work(answer=700, sql=None, config=told(many), figures=lambda s: 1000.0 if not s.filters else 1000 / 9)[0]
+
+
+def test_a_sum_that_cannot_be_afforded_whole_is_not_begun():
+    parts = [{"identity": "sum_of_parts", "by": "region", "values": [str(k) for k in range(9)]}]
+    for price, asked in ((0.05, 9), (0.1, 0)):
+        _, c = work(sql=None, config={**told(parts), "budget": {"cost_per_recompute": price}}, price=price, figures=lambda s: 1000.0 if not s.filters else 1000 / 9)
+        assert sum(n == "recompute" and bool(spec.filters) for n, spec in c.platform.calls) == asked, price
 
 
 def test_the_pieces_of_a_period_cover_it_once():

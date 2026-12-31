@@ -43,7 +43,7 @@ def test_a_segment_the_question_names_itself_was_not_lost_from_the_conversation(
     assert slips(run(K, desk(question="What was net revenue in March for West?", sql=SQL, said=FOLLOW, path=WESTERN))) == set()          # one turn: nothing to lose
 
 
-@pytest.mark.parametrize("sql", [None, "SELECT (", SQL + " UNION ALL " + SQL, SQL + " AND (o.region = 'west' OR o.x = 1)", SQL + " AND my_udf(o.region)"])
+@pytest.mark.parametrize("sql", [None, "SELECT (", SQL + " UNION ALL " + SQL, SQL + " AND (o.region = 'west' OR o.x = 1)", SQL + " AND my_udf(o.region)", SQL + " AND o.region LIKE 'we%'"])
 def test_sql_that_cannot_be_read_whole_shows_no_slip_and_is_not_called_clear(sql):
     found = follow(sql)
     assert slips(found) == set() and "resolved_request" not in found and found["skipped"] == [{"reason": "not_applicable"}]

@@ -32,8 +32,9 @@ def test_every_pair_of_tables(one, two):
 
 
 def test_the_tables_the_sql_reads_count_beside_the_cited_ones_and_an_agent_is_no_table():
-    c = desk(cited=["agent:sales", "`main`.`sales`.`ORDERS_certified`"], sql=SQL.replace(" WHERE", f" JOIN {OTHER} a ON a.id = o.account_id WHERE"))
-    run(A, c)
+    c = desk(cited=["agent:sales", "agent:finance", "`main`.`sales`.`ORDERS_certified`"], sql=SQL.replace(" WHERE", f" JOIN {OTHER} a ON a.id = o.account_id WHERE"),
+             policies={t: policy(t, "open") for t in (TABLE, OTHER, "main.sales.ORDERS_certified")})
+    assert "visibility_unknown" not in run(A, c)
     assert [[t.lower() for t in s] for n, s in c.platform.calls if n == "visibility"] == [[TABLE, OTHER]]
 
 

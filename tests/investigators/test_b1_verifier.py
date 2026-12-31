@@ -38,6 +38,10 @@ READ = [   # (answer, question, metric, unit, segment, figure or None when it ca
     ("Last month was slow. The previous month came to $9. Net revenue was $5.", "What was net revenue last month?", "net_revenue", "usd", None, 5),
     ("The previous month came to $9.", "What was net revenue in the previous month?", "net_revenue", "usd", None, 9),                 # here it is what was asked for
     ("The prior year came to $9.", "What was net revenue?", "net_revenue", "usd", None, 9),                                               # the only figure is not thrown away
+    ("The month before came to $9. Net revenue was $5.", "What was net revenue the month before?", "net_revenue", "usd", None, None),       # never the 5
+    ("Net revenue was $5.", "What was net revenue?", "nrv_01", "usd", None, 5),
+    ("It came to 3,082. The job finished in 12.", "What was net revenue?", "net_revenue", None, None, 3082),
+    ("3,082. The scan covered 1,204 rows.", "How many orders?", "orders", None, None, 3082),
     ("I could not find that.", "What was net revenue?", "net_revenue", "usd", None, None),
 ]
 
@@ -58,8 +62,10 @@ def test_a_figure_that_can_be_grouped_two_ways_keeps_both(text, first, second):
     assert only(run(V, c))[0] == "answer_correct"
 
 
-def test_with_a_decimal_comma_beside_it_the_grouping_stays_open():
-    assert reading.read("Umsatz 1.234 thousand, zuvor 5,6", "What was revenue?", None, None).other == []
+@pytest.mark.parametrize("text", ["Net revenue was 1.234 thousand (12,5 percent up).", "Net revenue was 1.234 thousand € (1.234.000,00 €)."])
+def test_with_a_decimal_comma_beside_it_neither_grouping_is_taken(text):
+    got = reading.read(text, "What was net revenue?", "net_revenue", None)
+    assert got.readings() == [] and got.ambiguous
 
 
 # ---- a check of another question ---------------------------------------------------------------------
@@ -222,8 +228,8 @@ def test_what_could_not_be_read_is_said_once_and_a_second_route_is_run_once():
     c = desk(check=Verified(700.0, "sim", None, 0.1), path=route(), figures={"net_amount": 700.0}, gap={"certified_route": [gap], "recompute": [gap]})
     found = run(V, c)
     assert found["could_not_check"] == [gap] and "answer_incorrect" in found
-    c.recompute(c.spec())
-    assert recomputes(c) == 1
+    again = c.recompute(c.spec())
+    assert recomputes(c) == 1 and again.value == 700.0 and again.cost == 0.0        # paid for once
 
 
 def test_a_route_with_something_unknown_is_no_second_route():
