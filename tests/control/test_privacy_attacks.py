@@ -46,13 +46,14 @@ CFG = Config.load()
 class Org:
     """One small organisation: who is in which team, who asks about what, and the cases that came of it."""
 
-    def __init__(self, seed):
+    def __init__(self, seed, crowd=False):
+        """With `crowd`, one or two teams in which many people were mistaken about one subject: small ones hardly ever fill a cell of beliefs."""
         r = self.r = random.Random(seed)
         self.seed = seed
-        self.teams = [f"team_{chr(97 + i)}" for i in range(r.randint(1, 4))]
-        self.people = [{"hash": f"p_{seed % 4096:03x}{i:013x}", "team": r.choice(self.teams), "channel": r.choice(["web", "slack", "teams"])} for i in range(r.randint(3, 26))]
-        self.areas = [f"area_{chr(97 + i)}" for i in range(r.randint(1, 3))]
-        self.asks = {a: r.sample(self.people, min(len(self.people), r.choice([1, 2, 3, 4, 5, 6, 8, 12]))) for a in self.areas}
+        self.teams = [f"team_{chr(97 + i)}" for i in range(r.randint(1, 2 if crowd else 4))]
+        self.people = [{"hash": f"p_{seed % 4096:03x}{i:013x}", "team": r.choice(self.teams), "channel": r.choice(["web", "slack", "teams"])} for i in range(r.randint(8, 24) if crowd else r.randint(3, 26))]
+        self.areas = [f"area_{chr(97 + i)}" for i in range(1 if crowd else r.randint(1, 3))]
+        self.asks = {a: r.sample(self.people, len(self.people) if crowd else min(len(self.people), r.choice([1, 2, 3, 4, 5, 6, 8, 12]))) for a in self.areas}
         self.turns, self.cases = [], []
         day = lambda d: util.iso(NOW - timedelta(days=d, minutes=r.randrange(1440)))        # noqa: E731
         # Everybody who asks about an area did so once this month, before the cases: this much the attacker knows. Without it,
@@ -60,14 +61,14 @@ class Org:
         for a in self.areas:
             for p in self.asks[a]:
                 self.turns.append(self._turn(p, a, day(r.randint(26, 28)), r.choice(["up", None])))
-        for n in range(r.randint(1, 7)):
+        for n in range(r.randint(5, 18) if crowd else r.randint(1, 7)):
             a = r.choice(self.areas)
-            early = r.random() < 0.25       # some cases are older than most of the group
-            t = self._turn(r.choice(self.asks[a]), a, day(70) if early else day(r.randint(3, 25)), "down")
+            early = not crowd and r.random() < 0.25       # some cases are older than most of the group
+            t = self._turn(self.asks[a][n % len(self.asks[a])] if crowd else r.choice(self.asks[a]), a, day(70) if early else day(r.randint(3, 25)), "down")
             self.turns.append(t)
             self.cases.append({"n": n, "turn": t, "area": a, "verdict": r.choice(list(VERDICTS)), "state": r.choice(["learn", "learn", "close", "prove", "act", "review"]),
                                "outcome": r.choice([None, "confirmed", "confirmed"]), "fix": r.choice(["handed_off", "handed_off", "rejected", "awaiting_approval"]), "notice": r.random() < 0.4})
-        if len(self.cases) > 1 and r.random() < 0.6:
+        if len(self.cases) > 1 and (crowd or r.random() < 0.6):
             for c in self.cases:            # a shared belief: the case a cell on the beliefs screen is made of
                 c["verdict"], c["state"] = "belief_wrong", "learn"
 
@@ -75,6 +76,12 @@ class Org:
         n = len(self.turns)
         return {"id": f"turn_{self.seed:06x}{n:04x}", "p": p, "area": area, "time": at, "thumb": thumb, "conv": f"conv_{p['hash'][-4:]}_{n}", "channel": p["channel"],
                 "q": f"what was revenue number {n} in {area}"}
+
+    def shape(self):
+        """What makes one organisation another, without names and times: who belongs where, who asked, and what came of each case, in order."""
+        n = {p["hash"]: i for i, p in enumerate(self.people)}
+        return repr(([(p["team"], p["channel"]) for p in self.people], sorted((a, sorted(n[p["hash"]] for p in who)) for a, who in self.asks.items()),
+                     [(c["area"], n[c["turn"]["p"]["hash"]], c["verdict"], c["state"], c["outcome"], c["fix"], c["notice"], self.reached(c)) for c in self.cases]))
 
     def reached(self, case):
         """How many people had asked about this area when the case was opened."""
@@ -238,9 +245,9 @@ def cells_hold_five(org, seen, target):
                 assert len(held) >= FLOOR and cell["people"] <= len(held), (org.seed, cell, len(held))
 
 
-def attack(seed, blob, count):
+def attack(seed, blob, count, crowd=False):
     """One organisation, one target. Returns (kind, what differed). The kind is "crossed" when a cell of five came or went and nothing else did."""
-    org = Org(seed)
+    org = Org(seed, crowd)
     r = random.Random(seed * 7 + 1)
     target = r.choice([c for c in org.cases if c["verdict"] == "belief_wrong"] or org.cases)
     small = org.reached(target) < FLOOR
@@ -276,8 +283,18 @@ def test_two_worlds_that_differ_in_who_was_mistaken_look_the_same(blob, still_cl
         kinds[kind] += 1
         if diff:
             found.append((seed, kind, sorted({(k[1], k[2]) for k in diff})[:6]))
-    print(f"\n{n} organisations: {kinds['small']} small groups, {kinds['large'] + kinds['crossed']} large; {len(SCREENS) + len(ASKED)} questions and three per case, before and after; {len(found)} told apart; {kinds['crossed']} by a cell of five that came or went")
+    print(f"\n{n} organisations: {kinds['small']} small groups, {kinds['large'] + kinds['crossed']} large; {len(SCREENS) + len(ASKED)} questions and three per case, before and after; {len(found)} told apart; {kinds['crossed']} by a cell of five that came or went; {len({Org(seed).shape() for seed in range(1, n + 1)})} different organisations")
     assert not found, found[:12]
+
+
+def test_a_crowd_gives_away_no_more_than_a_cell_of_five(blob, still_clock):
+    """Where cells of beliefs are shown, another asker may bring one or take one away. No other screen says so."""
+    n = 200 if DEEP else 10
+    ends = [attack(seed, blob, still_clock, crowd=True) for seed in range(1, n + 1)]
+    crossed = sum(kind == "crossed" for kind, _ in ends)
+    print(f"\n{n} crowded organisations: {crossed} told apart by the beliefs screen, {sum(bool(d) for _, d in ends)} by any other; {len({Org(s, True).shape() for s in range(1, n + 1)})} different organisations")
+    assert not [d for _, d in ends if d]
+    assert 0 < crossed < n          # the screen was full enough to change, and mostly did not
 
 
 def test_the_comparison_finds_a_leak_that_is_there(blob, still_clock, monkeypatch):
@@ -290,16 +307,23 @@ def test_the_comparison_finds_a_leak_that_is_there(blob, still_clock, monkeypatc
 
 def test_a_cell_of_beliefs_never_shows_a_change_of_one(blob, still_clock):
     """Counting before and after one case closes: the numbers on the beliefs screen move by whole groups or not at all."""
-    for seed in range(1, 200 if DEEP else 25):
-        org = Org(seed)
+    from app.backend import guard
+    n, seen = 200 if DEEP else 25, 0
+    for seed in range(1, n):
+        org = Org(seed, crowd=True)
         for settled in (False, True):
+            guard.RATES.buckets.clear()
             s = org.store(blob, settled, org.cases[0])
             api = Api(s)
             try:
-                out = api("GET", "/beliefs", "governance").json()
+                got = api("GET", "/beliefs", "governance")
             finally:
                 api.close()
+            assert got.status_code == 200, got.text
+            out = got.json()
             assert out["hidden_small_groups"] is None
             for cell in out["cells"]:
+                seen += 1
                 assert cell["people"] >= FLOOR and all(cell[k] % FLOOR == 0 for k in ("people", "count", "confirmed"))
-
+    print(f"\n{n - 1} crowded organisations, before and after: {seen} cells shown")
+    assert seen >= n                # full enough to show something

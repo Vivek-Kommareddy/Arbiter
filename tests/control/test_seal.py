@@ -117,11 +117,12 @@ def test_every_tampering_is_found_and_located(sealed, cfg):
     blob, rng = sealed._db.serialize(), random.Random(77)
     good = seal.verify_audit(sealed, cfg)
     assert good["ok"] and good["seals"] > 10 and good["not_sealed_yet"] == 0
-    kinds, wrong, tried = {}, [], 5000 if DEEP else 250
+    kinds, wrong, tried, different = {}, [], 5000 if DEEP else 250, set()
     s = SqliteStore(":memory:")
     for n in range(tried):
         s._db.deserialize(blob)
         kind, place = _tamper(s, rng)
+        different.add((kind, str(place).split(" ")[0] if kind in ("insert", "copy") else place))      # a new row's id is chance: its time is its place
         out = seal.verify_audit(s, cfg)
         named = json.dumps(out["problems"])
         # A row that is gone is named by its number in its seal and the row before it; the others by their own place.
@@ -138,7 +139,7 @@ def test_every_tampering_is_found_and_located(sealed, cfg):
         if kind.startswith("edit") and kind not in ("edit time", "edit activity_id") and out["problem_count"] != 1:
             wrong.append((n, kind, "one edit, reported as", out["problem_count"]))
         kinds[kind.split()[0]] = kinds.get(kind.split()[0], 0) + 1
-    print(f"\n{tried} changes through raw SQL, {tried - len(wrong)} found and located: {kinds}")
+    print(f"\n{tried} changes through raw SQL, {tried - len(wrong)} found and located: {kinds}; at least {len(different)} different ones")
     assert not wrong, wrong[:5]
 
 
