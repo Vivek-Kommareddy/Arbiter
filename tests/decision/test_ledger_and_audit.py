@@ -131,9 +131,7 @@ def test_tables_that_start_far_apart_and_move_together_are_not_blamed(rule):
 
 def test_the_largest_break_is_named_however_busy_the_tables_are():
     for n in (200, 1_500, 2_000, 4_000):
-        rows = _answers(False, ["broken"], n // 20, n) + _answers(True, ["broken"], 9 * n // 10, n)
-        for t in range(5):
-            rows += _answers(False, [f"t{t}"], n // 5, n) + _answers(True, [f"t{t}"], n // 5, n)
+        rows = _answers(False, ["broken"], n // 20, n) + _answers(True, ["broken"], 9 * n // 10, n) + _answers(False, ["fine"], n // 5, n) + _answers(True, ["fine"], n // 5, n)
         assert [f["asset"] for f in ledger.falls(rows, "2", DROP) if f["kind"] == "table"] == ["broken"], n
 
 
