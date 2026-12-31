@@ -1,4 +1,4 @@
-"""What the review could do to the app, one test each. Every one of these attacks worked before stream E."""
+"""What the review could do to the app, one test each. Each of these fails on the code as it was before."""
 
 import pytest
 
@@ -242,3 +242,25 @@ def test_a_setting_change_is_logged_with_what_it_replaced(world):
     said = {r["detail"]["value"].get("x"): r for r in world.store.select("activity_log", {"action": "setting.changed", "subject": "budget"}) if isinstance(r["detail"].get("value"), dict)}
     first, last = said[1], said[2]
     assert last["detail"]["before"] == first["detail"]["after"] == log.digest_of({"x": 1}) and last["detail"]["after"] == log.digest_of({"x": 2})
+
+
+def test_a_drawn_sample_is_looked_at_once_and_keeps_its_outcome(api):
+    s = api.store
+    case = next(c for c in s.select("cases", {"state": ("in", ["act", "prove", "close", "learn"]), "planted": False}))
+    v = approvals.current_verdict(s, case["case_id"])
+    s.insert("audit_samples", {"sample_id": "smp_1", "verdict_id": v["verdict_id"], "case_id": case["case_id"], "stratum": "rule", "probability": 0.1, "drawn_at": v["created_at"]})
+    look = {"agrees": True, "reason": WHY}
+    assert api("POST", f"/cases/{case['case_id']}/second-look", "reviewer", REV2, look).status_code == 200
+    assert s.get("audit_samples", "smp_1")["outcome"] == "agreed" and s.get("audit_samples", "smp_1")["decided_at"]
+    assert api("POST", f"/cases/{case['case_id']}/second-look", "reviewer", REV, look).status_code == 409
+
+
+def test_a_disagreement_needs_a_verdict_and_another_one(api):
+    s = api.store
+    case = next(c for c in s.select("cases", {"state": ("in", ["act", "prove", "close", "learn"]), "planted": False}))
+    log.set_setting(s, "audit.queue", [case["case_id"]], "auditor")
+    now = approvals.current_verdict(s, case["case_id"])
+    path = f"/cases/{case['case_id']}/second-look"
+    assert api("POST", path, "reviewer", REV2, {"agrees": False, "reason": WHY}).status_code == 400
+    assert api("POST", path, "reviewer", REV2, {"agrees": False, "reason": WHY, "verdict": now["verdict"], "sub_cause": now["sub_cause"]}).status_code == 400
+    assert approvals.current_verdict(s, case["case_id"]) == now

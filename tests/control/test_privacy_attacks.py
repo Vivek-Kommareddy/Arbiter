@@ -19,10 +19,12 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from agents.librarian import agent as librarian
 from board.cases import priority
 from control.people import DEEP, Api, who
 from control.test_authorisation import POLICY
 from core import util
+from core.config import Config
 from core.log import _refused
 from core.store import SqliteStore
 
@@ -33,6 +35,7 @@ VERDICTS = {"belief_wrong": (None, "explanation", "You were right to ask. The fi
             "org_disagrees": (None, "decision_brief", "Two teams use two definitions."),
             "ai_wrong": ("wrong_source", "ontology_page", "Use the certified view.")}
 FLOOR = 5
+CFG = Config.load()
 
 
 class Org:
@@ -47,13 +50,15 @@ class Org:
         self.asks = {a: r.sample(self.people, min(len(self.people), r.choice([1, 2, 3, 4, 5, 6, 8, 12]))) for a in self.areas}
         self.turns, self.cases = [], []
         day = lambda d: util.iso(NOW - timedelta(days=d, minutes=r.randrange(1440)))        # noqa: E731
-        for a in self.areas:                # everybody who asks about an area did so once, early: this much the attacker knows
+        # Everybody who asks about an area did so once this month, before the cases: this much the attacker knows. Without it,
+        # "five people asked this month" would tell whoever knows exactly when each colleague asked something (docs/security.md).
+        for a in self.areas:
             for p in self.asks[a]:
-                self.turns.append(self._turn(p, a, day(r.randint(40, 60)), r.choice(["up", None])))
+                self.turns.append(self._turn(p, a, day(r.randint(26, 28)), r.choice(["up", None])))
         for n in range(r.randint(1, 7)):
             a = r.choice(self.areas)
             early = r.random() < 0.25       # some cases are older than most of the group
-            t = self._turn(r.choice(self.asks[a]), a, day(70) if early else day(r.randint(3, 30)), "down")
+            t = self._turn(r.choice(self.asks[a]), a, day(70) if early else day(r.randint(3, 25)), "down")
             self.turns.append(t)
             self.cases.append({"n": n, "turn": t, "area": a, "verdict": r.choice(list(VERDICTS)), "state": r.choice(["learn", "learn", "close", "prove", "act", "review"]),
                                "outcome": r.choice([None, "confirmed", "confirmed"]), "fix": r.choice(["handed_off", "handed_off", "rejected", "awaiting_approval"]), "notice": r.random() < 0.4})
@@ -132,9 +137,7 @@ class Org:
         for table, new in rows.items():
             if new:
                 s.insert(table, new)
-        s.insert("settings", {"key": "digest.latest", "updated_at": util.iso(NOW), "updated_by": "librarian", "value": {"date": util.iso(NOW)[:10], "owners": [
-            {"owner": "data team", "opened": len(self.cases), "closed": 0, "waiting_review": 0, "open": 0, "top": [
-                {"case_id": c["case_id"], "cause": c["cause"], "domain": c["domain"], "priority": c["priority"]} for c in sorted(rows["cases"], key=lambda c: (-c["priority"], c["case_id"]))[:3]]}]}})
+        librarian.run(s, CFG)           # the morning digest and the patterns, made by the real job
         return s
 
 

@@ -239,7 +239,13 @@ def me(user=Depends(current_user)):
 @app.get("/api/overview")
 def overview(user=Depends(current_user)):
     need(user, *STAFF)
-    return views.overview(_counted(user, "verdicts"), cfg(), platform())
+    out = views.overview(_counted(user, "verdicts"), cfg(), platform())
+    return {**out, "demand": _at_least(out["demand"])}
+
+
+def _at_least(demand: list[dict]) -> list[dict]:
+    """How many people asked about an area is given as "at least five": the exact number moves with one person."""
+    return [{**d, "people": min(d["people"], views.FLOOR)} for d in demand]
 
 
 def _counted(user: dict, *tables):
@@ -334,7 +340,8 @@ def known_issue(q: str, user=Depends(current_user)):
 @app.get("/api/ledger")
 def ledger_view(user=Depends(current_user)):
     need(user, *STAFF)
-    return views.ledger_view(STORE, cfg(), platform())
+    out = views.ledger_view(STORE, cfg(), platform())
+    return {**out, "demand": _at_least(out["demand"])}
 
 
 @app.get("/api/regions")
@@ -386,9 +393,13 @@ def _raters(case_id: str) -> dict[tuple, set]:
 @app.get("/api/inbox")
 def inbox(user=Depends(current_user)):
     need(user, *STAFF)
-    out, gate = views.inbox(STORE, cfg(), platform()), privacy.Gate(STORE, user, views.FLOOR)
-    for d in (out["digest"] or {}).get("owners") or []:         # ranked by what the verdict weighs: a place in it would tell the verdict
-        d["top"] = [t for t in d["top"] if not gate.small(t["case_id"])]
+    out = views.inbox(STORE, cfg(), platform())
+    made, closed = (out["digest"] or {}).get("date") or "", privacy.Gate(STORE, user, views.FLOOR).closed_cases().values()
+    unranked = {c["owner"] or c["domain"] or "unassigned" for c in closed if not c["closed_at"] or c["closed_at"][:10] >= made}     # open when it was made
+    (out["digest"] or {}).pop("patterns", None)                 # one more or less would tell a verdict
+    for d in (out["digest"] or {}).get("owners") or []:         # ranked by what the verdict weighs: to be in it, or not, would tell the verdict
+        if d["owner"] in unranked:
+            d["top"] = []
     return out
 
 
@@ -416,7 +427,7 @@ def second_look(case_id: str, body: SecondLook, user=Depends(current_user)):
 def desk(user=Depends(current_user)):
     need(user, "approver", "admin", "reviewer", "governance")
     out, gate = views.desk(STORE, cfg()), privacy.Gate(STORE, user, views.FLOOR)
-    out["waiting"].sort(key=lambda f: gate.small(f["case_id"]))         # these stand last: their place by priority would tell the verdict
+    out["waiting"].sort(key=lambda f: (1, f["created_at"] or "") if gate.small(f["case_id"]) else (0, ""))      # these stand last: their place by priority would tell the verdict
     for f in out["waiting"] + out["held"] + out["decided"]:
         f["digest"] = approvals.digest(f)           # of the text in this very answer: what the approver sends back
     unsure = STORE.select("fixes", {"state": "check_at_target"}, order="decided_at desc", limit=200)
@@ -492,6 +503,7 @@ def ops(user=Depends(current_user)):
     need(user, "admin", "reviewer", "approver")
     out = views.ops(_counted(user, "verdicts"), cfg(), platform())
     out["activity"] = activity_log.visible(STORE, user, out["activity"])
+    out["patterns"] = privacy.Gate(STORE, user, views.FLOOR).patterns(out["patterns"])
     return out
 
 
@@ -868,7 +880,6 @@ def sim_reset(user=Depends(current_user)):
     if not BASE.sim:
         raise HTTPException(404, "Not available.")
     need(user, "admin")
-    import sqlite3
     from board.schema import TABLES
     for t in TABLES:
         STORE._run(f"DROP TABLE IF EXISTS {t}", [])

@@ -200,3 +200,11 @@ def test_the_approvals_table_is_held_against_the_log(make_world):
         s._db.deserialize(blob)
         _raw(s, sql, value, rows[0]["approval_id"])
         assert seal.verify_audit(s, w.cfg)["decisions"]["problems"][0]["where"] == rows[0]["approval_id"], sql
+
+
+@pytest.mark.parametrize("page", [1, 2, 7, 64])
+def test_reading_the_log_in_pages_misses_nothing_and_repeats_nothing(store, page):
+    _log(store, random.Random(3), 150)
+    want = [f"{r['time']} {r['activity_id']}" for r in _rows(store)]
+    assert [seal._place(r) for r in seal._rows(store, "", page=page)] == want
+    assert [seal._place(r) for r in seal._rows(store, want[40], want[90], page=page)] == want[41:91]

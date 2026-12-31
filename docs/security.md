@@ -108,7 +108,12 @@ asked or what the verdict was, and comparing every answer
   way of asking knows who asked.
 - **How many** drafts a case had, and when, can be read from the audit trail, and
   so can the kind of a decision that only one kind of verdict leads to.
-- Figures about agents (calibration, uncertainty) are over all cases.
+- The demand figures say whether at least five people asked about an area in the last
+  thirty days. To somebody who knows exactly when each colleague asked, one more
+  person crossing that line is news.
+- Figures about agents (calibration, uncertainty) and the scores of the nightly
+  evaluation are over all cases. They move a little with each one. The comparison above
+  does not run the nightly evaluation, so it says nothing about them.
 - Everybody of a group of exactly five may turn out to have been mistaken, and
   then the group's size protects nobody.
 

@@ -527,7 +527,7 @@ class Gate:
         """Every case matching `where` whose verdict this viewer may not see, for lists and counts made from verdicts."""
         settled = self._reached()[2]
         early = {"opened_at": ("<", settled)} if settled else {}        # every case opened later has five people beside it
-        rows = {c["case_id"]: c for c in self.store.select("cases", {**early, **(where or {})}, columns=["case_id", "cause", "opened_at", "planted"])}
+        rows = {c["case_id"]: c for c in self.store.select("cases", {**early, **(where or {})}, columns=["case_id", "cause", "opened_at", "planted", "state", "owner", "domain", "closed_at"])}
         self._load(rows)
         return {i: c for i, c in rows.items() if self.small(i)}
 
@@ -535,6 +535,23 @@ class Gate:
         """The store to count from for this viewer: rows of a case whose verdict they may not see are not in `tables`."""
         closed = self.closed_cases()
         return Without(self.store, closed, tables) if closed else self.store
+
+    def patterns(self, stored: list[dict]) -> list[dict]:
+        """What settled cases have in common, by area and verdict. The nightly job counted every case; where this viewer may
+        not see a verdict, the list is made again from the precedents without that case."""
+        closed = self.closed_cases()
+        if not closed:
+            return stored
+        groups: dict = {}
+        for p in self.store.select("precedents", {"state": "active"}, order="precedent_id asc"):
+            left = [c for c in p["cases"] or [] if c not in closed]
+            if p["cases"] and not left:
+                continue
+            k = (p["domain"] or "unknown", p["verdict"], p["sub_cause"] or None)
+            g = groups.setdefault(k, {"domain": k[0], "verdict": k[1], "sub_cause": k[2], "signatures": set(), "cases": 0})
+            g["signatures"].add(p["pattern_key"])
+            g["cases"] += len(left) or 1
+        return sorted(({**g, "signatures": sorted(g["signatures"])[:12]} for g in groups.values()), key=lambda g: (-g["cases"], g["domain"], g["verdict"], g["sub_cause"] or ""))
 
     # -- one answer -------------------------------------------------------------------------------------------------
     def apply(self, answer, notes: bool = True):
@@ -583,6 +600,8 @@ class Gate:
         case_id = self._case_of(v) or inside
         c = self._cases.get(case_id) if case_id else None
         out = {k: self._walk(x, k if k in self._cases else case_id) for k, x in v.items()}         # {"case_…": {…}} names its case in the key
+        if out.get("action") == "librarian.run" and isinstance(out.get("detail"), dict):          # how many patterns there are moves with one verdict
+            out["detail"].pop("patterns", None)
         if c is None:
             return out
         if not c["reviewing"]:

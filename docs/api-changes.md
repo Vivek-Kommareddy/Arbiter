@@ -116,6 +116,10 @@ governance lifts one.
   empty. Show "Withheld: a small group", never "no verdict".
 - `/api/beliefs`: `count`, `confirmed` and `people` are rounded down to a multiple of
   `rounded_down_to`. `hidden_small_groups` is null.
+- `patterns` is no longer in the digest of `/api/inbox`, and an owner's `top` there may be
+  empty while `open` is not. A pattern in `/api/ops` may lack `last_seen`.
+- `people` in the demand figures (`/api/overview`, `/api/ledger`) is "at least": it is
+  never more than five.
 - `/api/learning`: `truth` of a playbook, and `counts` of a prior, may be null.
 - `/api/ops` shows entries about access and settings to admins only.
 
