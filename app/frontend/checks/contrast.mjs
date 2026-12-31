@@ -14,7 +14,7 @@ export async function contrast(page, blank) {
     const range = document.createRange();
     while (walk.nextNode()) {
       const n = walk.currentNode, el = n.parentElement;
-      if (!n.textContent.trim() || !el || (over && !over.contains(el)) || el.closest("script,style,noscript,option,[aria-hidden='true'],:disabled,[aria-disabled='true']")) continue;
+      if (!n.textContent.trim() || !el || !el.checkVisibility() || (over && !over.contains(el)) || el.closest("script,style,noscript,option,[aria-hidden='true'],:disabled,[aria-disabled='true']")) continue;
       const s = getComputedStyle(el);
       if (s.visibility === "hidden" || s.display === "none" || parseFloat(s.fontSize) === 0) continue;
       range.selectNodeContents(n);

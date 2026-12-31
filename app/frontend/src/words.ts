@@ -2,7 +2,7 @@ import own from "./words.json";
 
 /* What to print for every code the API can send. The server sends its own text (`labels` in GET /api/meta) and that
    wins. words.json holds a sentence for every code of every closed list as well, so that a screen has words before the
-   server has answered, and for the lists the server does not name. checks/test_words.py fails when one is missing. */
+   server has answered, and for the lists the server does not name. tests/interface/test_words.py fails when one is missing. */
 
 export type Kind = keyof typeof own | (string & {});
 let served: Record<string, Record<string, string>> = {};

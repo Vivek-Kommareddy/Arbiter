@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { role, useApi, user } from "../api";
 import { clock, count, num, stamp, units } from "../format";
-import { Banner, Button, Empty, Field, Glass, Head, Pager, pending, Sheet, useToast } from "../ui";
+import { Coded, Banner, Button, Empty, Field, Glass, Head, Pager, pending, Sheet, useToast } from "../ui";
 import { agent, say } from "../words";
 import { PageHead, Table } from "./common";
 
@@ -60,7 +60,7 @@ export function Audit() {
       {d.some_withheld && <Banner icon="hidden">Entries about small groups are left out: they would show what is withheld elsewhere.</Banner>}
       {d.total > d.export_max && <Banner>{num(d.total)} entries match. An export stops at the newest {num(d.export_max)}: choose a shorter period to get the rest in a second file.</Banner>}
       <Glass label="Entries"><Head title={`${count(d.total, "entry", "entries")}${active ? " match" : ""}`}>Newest first.</Head>
-        {d.entries.length ? <Table label="Entries" head={["When", "Who", "What", "About", "Detail"]}>{d.entries.map((x: any) => <tr key={x.activity_id} className="pick"><td className="nowrap faint">{clock(x.time)}</td><td>{agent(x.actor)}</td><td><button type="button" className="link cover-row" onClick={() => setEntry(x)}>{say("action", x.action)}</button></td><td className="mono small faint">{x.subject || ""}</td><td className="small muted" style={{ minWidth: 220 }}>{brief(x.detail)}</td></tr>)}</Table> : <Empty icon="search">No entry matches.</Empty>}
+        {d.entries.length ? <Table label="Entries" head={["When", "Who", "What", "About", "Detail"]}>{d.entries.map((x: any) => <tr key={x.activity_id} className="pick"><td className="nowrap faint">{clock(x.time)}</td><td>{agent(x.actor)}</td><td><button type="button" className="link cover-row" onClick={() => setEntry(x)}>{say("action", x.action)}</button></td><td className="mono small faint">{x.subject || ""}</td><td className="small muted" style={{ minWidth: 220 }}><Coded>{brief(x.detail)}</Coded></td></tr>)}</Table> : <Empty icon="search">No entry matches.</Empty>}
         <Pager page={d.page} pages={d.pages} total={d.total} size={d.page_size} onPage={(p) => apply(applied, p)} noun="entry" nouns="entries" /></Glass>
       {entry && <Entry e={entry} onClose={() => setEntry(null)} />}
     </div>

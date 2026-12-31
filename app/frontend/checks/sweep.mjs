@@ -1,6 +1,7 @@
 /* Every address x role x theme x width: accessibility rules, contrast on the painted glass, script errors, sideways
    scrolling, a page title and one main heading. Pictures are kept with SHOTS=1.
    node checks/sweep.mjs            everything
+   DEEP=1 opens every part that folds and measures one place more.
    ONLY=/desk,/cases ROLES=approver THEMES=dark WIDTHS=wide SHOTS=1 node checks/sweep.mjs */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -21,11 +22,13 @@ for (const role of roles) {
     page.faults.length = 0;
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(BASE + route); await settled(page);
-    const loaded = [...page.faults], raw = await page.evaluate(CODES), title = await page.title(), heads = await page.locator("h1").count();
+    // a role that has no business on a page is told so there: a 403 counts only where the menu offers the page
+    const offered = await page.evaluate((r) => !!document.querySelector(`nav a[href="${r}"]`), route), loaded = page.faults.filter((f) => offered || !/^403 /.test(f)), raw = await page.evaluate(CODES), title = await page.title(), heads = await page.locator("h1").count();
     for (const width of widths) for (const theme of themes) {
       await page.setViewportSize({ width: WIDTHS[width], height: width === "phone" ? 844 : 900 });
       await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
       await page.waitForTimeout(350);
+      if (process.env.DEEP) { await page.evaluate(() => document.querySelectorAll("main details").forEach((d) => { d.open = true; })); await page.waitForTimeout(150); }
       const a = await axe(page, process.env.LAX ? [] : []), sideways = await page.evaluate(() => { const m = document.querySelector("main") || document.documentElement; return Math.max(m.scrollWidth - m.clientWidth, document.documentElement.scrollWidth - innerWidth); });
       const nav = await page.evaluate(() => [...document.querySelectorAll("nav a, .menu-button button")].some((e) => e.getClientRects().length));
       // the first screen, and one further down: text is measured where it is painted

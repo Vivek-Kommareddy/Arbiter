@@ -1,5 +1,5 @@
 """Every code the API can send has a plain sentence in src/words.json. The lists are read from the Python that owns them,
-so a code added there without words fails here. Pure files, no browser: python -m pytest app/frontend/checks -q"""
+so a code added there without words fails here. Pure files, no browser: python -m pytest tests/interface -q"""
 from __future__ import annotations
 
 import json
@@ -13,8 +13,8 @@ from board import findings, messages, schema
 from board.schema import ALERT_KINDS, CASE_STATES, DECISIONS, FIX_STATES, FIX_TYPES, HOLD_REASONS, VERDICTS
 from core import approvals, breaker, duties, incidents, reconcile
 
-ROOT = Path(__file__).resolve().parents[3]
-WORDS = json.loads((Path(__file__).resolve().parents[1] / "src/words.json").read_text())
+ROOT = Path(__file__).resolve().parents[2]
+WORDS = json.loads((ROOT / "app/frontend/src/words.json").read_text())
 CONFIG = yaml.safe_load((ROOT / "config/arbiter.yaml").read_text())
 GATE = yaml.safe_load((ROOT / "config/compliance.azure.yaml").read_text())
 RULES = yaml.safe_load((ROOT / "rules/rules.yaml").read_text())
@@ -25,7 +25,7 @@ def _enum(claim: str, field: str) -> list[str]:
 
 
 def _source(*folders: str) -> str:
-    return "\n".join(p.read_text() for d in folders for p in sorted((ROOT / d).rglob("*.py")) if not p.name.startswith("test_") and "checks" not in p.parts)
+    return "\n".join(p.read_text() for d in folders for p in sorted((ROOT / d).rglob("*.py")) if not p.name.startswith("test_"))
 
 
 def _logged() -> set[str]:
