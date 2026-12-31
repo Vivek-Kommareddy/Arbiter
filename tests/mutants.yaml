@@ -387,6 +387,7 @@ mutants:
   tests:
   - tests/test_stage5_living.py
   - tests/test_hardening.py
+  - tests/test_depth.py
 - name: regressions_ignored
   file: core/fixes.py
   about: a fix that breaks other questions passes its proof

@@ -51,7 +51,7 @@ class Result:
     claims: tuple = ()
     statements: int = 0
     cost: float = 0.0
-    ms: float = 0.0
+    ms: float = 0.0                   # processor time, so that a busy machine does not change it
     named_origin: bool | None = None  # data faults: was the unsound table that was named the one at fault?
     detail: dict = field(default_factory=dict)
 
@@ -219,7 +219,7 @@ def run(s: Scenario, reruns: bool = False, rules: str = "current", keep: bool = 
     """Work one scenario to its end and judge it. `keep` leaves the store open in `detail["store"]`. `change(rows)` edits the
     source rows and `prepare(store, platform)` runs before the first case is worked: both are for tests of the harness itself."""
     facts = facts or planted(s)
-    st, at, started = _store(reruns), cal.asked_at(s.clock), time.perf_counter()
+    st, at, started = _store(reruns), cal.asked_at(s.clock), time.process_time()
     p = ScenarioPlatform(base(), st, s)
     data = rows(s, facts)
     if change:
@@ -248,7 +248,7 @@ def run(s: Scenario, reruns: bool = False, rules: str = "current", keep: bool = 
         if p.mistakes:
             raise AssertionError(f"the harness failed inside a call, or was asked a question it never issued: {p.mistakes[:3]} in {s.to_json()}")
         out = read(s, st, p)
-        out.ms = (time.perf_counter() - started) * 1000
+        out.ms = (time.process_time() - started) * 1000
         out.detail |= {"true": facts["true"], "given": facts["given"], "sql": facts["turn"]["sql"], "answer": facts["turn"]["text"], "asked": p.spoken}
         if keep:
             out.detail |= {"store": st, "platform": p}

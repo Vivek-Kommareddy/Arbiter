@@ -3,6 +3,7 @@
     python -m fixtures.foundry.run --scenarios 21000 --jobs 4 --out report.json
     python -m fixtures.foundry.run --family unmodelled --each 600 --rules both --reruns both
     python -m fixtures.foundry.run --replay '{"faults": [["window", "previous"]]}' --shrink
+    python -m fixtures.foundry.run --from current.json --from v2.json --write-known
 
 Every scenario is a new input signature. The report gives each family with its exact one-sided 95% bound, how many
 distinct behaviours the inputs reached as they grew, and examples of what escaped. The result does not depend on how
@@ -31,6 +32,7 @@ TESTS = Path(__file__).resolve().parents[2] / "tests" / "scenarios"
 KNOWN, HELD, DEFECTS = TESTS / "known_failures.yaml", TESTS / "held.json", TESTS / "regressions.yaml"
 NEEDED, MOST = 600, 1                       # the bar: at least this many distinct cases a family, and at most this many escapes
 CONTROL_RIGHT = 0.95
+PRODUCT = ("agents", "board", "config", "core", "intake", "rules")          # the code that is measured: its last commit is written beside the figures
 LOAD = {"rate": 60, "hours": 1, "workers": 2}
 OUTCOMES = ("right", "asked", "wrong", "partial", "unasked", "stuck")
 
@@ -191,10 +193,23 @@ def report(rows: list[dict], times: dict) -> dict:
     at = lambda xs, q: xs[min(len(xs) - 1, int(q * len(xs)))] if xs else None  # noqa: E731
     return {"about": "Invented companies with planted faults. Shares here are shares of deliberately faulty cases, not field rates. Not run on a real workspace.",
             "measured": date.today().isoformat(), "distinct_inputs": len({r["signature"] for r in rows}), "passing_inputs": curve[-1]["passing_inputs"] if curve else 0, "runs": len(rows),
-            "behaviours": len({r["behaviour"] for r in rows}), **times, "pooled": pooled, "families": lines, "growth": curve, "checker": checker_share(rows),
+            "behaviours": len({r["behaviour"] for r in rows}), **times, "cpu_seconds": round(sum(r["ms"] for r in rows) / 1000 + times.get("draw_seconds", 0) * times.get("jobs", 1), 1), "pooled": pooled, "families": lines, "growth": curve, "checker": checker_share(rows),
             "statements": {"median": at(nums("statements"), .5), "p95": at(nums("statements"), .95), "most": at(nums("statements"), 1)},
             "cost": {"median": at(nums("cost"), .5), "p95": at(nums("cost"), .95), "most": at(nums("cost"), 1)}, "ms": {"median": at(nums("ms"), .5), "p95": at(nums("ms"), .95)},
             "examples": {k: v[:3] for k, v in examples.items()}}
+
+
+def merged(reports: list[dict]) -> dict:
+    """Several reports of the same size as one, for the list of known failures: the modes and the relations may be measured apart."""
+    if len({r["distinct_inputs"] for r in reports if r["families"]}) != 1:
+        raise ValueError("the reports are not of the same size")
+    out = {**next(r for r in reports if r["families"]), "measured": min(r["measured"] for r in reports), "families": [], "relations": []}
+    for key, name in (("families", "family"), ("relations", "relation")):
+        lines = [line for r in reports for line in r.get(key) or []]
+        if len({(x[name], x["reruns"], x["rules"]) for x in lines}) != len(lines):
+            raise ValueError(f"two reports measure the same {key}")
+        out[key] = lines
+    return out
 
 
 def load_escapes() -> dict:
@@ -211,12 +226,13 @@ def write_known(rep: dict, path: Path = KNOWN) -> int:
     """The failures of today, dated, with the rate measured. A line goes away only when a run as large meets the bar."""
     import yaml
     about = families.everything()
-    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, cwd=path.parent).stdout.strip() or None
+    commit = subprocess.run(["git", "log", "-1", "--format=%h", "--", *PRODUCT], capture_output=True, text=True, cwd=TESTS.parents[1]).stdout.strip() or None
     rows = [{"family": f["family"], "criterion": f["criterion"], "reruns": f["reruns"], "rules": f["rules"], "rate": f["escape_rate"], "escapes": f["escapes"], "stuck": f["stuck"], "of": f["distinct"],
              "at_most": f["at_most"], "correct": f["correct"], "about": about[f["family"]].about} for f in rep["families"] if not f["met"] and f["family"] in families.FAMILIES]
     head = ("# Scenario families that do not meet the bar yet: NOT MET, with the rate measured on the date below.\n"
             "# Written by `python -m fixtures.foundry.run --write-known`, never by hand. The tests fail when a family listed here gets\n"
-            "# worse, and when one passes and is still listed. `rate` is the share of escapes: wrong or incomplete, and nobody was asked.\n")
+            "# worse, and when one passes and is still listed. `rate` is the share of escapes: wrong or incomplete, and nobody was asked.\n"
+            "# `commit` is the last change to the product's own code.\n")
     moved = [{k: r[k] for k in ("relation", "criterion", "reruns", "rules", "rate", "broken", "pairs", "at_most")} for r in rep.get("relations") or [] if not r["met"]]
     path.write_text(head + yaml.safe_dump({"measured": rep["measured"], "commit": commit, "distinct_inputs": rep["distinct_inputs"], "failures": rows, "relations": moved, "load_test": rep.get("load_test")}, sort_keys=False, width=200))
     return len(rows) + len(moved)
@@ -259,7 +275,7 @@ def close_fixed(path: Path = DEFECTS) -> tuple[list[str], list[str]]:
 
 
 def table(rep: dict) -> str:
-    out = [f"{rep['distinct_inputs']} distinct inputs, {rep['runs']} runs, {rep['behaviours']} distinct behaviours, {rep['passing_inputs']} inputs pass in every mode, {rep['seconds']}s on {rep['jobs']} processes",
+    out = [f"{rep['distinct_inputs']} distinct inputs, {rep['runs']} runs, {rep['behaviours']} distinct behaviours, {rep['passing_inputs']} inputs pass in every mode, {rep['seconds']}s on {rep['jobs']} processes ({rep['cpu_seconds']}s of processor time)",
            f"{'family':26}{'reruns':>7}{'rules':>9}{'n':>6}{'right':>7}{'asked':>7}{'wrong':>7}{'part':>6}{'unask':>6}{'stuck':>6}{'escape':>8}{'at most':>9}{'correct':>9}  bar"]
     for f in rep["families"]:
         out.append(f"{f['family']:26}{'on' if f['reruns'] else 'off':>7}{f['rules']:>9}{f['distinct']:>6}{f['right']:>7}{f['asked']:>7}{f['wrong']:>7}{f['partial']:>6}{f['unasked']:>6}{f['stuck']:>6}"
@@ -274,7 +290,7 @@ def table(rep: dict) -> str:
 def main(argv=None) -> int:
     a = argparse.ArgumentParser(prog="python -m fixtures.foundry.run", description="Run generated scenarios through Arbiter and grade them. Invented data only.")
     a.add_argument("--scenarios", type=int, default=600, help="distinct scenarios in all, shared between the families")
-    a.add_argument("--each", type=int, help="distinct scenarios for each family, instead of --scenarios")
+    a.add_argument("--each", type=int, help="distinct scenarios for each family, instead of --scenarios; 0 with --relations tries the relations alone")
     a.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
     a.add_argument("--family", action="append", help="only this family; may be repeated")
     a.add_argument("--seed", type=int, default=0)
@@ -284,6 +300,7 @@ def main(argv=None) -> int:
     a.add_argument("--replay", help="one scenario as JSON, or @file")
     a.add_argument("--shrink", action="store_true", help="make failing examples as small as they get")
     a.add_argument("--write-known", action="store_true", help="write tests/scenarios/known_failures.yaml from this run")
+    a.add_argument("--from", dest="sources", action="append", help="with --write-known: take these reports instead of running anything; may be repeated")
     a.add_argument("--write-held", action="store_true", help="write tests/scenarios/held.json: scenarios answered rightly in this run")
     a.add_argument("--close-fixed", action="store_true", help="close the defects of tests/scenarios/regressions.yaml that no longer occur, and stop")
     a.add_argument("--relations", type=int, default=0, help="also try every metamorphic relation on this many pairs")
@@ -299,11 +316,15 @@ def main(argv=None) -> int:
         text = Path(o.replay[1:]).read_text() if o.replay.startswith("@") else o.replay
         print(json.dumps([shrink.explain(Scenario.from_json(text), r, k, small=o.shrink) for r, k in modes], indent=1, default=str))
         return 0
+    if o.sources:
+        rep = merged([json.loads(Path(f).read_text()) for f in o.sources]) | {"load_test": load_escapes()}
+        print(f"{write_known(rep)} lines written to {KNOWN.name}")
+        return 0
     names = o.family or list(families.everything())
     unknown = [n for n in names if n not in families.everything()]
     if unknown:
         a.error(f"no such family: {', '.join(unknown)}")
-    rows, times = measure(names, o.each or max(1, -(-o.scenarios // len(names))), o.jobs, o.seed, modes, say=lambda text: print(text, file=sys.stderr, flush=True))
+    rows, times = measure(names, max(1, -(-o.scenarios // len(names))) if o.each is None else o.each, o.jobs, o.seed, modes, say=lambda text: print(text, file=sys.stderr, flush=True))
     rep = report(rows, times)
     if o.relations:
         rep["relations"] = measure_relations(o.relations, o.jobs, o.seed, modes)

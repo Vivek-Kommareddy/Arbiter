@@ -3,11 +3,16 @@
 Written from the outside, on boards of findings, so that a planted change to the rules or to how evidence is counted is noticed
 even where it moves a confidence and not yet a verdict."""
 import itertools
+from datetime import timedelta
 
 import pytest
 
-from core import sqlscan, util
+from agents.base import Ctx
+from core import fixes, learning, sqlscan, util
+from core.config import effective
+from core.platform import Answer
 from fixtures.foundry import harness, oracle
+from fixtures.foundry.plan import Intent
 from fixtures.foundry.spec import Scenario, plant
 from rules import engine, precedents
 
@@ -150,3 +155,39 @@ def test_a_ruling_that_was_replaced_no_longer_decides(store):
 
 def test_the_harness_grades_with_the_same_words_the_rules_use():
     assert {r["verdict"] for r in LIVE["rules"].values()} | {"unresolved"} <= set(oracle.VERDICTS)
+
+
+@pytest.mark.parametrize("outcome, teaches", [("confirmed", True), ("overturned", False), ("closed_no_action", False), (None, False)])
+def test_only_a_verdict_that_a_person_confirmed_is_learned_as_the_truth(store, outcome, teaches):
+    store.insert("cases", {"case_id": "c1", "state": "learn"})
+    store.insert("verdicts", {"verdict_id": "v1", "case_id": "c1", "verdict": "ai_wrong", "sub_cause": "wrong_source", "reviewer": "reviewer-1@example.invalid", "review_outcome": outcome, "superseded": False})
+    assert (learning.truth_for(store, store.get("cases", "c1")) is not None) == teaches
+
+
+@pytest.mark.parametrize("breaks", [False, True])
+def test_a_fix_that_breaks_a_question_that_worked_fails_its_proof(breaks):
+    """The draft puts the complaint right each time. What differs is one other question, which was answered rightly before."""
+    s = Scenario(faults=plant("measure:neighbour"))
+    r = harness.run(s, True, keep=True)
+    st, p = r.detail["store"], r.detail["platform"]
+    try:
+        util.set_clock(p.at + timedelta(hours=1))
+        other = Intent("row_count", s.window)
+        beside, right = p.issue(other), {p.text: p.figure(p.plan(p.intent), None), p.issue(other): p.figure(p.plan(other), None)}
+        st.insert("benchmark", {"benchmark_id": "b1", "question": beside, "pattern_key": "kept", "verified_value": right[beside], "assets": [], "state": "active", "created_at": util.iso()})
+        real = p.ask
+
+        def ask(question, identity=None, candidate_fix=None):
+            if not candidate_fix or question not in right:
+                return real(question, identity)
+            v = right[question] * (3 if breaks and question == beside else 1)
+            return Answer(f"{v:,.2f}", v)
+        p.ask = ask
+        case = next(c for c in st.select("cases") if c["turn_id"] == "t1")
+        fix = next(f for f in st.select("fixes", {"case_id": case["case_id"]}) if f["type"] not in ("reply", "recall_notice", "follow_up"))
+        proof = fixes.prove(Ctx(st, effective(harness.base(), st), p, case), fix, {"sub_cause": "wrong_metric_definition"})
+        assert proof["improved"] and proof["benchmark"]["regressions"] == int(breaks)
+        assert proof["status"] == ("failed" if breaks else "passed")
+    finally:
+        util.set_clock(None)
+        st._db.close()

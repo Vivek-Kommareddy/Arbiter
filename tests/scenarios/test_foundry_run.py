@@ -75,3 +75,15 @@ def test_the_harness_leaves_the_source_tables_as_they_were():
     data = harness.rows(r.scenario, facts)
     assert [len(st._run(f"SELECT * FROM {name}", [])) for k, name in harness.SOURCES.items()] == [len(data[k]) for k in harness.SOURCES]
     st._db.close()
+
+
+def test_reports_measured_apart_are_put_together_and_one_mode_is_never_counted_twice():
+    line = lambda reruns: {"family": "control", "reruns": reruns, "rules": "current", "distinct": 600}  # noqa: E731
+    off, on = ({"distinct_inputs": 600, "measured": day, "families": [line(x)]} for day, x in (("2026-01-02", False), ("2026-01-01", True)))
+    alone = {"distinct_inputs": 0, "measured": "2026-01-03", "families": [], "relations": [{"relation": "sql_rewritten", "reruns": False, "rules": "current"}]}
+    both = run.merged([alone, off, on])
+    assert [x["reruns"] for x in both["families"]] == [False, True] and both["distinct_inputs"] == 600 and both["measured"] == "2026-01-01" and len(both["relations"]) == 1
+    with pytest.raises(ValueError):
+        run.merged([off, off])
+    with pytest.raises(ValueError):
+        run.merged([off, {**on, "distinct_inputs": 60}])
