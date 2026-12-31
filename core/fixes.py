@@ -16,6 +16,7 @@ WATCH_LOOKS = 2         # an unclear watch runs once more for the same time; eac
 CONTROL_MIN = 30        # answers people reacted to, before and after, that a comparison group needs
 BENCH_ITEMS, FRESH_SETS = 12, 2
 HARM_ALPHA = 0.01       # the benchmark as a whole got worse, ruled out as chance at this level
+CHANGES = (*approvals.PROVABLE, "access_request", "data_incident")      # what is sent to change answers; the other types only tell somebody something
 
 
 def prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
@@ -101,7 +102,8 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
             status, reason = "inconclusive", trouble or "no benchmark question could be asked, so harm is not ruled out"
     proof = {"status": status, "reason": reason, "failing": failing, "benchmark": bench,
              "improved": measured["verdict"] == "passed", "cost": round(cost, 3), "questions": rows, "identity": cfg.get("identities.hunter"),
-             "caution": "Reruns use a service identity, so answers can differ from the original person's."}
+             "caution": "Reruns use a service identity, so answers can differ from the original person's. "
+                        "The benchmark shows a question that breaks. One that now fails only some of the time can pass unnoticed."}
     store.update("fixes", {"fix_id": fix["fix_id"], "state": "proving"}, {"proof": proof, "state": "drafted"})   # never over a fix that moved on
     activity(store, "prover", "fix.proved", fix["fix_id"], {"status": status, "reason": reason, "failing": failing, "benchmark": bench}, cost)
     return proof
@@ -166,7 +168,7 @@ def _total(read: list, side: int) -> list[int]:
 def watch(store, cfg, platform) -> list[dict]:
     """After the watch period, compare how often the region failed before and after the fix with questions the fix does not
     touch. A fix that did harm, or that cannot have helped, reopens its case. Each fix is judged on its own: a problem
-    with one never stops the others."""
+    with one never stops the others. Once all have had their turn it is raised, so that the job shows it."""
     out, due = [], [f for f in store.select("fixes", {"state": "watching"}, order="handed_off_at asc") if (f["watch_until"] or "") <= util.iso()]
     shipped = _shipped(store) if due else []
     for fix in due:
@@ -177,10 +179,32 @@ def watch(store, cfg, platform) -> list[dict]:
         except Exception as exc:        # still `watching`, so the next run takes it up where this one stopped
             logging.getLogger("arbiter").warning("the watch of fix %s could not finish: %s", fix["fix_id"], type(exc).__name__)
             out.append({"fix_id": fix["fix_id"], "verdict": None, "helped": None, "error": type(exc).__name__})
+            _report(store, fix["fix_id"], type(exc).__name__)
+    if any(o.get("error") for o in out):
+        raise WatchIncomplete(out)
     return out
 
 
-def _settle(store, cfg, fix: dict, shipped: list[tuple]) -> dict:
+class WatchIncomplete(RuntimeError):
+    """Some shipped fixes could not be judged. `results` holds what was decided for the others, which stands."""
+
+    def __init__(self, results: list[dict]):
+        self.results = results
+        stuck = [f"{r['fix_id']} ({r['error']})" for r in results if r.get("error")]
+        super().__init__(f"{len(stuck)} of {len(results)} watched fixes could not be judged: " + ", ".join(stuck[:10]))
+
+
+def _report(store, fix_id: str, error: str) -> None:
+    """Say on the board that nobody knows yet whether this fix helped: one alert until somebody has read it."""
+    try:
+        activity(store, "watcher", "fix.watch_failed", fix_id, {"error": error})
+        if not store.select("alerts", {"kind": "invariant_broken", "subject": fix_id, "seen": False}, limit=1):
+            approvals.alert(store, "invariant_broken", f"The watch of a shipped fix could not finish ({error}). It is tried again at every run, and until then nobody knows whether the fix helped.", fix_id)
+    except Exception:       # the store may be what failed: the job still ends red
+        logging.getLogger("arbiter").warning("the failed watch of fix %s could not be recorded", fix_id)
+
+
+def _settle(store, cfg, fix: dict, shipped: list[dict]) -> dict:
     """Judge one fix. The result is written first and the fix is confirmed last, so a run that dies in between is
     finished by the next one from the same result, and the case is reopened exactly once."""
     fix_id, case = fix["fix_id"], store.get("cases", fix["case_id"])
@@ -217,39 +241,44 @@ def _reopen(store, fix: dict, case: dict, result: dict) -> None:
                                                          "closed_at": None, "note": "reopened: the fix did not help", "updated_at": now})
 
 
-def _measure(store, cfg, fix: dict, case: dict, shipped: list[tuple], look: int) -> dict:
+def _measure(store, cfg, fix: dict, case: dict, shipped: list[dict], look: int) -> dict:
     """What happened to the region and to the questions the fix does not touch.
 
     For the question that opened the case, `before` starts after that answer. It was picked because it was bad, and the ones
     earlier than it because nobody had complained yet. What came after it was picked by nobody. The other questions of
-    the region are there because reruns failed, not because of what people said, so their whole history counts."""
+    the region are there because reruns failed, not because of what people said, so their whole history counts.
+
+    Only this fix may differ between the two sides. When another fix to the same questions was sent or rolled back in
+    that time, the days before or after it are left out, on both sides and for the comparison group too."""
     sent, now = fix["handed_off_at"], util.iso()
     first = (case["turn_ids"] or [case["turn_id"]])[0]
     opened = max([t["time"] for t in store.select("turns_redacted", {"turn_id": first}, columns=["turn_id", "time"])] + [""])
     again = max([a["time"] for a in store.select("activity_log", {"action": "case.reopened", "subject": case["case_id"]}, columns=["activity_id", "time"]) if a["time"] < sent] + [""])
     start = max(util.iso(util.parse_ts(sent) - (util.parse_ts(now) - util.parse_ts(sent))), again)
     region = _region(store, case)
-    where = {"time": (">", start)}
-    near = store.select("turns_redacted", {**where, "domain": case["domain"]}, columns=["turn_id", "time", "pattern_key"]) if case.get("domain") else []
-    turns = [t for k in region for t in store.select("turns_redacted", {**where, "pattern_key": k}, columns=["turn_id", "time", "pattern_key"])
-             if k != case["pattern_key"] or t["time"] > opened]
-    touched = region.union(*(keys for at, undone, keys in shipped if undone or at > start))
-    before, after, silent = _counts(store, turns, sent)
+    others = [at for s in shipped if s["fix_id"] != fix.get("fix_id") and s["keys"] & region for at in s["at"] if start < at < now]
+    start, end = max([start, *(at for at in others if at < sent)]), min([now, *(at for at in others if at >= sent)])
+    where, columns = {"time": (">", start)}, ["turn_id", "time", "pattern_key", "person_hash", "conversation_id"]
+    asked = lambda more: [t for t in store.select("turns_redacted", {**where, **more}, columns=columns, order="time asc") if t["time"] <= end]  # noqa: E731
+    near = asked({"domain": case["domain"]}) if case.get("domain") else []
+    turns = [t for t in asked({"pattern_key": ("in", sorted(region))}) if t["pattern_key"] != case["pattern_key"] or t["time"] > opened]
+    touched = region.union(*(s["keys"] for s in shipped if s["undone"] or s["at"][0] > start))
+    before, after, silent = _counts(store, [{**t, "pattern_key": None} for t in turns], sent)       # the region is one question, asked in several ways
     control = _counts(store, [t for t in near if t["pattern_key"] not in touched], sent)
     against = "subject area"
     if min(control[0][1], control[1][1]) < CONTROL_MIN:
-        wide = store.select("turns_redacted", where, columns=["turn_id", "time", "pattern_key"])
-        control, against = _counts(store, [t for t in wide if t["pattern_key"] not in touched], sent), "workspace"
+        control, against = _counts(store, [t for t in asked({}) if t["pattern_key"] not in touched], sent), "workspace"
     # No comparison group gives the widest range, so nothing is claimed: the whole workspace may have moved.
     e = effect.fix_effect(before, after, control[0], control[1], float(cfg.get("stats.min_effect", 0.1)), float(cfg.get("stats.alpha", 0.05)))
     # Where nobody ever approves an answer, every reaction is a complaint before and after, whatever the fix did.
     only_complaints = before[0] == before[1] and after[0] == after[1]
     helped = True if e["verdict"] == "helped" else False if e["verdict"] == "harmed" or (e["no_use"] and not only_complaints) else None
     note = {True: "fewer failures than the untouched questions explain", False: "more failures than before" if e["verdict"] == "harmed" else "a useful improvement is ruled out",
-            None: "nobody reacted to an answer after the fix" if not after[1] else "people only complained, before and after" if only_complaints else "too few reactions to tell"}[helped]
+            None: "another fix to the same questions came too close to tell the two apart" if others else "nobody reacted to an answer after the fix" if not after[1] else "people only complained, before and after" if only_complaints else "too few reactions to tell"}[helped]
     return {**e, "helped": helped, "note": note, "before": _rate(before), "after": _rate(after), "turns_before": before[1], "turns_after": after[1], "silent_after": silent,
             "control_before": _rate(control[0]), "control_after": _rate(control[1]), "compared_with": against if min(control[0][1], control[1][1]) else None,
-            "look": look, "final": helped is not None or look >= WATCH_LOOKS}
+            "other_fixes": len(others),
+            "look": look, "final": helped is not None or look >= WATCH_LOOKS or end < now}        # waiting adds nothing once another fix has taken over
 
 
 def _region(store, case: dict) -> set[str]:
@@ -260,21 +289,27 @@ def _region(store, case: dict) -> set[str]:
     return keys - {None}
 
 
-def _shipped(store) -> list[tuple]:
-    """(sent at, rolled back, questions) of every fix that changed behaviour: no comparison group may contain them."""
-    fixes = [f for f in store.select("fixes", {"type": ("in", list(approvals.PROVABLE))}, columns=["case_id", "state", "handed_off_at"]) if f["handed_off_at"]]
+def _shipped(store) -> list[dict]:
+    """Every fix that was sent to change answers: when that happened and when it was undone (`at`), and its questions. No
+    comparison group may contain them, and a watch over the same questions must not take its effect for its own."""
+    fixes = [f for f in store.select("fixes", {"type": ("in", list(CHANGES))}, columns=["fix_id", "case_id", "state", "handed_off_at"]) if f["handed_off_at"]]
+    back: dict[str, list[str]] = {}
+    for a in store.select("activity_log", {"action": "fix.rolled_back"}, columns=["activity_id", "subject", "time"]) if any(f["state"] == "reverted" for f in fixes) else []:
+        back.setdefault(a["subject"], []).append(a["time"])
     ids = sorted({f["case_id"] for f in fixes})
     keys = {c["case_id"]: {c["pattern_key"]} for c in store.select("cases", {"case_id": ("in", ids)}, columns=["case_id", "pattern_key"])} if ids else {}
     for f in store.select("findings", {"case_id": ("in", ids), "claim": "failure_region"}, columns=["case_id", "value"]) if ids else []:
         keys.setdefault(f["case_id"], set()).update(f["value"].get("failing_keys") or [])
-    return [(f["handed_off_at"], f["state"] == "reverted", keys.get(f["case_id"], set())) for f in fixes]
+    return [{"fix_id": f["fix_id"], "at": [f["handed_off_at"], *back.get(f["fix_id"], [])], "undone": f["state"] == "reverted", "keys": keys.get(f["case_id"], set()) - {None}} for f in fixes]
 
 
 def _counts(store, turns: list[dict], sent: str) -> tuple[tuple[int, int], tuple[int, int], int]:
-    """(failures, reacted to) before and after the fix was sent, and how many later answers nobody reacted to."""
+    """(failures, people heard) before and after the fix was sent, and how many later answers nobody reacted to. A person counts
+    once for a question on each side, with the last thing they said. `turns` come in the order of time."""
     seen = {s["turn_id"]: effect.outcome(s["basis"]) for s in store.select("scores", {"turn_id": ("in", [t["turn_id"] for t in turns])}, columns=["turn_id", "basis"])} if turns else {}
-    after = [seen.get(t["turn_id"]) for t in turns if t["time"] >= sent]
-    return effect.tally(seen.get(t["turn_id"]) for t in turns if t["time"] < sent), effect.tally(after), sum(o is None for o in after)
+    said = [(t["time"] >= sent, (t.get("person_hash") or t.get("conversation_id") or t["turn_id"], t["pattern_key"]), seen.get(t["turn_id"])) for t in turns]
+    before, after = (effect.tally(effect.last_word((who, failed) for late, who, failed in said if late == side)) for side in (False, True))
+    return before, after, sum(late and failed is None for late, _, failed in said)
 
 
 def _rate(pair: tuple[int, int]) -> float | None:

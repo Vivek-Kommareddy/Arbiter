@@ -22,6 +22,16 @@ def outcome(basis) -> bool | None:
     return True if seen & BAD else False if seen & GOOD else None
 
 
+def last_word(answers) -> list[bool | None]:
+    """One outcome per voice, from (voice, outcome) in the order of time: the last reaction counts. Ten complaints by one person
+    about one question are one person who is unhappy with it, not ten observations."""
+    said: dict = {}
+    for voice, failed in answers:
+        if failed is not None:
+            said[voice] = failed
+    return list(said.values())
+
+
 def tally(outcomes) -> tuple[int, int]:
     """(failures, answers somebody reacted to)"""
     known = [o for o in outcomes if o is not None]
@@ -35,16 +45,20 @@ def fix_effect(before: tuple[int, int], after: tuple[int, int], control_before: 
     Each pair is (failures, answers somebody reacted to). The controls are questions the fix does not touch: whatever
     moved them would have moved these too. That shared movement is taken off twice, as points and as a proportion, and
     the range covers both, because nobody knows which of the two a change in the workspace follows. `helped` and
-    `harmed` need the whole range on one side of zero and a measured change of at least `min_effect`. `no_use` says that
-    an improvement of `min_effect` is ruled out."""
+    `harmed` need the whole range on one side of zero and a measured change of a useful size: `min_effect`, or for `helped`
+    half of the failures there were, where that is less. A question that fails in 4% of answers cannot gain ten points.
+    `no_use` says that an improvement of a useful size is ruled out."""
     controlled = control_before is not None and control_after is not None
     points = [_points(before, after, control_before, control_after, alpha)]
     if controlled:
         points.append(_proportion(before, after, control_before, control_after, alpha))
     low, high = min(p[1] for p in points), max(p[2] for p in points)
     nearest = min((p[0] for p in points), key=abs) if len({p[0] > 0 for p in points}) == 1 else 0.0
-    verdict = "helped" if high < 0 and nearest <= -min_effect else "harmed" if low > 0 and nearest >= min_effect else stats.INCONCLUSIVE
-    return {"verdict": verdict, "change": round(nearest, 4), "low": round(low, 4), "high": round(high, 4), "no_use": low > -min_effect, "controlled": controlled}
+    # What the failure rate would have been without the fix, on each scale: the rate after it less its effect.
+    failing = [before[0] / before[1], *(after[0] / after[1] - p[0] for p in points)] if min(before[1], after[1]) > 0 else [1.0]
+    useful = min(min_effect, max(0.0, min(failing)) / 2)
+    verdict = "helped" if high < 0 and nearest <= -useful else "harmed" if low > 0 and nearest >= min_effect else stats.INCONCLUSIVE
+    return {"verdict": verdict, "change": round(nearest, 4), "low": round(low, 4), "high": round(high, 4), "useful": round(useful, 4), "no_use": low > -useful, "controlled": controlled}
 
 
 def _points(b, a, cb, ca, alpha) -> tuple[float, float, float]:

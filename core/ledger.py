@@ -24,9 +24,9 @@ FALSE_ALARMS = 0.02     # the share of reported falls that may be chance each ti
 
 def _rows(store, start: str, end: str) -> list[dict]:
     """Every answer of a period with what it used, how satisfied people were, and whether it failed (None: nobody reacted)."""
-    turns = [t for t in store.select("turns_redacted", {"time": (">=", start)}, columns=["turn_id", "time", "cited_assets", "agent", "domain"]) if t["time"] < end]
+    turns = [t for t in store.select("turns_redacted", {"time": (">=", start)}, columns=["turn_id", "time", "cited_assets", "agent", "domain", "person_hash", "conversation_id", "pattern_key"], order="time asc") if t["time"] < end]
     scores = {s["turn_id"]: s for s in store.select("scores", columns=["turn_id", "satisfaction", "basis"])}
-    return [{"time": t["time"], "domain": t["domain"] or "unknown", "assets": sorted({*(t["cited_assets"] or []), *([t["agent"]] if t["agent"] else [])}),
+    return [{"time": t["time"], "domain": t["domain"] or "unknown", "voice": (t["person_hash"] or t["conversation_id"] or t["turn_id"], t["pattern_key"]), "assets": sorted({*(t["cited_assets"] or []), *([t["agent"]] if t["agent"] else [])}),
              "satisfaction": scores[t["turn_id"]]["satisfaction"], "failed": effect.outcome(scores[t["turn_id"]]["basis"])}
             for t in turns if t["turn_id"] in scores and scores[t["turn_id"]]["satisfaction"] is not None]
 
@@ -58,16 +58,17 @@ def _trust(rows: list[dict]) -> dict:
 def falls(rows: list[dict], middle: str, least: float = 0.15) -> list[dict]:
     """The areas, and the tables within them, whose answers fail more often from `middle` on than before.
 
-    An area is compared with itself. A table is compared with the rest of its area over the same time, so an area-wide
-    fall blames no table. When two tables are used in the same answers, only the one that explains the fall without the
-    other is named, and the other is listed `with` it."""
+    An area is compared with itself. A table is compared with the rest of its area over the same time, by whichever rule
+    explains the difference best, so an area-wide fall blames no table. A person counts once for a question and period.
+    When two tables are used in the same answers, only the one that explains the fall without the other is named, and
+    the other is listed `with` it."""
     def split(some):
         return tuple(effect.tally(r["failed"] for r in some if (r["time"] >= middle) == late) for late in (False, True))
 
     def rise(pair):
         return pair[1][0] / pair[1][1] - pair[0][0] / pair[0][1]
 
-    heard = [r for r in rows if r["failed"] is not None]
+    heard = list({(r["time"] >= middle, tuple(r["assets"]), r.get("voice") or i): r for i, r in enumerate(rows) if r["failed"] is not None}.values())
     areas, tables = [], []
     for dom in sorted({r["domain"] for r in heard}):
         here = [r for r in heard if r["domain"] == dom]
@@ -78,14 +79,14 @@ def falls(rows: list[dict], middle: str, least: float = 0.15) -> list[dict]:
             use = [r for r in here if asset in r["assets"]]
             one, rest = split(use), split([r for r in here if asset not in r["assets"]])
             if min(one[0][1], one[1][1], rest[0][1], rest[1][1]) >= MIN_VOLUME:
-                tables.append({"kind": "table", "asset": asset, "domain": dom, "p": stats.rose_more(one, rest), "rise": rise(one) - rise(rest), "volume": one[1][1], "with": [], "use": use, "rest": [r for r in here if asset not in r["assets"]]})
+                tables.append({"kind": "table", "asset": asset, "domain": dom, "p": stats.rose_beyond(one, rest, FALSE_ALARMS), "rise": rise(one) - rise(rest), "volume": one[1][1], "with": [], "use": use, "rest": [r for r in here if asset not in r["assets"]]})
     found = [f for family in (areas, tables) for f, real in zip(family, stats.benjamini_hochberg([f["p"] for f in family], FALSE_ALARMS)) if real and f["rise"] >= least]
     out: list[dict] = []
     for f in sorted(found, key=lambda f: (f["kind"], f["p"], -f["rise"], f["asset"])):
         if f["kind"] == "table":
             for named in [o for o in out if o["kind"] == "table" and o["domain"] == f["domain"]]:
                 alone, rest = split([r for r in f["use"] if named["asset"] not in r["assets"]]), split([r for r in f["rest"] if named["asset"] not in r["assets"]])
-                if min(alone[0][1], alone[1][1], rest[0][1], rest[1][1]) < 1 or stats.rose_more(alone, rest) > FALSE_ALARMS:
+                if min(alone[0][1], alone[1][1], rest[0][1], rest[1][1]) < 1 or stats.rose_beyond(alone, rest, FALSE_ALARMS) > FALSE_ALARMS:
                     named["with"].append(f["asset"])
                     break
             else:

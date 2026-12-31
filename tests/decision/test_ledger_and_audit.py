@@ -5,7 +5,7 @@ from collections import Counter
 import pytest
 
 from agents.auditor import agent as auditor
-from core import learning, ledger, util
+from core import learning, ledger, stats, util
 from core.log import setting
 from tests.decision.worlds import SHIFTS, at_least, at_most, note, shifted, size
 
@@ -113,9 +113,55 @@ def _answers(late, assets, fails, n, domain="claims"):
     return [{"time": "2" if late else "1", "domain": domain, "assets": assets, "satisfaction": 0.5, "failed": i < fails} for i in range(n)]
 
 
+RULES = {"twice the failures": lambda p: 2 * p, "three times the odds": lambda p: 3 * p / (1 + 2 * p), "a third of the good answers lost": lambda p: 1 - 0.7 * (1 - p), "25 points more": lambda p: p + 0.25}
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_tables_that_start_far_apart_and_move_together_are_not_blamed(rule):
+    """Six tables of one area that failed in 5% to 40% of answers before. All of them follow the same rule."""
+    n, blamed = size(90, 3_000), 0
+    for i in range(n):
+        r, rows = random.Random(25_000_000 + i), []
+        for t, p in enumerate([(0.05, 0.1, 0.1, 0.15, 0.2, 0.3), (0.05, 0.05, 0.08, 0.1, 0.3, 0.35), (0.3, 0.05, 0.05, 0.08, 0.35, 0.4)][i % 3]):
+            for late in (False, True):
+                rows += _answers(late, [f"t{t}"], sum(r.random() < (RULES[rule](p) if late else p) for _ in range([20, 60, 200][i // 3 % 3])), [20, 60, 200][i // 3 % 3])
+        blamed += any(f["kind"] == "table" for f in ledger.falls(rows, "2", DROP))
+    at_most(f"ledger: a table is blamed when all six follow one rule, {rule}", blamed, n, 0.05)
+
+
+def test_the_largest_break_is_named_however_busy_the_tables_are():
+    for n in (200, 1_500, 2_000, 4_000):
+        rows = _answers(False, ["broken"], n // 20, n) + _answers(True, ["broken"], 9 * n // 10, n)
+        for t in range(5):
+            rows += _answers(False, [f"t{t}"], n // 5, n) + _answers(True, [f"t{t}"], n // 5, n)
+        assert [f["asset"] for f in ledger.falls(rows, "2", DROP) if f["kind"] == "table"] == ["broken"], n
+
+
+def test_what_it_takes_to_be_reported():
+    """The level is 2%, not 5%, and four answers on a side are too few whatever they say."""
+    assert 0.02 < stats.rose((10, 50), (19, 50)) < 0.05
+    assert ledger.falls(_answers(False, ["t"], 10, 50) + _answers(True, ["t"], 19, 50), "2", DROP) == []
+    assert stats.rose((0, 4), (4, 4)) < 0.02 and ledger.falls(_answers(False, ["t"], 0, 4) + _answers(True, ["t"], 4, 4), "2", DROP) == []
+    assert [f["kind"] for f in ledger.falls(_answers(False, ["t"], 0, 5) + _answers(True, ["t"], 5, 5), "2", DROP)] == ["area"]
+
+
+def test_one_angry_person_is_no_broken_table(store, cfg):
+    """The same person complains thirty times about one answer. Everybody else is as content as before."""
+    for late, days in ((False, 20), (True, 5)):
+        _stored(store, days, ["a.one"], 4, 40, f"o{late}")
+        _stored(store, days, ["a.rest"], 10, 100, f"r{late}")
+    _stored(store, 4, ["a.one"], 30, 30, "angry")
+    for i in range(30):
+        store.update("turns_redacted", {"turn_id": f"angry{i}"}, {"person_hash": "p1"})
+    assert ledger.compute(store, cfg)["alerts"] == []
+    for i in range(30):
+        store.update("turns_redacted", {"turn_id": f"angry{i}"}, {"person_hash": f"p{i}"})
+    assert {a["asset"] for a in ledger.compute(store, cfg)["alerts"]} == {"a.one", "claims"}
+
+
 def test_a_table_used_beside_the_broken_one_is_listed_and_not_blamed():
-    rows = _answers(False, ["bad", "beside"], 5, 50) + _answers(True, ["bad", "beside"], 40, 50) + _answers(False, ["rest"], 10, 100) + _answers(True, ["rest"], 10, 100)
-    rows += _answers(False, ["beside"], 2, 12) + _answers(True, ["beside"], 2, 12) + _answers(False, ["bad"], 3, 30) + _answers(True, ["bad"], 25, 30)
+    rows = _answers(False, ["bad", "beside"], 15, 150) + _answers(True, ["bad", "beside"], 120, 150) + _answers(False, ["rest"], 30, 300) + _answers(True, ["rest"], 30, 300)
+    rows += _answers(False, ["beside"], 6, 36) + _answers(True, ["beside"], 6, 36) + _answers(False, ["bad"], 9, 90) + _answers(True, ["bad"], 75, 90)
     out = [f for f in ledger.falls(rows, "2", DROP) if f["kind"] == "table"]
     assert [(f["asset"], f["with"]) for f in out] == [("bad", ["beside"])]
 
@@ -202,6 +248,30 @@ def test_only_the_random_looks_speak_for_the_verdicts_nobody_read(store, cfg):
     out = auditor.report(store, cfg)
     assert out["overturn_rate"] > 0.4 and out["escapes"]["rate"] == pytest.approx(3 / 40, abs=1e-3) and (out["escapes"]["wrong"], out["escapes"]["decided"]) == (3, 40)
     assert all(s["outcome"] for s in store.select("audit_samples"))
+
+
+def _sampled(store, i, wrong, probability):
+    store.insert("verdicts", {"verdict_id": f"v{i}", "case_id": f"c{i}", "verdict": "ai_wrong", "confidence": 0.9, "rule": "r", "superseded": False, "skipped_review": True, "reviewer": "r@example.invalid",
+                              "review_outcome": "overturned" if wrong else "confirmed", "reviewed_at": util.iso(), "created_at": util.iso()})
+    store.insert("audit_samples", {"sample_id": f"s{i}", "verdict_id": f"v{i}", "case_id": f"c{i}", "stratum": "near", "probability": probability, "drawn_at": util.iso()})
+
+
+def test_each_look_speaks_for_as_many_as_its_chance_says(store, cfg):
+    """Ten looks from a group read in full, all wrong, and ten that stand for ten each, all right: 10 of 110."""
+    for i in range(20):
+        _sampled(store, i, i < 10, 1.0 if i < 10 else 0.1)
+    e = auditor.escapes(store, cfg)
+    assert e["rate"] == pytest.approx(10 / 110, abs=1e-3) and e["low"] < e["rate"] < e["high"]
+
+
+def test_one_mistake_in_a_few_looks_is_no_alarm(store, cfg):
+    for i in range(10):
+        _sampled(store, i, i == 0, 1.0)
+    out = auditor.report(store, cfg)
+    assert out["escapes"]["rate"] == 0.1 > out["escapes"]["target"] and not out["escape_alarm"]
+    for i in range(10, 14):
+        _sampled(store, i, True, 1.0)
+    assert auditor.report(store, cfg)["escape_alarm"]
 
 
 def test_the_range_for_escapes_covers_the_true_rate(cfg):

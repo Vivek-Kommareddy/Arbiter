@@ -2,6 +2,7 @@
 import itertools
 import math
 import random
+from fractions import Fraction
 
 import pytest
 
@@ -91,6 +92,52 @@ def test_rose_more_equals_the_conditional_distribution_and_ignores_a_shared_move
     assert stats.rose_more(((0, 0), (5, 5)), ((1, 5), (1, 5))) == 1.0
 
 
+@pytest.mark.parametrize("n", [200, 2_000, 5_000])
+def test_rose_more_stays_right_on_busy_tables(n):
+    """The number of ways is counted in whole numbers of any length, so nothing can round to zero."""
+    def exact(one, rest):
+        (kb, nb), (ka, na), (rb, mb), (ra, ma) = *one, *rest
+        ways = {x: math.comb(na, x) * math.comb(nb, ka + kb - x) * math.comb(ma, ka + ra - x) * math.comb(mb, rb - ka + x)
+                for x in range(max(0, ka + kb - nb), min(na, ka + kb) + 1) if 0 <= ka + ra - x <= ma and 0 <= rb - ka + x <= mb}
+        return Fraction(sum(w for x, w in ways.items() if x >= ka), sum(ways.values()))
+    for before, after, others in ((0.05, 0.9, (0.2, 0.2)), (0.05, 0.07, (0.2, 0.2)), (0.5, 0.52, (0.3, 0.35)), (0.2, 0.2, (0.2, 0.2))):
+        one, rest = ((int(before * n), n), (int(after * n), n)), ((int(others[0] * 3 * n), 3 * n), (int(others[1] * 3 * n), 3 * n))
+        assert stats.rose_more(one, rest) == pytest.approx(float(exact(one, rest)), rel=1e-6, abs=1e-250)
+    assert stats.rose_beyond(((n // 20, n), (9 * n // 10, n)), ((n, 5 * n), (n, 5 * n))) < 1e-9
+
+
+RULES = {"odds": lambda p: 3 * p / (1 + 2 * p), "failures": lambda p: 2 * p, "good answers": lambda p: 1 - 0.6 * (1 - p), "points": lambda p: p + 0.25}
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_a_shared_move_is_no_reason_to_blame_one_whatever_rule_it_follows(rule):
+    """One group and the rest move by the same rule from different starting rates, exactly, with 4,000 answers each. The odds
+    alone call at least one of these an unequal move for every rule but their own."""
+    move, blamed = RULES[rule], 0
+    for own, others in itertools.permutations((0.05, 0.15, 0.3, 0.4), 2):
+        one, rest = (((round(4000 * p), 4000), (round(4000 * move(p)), 4000)) for p in (own, others))
+        assert stats.rose_beyond(one, rest) > 0.4
+        blamed += stats.rose_more(one, rest) < 0.001
+        assert stats.rose_beyond(one, (rest[0], rest[0])) < 0.02          # enough to be reported: the same move where the rest stood still
+    assert (blamed > 0) == (rule != "odds")
+
+
+def test_the_ratio_test_finds_the_best_fit():
+    """Against a plain search over the shared ratio and both starting rates."""
+    one, rest = ((4, 20), (15, 20)), ((9, 30), (12, 30))
+    log = lambda k, n, p: k * math.log(p) + (n - k) * math.log(1 - p) if 0 < p < 1 else -math.inf  # noqa: E731
+    grid = [i / 200 for i in range(1, 200)]
+    best = max(sum(max(log(*b, p) + log(*a, c * p) for p in grid if c * p < 1) for b, a in (one, rest)) for c in [0.5 + i / 50 for i in range(150)])
+    free = sum(log(k, n, k / n) for side in (one, rest) for k, n in side)
+    assert stats._unequal_ratios(one, rest) == pytest.approx(math.sqrt(2 * (free - best)), abs=0.02)
+    assert stats._unequal_ratios(rest, one) == -stats._unequal_ratios(one, rest) and stats._unequal_ratios(rest, rest) == pytest.approx(0, abs=1e-3)
+
+
+def test_after_an_early_end_the_chance_is_still_too_high_to_count():
+    one, rest = ((5, 50), (9, 50)), ((20, 200), (30, 200))
+    assert 0.02 < stats.rose_beyond(one, rest, 0.02) <= stats.rose_beyond(one, rest)
+
+
 # ---- teams that disagree ---------------------------------------------------------------------------
 def _ratings(rng, teams):
     return [(f"t{i}", 1 if rng.random() < p else -1) for i, (n, p) in enumerate(teams) for _ in range(n)]
@@ -129,6 +176,13 @@ def test_a_split_needs_teams_not_single_voices():
     assert stats.split_test(far and [("a", 1)] * 6 + [("b", -1)] * 6) == stats.split_test([("b", -1)] * 6 + [("a", 1)] * 6)
 
 
+def test_a_small_difference_between_large_teams_is_no_split():
+    """300 ratings each, 60% against 40% approve: no chance, and still no two camps."""
+    ratings = [("a", 1)] * 180 + [("a", -1)] * 120 + [("b", 1)] * 120 + [("b", -1)] * 180
+    out = stats.split_test(ratings)
+    assert out["p_value"] < 0.001 and out["gap"] == 0.2 and (out["up"], out["down"]) == (["a"], ["b"]) and out["verdict"] == "inconclusive"
+
+
 def test_many_tests_at_once_keep_the_share_of_false_ones_down():
     assert stats.benjamini_hochberg([0.01, 0.04, 0.03, 0.5]) == [True, False, False, False] and stats.benjamini_hochberg([]) == []
     assert stats.benjamini_hochberg([0.01, 0.02, 0.03, 0.5]) == [True, True, True, False]
@@ -154,6 +208,22 @@ def test_a_move_the_whole_workspace_made_is_not_credited_to_the_fix():
     assert effect.fix_effect((80, 100), (20, 100), (400, 1000), (400, 1000))["verdict"] == "helped"
     assert effect.fix_effect((80, 100), (20, 100), (800, 1000), (200, 1000))["verdict"] == "inconclusive"
     assert effect.fix_effect((20, 100), (80, 100), (400, 1000), (400, 1000))["verdict"] == "harmed"
+
+
+def test_a_move_in_proportion_is_taken_off_as_well():
+    """Everything fails half as often as before. As points the fixed question gained more; in proportion it gained nothing."""
+    points = effect._points((800, 1000), (400, 1000), (4000, 10000), (2000, 10000), 0.05)
+    assert points[2] < -0.1 and effect.fix_effect((800, 1000), (400, 1000), (4000, 10000), (2000, 10000))["verdict"] == "inconclusive"
+
+
+def test_a_question_that_fails_rarely_is_not_asked_to_gain_ten_points():
+    steady = ((300, 1000), (300, 1000))
+    for before, after in (((12, 300), (0, 300)), ((25, 600), (0, 600)), ((5, 250), (0, 250))):
+        assert not effect.fix_effect(before, after, *steady)["no_use"]
+    e = effect.fix_effect((25, 600), (0, 600), (3000, 10_000), (3000, 10_000))
+    assert e["verdict"] == "helped" and e["useful"] == pytest.approx(25 / 1200, abs=1e-3)
+    assert effect.fix_effect((400, 1000), (400, 1000), *steady)["no_use"] and effect.fix_effect((400, 1000), (400, 1000), *steady)["useful"] == 0.1
+    assert not effect.fix_effect((0, 300), (0, 300), *steady)["no_use"]             # nothing failed before, so there was nothing to gain
 
 
 def test_the_range_for_the_effect_covers_the_truth():

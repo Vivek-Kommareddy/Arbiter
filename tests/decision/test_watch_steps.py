@@ -25,6 +25,13 @@ def _state(store, i=0):
     return case["state"], case["reopened"], case["reopened_by_fix"], len(back), fix["state"], len(store.select("activity_log", {"action": "fix.watched", "subject": f"x{i}"}))
 
 
+def _watch(store, cfg) -> list[dict]:
+    try:
+        return fixes.watch(store, cfg, None)
+    except fixes.WatchIncomplete as told:
+        return told.results
+
+
 DONE = ("investigate", 1, "x0", 1, "confirmed", 1)
 
 
@@ -50,7 +57,7 @@ def test_a_write_that_fails_half_way_is_finished_by_the_next_run(store, cfg, har
         return write
     for n in real:
         monkeypatch.setattr(store, n, failing(n))
-    first = fixes.watch(store, cfg, None)
+    first = _watch(store, cfg)
     state = _state(store)
     assert (first[0].get("error") == "OSError" and state[4] == "watching") or (count[0] <= broken_write and state == DONE)
     assert state[4] == "watching" or state[0] == "investigate"
@@ -67,9 +74,26 @@ def test_one_broken_fix_does_not_stop_the_others(store, cfg, harmful, monkeypatc
             raise KeyError("one bad row")
         return real(store, cfg, fix, shipped)
     monkeypatch.setattr(fixes, "_settle", settle)
-    out = {o["fix_id"]: o for o in fixes.watch(store, cfg, None)}
+    with pytest.raises(fixes.WatchIncomplete, match=r"1 of 3 .*x1 \(KeyError\)") as told:
+        fixes.watch(store, cfg, None)
+    out = {o["fix_id"]: o for o in told.value.results}
     assert out["x1"]["error"] == "KeyError" and out["x0"]["helped"] is out["x2"]["helped"] is False
     assert [store.get("fixes", f"x{i}")["state"] for i in range(3)] == ["confirmed", "watching", "confirmed"]
+
+
+def test_a_watch_that_cannot_finish_turns_its_job_red_and_raises_one_alert(store, cfg):
+    """The case of this fix is gone. The job fails at every run, as any job that did not do its work."""
+    from jobs import run as jobs
+    _shipped(store, 2)
+    store.delete("cases", {"case_id": "c0"})
+    for run in range(3):
+        with pytest.raises(fixes.WatchIncomplete):
+            jobs.job("watch", store, cfg)
+    assert [a["subject"] for a in store.select("alerts", {"kind": "invariant_broken"})] == ["x0"] and store.count("activity_log", {"action": "fix.watch_failed", "subject": "x0"}) == 3
+    assert store.get("fixes", "x0")["state"] == "watching" and store.get("fixes", "x1")["watch_result"]["look"] == 1
+    store.update("alerts", {"subject": "x0"}, {"seen": True})
+    _watch(store, cfg)
+    assert store.count("alerts", {"subject": "x0"}) == 2          # read, and still not solved
 
 
 def test_a_case_a_new_complaint_already_reopened_is_not_reopened_again(store, cfg, harmful):

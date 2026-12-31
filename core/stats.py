@@ -108,15 +108,24 @@ def beta_compare(a: tuple[int, int], b: tuple[int, int], min_effect: float = 0.1
     return {"verdict": verdict, "change": round(change, 4), "low": round(low, 4), "high": round(high, 4)}
 
 
+def _log_ways(good: int, bad: int, drawn: int) -> tuple[int, list[float]]:
+    """(smallest, log of the number of ways) for how many good ones are among `drawn` from good + bad."""
+    lo, hi = max(0, drawn - bad), min(drawn, good)
+    return lo, [_log_choose(good, k) + _log_choose(bad, drawn - k) for k in range(lo, hi + 1)]
+
+
+def _shares(logs: list[float]) -> list[float]:
+    """Weights given as logs, as shares of their sum. The largest is taken off first, so they never all round to zero."""
+    top = max(logs)
+    weights = [math.exp(v - top) for v in logs]
+    total = sum(weights)
+    return [w / total for w in weights]
+
+
 @lru_cache(maxsize=50_000)
 def _hypergeometric(good: int, bad: int, drawn: int) -> tuple[int, tuple[float, ...]]:
-    """(smallest, probabilities) of how many good ones are among `drawn` from good + bad."""
-    lo, hi = max(0, drawn - bad), min(drawn, good)
-    logs = [_log_choose(good, k) + _log_choose(bad, drawn - k) for k in range(lo, hi + 1)]
-    top = max(logs)
-    p = [math.exp(v - top) for v in logs]
-    total = sum(p)
-    return lo, tuple(v / total for v in p)
+    lo, logs = _log_ways(good, bad, drawn)
+    return lo, tuple(_shares(logs))
 
 
 def _log_choose(n: int, k: int) -> float:
@@ -150,12 +159,62 @@ def rose_more(one: tuple[tuple[int, int], tuple[int, int]], rest: tuple[tuple[in
     (rb, mb), (ra, ma) = rest
     if min(nb, na, mb, ma) <= 0:
         return 1.0
-    lo, p = _hypergeometric(ka + kb, na + nb - ka - kb, na)
-    lo2, q = _hypergeometric(ra + rb, ma + mb - ra - rb, ma)
+    lo, p = _log_ways(ka + kb, na + nb - ka - kb, na)
+    lo2, q = _log_ways(ra + rb, ma + mb - ra - rb, ma)
     total = ka + ra
-    weight = {lo + i: x * q[total - lo - i - lo2] for i, x in enumerate(p) if 0 <= total - lo - i - lo2 < len(q)}
-    mass = sum(weight.values())
-    return min(1.0, sum(w for x, w in weight.items() if x >= ka) / mass) if mass > 0 else 1.0
+    ways = {lo + i: x + q[total - lo - i - lo2] for i, x in enumerate(p) if 0 <= total - lo - i - lo2 < len(q)}
+    return min(1.0, sum(w for x, w in zip(ways, _shares(list(ways.values()))) if x >= ka))
+
+
+def rose_beyond(one: tuple[tuple[int, int], tuple[int, int]], rest: tuple[tuple[int, int], tuple[int, int]], alpha: float = 1.0) -> float:
+    """The same question when nobody knows by which rule `rest` moved. A shared cause can change every rate by the same odds,
+    multiply all failures, spoil the same share of the good answers, or add the same number of points. Where the
+    rates differ to begin with, each of these looks like an unequal move on the scales of the other three. So the largest
+    chance of the four counts. The odds are exact, the others large-sample tests. A chance above `alpha` is not worked out further."""
+    if (p := rose_more(one, rest)) > alpha or min(n for side in (one, rest) for _, n in side) <= 0:
+        return p
+    good = [tuple((n - k, n) for k, n in side) for side in (one, rest)]
+    (kb, nb), (ka, na) = one
+    (rb, mb), (ra, ma) = rest
+    cells = [(k, n) for k, n in ((ka, na), (kb, nb), (ra, ma), (rb, mb))]
+    rate = [(k + 1) / (n + 2) for k, n in cells]
+    gap = (rate[0] - rate[1] - rate[2] + rate[3]) / math.sqrt(sum(r * (1 - r) / (n + 2) for r, (_, n) in zip(rate, cells)))
+    return max(p, _normal_tail(_unequal_ratios(one, rest)), _normal_tail(-_unequal_ratios(*good)), _normal_tail(gap))
+
+
+def _normal_tail(z: float) -> float:
+    return 0.5 * math.erfc(z / math.sqrt(2))
+
+
+def _unequal_ratios(one, rest) -> float:
+    """How far the ratio after / before of `one` lies above that of `rest`, in standard deviations: the signed root of the
+    likelihood ratio, which stays usable where a count is zero."""
+    def loglik(k, n, p):
+        return (k * math.log(max(p, _TINY)) if k else 0.0) + ((n - k) * math.log(max(1 - p, _TINY)) if n > k else 0.0)
+
+    def shared(log_c):
+        """The best fit when both ratios are exp(log_c)."""
+        c, fit = math.exp(log_c), 0.0
+        for (kb, nb), (ka, na) in (one, rest):
+            a, b = c * (na + nb), ka + nb + c * (kb + na)
+            p = min(2 * (ka + kb) / (b + math.sqrt(max(0.0, b * b - 4 * a * (ka + kb)))), 1.0, 1 / c)
+            fit += loglik(kb, nb, p) + loglik(ka, na, c * p)
+        return fit
+    low, high, step = -12.0, 12.0, (math.sqrt(5) - 1) / 2
+    x, y = high - step * (high - low), low + step * (high - low)
+    fx, fy = shared(x), shared(y)
+    for _ in range(40):
+        if fx >= fy:
+            high, y, fy = y, x, fx
+            x = high - step * (high - low)
+            fx = shared(x)
+        else:
+            low, x, fx = x, y, fy
+            y = low + step * (high - low)
+            fy = shared(y)
+    free = sum(loglik(k, n, k / n) for side in (one, rest) for k, n in side)
+    ratio = [(ka + 0.5) / (na + 0.5) / ((kb + 0.5) / (nb + 0.5)) for (kb, nb), (ka, na) in (one, rest)]
+    return math.copysign(math.sqrt(max(0.0, 2 * (free - max(fx, fy)))), ratio[0] - ratio[1])
 
 
 # ---- many groups, many tests ----------------------------------------------------------------------

@@ -81,6 +81,14 @@ def test_the_worst_case_for_a_useless_fix_is_still_within_the_limit():
         at_most(f"proof: useless fix passes, {k} question(s) right half of the time", sum(p["status"] == "passed" for p, _ in out), len(out), 0.05)
 
 
+@pytest.mark.parametrize("name,worse", [("one of twelve falls to 33%", [0.33]), ("one of twelve falls to 50%", [0.5]), ("two of twelve fall to 50%", [0.5] * 2), ("all twelve fall to 80%", [0.8] * 12)])
+def test_how_often_partial_harm_passes_is_measured_and_not_hidden(name, worse):
+    """No limit is set: what the benchmark cannot see belongs in docs/statistics.md, next to what it can."""
+    out = _play(size(60, 3_000), 15_000_000, lambda r: ([(0.0, 1.0)] * 4, [(1.0, p) for p in worse] + [(1.0, 1.0)] * (12 - len(worse))))
+    note(f"proof: passes although {name}", sum(p["status"] == "passed" for p, _ in out), len(out))
+    assert "can pass unnoticed" in out[0][0]["caution"]
+
+
 def test_a_fix_that_breaks_the_benchmark_does_not_pass():
     out = _play(size(300, 3_000), 12_000_000, lambda r: ([(0.0, 1.0)] * r.randint(2, 8), [(1.0, 1.0)] * 11 + [(1.0, 0.1)]))
     at_most("proof: a fix that breaks one of twelve benchmark questions passes", sum(p["status"] == "passed" for p, _ in out), len(out), 0.05)
@@ -128,3 +136,44 @@ def test_when_reruns_are_stopped_halfway_the_proof_says_so(monkeypatch):
 def test_the_looks_share_one_error_budget():
     assert sum(effect.LOOKS) <= 0.05 + 1e-12
     assert effect.proof_verdict([((0, 3), (3, 3))], 0)["verdict"] == "unclear" and stats.rose((0, 3), (3, 3)) == pytest.approx(0.05)
+
+
+# ---- the benchmark, run by run ---------------------------------------------------------------------------
+class Script(Bench):
+    """Answers written down in advance: {question: (sets without the fix, sets with it)}, each set as passes, failures, unread."""
+
+    def __init__(self, bench: dict, failing=((0, 3, 0), (3, 0, 0))):
+        super().__init__(random.Random(0), [(0, 1)] * 2, [(1, 1)] * len(bench))
+        self.sets = {f"b{i}": [list(side) for side in sets] for i, sets in enumerate(bench.values())}
+        self.always, self.asked_for = failing, Counter()
+
+    def rerun(self, ctx, question, expected, purpose, phase="", **kw):
+        self.asked_for[question, phase] += 1
+        p, f, u = self.always[phase == "after"] if question in self.failing else self.sets[question][phase == "after"].pop(0)
+        return {"judge": "pass", "votes": {"pass": p, "fail": f, "unknown": u}, "cost": 0.0}
+
+
+GOOD, LOST = (3, 0, 0), (0, 3, 0)
+
+
+def test_only_the_runs_made_after_the_suspicion_count_against_a_fix():
+    """The first three runs with the fix all failed and the next six all passed: that was chance, and the first three do not count."""
+    b = Script({"q": ([GOOD] * 3, [LOST, GOOD, GOOD])})
+    p = b.prove()
+    assert p["status"] == "passed" and p["benchmark"]["asked_again"] == 1 and p["benchmark"]["regressions"] == p["benchmark"]["unclear"] == 0 and b.asked_for["b0", "after"] == 3
+
+
+def test_a_benchmark_question_that_stays_unclear_stops_the_fix():
+    p = Script({"q": ([GOOD] * 3, [(1, 2, 0), (2, 1, 0), (2, 1, 0)])}).prove()
+    assert (p["status"], p["benchmark"]["unclear"], p["benchmark"]["regressions"]) == ("inconclusive", 1, 0) and "more runs did not settle it" in p["reason"]
+
+
+def test_many_small_losses_together_stop_the_fix():
+    """Each question loses one run of three, which is no reason to ask it again. All twelve do."""
+    p = Script({i: ([GOOD], [(2, 1, 0)]) for i in range(12)}).prove()
+    assert p["benchmark"]["asked_again"] == 0 and p["benchmark"]["worse_overall"] and p["status"] == "failed"
+
+
+def test_an_answer_nobody_could_read_is_no_success():
+    p = Script({"q": ([GOOD], [GOOD])}, failing=((0, 3, 0), (0, 0, 3))).prove()
+    assert p["status"] != "passed" and not p["improved"] and p["failing"]["runs"]["after"][0] == 0
