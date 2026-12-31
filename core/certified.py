@@ -238,7 +238,8 @@ _SAID = {"wtd": "week to date", "mtd": "month to date", "qtd": "quarter to date"
 _GRAIN = re.compile(r"\b(?:by|per|each) (day|week|month|quarter|year)\b")
 _ALL = re.compile(r"\b(?:overall|in total|altogether|for everyone|across the board)\b")
 _FILLER = set("a an the what whats what's is are was were be do does did show me us our my i we you tell give please can could would "
-              "how much many of for in on at to and but about with same figure number value total now then ok thanks".split())
+              "how much many of for in on at and about with same figure number value total now then ok thanks".split())
+_SYMBOL = re.compile(r"[^\w\s%'\-.,;:?!()\"\u2018\u2019\u201c\u201d]|!(?=[^\s!?])")      # "!= north", "< north", "a / b": it means something, and not that
 
 
 @dataclass
@@ -254,7 +255,7 @@ class Slots:
 
 def read(question: str, known: dict[str, Metric]) -> Slots:
     text = " " + re.sub(r"[^\w%'\-]+", " ", (question or "").lower()) + " "
-    s = Slots()
+    s, odd = Slots(), _SYMBOL.findall(question or "")
 
     def take(pattern: str) -> bool:
         nonlocal text
@@ -281,7 +282,7 @@ def read(question: str, known: dict[str, Metric]) -> Slots:
     s.window = windows[0] if len(windows) == 1 else None
     s.segment = next(iter(segments)) if len(segments) == 1 else None
     s.unclear = len(hits) > 1 or len(windows) > 1 or len(segments) > 1 or bool(segments and s.whole)
-    s.left = [w for w in text.split() if w not in _FILLER]
+    s.left = [w for w in text.split() if w not in _FILLER] + odd
     return s
 
 
@@ -406,12 +407,15 @@ def certified(structured: dict) -> list[dict]:
         name = _first(item, "id", "name")
         filters = item.get("filters")
         keys = item.get("unique_keys")
-        out.append({"id": name if is_agent(name) else token(name) or f"definition_{i}", "source": source if is_table(source) else None,
+        found = {"id": name if is_agent(name) else token(name) or f"definition_{i}", "source": source if is_table(source) else None,
                     "measure": measure if is_column(measure) or measure == "*" else None, "aggregate": aggregate if aggregate in AGGREGATES else None,
                     "owner": group(item.get("owner")), "is_default": _first(item, "is_default", "default") is True,
                     "agent": _first(item, "agent") if is_agent(_first(item, "agent")) else None,
                     "filters": {k: v for k, v in filters.items()} if isinstance(filters, dict) and all(is_column(k) and _plain(v) for k, v in filters.items()) else None,
-                    "unique_keys": {t: k for t, k in keys.items() if is_table(t) and isinstance(k, list) and k and all(is_column(c) for c in k)} if isinstance(keys, dict) else {}})
+                    "unique_keys": {t: k for t, k in keys.items() if is_table(t) and isinstance(k, list) and k and all(is_column(c) for c in k)} if isinstance(keys, dict) else {}}
+        said = {"source": source, "measure": measure, "aggregate": _first(item, "aggregate", "aggregation"), "agent": _first(item, "agent"), "filters": filters}
+        found["unread"] = [n for n, v in said.items() if v not in (None, "", [], {}) and found[n] is None]     # said, and not understood: not the same as not said
+        out.append(found)
     return out
 
 
@@ -420,8 +424,8 @@ def definition(d: dict) -> Definition:
 
 
 def route(slots: Slots, window: Interval | None, named: list[dict], shape: View | None) -> CertifiedRoute | None:
-    """One route from the configured metric, the ontology's default definition and the metric view behind it.
-    Where two of them disagree the field is unknown; nothing is preferred by guess."""
+    """One route from the configured metric, the ontology's default definition and the metric view behind it. Where two of
+    them disagree, or one says something that cannot be read, the field is unknown; nothing is preferred by guess."""
     m = slots.metric
     default = named[0] if len(named) == 1 else next((d for d in named if d["is_default"]), None) if sum(d["is_default"] for d in named) == 1 else None
     if m is None and default is None:
@@ -435,19 +439,17 @@ def route(slots: Slots, window: Interval | None, named: list[dict], shape: View 
     r = CertifiedRoute(agree(m and m.source, d.get("source")), agree(m and m.measure, d.get("measure")), agree(m and m.aggregate, d.get("aggregate")), window,
                        agent=agree(m and m.agent, d.get("agent")), unique_keys=dict(d.get("unique_keys") or {}))
     r.provenance = "+".join(p for p, on in (("configured", m), ("ontology", default), ("metric_view", shape)) if on)
-    r.filters, known = dict(d.get("filters") or {}), d.get("filters") is not None
-    if slots.segment:
-        r.segment = slots.segment[1]
-        r.filters[slots.segment[0]] = slots.segment[1]
+    known, clash = d.get("filters") is not None or shape is not None, set()
+    r.segment = slots.segment[1] if slots.segment else None
+    for part in (d.get("filters"), dict([slots.segment]) if slots.segment else None, shape and shape.filters):
+        for k, v in ((k.lower(), v) for k, v in (part or {}).items()):
+            clash |= {k} if r.filters.setdefault(k, v) != v else set()
+    r.filters = {k: v for k, v in r.filters.items() if k not in clash}
     joins_known = False
     if shape:
-        if shape.filters is not None:
-            clash = any(k in r.filters and r.filters[k] != v for k, v in shape.filters.items())
-            r.filters, known = {**shape.filters, **r.filters}, not clash
-        else:
-            known = False
+        known = known and shape.filters is not None
         r.joins, joins_known = list(shape.joins or []), shape.joins is not None
         r.unique_keys = {**shape.unique_keys, **r.unique_keys}
     r.unknown = [n for n, missing in (("source", not r.source), ("measure", not r.measure), ("aggregate", not r.aggregate), ("window", window is None),
-                                      ("filters", not known or slots.unclear or bool(slots.left)), ("joins", not joins_known), ("agent", not r.agent)) if missing]
+                                      ("filters", not known or bool(clash) or slots.unclear or bool(slots.left)), ("joins", not joins_known), ("agent", not r.agent)) if missing or n in d.get("unread", ())]
     return r

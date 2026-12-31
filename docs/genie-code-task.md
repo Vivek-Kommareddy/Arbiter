@@ -44,8 +44,9 @@ under `endpoints.verifier_metric_views`, and otherwise reports
 
 4. Deploy with `--var verifier_job_id=<the job's id>`, then switch on
    `genie_code_task` in Admin, Feature switches. Arbiter reads the JSON
-   object from what the task wrote. A reply with no number, or with two objects
-   that differ, is no figure.
+   object from what the task wrote. `"value": null` means that the checker cannot
+   compute the question. A reply in any other form, or with two objects that
+   differ, counts as a failed check, not as an answer.
 5. Open any case with a numeric answer and run the investigate job. The case's
    findings should show `answer_correct` or `answer_incorrect` with route
    `genie_code`.
@@ -64,9 +65,18 @@ the control that matters. Do not skip the probe.
 - **It waits at most ten minutes** (`endpoints.verifier_timeout_seconds`), always
   less than half a worker's lease. A run still going then is cancelled and the
   case is tried again later. A figure that arrives late is never read.
-- **A run that failed gets one second try.** After that the check is
-  `route_failed`: nothing is said about the answer. A run that was skipped,
-  cancelled or timed out by the platform is an outage: the case waits.
+- **A run that failed gets one second try**, and so does one that wrote nothing or
+  whose output was cut off. After that the check is `route_failed`: nothing is
+  said about the answer. Only the end codes `RUN_EXECUTION_ERROR` and `FAILED`
+  count as the task's own failure. Any other end but success (skipped,
+  cancelled, timed out, a cloud failure, a code Arbiter does not know) is an
+  outage: the case waits.
+- **Where the output stands in the job's reply is not confirmed** (untested.md:
+  U5). If Arbiter does not find it there, the case waits for the verifier and no
+  benchmark question is retired. Look at this first if every case waits after
+  step 4 while the runs end well in the Jobs screen.
+- **A question the checker cannot compute is retired from the benchmark** by the
+  weekly run only, and only when that run could compute another one.
 
 ## The second route: a certified metric view (untested.md: U5, U44)
 

@@ -35,16 +35,26 @@ from core import certified, controls, privacy, util
 from core.platform import TRANSIENT, Answer, Asked, Edge, Health, HistoryEvent, Platform, QuestionContext, Unavailable, Variant, Verified, Visibility
 from core.store import check_location
 
-RETRY_STATUS = (408, 425, 429, 500, 502, 503, 504)
+RETRY_STATUS = (408, 425, 429)  # and every code from 500 up: a gateway has codes of its own (520, 524, 529), and none of them is an answer
 MAX_REPLY = 20_000_000          # bytes read from one reply
 MEMORY_SECONDS = 600            # how long one job run may reuse what it read about a question or a table
 _METRIC = re.compile(r"[\w \-/%().]{1,80}")
-_THROTTLED = re.compile(r"rate.?limit|too many requests|quota exceeded|temporarily unavailable|service unavailable|overloaded", re.I)
+
+# What an error text says, read after the names in it are taken out: a table may be called `sessions` or `rate_limits`.
+_NAMES = re.compile(r"`[^`]*`|(?<!\w)'[^']*'(?!\w)|\"[^\"]*\"|\b[\w\-]+(?:\.[\w\-]+)+\b|\b[a-z0-9]+(?:_[a-z0-9]+)+\b")
+_CLASS = re.compile(r"\[([A-Z][A-Z0-9_]+(?:\.[A-Z0-9_]+)*)\]")         # Databricks names most SQL errors: [TABLE_OR_VIEW_NOT_FOUND]
+_BUSY = re.compile(r"rate.?limit|too many requests|quota exceeded|temporarily unavailable|service unavailable|overloaded|too busy|internal (?:server )?error|bad gateway|upstream|"
+                   r"connection (?:reset|refused|closed|aborted|error)|disconnect|\b(?:http|status|code)\W{0,3}5\d\d\b", re.I)
+_REFUSED = re.compile(r"permission.denied|insufficient.(?:permission|privilege)|(?:does not have|lacks)\b.{0,60}\b(?:select|usage|access|permissions?|privileges?)\b|not authori[sz]ed", re.I)
+_NO_SUCH = re.compile(r"(?:TABLE|VIEW|COLUMN|SCHEMA|CATALOG|ROUTINE|FIELD)\w*_NOT_FOUND|UNRESOLVED_\w+|PARSE_SYNTAX_ERROR|DIVIDE_BY_ZERO|(?i:\b(?:table|view|column|schema|catalog|function|field)s?\b"
+                      r"[^.;]{0,80}(?:not found|not exist|cannot be (?:found|resolved))|no such (?:table|column)|cannot resolve|syntax error|mismatched input)")
 
 # What Delta's history calls each kind of commit. A name that is not here is `unknown`, never assumed harmless or harmful.
 _LOADS = ("WRITE", "CREATE TABLE AS SELECT", "CREATE OR REPLACE TABLE AS SELECT", "REPLACE TABLE AS SELECT", "COPY INTO", "STREAMING UPDATE", "MERGE", "CLONE")
 _CHANGES = ("DELETE", "UPDATE", "TRUNCATE")                                             # rows changed, and nothing new arrived
-_BREAKING = ("DROP COLUMNS", "RENAME COLUMN", "REPLACE COLUMNS", "REPLACE TABLE", "CREATE OR REPLACE TABLE")
+_REPLACES = ("REPLACE TABLE", "CREATE OR REPLACE TABLE")
+_EMPTIES = _REPLACES + ("TRUNCATE", "CREATE TABLE")                                     # no rows are left, until a load brings some
+_BREAKING = ("DROP COLUMNS", "RENAME COLUMN", "REPLACE COLUMNS") + _REPLACES
 _SCHEMA = _BREAKING + ("ADD COLUMNS", "CHANGE COLUMN", "CHANGE COLUMNS", "CREATE TABLE", "UPDATE SCHEMA")
 _METADATA = ("OPTIMIZE", "VACUUM START", "VACUUM END", "SET TBLPROPERTIES", "UNSET TBLPROPERTIES", "CLUSTER BY", "COMPUTE STATS", "ADD CONSTRAINT", "DROP CONSTRAINT",
              "SET NOT NULL", "FSCK", "REORG", "CONVERT", "UPGRADE PROTOCOL", "ADD DELETION VECTORS TOMBSTONES", "UPDATE COLUMN METADATA", "DOMAIN METADATA",
@@ -52,12 +62,35 @@ _METADATA = ("OPTIMIZE", "VACUUM START", "VACUUM END", "SET TBLPROPERTIES", "UNS
 OPERATION = {**{o: "data_load" for o in _LOADS + _CHANGES}, **{o: "schema_change" for o in _SCHEMA}, **{o: "metadata" for o in _METADATA}, "RESTORE": "restore"}
 
 # How a warehouse says no, by the words in its error. Anything else unrecognised is "not known", never "nothing found".
-_SQL_DOWN = re.compile(r"temporar|timed? ?out|timeout|throttl|too many requests|request_limit|resource_exhausted|unavailable|connection|session|operationalerror|requesterror|"
-                       r"deadline|maintenance|reset by peer|broken pipe|max ?retr|\b(?:429|502|503|504)\b", re.I)
+_SQL_DOWN = re.compile(r"temporar|timed? ?out|timeout|throttl|too many requests|request_limit|resource_exhausted|unavailable|connection(?!s)|session(?!s)|operationalerror|requesterror|"
+                       r"internal_error|deadline|maintenance|reset by peer|broken pipe|max ?retr|\b(?:429|5\d\d)\b", re.I)
 _SQL_DENIED = re.compile(r"insufficient_permission|permission_denied|permission denied|does not have|not authori[sz]ed|unauthori[sz]ed|forbidden|access denied", re.I)
 _SQL_NOT_TABLE = re.compile(r"not_a_delta_table|not a delta table|expect_table_not_view|is a view|metric_view|not_supported|unsupported|only supported for", re.I)
 _STATEMENT_DOWN = {"TEMPORARILY_UNAVAILABLE", "WORKSPACE_TEMPORARILY_UNAVAILABLE", "SERVICE_UNDER_MAINTENANCE", "DEADLINE_EXCEEDED", "RESOURCE_EXHAUSTED", "REQUEST_LIMIT_EXCEEDED",
                    "INTERNAL_ERROR", "IO_ERROR", "ABORTED", "CANCELLED", "UNKNOWN"}
+
+
+def _plain(text: str) -> str:
+    """An error text without the names in it."""
+    return _NAMES.sub(" ", text)
+
+
+def _trouble(message: str, kind: str = "") -> str | None:
+    """What a warehouse's error says: not_table | denied | down, or None when the statement itself is the trouble.
+
+    Where the error has a class ([TABLE_OR_VIEW_NOT_FOUND]) the class alone says whether it is an outage. Otherwise the words
+    do, with every name taken out first. `kind` is the name of the exception that brought it."""
+    named, words = _CLASS.search(message), _plain(message)
+    if _SQL_NOT_TABLE.search(words):
+        return "not_table"
+    if _SQL_DENIED.search(words):
+        return "denied"
+    if named:
+        return "down" if _SQL_DOWN.search(named.group(1)) else None
+    return "down" if not _NO_SUCH.search(words) and _SQL_DOWN.search(f"{kind} {words}") else None
+
+
+TASK_FAILED = ("RUN_EXECUTION_ERROR", "FAILED")         # the checker's task itself failed. Every other end but success is the platform's
 
 
 class NotConfigured(RuntimeError):
@@ -157,11 +190,12 @@ class DatabricksPlatform(Platform):
         out, mine.gaps = getattr(mine, "gaps", []), []
         return out
 
-    def _remember(self, key: tuple, read):
-        """Read once per job run. A copy is handed out, so no agent can change what another one reads. An outage is not kept."""
-        memory = self.__dict__.setdefault("_memory", {})
+    def _remember(self, key: tuple, read, upto=None):
+        """Read once per job run. A copy is handed out, so no agent can change what another one reads. An outage is not kept.
+        `upto`: the time the reading must cover. One made before then, or less than a minute after, is read again."""
+        memory, now = self.__dict__.setdefault("_memory", {}), util.now()
         hit = memory.get(key)
-        if hit and time.time() - hit[0] < MEMORY_SECONDS:
+        if hit and time.time() - hit[0] < MEMORY_SECONDS and (upto is None or upto + timedelta(minutes=1) <= hit[3]):
             for g in hit[2]:
                 self._gap(**g)
             return copy.deepcopy(hit[1])
@@ -174,7 +208,7 @@ class DatabricksPlatform(Platform):
                 self._gap(**g)
         if len(memory) >= 2000:
             memory.clear()
-        memory[key] = (time.time(), value, found)
+        memory[key] = (time.time(), value, found, now)
         return copy.deepcopy(value)
 
     # -- transport -------------------------------------------------------------
@@ -263,7 +297,9 @@ class DatabricksPlatform(Platform):
             except urllib.error.HTTPError as e:
                 code, after = e.code, _seconds(e.headers.get("Retry-After") if e.headers else None)
                 e.close()
-                if code not in RETRY_STATUS:
+                if 300 <= code < 400 and not resend:
+                    raise _down(dependency, f"HTTP {code}", maybe_applied=True) from None         # many a server redirects once it has done the work
+                if code < 500 and code not in RETRY_STATUS:
                     raise NotConfigured(f"{dependency}: HTTP {code}", "no_access" if code in (401, 403) else "not_configured") from None
                 last, unclear = f"HTTP {code}", code not in (425, 429)
             except (http.client.HTTPException, urllib.error.URLError, UnicodeDecodeError, OSError) as e:     # a timeout, a refused or a dropped connection, a reply cut short
@@ -320,8 +356,8 @@ class DatabricksPlatform(Platform):
 
     # -- Genie One MCP server: reruns ---------------------------------------------
     def ask(self, question, identity=None, candidate_fix=None) -> Answer:
-        """One answer from Genie One. A failure of the route is never a failure of the answer: only a reply in which
-        Genie One itself reports an error counts as one."""
+        """One answer from Genie One. A failure of the route is never a failure of the answer. An error the tool reports counts
+        as one only when it is about the question: it says so, or the same question fails again after another was answered."""
         if not self.cfg.flag("genie_one_mcp"):
             raise NotConfigured("the Genie One MCP flag is off")
         prompt = question
@@ -332,14 +368,20 @@ class DatabricksPlatform(Platform):
         cost = self.cfg.get("budget.cost_per_rerun", 0.05)
         # Proof reruns go to a staging route when one is configured (docs/setup.md, "Staging for proofs"):
         # a copy of the Genie One setup where a draft can be published without touching what people use.
-        staging = self.cfg.get("endpoints.staging_mcp_path") if candidate_fix else None
-        try:
-            result = self._mcp(staging or self.cfg.get("endpoints.genie_one_mcp_path"), self.cfg.get("endpoints.genie_one_ask_tool"), {"question": prompt}, identity)
-        except NotConfigured as e:      # a wrong path or a missing right: every rerun would "fail", and none would mean anything
-            raise _down("genie_one", str(e), reason=e.reason) from e
-        text, failed = self._text(result), result.get("isError") is True
-        if failed and _THROTTLED.search(text):
-            raise _down("genie_one", "throttled")
+        path = (self.cfg.get("endpoints.staging_mcp_path") if candidate_fix else None) or self.cfg.get("endpoints.genie_one_mcp_path")
+        result, text, failed = self._genie(path, prompt, identity)
+        if failed and not self._own_error(text):
+            # A timeout, or words nobody listed: the platform's trouble, or this question's? Another question decides, and then this one again.
+            other = None if _BUSY.search(_plain(text.replace(question, ""))) else self._other_question(question)
+            if other is None:
+                raise _down("genie_one", "the tool did not run")
+            _, said, broke = self._genie(path, other, identity)
+            if broke and not self._own_error(said):
+                raise _down("genie_one", "the tool runs for no question")
+            result, text, failed = self._genie(path, prompt, identity)
+            cost = round(3 * cost, 4)
+            if failed and _BUSY.search(_plain(text.replace(question, ""))):
+                raise _down("genie_one", "the tool did not run")
         structured = result.get("structuredContent")
         structured = structured if isinstance(structured, dict) else {}
         cited = structured.get("cited_assets")
@@ -347,6 +389,30 @@ class DatabricksPlatform(Platform):
         return Answer(text=text, value=value, cited_assets=[a for a in (cited if isinstance(cited, list) else []) if certified.is_agent(a)],
                       agent=structured.get("agent") if certified.is_agent(structured.get("agent")) else None, status="error" if failed else "ok",
                       error="tool_error" if failed else None, clarifying=not failed and text.rstrip().endswith("?") and value is None, cost=cost)
+
+    def _genie(self, path: str, prompt: str, identity) -> tuple[dict, str, bool]:
+        """One call to Genie One's tool: (result, its text, whether the tool reported an error)."""
+        try:
+            result = self._mcp(path, self.cfg.get("endpoints.genie_one_ask_tool"), {"question": prompt}, identity)
+        except NotConfigured as e:      # a wrong path or a missing right: every rerun would "fail", and none would mean anything
+            raise _down("genie_one", str(e), reason=e.reason) from e
+        if "content" not in result and "structuredContent" not in result:
+            raise _down("genie_one", "a result with nothing in it", reason="malformed")
+        return result, self._text(result), result.get("isError") is True
+
+    @staticmethod
+    def _own_error(text: str) -> bool:
+        """Whether a tool's error is about what was asked: a missing right, a table that is not there, SQL that does not run."""
+        return bool(_REFUSED.search(_plain(text)) or _NO_SUCH.search(_plain(text)))
+
+    def _other_question(self, question: str) -> str | None:
+        """A question Genie One is known to answer, to tell its outage from one bad question. None when none is known: of the
+        benchmark, or else one that somebody liked the answer to and that names no person (the benchmark is grown from those)."""
+        from core.benchmark import privacy_risk
+        rows = self.store.select("benchmark", {"state": "active"}, columns=["question"], order="last_verified desc", limit=3)
+        liked = [s["turn_id"] for s in self.store.select("signals", {"thumb": "up"}, columns=["turn_id"], limit=20)] if not rows else []
+        rows += self.store.select("turns", {"turn_id": ("in", liked), "status": "ok"}, columns=["question"], order="time desc") if liked else []
+        return next((r["question"] for r in rows if r["question"] and r["question"] != question and not privacy_risk(r["question"])), None)
 
     # -- the independent checker ---------------------------------------------------
     def verify(self, question, at=None, asked=None) -> Verified:
@@ -372,7 +438,7 @@ class DatabricksPlatform(Platform):
         return replace(v, unit=m.unit, segment=s.segment[1] if s.segment else None, definition=m.name)
 
     def _job(self, parameters: dict) -> tuple[str | None, float]:
-        """Run the checker job once and read what it wrote. (None, cost) when the job itself failed, twice.
+        """Run the checker job once and read what it wrote. (None, cost) when the task itself failed or wrote nothing whole, twice.
 
         The start carries a token, so a start whose reply was lost is not a second run. A run that is still going at
         the deadline is cancelled and the work is tried again later: a late figure is never read as this one."""
@@ -401,13 +467,16 @@ class DatabricksPlatform(Platform):
                         self._cancel(run_id)
                 if not ended:
                     raise _down("verifier", "no result before the deadline")
-                result = str(((state.get("status") or {}).get("termination_details") or {}).get("code") or (state.get("state") or {}).get("result_state") or "")
-                if life != "TERMINATED" or (result not in ("SUCCESS", "") and not re.search(r"FAILED|RUN_EXECUTION_ERROR|FAILURE", result)):
+                how = (state.get("status") or {}).get("termination_details") or {}
+                result = str(how.get("code") or (state.get("state") or {}).get("result_state") or "")
+                if life != "TERMINATED" or result not in ("SUCCESS", "", *TASK_FAILED) or how.get("type") in ("INTERNAL_ERROR", "CLOUD_FAILURE"):
                     raise _down("verifier", "the run did not finish")          # skipped, timed out, cancelled, or the platform's own error
-                if result in ("SUCCESS", ""):
+                if result not in TASK_FAILED:
                     task = (state.get("tasks") or [{}])[-1]
                     task_run = task.get("run_id") if type(task.get("run_id")) is int else run_id
-                    return self._written(call("GET", f"/api/2.2/jobs/runs/get-output?run_id={task_run}")), spent
+                    said = self._written(call("GET", f"/api/2.2/jobs/runs/get-output?run_id={task_run}"))
+                    if said is not None:
+                        return said, spent
             return None, spent
         except (NotConfigured, TypeError, ValueError, AttributeError, LookupError) as e:
             raise _down("verifier", str(e) if isinstance(e, NotConfigured) else "the reply could not be read", reason=getattr(e, "reason", "malformed")) from e
@@ -426,27 +495,33 @@ class DatabricksPlatform(Platform):
         return max(1, min(int(self.cfg.get("endpoints.verifier_timeout_seconds", 600)), lease // 2))
 
     @staticmethod
-    def _written(output: dict) -> str:
-        """What the task wrote, and only that. The run's metadata repeats the question, which a person typed."""
-        said = output.get("genie_code_output") or output.get("notebook_output") or {}
+    def _written(output: dict) -> str | None:
+        """What the task wrote, and only that: the run's metadata repeats the question, which a person typed. None when it wrote
+        nothing or was cut off. A reply with no place for the output at all is not the one asked for, and raises: were it read
+        as "no figure", one wrong field name would retire every benchmark question."""
+        said = next((output[k] for k in ("genie_code_output", "notebook_output") if output.get(k) is not None), None)
+        if said is None:
+            raise _down("verifier", "the run's output is not where it is looked for", reason="malformed")
         if isinstance(said, dict):
-            if said.get("truncated") is True:
-                return ""
-            said = next((said[k] for k in ("result", "text", "output", "content") if isinstance(said.get(k), str)), "")
-        return said if isinstance(said, str) else ""
+            said = None if said.get("truncated") is True else next((said[k] for k in ("result", "text", "output", "content") if isinstance(said.get(k), str)), None)
+        return said if isinstance(said, str) and said.strip() else None
 
     @staticmethod
     def read_check(text: str) -> Verified:
         """The checker's reply (docs/genie-code-task.md): `{"value": ..., "unit": ..., "period_start": ..., ...}`, or a last line
-        `ANSWER: <number>`. Two replies that disagree are no reply. A field that does not fit its type was not said."""
-        found, none = [o for o in _objects(text or "") if "value" in o], Verified(None, "genie_code", "no_number")
+        `ANSWER: <number>`. Two replies that disagree are no reply. A field that does not fit its type was not said.
+
+        `no_number` is the checker's own word: `null`, it cannot compute this. A reply in no agreed form is `route_failed`."""
+        found, none = [o for o in _objects(text or "") if "value" in o], Verified(None, "genie_code", "route_failed")
         if not found:
             last = (text or "").strip().splitlines()[-1:]
             m = re.fullmatch(r"\s*ANSWER:\s*(-?\d+(?:\.\d+)?)\s*", last[0]) if last else None
             return Verified(float(m.group(1)), "genie_code") if m else none
-        if any(o != found[0] for o in found[1:]):
+        if any(o != found[0] for o in found[1:]) or not re.search(r"\}[\s`]*\Z", text):       # it may quote a question that holds an object: its own reply comes last
             return none
         said, value = found[0], found[0]["value"]
+        if value is None:
+            return Verified(None, "genie_code", "no_number")
         if isinstance(value, str) and re.fullmatch(r"-?\d+(?:\.\d+)?", value.strip()):
             value = float(value)
         if type(value) not in (int, float) or value != value or abs(value) > 1e18:
@@ -487,7 +562,9 @@ class DatabricksPlatform(Platform):
         out = self._call("POST", f"/serving-endpoints/{endpoint}/invocations",
                          {"messages": [{"role": "user", "content": prompt}], "max_tokens": 1200, "temperature": 0.0}, dependency="models")
         choices = out.get("choices")
-        first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+        if not (isinstance(choices, list) and choices and isinstance(choices[0], dict)):
+            raise _down("models", "no reply in the reply", reason="malformed")
+        first = choices[0]
         said = (first.get("message") or {}).get("content") if isinstance(first.get("message"), dict) else None
         if isinstance(said, list):      # some models reply in blocks; only the text ones are the answer
             said = "".join(b["text"] for b in said if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
@@ -564,8 +641,8 @@ class DatabricksPlatform(Platform):
                 return self._gap("ontology", e.reason)
             structured = found.get("structuredContent")
             if found.get("isError") is True or not isinstance(structured, dict):
-                if found.get("isError") is True and _THROTTLED.search(self._text(found)):
-                    raise _down("ontology", "throttled")
+                if found.get("isError") is True and not self._own_error(self._text(found)):
+                    raise _down("ontology", "the tool did not run")
                 return self._gap("ontology", "malformed")
             return structured
         return self._remember(("ontology", question), read)
@@ -702,9 +779,10 @@ class DatabricksPlatform(Platform):
             return rows
         error = status.get("error") if isinstance(status.get("error"), dict) else {}
         code, message = str(error.get("error_code") or ""), str(error.get("message") or "")
-        if _SQL_DENIED.search(code + " " + message):
+        why = _trouble(message)
+        if why == "denied" or _SQL_DENIED.search(code):
             raise NotConfigured("the verifier may not read this", "no_access")
-        if state == "FAILED" and code and code not in _STATEMENT_DOWN and not _SQL_DOWN.search(message):
+        if state == "FAILED" and why != "down" and (_CLASS.search(message) or (code and code not in _STATEMENT_DOWN)):
             raise _Failed(code[:40])
         raise _down("warehouse", "the statement did not run")       # still waiting for a warehouse, cancelled from outside, or an outage
 
@@ -717,12 +795,12 @@ class DatabricksPlatform(Platform):
         except TRANSIENT:
             raise
         except Exception as e:
-            words = f"{type(e).__name__} {e}"
-            if what in ("history", "visibility") and _SQL_NOT_TABLE.search(words):
+            why = _trouble(str(e), type(e).__name__)
+            if what in ("history", "visibility") and why == "not_table":
                 raise _NotTable(type(e).__name__) from e
-            if _SQL_DENIED.search(words):
+            if why == "denied":
                 self._gap(what, "no_access")
-            elif isinstance(e, OSError) or _SQL_DOWN.search(words):
+            elif isinstance(e, OSError) or why == "down":
                 raise _down("warehouse", type(e).__name__) from e
             else:
                 self._gap(what, "malformed")
@@ -743,7 +821,7 @@ class DatabricksPlatform(Platform):
                 return None if rows is None else [
                     {"at": util.parse_ts(r["timestamp"]), "operation": operation(r.get("operation")), "raw": str(r.get("operation") or "").upper().replace("_", " ").strip(),
                      "rows": _rows(r), "version": _whole(r.get("version")), "restored": _whole(_mapped(r.get("operationParameters")).get("version"))} for r in rows if r.get("timestamp")]
-            commits = self._remember(("history", asset, limit), read)
+            commits = self._remember(("history", asset, limit), read, until)
             if not commits:
                 return [], False
             commits.sort(key=lambda c: (c["at"], c["version"] if c["version"] is not None else 0))
@@ -754,19 +832,25 @@ class DatabricksPlatform(Platform):
 
     @staticmethod
     def _arrived(commits: list[dict]) -> tuple:
-        """When the rows a table holds arrived, and when a load last brought none. The first is None when these commits do not say."""
+        """When the rows a table holds arrived: (at the earliest, at the latest), and when a load last brought none. The two are
+        the same time where every commit since is understood. After a commit of an unlisted name, or one that empties the table,
+        the latest is that commit. (None, None) when these commits do not say."""
         held: dict = {}                 # version -> when the rows it holds had arrived
-        newest, empty = None, None
+        now, empty = (None, None), None
         for c in commits:
             if c["operation"] == "restore":
-                newest = held.get(c["restored"]) if c["restored"] is not None else None
+                now = held.get(c["restored"], (None, None)) if c["restored"] is not None else (None, None)
             elif c["raw"] in _LOADS and c["rows"] == 0:
                 empty = c["at"]
             elif c["raw"] in _LOADS:
-                newest = c["at"]
+                now = (c["at"], c["at"])
+            elif c["raw"] in _EMPTIES:
+                now = (None, c["at"])
+            elif c["operation"] == "unknown":
+                now = (now[0], c["at"])
             if c["version"] is not None:
-                held[c["version"]] = newest
-        return newest, empty
+                held[c["version"]] = now
+        return now, empty
 
     def history(self, asset, until=None):
         """What happened to a table up to a time, oldest first. None when that is not known."""
@@ -786,8 +870,9 @@ class DatabricksPlatform(Platform):
         """The state of a table as of `at`: how old its rows were then, and whether its columns had just been replaced.
 
         Only a commit that brings rows makes a table fresh, and going back to an old version makes it as old as that
-        version. A routine rebuild is a load. A change of columns that can break a query is reported in
-        `changed_hours_before`; anything milder is in `history`, as a lead."""
+        version. A commit whose name is not listed may have done either: where that decides it, freshness is not known. A
+        routine rebuild is a load, also one that replaces the table each time. A change of columns that can break a query is
+        reported in `changed_hours_before`; anything milder is in `history`, as a lead."""
         name = self._asset(asset)
         if not name:
             return Health()
@@ -796,19 +881,26 @@ class DatabricksPlatform(Platform):
         limit = float((self.cfg.get("thresholds.expected_refresh_hours") or {}).get(asset, 24)) * self.cfg.threshold("freshness_grace", 1.5)
         span = max(limit, 48.0, float(self.cfg.threshold("changed_just_before_hours", 24)))
         try:
-            commits, whole = self._commits(name, turn - timedelta(hours=span), turn, lambda past: self._arrived(past)[0] is not None)
+            commits, whole = self._commits(name, turn - timedelta(hours=span), turn, lambda past: any(self._arrived(past)[0]))
         except _NotTable:
             return Health(asset_type="view", owner=owner)        # a view has no rows of its own: look at what it reads (`lineage`)
         if not commits:
             return Health(owner=owner)  # never read, or the history does not reach back that far
-        newest, empty = self._arrived(commits)
+        (oldest, newest), empty = self._arrived(commits)
         hours = lambda t: (turn - t).total_seconds() / 3600  # noqa: E731
-        age, restored = hours(newest) if newest else None, any(c["operation"] == "restore" for c in commits)
-        # No load in a history that covers the whole allowed time: stale, though not by how much. Otherwise not known.
-        fresh = age <= limit if age is not None else False if whole and not restored else None
+        age, restored = hours(newest) if newest and oldest == newest else None, any(c["operation"] == "restore" for c in commits)
+        if oldest and hours(oldest) <= limit:
+            fresh = True
+        elif newest:
+            fresh = None if hours(newest) <= limit else False
+        else:                           # no load in a history that covers the whole allowed time: stale, though not by how much
+            fresh = False if whole and not restored else None
         if fresh is False and empty and hours(empty) <= limit:
             fresh = None                # the load ran on time and had nothing to bring: whether that is right cannot be seen here
-        broke = [c["at"] for c in commits if c["raw"] in _BREAKING or c["operation"] == "restore"]
+        if fresh is None and any(c["operation"] == "unknown" for c in commits if hours(c["at"]) <= limit):
+            self._gap("history", "malformed")       # so that a whole workspace of unlisted names is seen, and the list can be mended
+        rebuilt = sum(c["raw"] in _REPLACES for c in commits if hours(c["at"]) <= span) > 1        # replaced again and again: that is how it is loaded
+        broke = [c["at"] for c in commits if (c["raw"] in _BREAKING and not (rebuilt and c["raw"] in _REPLACES)) or c["operation"] == "restore"]
         changed = round(hours(max(broke)), 2) if at and broke and hours(max(broke)) <= span else None
         quality = self._quality(asset, turn, span)
         known = fresh is not None or quality is not None or (changed is not None and changed <= self.cfg.threshold("changed_just_before_hours", 24))
@@ -968,6 +1060,8 @@ class DatabricksPlatform(Platform):
                 e.maybe_applied = True
                 raise
             if out.get("isError") is True:
+                if not self._own_error(self._text(out)):
+                    raise _down("ontology", "the tool reported an error", maybe_applied=True)         # it may have timed out after it saved
                 raise NotConfigured("the ontology did not save the draft")
             page = (out.get("structuredContent") or {}).get("page_id") if isinstance(out.get("structuredContent"), dict) else None
             ref = str(page or self._text(out))[:80]
@@ -1050,11 +1144,10 @@ def _mapped(v) -> dict:
 
 
 def _rows(commit: dict) -> int | None:
-    """How many rows a commit wrote or changed, where it says."""
+    """How many rows a commit wrote or changed, where it says. Of a MERGE, the rows it brought: what it deleted is not new data."""
     m = _mapped(commit.get("operationMetrics"))
     if any(k.startswith("numTargetRows") for k in m):
-        parts = [_whole(m.get(k)) for k in ("numTargetRowsInserted", "numTargetRowsUpdated", "numTargetRowsDeleted")]
-        return sum(p for p in parts if p is not None) if any(p is not None for p in parts) else None
+        return sum(_whole(m.get(k)) or 0 for k in ("numTargetRowsInserted", "numTargetRowsUpdated"))
     return next((n for n in (_whole(m.get(k)) for k in ("numOutputRows", "numUpdatedRows", "numDeletedRows", "numCopiedRows")) if n is not None), None)
 
 

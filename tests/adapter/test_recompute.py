@@ -155,6 +155,11 @@ def test_the_figure_agrees_with_an_oracle_that_reads_the_rows(answering, adapter
     assert len(seen) > 0.9 * n
 
 
+def test_empty_keys_are_not_a_repeated_key(answering, adapter):  # noqa: F811
+    answering.sql.table(CUSTOMERS, {"customer_id": "INTEGER", "plan": "TEXT"}, [(1, "a"), (2, "a"), (2, "b"), (None, "a"), (None, "a"), (None, "b")])
+    assert (adapter().join_max_rows(CUSTOMERS, ["customer_id"]), adapter().join_max_rows(CUSTOMERS, ["customer_id", "plan"])) == (2, 1), "a join never matches an empty key"
+
+
 def test_a_table_as_it_stood_then(answering, adapter):  # noqa: F811
     cols = {"order_date": "TEXT", "amount": "REAL"}
     answering.sql.table(ORDERS, cols, [("2026-11-03", 100.0)], since="2026-12-01T00:00:00")

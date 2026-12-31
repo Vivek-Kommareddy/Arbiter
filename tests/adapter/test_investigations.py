@@ -9,7 +9,8 @@ from datetime import timedelta
 
 import pytest
 
-from core import approvals, pipeline, util
+from agents.base import Ctx
+from core import approvals, fixes, pipeline, util
 from core.config import Config
 from core.databricks_platform import DatabricksPlatform
 from core.log import set_setting
@@ -100,8 +101,8 @@ def ruling(store, case_id):
 
 
 def test_an_outage_puts_a_case_off_or_changes_nothing(company, workspace):
-    """Default: 27 runs, each scenario with three kinds of outage, so that each kind meets three scenarios; the part that
-    fails, the moment, and whether it lasts rotate. ARBITER_DEEP=1: every scenario, kind, part, passing and lasting (648)."""
+    """Default: 33 runs, each scenario with three or four kinds of outage, so that each kind meets three scenarios; the part
+    that fails, the moment, and whether it lasts rotate. ARBITER_DEEP=1: every scenario, kind, part, passing and lasting (792)."""
     make, cases = company
     rng, clean, out, odd = random.Random(3), {}, {"clean": 0, "postponed": 0}, []
     parts = ("genie", "jobs", "models", "ontology")
@@ -137,3 +138,59 @@ def test_an_outage_puts_a_case_off_or_changes_nothing(company, workspace):
     assert not odd, (len(odd), odd[:5])
     assert out["clean"] >= len(plans) // 8 and out["postponed"] >= len(plans) // 8, out
     print(out, {s: c[0] for s, c in clean.items()})
+
+
+def test_a_pipeline_that_loads_under_an_unlisted_name_puts_no_blame_on_the_data(company):
+    """Every load but the first is a commit whose name nobody listed. The tables are fine: "the data was wrong" would be a guess."""
+    make, cases = company
+    for s in ("B1", "O1"):
+        store, cfg, p = make()
+        for c in (c for commits in store.commits.values() for c in commits if c["operation"] == "WRITE" and c["version"] > 0):
+            c["operation"] = "DLT REFRESH"
+        pipeline.advance(store, cfg, p, cases[s][0])
+        assert ruling(store, cases[s][0])[0] in (cases[s][1], "unresolved"), s
+        assert store.count("findings", {"case_id": cases[s][0], "claim": "source_unhealthy"}) == 0
+
+
+def test_a_missing_table_with_an_unlucky_name_does_not_hold_its_case_for_ever(company):
+    make, cases = company
+    found = []
+    for name in ("visits", "sessions", "maintenance"):
+        store, cfg, p = make()
+        store.update("turns", {"turn_id": store.get("cases", cases["D2"][0])["turn_id"]}, {"cited_assets": [f"main.web.{name}"]})
+        store.errors = {f"`{name}`": RuntimeError(f"[TABLE_OR_VIEW_NOT_FOUND] The table or view `main`.`web`.`{name}` cannot be found. SQLSTATE: 42P01")}
+        pipeline.advance(store, cfg, p, cases["D2"][0])
+        found.append(ruling(store, cases["D2"][0]))
+    assert found[0] and found == [found[0]] * 3
+
+
+def test_a_question_genie_one_never_finishes_gets_its_verdict(company):
+    """The turn timed out, and its question times out again while others are answered: the case ends with that as the cause."""
+    make, _ = company
+    store, _, _ = make()
+    slow = [t["turn_id"] for t in store.select("turns") if (t["error"] or "").startswith("TIMEOUT")]
+    case = next(c["case_id"] for c in store.select("cases", order="case_id asc") if c["turn_id"] in slow)
+    store, cfg, p = make()
+    pipeline.advance(store, cfg, p, case)
+    assert ruling(store, case)[:2] == ("ai_wrong", "tool_error")
+
+
+def test_an_outage_of_genie_one_proves_no_fix(company, workspace):
+    """Genie One is right all along and the draft does nothing. One failed call before it must not make the draft look like a cure."""
+    make, cases = company
+    right = lambda q, who: {"content": [{"type": "text", "text": f"It was {W.certified_value(q)}"}]}  # noqa: E731
+    for text in (None, "The request timed out. Please try again.", "HTTP 503 from upstream", "rate limit exceeded", "Something went wrong."):
+        for down in (1, 2) if text else (0,):
+            store, cfg, p = make()
+            n = [0]
+
+            def genie(q, who):
+                n[0] += 1
+                return {"isError": True, "content": [{"type": "text", "text": text}]} if n[0] <= down else right(q.split("---\n")[-1], who)
+            workspace.genie = genie
+            store.insert("fixes", {"fix_id": "fix_x", "case_id": cases["D2"][0], "type": "agent_instruction", "title": "t", "target": "t", "draft": "useless", "state": "drafted", "created_at": util.iso()})
+            try:
+                got = fixes.prove(Ctx(store, cfg, p, store.get("cases", cases["D2"][0])), store.get("fixes", "fix_x"), {"sub_cause": "wrong_metric_definition"})["status"]
+            except Unavailable:
+                got = "postponed"
+            assert got in ("failed", "postponed") and (text or got == "failed"), (text, down, got)

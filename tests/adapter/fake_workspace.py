@@ -24,7 +24,7 @@ from sqlglot import exp
 from core.store import SqliteStore
 
 ROUTES = {"/api/2.0/mcp/genie-one": "genie", "/api/2.0/mcp/ontology": "ontology", "/api/2.2/jobs": "jobs", "/serving-endpoints": "models", "/api/2.0/sql": "sql", "/hook": "hook"}
-OUTAGES = ("http_429", "http_503", "hang", "drip", "reset", "cut_short", "cut_stream", "bad_json", "wrong_shape")       # none of these is an answer
+OUTAGES = ("http_429", "http_503", "hang", "drip", "reset", "cut_short", "cut_stream", "bad_json", "wrong_shape", "http_524", "told")       # none of these is an answer
 
 
 class FakeWorkspace:
@@ -97,7 +97,7 @@ class FakeWorkspace:
             h.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
             h.connection.close()
             return None
-        status, out = self._answer(route, h.path, body, (h.headers.get("Authorization") or "")[7:])
+        status, out = (200, self._told(route, h.path, body)) if kind == "told" else self._answer(route, h.path, body, (h.headers.get("Authorization") or "")[7:])
         if kind == "wrong_shape":
             out = [out]
         elif kind == "isError":
@@ -113,6 +113,18 @@ class FakeWorkspace:
         if kind == "drip":
             return self._write(h, 200, text, drip=True)
         return self._write(h, status, text)
+
+    @staticmethod
+    def _told(route, path, body):
+        """An outage reported inside a reply that is well formed and says 200."""
+        if route in ("genie", "ontology"):
+            text = "The request timed out. Please try again." if route == "genie" else "Internal server error (500)"
+            return {"jsonrpc": "2.0", "id": body["id"], "result": {"content": [{"type": "text", "text": text}], "isError": True}}
+        if route == "sql":
+            return {"statement_id": "stmt-0", "status": {"state": "FAILED", "error": {"error_code": "BAD_REQUEST", "message": "[SERVICE_TEMPORARILY_UNAVAILABLE] Try again."}}}
+        if route == "jobs" and "runs/get?" in path:
+            return {"status": {"state": "TERMINATED", "termination_details": {"code": "CLOUD_FAILURE"}}}
+        return {"error": "internal error", "metadata": {}}
 
     @staticmethod
     def _write(h, status, text, headers=None, cut=False, drip=False):
