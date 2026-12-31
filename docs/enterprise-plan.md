@@ -345,6 +345,18 @@ asset_health(asset, at)                                  # must be as of `at`, n
 - `config/arbiter.yaml`: `features.sql_parser: true`; `calendar: {timezone, fiscal_year_start_month}`; `duties: {two_person: true}` (**not** runtime-editable); `slo.decide_hours`, `slo.review_hours`; `queue.run_seconds: 600`, `queue.max_wait_hours`; `breaker.*`; `verify.metric_identities: {}`; `lineage.max_depth: 3`; `stats: {min_effect, alpha: 0.05}`. Remove `statistical_layer`, which nothing reads.
 - New alert kinds: `dependency_down`, `invariant_broken`, `audit_chain_broken`, `approval_text_changed`, `restricted_read_volume`, `human_target_missed`, `one_person_mode`.
 - **SQL parser.** Recommended: pinned `sqlglot` behind `sqlshape.read`. From general knowledge it is MIT-licensed pure Python with a Databricks dialect, but it is not installed here and I did not verify this. Step 0 runs a short spike with this pass test: licence and hash confirmed, no required extra packages, ≥ 90 of the 105 corpus statements parsed without an unknown node. If it fails, A writes a scoped parser behind the same signature. Pin it in both `requirements.txt` and the job dependency lists in `databricks.yml`.
+  - **Spike result (Step 0): passed.** `sqlglot==30.41.0` is pinned in both places. Measured on Python 3.13 in a sandbox, not in a workspace:
+
+    | Check | Measured |
+    |---|---|
+    | Licence | MIT, in the package metadata and in its LICENSE file |
+    | Hash | The downloaded wheel matches the one PyPI lists: sha256 `fe974bf4560d68a748c2defe14eba2873af6308a16fb43aa482d7539d86ae502` |
+    | Required packages | None. The optional extras (`c`, `rs`, `dev`) are not used |
+    | Dialect | `databricks` is included |
+    | Corpus | All 105 of 105 statements parsed with no error. 99 have no unknown node (pass mark 90). The other 6 use a function the parser does not know by name: `MEASURE` (2), `try_sum` (2), `IDENTIFIER`, `range` |
+    | Speed | Import 0.33 s. One statement: median 0.24 ms, slowest 44 ms |
+
+  - The corpus is invented SQL. Nothing here was run on SQL that Genie wrote. "Parsed" means a tree came back, not that the shape read from it is right: criterion 3 measures that. The pins carry a version, not a hash, so an install does not check the hash.
 
 ---
 

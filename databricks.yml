@@ -68,7 +68,7 @@ resources:
             parameters: [gate, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
       environments:
         - environment_key: arbiter
-          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0"]}
+          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0", "sqlglot==30.41.0"]}
     arbiter_intake:   # every 15 minutes: read new turns, score them, open cases, investigate
       name: "[${var.environment}] Arbiter intake"
       max_concurrent_runs: 1
@@ -104,7 +104,7 @@ resources:
             parameters: [worker, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
       environments:
         - environment_key: arbiter
-          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0"]}
+          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0", "sqlglot==30.41.0"]}
     arbiter_hourly:   # pulse, sentinel, fixes on watch
       name: "[${var.environment}] Arbiter hourly"
       max_concurrent_runs: 1
@@ -139,7 +139,7 @@ resources:
             parameters: [health, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
       environments:
         - environment_key: arbiter
-          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0"]}
+          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0", "sqlglot==30.41.0"]}
     arbiter_nightly:   # benchmark, ledger, learning, librarian, auditor, retention
       name: "[${var.environment}] Arbiter nightly"
       max_concurrent_runs: 1
@@ -191,7 +191,7 @@ resources:
             parameters: [retention, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
       environments:
         - environment_key: arbiter
-          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0"]}
+          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0", "sqlglot==30.41.0"]}
     # The verifier job (the Genie Code task) is NOT in this bundle. That task type can only be made in the Jobs
     # screen, and a bundle deploy would overwrite a hand-edited job. Create it by hand once: docs/genie-code-task.md.
 

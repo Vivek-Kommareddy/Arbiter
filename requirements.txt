@@ -5,3 +5,4 @@ pydantic==2.13.5
 PyYAML==6.0.3
 databricks-sdk==0.40.0
 databricks-sql-connector==3.7.0
+sqlglot==30.41.0      # MIT, pure Python, no required dependencies: reads the SQL Genie ran (core/sqlshape.py)
