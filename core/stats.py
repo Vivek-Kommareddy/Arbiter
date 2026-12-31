@@ -1,11 +1,11 @@
 """The statistics behind a claim that something changed. Standard library only.
 
-Two rules hold everywhere. An interval or a test is exact, or errs on the side of saying nothing: with few
-observations the answer is `inconclusive`, never a guess. And no observation is not good news: a rate over nothing
-lies anywhere between 0 and 1. The measured error rates and the power are in docs/statistics.md.
+Two rules hold everywhere. Ranges for one rate and all tests are exact; the range for a difference is built from two
+exact ones, and its worst case is measured. With few observations the answer is `inconclusive`, never a guess. And no
+observation is not good news: a rate over nothing lies anywhere between 0 and 1. The measured error rates and the power are in docs/statistics.md.
 
-`alpha` is the accepted rate of false statements. An interval at alpha misses the truth at most that often, split
-evenly between its two ends.
+`alpha` is the accepted rate of false statements. An interval at alpha is meant to miss the truth at most that often,
+split evenly between its two ends.
 """
 from __future__ import annotations
 

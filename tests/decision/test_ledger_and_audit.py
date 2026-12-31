@@ -64,7 +64,41 @@ def test_an_area_that_falls_as_a_whole_blames_no_table():
     assert area / n > 0.9
 
 
-@pytest.mark.parametrize("busy,least", [(20, 0.0), (60, 0.2), (200, 0.8)])
+def _daily(seed, days, per_day=1.5, breaks_on=None):
+    """Reactions day by day to two areas of six tables. From `breaks_on` one of them fails 40 points more often."""
+    r = random.Random(seed)
+    rate = {f"{d}.t{i}": r.uniform(0.03, 0.45) for d in ("claims", "finance") for i in range(6)}
+    return [[{"time": day, "domain": t.split(".")[0], "assets": [t], "satisfaction": 0.5, "failed": r.random() < min(0.98, p + (0.4 if breaks_on is not None and day >= breaks_on and t == "claims.t0" else 0))}
+             for t, p in rate.items() for _ in range(int(per_day) + (r.random() < per_day % 1))] for day in range(days)]
+
+
+def _today(days, today):
+    return {(f["kind"], f["asset"]) for f in ledger.falls([x for d in days[today - 28:today] for x in d], today - 14, DROP)}
+
+
+def test_false_alarms_in_a_workspace_where_nothing_ever_breaks():
+    """The ledger is computed every day over two overlapping fortnights. How many falls does it invent in a year?"""
+    years, raised = size(4, 100), 0
+    for y in range(years):
+        days, known = _daily(23_000_000 + y, 393), set()
+        for today in range(28, 393):
+            now = _today(days, today)
+            raised, known = raised + len(now - known), now
+    print(f"ledger: false alarms a year, twelve tables with about 21 reactions a fortnight each, computed daily: {raised / years:.1f} ({raised} in {years} years)")
+    assert raised / years < 6
+
+
+@pytest.mark.parametrize("per_day,least", [(0.7, 0.0), (1.5, 0.2), (5, 0.85)])
+def test_a_broken_table_is_named_within_three_weeks(per_day, least):
+    n, found = size(20, 1_000), 0
+    for k in range(n):
+        days = _daily(24_000_000 + k, 50, per_day, breaks_on=28)
+        found += any(("table", "claims.t0") in _today(days, t) for t in range(30, 50))
+    note(f"ledger: power over three weeks, one table fails 40 points more often, about {per_day * 14:.0f} reactions a fortnight", found, n)
+    assert found / n >= least
+
+
+@pytest.mark.parametrize("busy,least", [(20, 0.0), (60, 0.1), (200, 0.7)])
 def test_a_broken_table_is_named(busy, least):
     """`least` is no target. It is set a little below what was measured, so that a later change cannot lose power unseen."""
     n, found = size(150, 2_000), 0
@@ -81,7 +115,7 @@ def _answers(late, assets, fails, n, domain="claims"):
 
 def test_a_table_used_beside_the_broken_one_is_listed_and_not_blamed():
     rows = _answers(False, ["bad", "beside"], 5, 50) + _answers(True, ["bad", "beside"], 40, 50) + _answers(False, ["rest"], 10, 100) + _answers(True, ["rest"], 10, 100)
-    rows += _answers(False, ["beside"], 2, 30) + _answers(True, ["beside"], 2, 30) + _answers(False, ["bad"], 3, 30) + _answers(True, ["bad"], 25, 30)
+    rows += _answers(False, ["beside"], 2, 12) + _answers(True, ["beside"], 2, 12) + _answers(False, ["bad"], 3, 30) + _answers(True, ["bad"], 25, 30)
     out = [f for f in ledger.falls(rows, "2", DROP) if f["kind"] == "table"]
     assert [(f["asset"], f["with"]) for f in out] == [("bad", ["beside"])]
 

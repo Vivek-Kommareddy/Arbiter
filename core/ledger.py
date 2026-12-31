@@ -19,7 +19,7 @@ from core.log import activity
 
 PRIOR = 4.0             # an asset starts as trusted as its area, and an area as the workspace: worth this many answers
 MIN_VOLUME = 5          # answers people reacted to, in each period, before a fall can be reported
-FALSE_ALARMS = 0.05     # the share of reported falls that may be chance, each time the ledger is computed
+FALSE_ALARMS = 0.02     # the share of reported falls that may be chance each time the ledger is computed. It is computed every day, so it is kept low
 
 
 def _rows(store, start: str, end: str) -> list[dict]:

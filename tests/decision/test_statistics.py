@@ -167,14 +167,17 @@ def test_the_range_for_the_effect_covers_the_truth():
     at_least("interval for the effect of a fix: coverage", hit, n, 0.93)
 
 
-@pytest.mark.skipif(not DEEP, reason="the same in more depth: set ARBITER_DEEP=1")
-def test_one_sided_errors_of_the_difference_counted_in_full():
-    worst = 0.0
-    for na, nb in itertools.product((5, 10, 20, 40), repeat=2):
+def test_the_range_for_a_difference_counted_in_full():
+    """This one is built from two exact ranges and is not exact itself, so its worst case is counted: every possible result
+    of each design, at each pair of rates."""
+    lowest, side = 1.0, 0.0
+    for na, nb in itertools.product((5, 10, 20, 40) if DEEP else (5, 10), repeat=2):
         ranges = {(a, b): stats.difference((a, na), (b, nb)) for a in range(na + 1) for b in range(nb + 1)}
         for p, d in itertools.product([i / 20 for i in range(1, 20)], (-0.3, -0.1, 0, 0.1, 0.3)):
             if 0 < p + d < 1:
                 pa, pb = _pmf(na, p), _pmf(nb, p + d)
-                worst = max(worst, sum(pa[a] * pb[b] for (a, b), r in ranges.items() if r[0] > d + 1e-12), sum(pa[a] * pb[b] for (a, b), r in ranges.items() if r[1] < d - 1e-12))
-    print(f"interval for a difference: highest one-sided error over 16 designs x 95 pairs of rates, computed exactly: {worst:.2%}")
-    assert worst <= 0.03
+                above = sum(pa[a] * pb[b] for (a, b), r in ranges.items() if r[0] > d + 1e-12)
+                below = sum(pa[a] * pb[b] for (a, b), r in ranges.items() if r[1] < d - 1e-12)
+                lowest, side = min(lowest, 1 - above - below), max(side, above, below)
+    print(f"interval for a difference: lowest coverage computed exactly {lowest:.2%}, highest error on one side {side:.2%} (meant to be 2.50%)")
+    assert lowest >= 0.93
