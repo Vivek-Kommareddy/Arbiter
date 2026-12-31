@@ -320,7 +320,7 @@ export function Ask({ title, children, go, kind = "primary", icon = "check", rea
     }
   };
   return (
-    <Modal title={title} onClose={onClose} wide={wide} locked={busy} footer={<>{busy && <p className="small faint grow" role="status">It is being sent and can no longer be called back.</p>}<Button onClick={onClose} disabled={busy}>Cancel</Button><button type="submit" form={form} className={`btn ${kind}`} disabled={!may}><Icon name={icon} /><span>{busy ? "Working…" : go}</span></button></>}>
+    <Modal title={title} onClose={onClose} wide={wide} locked={busy} footer={<>{busy && <p className="small faint grow" role="status">On its way. It cannot be called back.</p>}<Button onClick={onClose} disabled={busy}>Cancel</Button><button type="submit" form={form} className={`btn ${kind}`} disabled={!may}><Icon name={icon} /><span>{busy ? "Working…" : go}</span></button></>}>
       <form id={form} className="stack" onSubmit={submit} onKeyDown={(e) => (e.ctrlKey || e.metaKey) && e.key === "Enter" && submit()}>
         {children}
         {reason && <Reason value={why} onChange={setWhy} label={reasonLabel} placeholder={placeholder} optional={reason === "optional"} />}
