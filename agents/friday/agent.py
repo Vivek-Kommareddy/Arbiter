@@ -14,14 +14,20 @@ For one case FRIDAY does this, and every step lands on the agent board:
    against the charter (guardrails below), then update the belief.
 3. **Dig deeper when it is worth it.** If the cause is still open after the
    standard experiments, send the Analyst, which may call a hosted model and
-   the Genie Code task. If the cause is settled, skip it and say so.
+   the Genie Code task. If the cause is settled, skip it and say so. No agent
+   that costs money runs when nothing it could find would change the verdict,
+   the need for a person or the fix (`worth.py`).
 4. **Cross-examine.** An agent whose finding sits badly with a colleague's
    objects, and the colleague answers from the board (`crossexam.py`). Points
    nothing settles are listed as gaps in the case file.
 5. **Challenge.** Take the two strongest alternatives to the leading
    explanation and ask what on the board rules each one out. An alternative
-   nothing rules out sends the case to a person.
-6. **Compare with the rules.** The fixed rules decide the verdict. If FRIDAY's
+   nothing rules out sends the case to a person, and so does an explanation the
+   Sceptic broke.
+6. **Look for what the rules leave out.** A second cause, a cause that was only
+   guessed at, two checks that disagree: each sends the case to a person, with
+   the reason (`holds.py`).
+7. **Compare with the rules.** The fixed rules decide the verdict. If FRIDAY's
    belief strongly favours a different cause, a person decides.
 
 Guardrails, checked on every agent run:
@@ -61,10 +67,9 @@ from agents.repairer.agent import Repairer
 from agents.sceptic.agent import Sceptic
 from agents.tracer.agent import Tracer
 from agents.verifier.agent import Verifier
-from agents.friday import crossexam
+from agents.friday import crossexam, holds, worth
 from board import messages
-from board.schema import HOLD_REASONS
-from board.schema import TABLES
+from board.schema import HOLD_REASONS, TABLES, active_sub_causes
 from core import approvals, controls, learning, llm, reasoning, util
 from core.log import activity
 from rules import engine, precedents
@@ -191,7 +196,9 @@ def supervise(store, cfg, platform, case: dict) -> dict:
 def _supervise(store, cfg, platform, case: dict) -> dict:
     case_id, ctx = case["case_id"], Ctx(store, cfg, platform, case)
     turn = store.get("turns", case["turn_id"]) or {}
-    binding = [p for p in precedents.for_case(store, case) if p["binding"]]
+    ruled = precedents.for_case(store, case)
+    binding = [p for p in ruled if p["binding"]]
+    rules, approved, threshold = engine.active_rules(store), active_sub_causes(store), cfg.threshold("review_confidence", 0.7)      # one reading for the whole case
     from core.pipeline import covering_case
     known = None if case["planted"] else covering_case(store, case)
     settled = "precedent" if binding else "known_pattern" if known else None
@@ -224,6 +231,9 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
         ran.add(agent)
         gain, est = belief.gain(agent), reasoning.EXPERIMENTS[agent]["cost"]
         skip = _skip_reason(store, cfg, ctx, belief, agent, total_cost, est)
+        if not skip and est > 0 and agent != "verifier" and not settled:
+            if not worth.could_matter(agent, ctx.findings(), rules, ruled, threshold, hold, ctx.failed_turn(), approved, **_about(ctx)):
+                skip = "cannot_change_the_outcome"
         if skip:
             messages.post(store, case_id, NAME, agent, "skip", {"agent": agent, "reason": skip, "gain": gain})
             if skip == "agent_suspended":
@@ -268,8 +278,12 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     crossexam.post(store, case_id, findings)
     if not settled:
         told = {a for a in ran_ok if any(v in belief.seen for v in reasoning.EXPERIMENTS[a]["variables"])}
-        hold += _challenge(store, case_id, belief, [a for a in ROSTER if ROSTER[a].built and a not in told])
-    hold += _compare(store, cfg, case, belief, findings, settled)
+        broken = any(f["claim"] == "sceptic_test" and f["value"].get("outcome") == "broke" for f in findings)
+        hold += _challenge(store, case_id, belief, [a for a in ROSTER if ROSTER[a].built and a not in told], broken)
+    decided = engine.decide(findings, rules, precedents=ruled, review_threshold=threshold)
+    if not settled:      # a ruling or a shipped fix that covers this case was made by people who saw its evidence
+        hold += holds.reasons(findings, decided, approved, **_about(ctx))
+    hold += _compare(store, cfg, case, belief, decided, settled)
     _brief(store, cfg, platform, case_id, belief, findings, hold)
     hold = list(dict.fromkeys(hold))
     if set(hold) - set(HOLD_REASONS):
@@ -337,9 +351,11 @@ def _snapshot(store, case_id: str, step: int, after: str, belief) -> None:
                              "top": belief.ranked()[0][0], "time": util.iso()})
 
 
-def _challenge(store, case_id: str, belief, open_to_run: list[str]) -> list[str]:
+def _challenge(store, case_id: str, belief, open_to_run: list[str], broken: bool = False) -> list[str]:
     """Red team the leading explanation: what on the board rules out each strong alternative?
 
+    `broken`: the Sceptic's test overturned the leading explanation, so nothing is ruled out in its favour. A test it survived
+    clears nothing by itself: it is one attempt that failed.
     `open_to_run` are the agents that have settled nothing yet: only their experiments could still tell two causes apart."""
     could_show = ["status"] + [v for a in ROSTER if ROSTER[a].built for v in reasoning.EXPERIMENTS[a]["variables"]]
     hold, ranked = [], belief.ranked()
@@ -351,7 +367,7 @@ def _challenge(store, case_id: str, belief, open_to_run: list[str]) -> list[str]
                                for v in could_show), key=lambda vo: reasoning.LIKELIHOOD[vo[0]][vo[1]][alt] - reasoning.LIKELIHOOD[vo[0]][vo[1]][leader])
         asked = messages.post(store, case_id, NAME, "all", "challenge", {"against": leader, "alternative": alt, "p": round(p_alt, 3), "would_show": f"{variable}: {would}"})
         sep = belief.separates(alt, leader)
-        if sep and sep[2] >= 1.0:
+        if sep and sep[2] >= 1.0 and not broken:
             messages.post(store, case_id, "board", NAME, "rebuttal", {"outcome": "refuted", "alternative": alt, "by": f"{sep[0]}: {sep[1]}", "log_odds": sep[2]}, reply_to=asked)
         elif needs := belief.would_separate(alt, leader, open_to_run):
             messages.post(store, case_id, "board", NAME, "rebuttal", {"outcome": "untestable", "alternative": alt, "needs": needs}, reply_to=asked)
@@ -364,9 +380,13 @@ def _challenge(store, case_id: str, belief, open_to_run: list[str]) -> list[str]
     return hold
 
 
-def _compare(store, cfg, case, belief, findings, settled) -> list[str]:
+def _about(ctx) -> dict:
+    """What the holds need to know that is no finding: the answer's text, the metric's name, and how much conversation came before."""
+    return {"turn": ctx.turn, "metric": ctx.context().metric, "turns_used": ctx.asked().turns_used or 1}
+
+
+def _compare(store, cfg, case, belief, v, settled) -> list[str]:
     """The rules decide. FRIDAY only says whether its belief agrees, and sends real disagreement to a person."""
-    v = engine.decide(findings, engine.active_rules(store), precedents=precedents.for_case(store, case), review_threshold=cfg.threshold("review_confidence", 0.7))
     said = reasoning.hypothesis_of(v["verdict"], v["sub_cause"])
     top, p = belief.ranked()[0]
     hold = []

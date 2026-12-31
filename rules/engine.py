@@ -1,21 +1,76 @@
-"""The verdict engine: code, not a model."""
+"""The verdict engine: code, not a model.
+
+The first rule whose evidence is on the board gives the verdict. Beside it stand every other cause the evidence
+carries, and how the leading cause was established: seen or tested (`experiment`), a figure that happens to match
+(`coincidence`), or nothing else left (`elimination`).
+"""
 from __future__ import annotations
 
+import copy
+import json
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
 
-from core.reasoning import other_definition
+from board.schema import SUB_CAUSES, VERDICTS
+from core.log import setting
+from core.reasoning import SQL_KINDS, other_definition
 
 RULES_PATH = Path(__file__).with_name("rules.yaml")
+# The part of a statement that departs from the certified route -> the cause it shows. Groups and dropped rows have no cause of their own.
+PART_CAUSES = {"agent": "wrong_agent", "source": "wrong_source", "measure": "wrong_metric_definition", "aggregate": "wrong_aggregation",
+               "window": "wrong_time_window", "filter": "wrong_filter", "join": "wrong_join_grain"}
+SLOT_PARTS = {"metric": "measure", "window": "window", "segment": "filter", "grain": "grain"}      # what a lost request shows up as in the SQL
+GUESSES = {"window_match": "coincidence", "metric_match": "coincidence", "deep_dive": "coincidence", "ontology_lookup": "elimination",
+           "ambiguity": "elimination"}      # that a question can be read two ways does not show that this answer took the other one
+ROW_COUNT = ("all_rows", "row_count")
+
+
+@lru_cache(maxsize=8)
+def _file(path: str, stamp: tuple) -> dict:
+    return yaml.safe_load(Path(path).read_text())
 
 
 def load_rules(path=None) -> dict:
-    return yaml.safe_load(Path(path or RULES_PATH).read_text())
+    """A rule file, read again only when it changed. The caller may change what it gets: it is its own copy."""
+    path = Path(path or RULES_PATH)
+    at = path.stat()
+    return copy.deepcopy(_file(str(path), (at.st_mtime_ns, at.st_size)))
+
+
+def valid_rules(rules) -> bool:
+    """Can this engine run the rule set as it stands? One it cannot run must never decide by falling through to nothing."""
+    words = lambda v: isinstance(v, list) and all(isinstance(x, str) and x for x in v)  # noqa: E731
+    if not isinstance(rules, dict) or not isinstance(rules.get("version"), str) or not rules["version"] or not isinstance(rules.get("rules"), dict) \
+            or not words(rules.get("order")) or not rules["order"] or len(set(rules["order"])) != len(rules["order"]):
+        return False
+    for name in rules["order"]:
+        r = rules["rules"].get(name)
+        if not isinstance(r, dict) or r.get("verdict") not in VERDICTS or r.get("sub_cause") not in (None, *SUB_CAUSES) \
+                or not all(words(r.get(k, [])) for k in ("needs", "needs_any", "not")) or not (r.get("needs") or r.get("needs_any")):
+            return False
+    if "unresolved" not in (rules.get("always_review") or []) or not words(rules["always_review"]) or not words(rules.get("review_if") or []):
+        return False
+    numbers = rules.get("confidence") or {}
+    return isinstance(numbers, dict) and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in numbers.values())
+
+
+@lru_cache(maxsize=8)
+def _approved(version: str, text: str) -> dict | None:
+    rules = json.loads(text)
+    return rules if valid_rules(rules) and rules["version"] == version else None
 
 
 def active_rules(store) -> dict:
-    """The rule set that decides today. Until a rule set can be approved in the app, that is the file."""
+    """The rule set that decides today: the one an admin approved, or the file while none is approved.
+
+    A stored set that this engine cannot run decides nothing: the file does, as before the approval."""
+    held = setting(store, "rules.active", None)
+    if isinstance(held, dict) and held.get("rules"):
+        rules = _approved(str(held.get("version")), json.dumps(held["rules"], sort_keys=False, default=str))
+        if rules:
+            return copy.deepcopy(rules)
     return load_rules()
 
 
@@ -36,7 +91,7 @@ class Board(dict):
             self[name] = hit
 
 
-def _board(findings: list[dict]) -> Board:
+def board(findings: list[dict]) -> Board:
     b = Board()
     for f in findings:
         b.lists.setdefault(f["claim"], []).append({**(f["value"] or {}), "_confidence": f["confidence"]})
@@ -44,7 +99,7 @@ def _board(findings: list[dict]) -> Board:
             continue      # two agents named a cause: the better-evidenced one stands
         b[f["claim"]] = {**(f["value"] or {}), "_confidence": f["confidence"]}
     diff = b.get("sql_diff")
-    if diff and diff.get("kind") not in (None, "none"):
+    if diff and diff.get("kind") not in (None, "none", "unclear"):      # `unclear` says the statement was not read whole: it found nothing
         b["sql_diff.found"] = diff
     cause = b.get("context_cause")
     if cause and cause.get("experiment") == "status":
@@ -57,7 +112,7 @@ def _board(findings: list[dict]) -> Board:
         b.pop("stated_expectation")
     # What rule set 2027.01-2 asks for (rules/challenger.yaml). The live rules use none of these.
     for basis in ("elimination", "coincidence"):
-        if cause and cause.get("basis") == basis:
+        if cause and basis_of(cause, b) == basis:
             b["context_cause." + basis] = cause
     b.some("source_unhealthy.material", "source_unhealthy", lambda v: v.get("material") == "yes")
     b.some("visibility_scoped.affects", "visibility_scoped", lambda v: v.get("affects_measure") != "no")
@@ -76,14 +131,116 @@ def _expectation_agrees(b: dict) -> bool | None:
     return truth_is_higher == (exp["direction"] == "higher")
 
 
+# ---- every cause the evidence carries --------------------------------------------------------------
+def read_whole(b: Board) -> bool:
+    """Was the whole statement read? Only then can a difference in it accuse, or the lack of one clear."""
+    return "sql_diff" in b and b["sql_diff"].get("quality") in (None, "exact")
+
+
+def departures(b: Board) -> dict[str, list[dict]]:
+    """{part: its rows} for every part of the statement that departs from the certified route."""
+    out: dict[str, list[dict]] = {}
+    for p in b.lists.get("sql_part", []):
+        if p.get("outcome") == "different":
+            out.setdefault(p["part"], []).append(p)
+    diff = b.get("sql_diff.found")
+    if diff and not b.lists.get("sql_part"):      # a board with the headline alone
+        out[{"unclear": "rows"}.get(k := SQL_KINDS.get(diff["kind"], diff["kind"]), k)] = [diff]
+    return out
+
+
+def doubts(b: Board) -> dict[str, dict]:
+    """{part: its row} for every part of the statement that could not be told."""
+    return {p["part"]: p for p in b.lists.get("sql_part", []) if p.get("outcome") == "cannot_tell"}
+
+
+def shown_causes(b: Board) -> dict[str, dict]:
+    """{sub-cause: the row that shows it}: what a full reading of the statement proves by itself.
+
+    One mistake can show in two places. The wrong agent brings its own table; a count of rows where people should be
+    counted is a wrong calculation, not also a wrong metric; and what a person set earlier and Genie One dropped is
+    missing from the statement because it was dropped."""
+    seen = departures(b)
+    out = {PART_CAUSES[p]: rows[0] for p, rows in seen.items() if p in PART_CAUSES and (read_whole(b) or p == "agent")}
+    if "wrong_agent" in out:
+        out.pop("wrong_source", None)
+    if "wrong_aggregation" in out and out.get("wrong_metric_definition", {}).get("found") in ROW_COUNT:
+        out.pop("wrong_metric_definition")
+    for claim in ("context_lost", "context_overcarried"):
+        for v in b.lists.get(claim, []):
+            out.pop(PART_CAUSES.get(SLOT_PARTS.get(v.get("slot"), ""), ""), None)
+            out["lost_context"] = v
+    return out
+
+
+def repaired(b: Board) -> set[str]:
+    """The sub-cause whose undoing alone gives the certified figure. Two changes that both give it point at neither."""
+    hits = {PART_CAUSES[r["clause"]] for r in b.lists.get("minimal_repair", []) if r.get("matches") and (r.get("alternatives") or 0) < 2 and r.get("clause") in PART_CAUSES}
+    return hits if len(hits) == 1 else set()
+
+
+def basis_of(cause: dict, b: Board) -> str | None:
+    """How a named cause was established. A cause the statement itself shows is proven, whatever first suggested it."""
+    sub, given = cause.get("sub_cause"), cause.get("basis")
+    if sub in shown_causes(b) or sub in repaired(b):
+        return "experiment"
+    if sub == "missing_knowledge" and cause.get("experiment") == "ontology_lookup" and read_whole(b) and not departures(b):
+        # No page defines the metric, and the statement follows the route wherever the route says anything.
+        untold = doubts(b).values()
+        if untold and not any(p.get("expected") or p.get("expected_start") for p in untold):
+            return "experiment"
+    if cause.get("experiment") == "ambiguity" and any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in b.lists.get("experiment", [])):
+        return "experiment"      # the figure is the one the other reading gives
+    return given or (GUESSES.get(cause["experiment"], "experiment") if cause.get("experiment") else None)
+
+
+def _causes(b: Board, right: bool) -> list[dict]:
+    """Every cause on the board, the best evidenced of each. A figure that is right has no cause in its statement."""
+    out: list[dict] = []
+
+    def add(cause, asset, basis, confidence):
+        same = next((c for c in out if c["cause"] == cause and (cause != "data_wrong" or c["asset"] == asset)), None)
+        if same is None:
+            out.append({"cause": cause, "asset": asset or None, "basis": basis, "confidence": round(confidence, 3)})
+        elif basis == "experiment" != same["basis"]:
+            same["basis"] = basis
+    for c in sorted(b.lists.get("context_cause", []), key=lambda c: -c["_confidence"]):
+        if c.get("sub_cause"):
+            add("ai_wrong:" + c["sub_cause"], c.get("asset"), basis_of(c, b), c["_confidence"])
+    if not right:
+        for sub, row in shown_causes(b).items():
+            at = row.get("found") if sub in ("wrong_agent", "wrong_source") and row.get("found") != "other_value" else None
+            add("ai_wrong:" + sub, at, "experiment", row["_confidence"])
+    if "unit_or_scale_mismatch.wrong" in b:
+        add("ai_wrong:presentation_error", None, "experiment", b["unit_or_scale_mismatch.wrong"]["_confidence"])
+    for v in b.lists.get("source_unhealthy", []):
+        if v.get("material") == "yes":
+            add("data_wrong", v.get("asset"), "experiment", v["_confidence"])
+    if "definition_match.other" in b:
+        add("org_disagrees", None, "experiment", b["definition_match.other"]["_confidence"])
+    return out
+
+
+def _beside(verdict: str, sub: str | None, causes: list[dict]) -> tuple[list[dict], str | None]:
+    """(the causes beside the verdict, the basis of the verdict's own cause)."""
+    own = f"ai_wrong:{sub}" if verdict == "ai_wrong" else verdict
+    mine = next((c for c in causes if c["cause"] == own), None)
+    rest = [c for c in causes if c is not mine and (c["cause"] != own or c["asset"])]
+    if verdict == "org_disagrees":      # the answer is right by its own definition: that is what the measure and the sum show
+        rest = [c for c in rest if c["cause"] not in ("ai_wrong:wrong_metric_definition", "ai_wrong:wrong_aggregation")]
+    return rest, mine and mine["basis"]
+
+
 def decide(findings: list[dict], rules: dict | None = None, precedents: list[dict] | None = None,
            review_threshold: float = 0.7) -> dict:
     """The first rule whose evidence is on the board gives the verdict.
 
-    `contributing` (every cause the evidence carries) and `basis` are part of the result's shape and still empty.
-    `review_reasons` names the rule set's own `review_if` conditions that hold; the live rules have none."""
+    `contributing` lists every other cause the evidence carries: [{cause, asset, basis, confidence}], a cause written as
+    `ai_wrong:<sub-cause>` or as the verdict alone. `basis` says how the verdict's own cause was established, None where
+    nothing says. `review_reasons` names the rule set's own `review_if` conditions that hold; the live rules have none."""
     rules = rules or load_rules()
-    b = _board(findings)
+    b = board(findings)
+    causes = _causes(b, "answer_correct" in b)
     asks = [c for c in rules.get("review_if") or [] if all(n in b for n in c.split("+"))]
     conf = rules.get("confidence", {})
     precedents = precedents or []
@@ -92,7 +249,7 @@ def decide(findings: list[dict], rules: dict | None = None, precedents: list[dic
     binding = next((p for p in precedents if p.get("binding") and p.get("state") == "active"), None)
     if binding:
         return _result(binding["verdict"], binding.get("sub_cause"), conf.get("binding_precedent", 0.95), "binding_precedent",
-                       rules, cited, ["precedent"], [], review_threshold, asks)
+                       rules, cited, ["precedent"], [], review_threshold, asks, [])
 
     for name in rules["order"]:
         rule = rules["rules"][name]
@@ -139,21 +296,22 @@ def decide(findings: list[dict], rules: dict | None = None, precedents: list[dic
         if same:
             confidence += conf.get("precedent_bonus", 0.03)
         sub = rule.get("sub_cause") or b.get("context_cause", {}).get("sub_cause") if verdict == "ai_wrong" else None
-        return _result(verdict, sub, confidence, name, rules, cited, support, against, review_threshold, asks)
+        return _result(verdict, sub, confidence, name, rules, cited, support, against, review_threshold, asks, causes)
 
-    return _result("unresolved", None, 0.3, "none", rules, cited, [], [], review_threshold, asks)
+    return _result("unresolved", None, 0.3, "none", rules, cited, [], [], review_threshold, asks, causes)
 
 
-def _result(verdict, sub, confidence, rule, rules, cited, support, against, threshold, asks) -> dict:
+def _result(verdict, sub, confidence, rule, rules, cited, support, against, threshold, asks, causes) -> dict:
     confidence = round(max(0.05, min(0.99, confidence)), 3)
+    beside, basis = _beside(verdict, sub, causes)
     review = verdict in rules.get("always_review", []) or confidence < threshold or bool(asks)
     return {"verdict": verdict, "sub_cause": sub, "confidence": confidence, "rule": rule,
             "rules_version": rules.get("version", "?"), "precedents": cited,
             "support": {"for": support, "against": against}, "needs_review": review,
-            "contributing": [], "basis": None, "review_reasons": asks}
+            "contributing": beside, "basis": basis, "review_reasons": asks}
 
 
 def follow_up_would_decide(findings: list[dict]) -> bool:
     """One question to the rater is worth asking only when its answer would change the verdict."""
-    b = _board(findings)
+    b = board(findings)
     return "answer_correct" in b and "source_healthy" in b and "stated_expectation" not in b and "rating_split.team_lines" not in b and "dual_definition" not in b
