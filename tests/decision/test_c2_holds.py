@@ -354,3 +354,20 @@ def test_an_answer_on_the_other_definition_may_be_the_wrong_column_or_a_team_tha
     v, why = look(*board, rules=v2)
     assert v["verdict"] == "org_disagrees" and why == {"answer_matches_other_definition"}
     assert look(*board, SPLIT, rules=v2)[1] == set()
+    unchecked = [("answer_unverifiable", {"reason": "route_failed"}, 0.9), *board[1:]]
+    assert "answer_matches_other_definition" not in look(*unchecked, rules=v2)[1], "nobody showed the figure to be wrong"
+    assert "answer_matches_other_definition" not in look(WRONG, diff("none"), TABLE, DUAL, *OTHER, rules=v2)[1], "no other column in the statement"
+
+
+def test_the_belief_asks_for_a_person_over_another_cause_it_holds_likely_or_an_open_alternative():
+    cfg = harness.base()
+    sure = reasoning.Belief().update({"verifier": "incorrect", "forensic": "source"})
+    leader, (second, _) = sure.ranked()[0][0], sure.ranked()[1]
+    verdict, sub = reasoning.verdict_of(leader)
+    v = {"verdict": verdict, "sub_cause": sub}
+    even = reasoning.Belief()
+    even.p = {h: 0.0 for h in even.p} | {leader: 0.6, second: 0.4}
+    assert friday._agrees(cfg, even, v) and friday._doubted(cfg, even, v, False), "an alternative at 40% that nothing rules out"
+    alone = reasoning.Belief()
+    alone.p = {h: 0.0 for h in alone.p} | {leader: 0.9, second: 0.1}
+    assert not friday._doubted(cfg, alone, v, False) and friday._doubted(cfg, alone, {"verdict": "belief_wrong", "sub_cause": None}, False)
