@@ -177,3 +177,6 @@ def test_reports_measured_apart_are_put_together_and_one_mode_is_never_counted_t
         run.merged([off, {**on, "families": [line(True) | {"distinct": 60}]}])
     with pytest.raises(ValueError):
         run.merged([off, {**on, "seed": 1}])
+    pairs = lambda seed, name, broken: {"distinct_inputs": 0, "seed": seed, "measured": "2026-01-02", "families": [], "relations": [{"relation": name, "reruns": False, "rules": "current", "broken": broken, "pairs": 200, "rate": broken / 200, "at_most": 0.1, "met": not broken}]}  # noqa: E731
+    both = run.merged([off, pairs(0, "a", 0), pairs(0, "b", 9), {**pairs(1, "a", 1), "relations": pairs(1, "a", 1)["relations"] + pairs(1, "b", 4)["relations"]}])["relations"]
+    assert [(x["relation"], x["broken"], x["pairs"], x["met"]) for x in both] == [("a", 1, 400, False), ("b", 9, 200, False)], "what breaks once in hundreds of pairs is on the list too"

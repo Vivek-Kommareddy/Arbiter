@@ -139,6 +139,10 @@ defects:
   about: "The wrong agent answered, and with little context the period is blamed"
   open: true
   scenario: {"clock": "leap_day", "company": 1, "context": "sparse", "faults": [{"how": "desk", "kind": "agent"}], "segment": "region", "window": "last_quarter"}
+- name: billion_written_as_b
+  about: "$7.989B is read as 7.989, so a right answer is called wrong"
+  open: true
+  scenario: {"number": "short", "scale": 4, "sql": "bare_table"}
 # What the random orders of steps break today. `breaks` is the sentence of fixtures/foundry/sequences.py that no longer holds.
 lifecycle:
 - name: changed_after_approval

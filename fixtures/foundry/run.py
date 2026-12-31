@@ -3,7 +3,7 @@
     python -m fixtures.foundry.run --scenarios 21000 --jobs 4 --out report.json
     python -m fixtures.foundry.run --family unmodelled --each 600 --rules both --reruns both
     python -m fixtures.foundry.run --replay '{"faults": [["window", "previous"]]}' --shrink
-    python -m fixtures.foundry.run --from current.json --from v2.json --write-known
+    python -m fixtures.foundry.run --from current.json --from v2.json --from relations-of-seed-1.json --write-known
     python -m fixtures.foundry.run --scenarios 21000 --no-worse
 
 Every scenario is a new input signature. The report gives each family with its exact one-sided 95% bound, how many
@@ -217,15 +217,25 @@ def report(rows: list[dict], times: dict, expected=(), seed: int = 0) -> dict:
 
 
 def merged(reports: list[dict]) -> dict:
-    """Several reports of the same size as one, for the list of known failures: the modes and the relations may be measured apart."""
-    if len({r["seed"] for r in reports}) != 1 or len({(f["family"], f["distinct"] + f["idle"]) for r in reports for f in r["families"]}) != len({f["family"] for r in reports for f in r["families"]}):
+    """Several reports of the same size as one, for the list of known failures: the modes and the relations may be measured apart.
+    A report of relations alone may have another seed. Its pairs are added where the first seed broke none, so that a relation
+    that breaks once in hundreds of pairs is on the list too."""
+    main = next(r["seed"] for r in reports if r["families"])
+    if len({r["seed"] for r in reports if r["families"]}) != 1 or len({(f["family"], f["distinct"] + f["idle"]) for r in reports for f in r["families"]}) != len({f["family"] for r in reports for f in r["families"]}):
         raise ValueError("the reports are not of the same size and seed")
+    others, reports = [r for r in reports if r["seed"] != main], [r for r in reports if r["seed"] == main]
     out = {**next(r for r in reports if r["families"]), "measured": min(r["measured"] for r in reports), "families": [], "relations": []}
     for key, name in (("families", "family"), ("relations", "relation")):
         lines = [line for r in reports for line in r.get(key) or []]
         if len({(x[name], x["reruns"], x["rules"]) for x in lines}) != len(lines):
             raise ValueError(f"two reports measure the same {key}")
         out[key] = lines
+    for r in others:
+        for x in r["relations"]:
+            line = next(y for y in out["relations"] if all(x[k] == y[k] for k in ("relation", "reruns", "rules")))
+            if not line["broken"]:
+                k, n = x["broken"], line["pairs"] + x["pairs"]
+                line |= {"broken": k, "pairs": n, "rate": _share(k, n), "at_most": round(bounds.upper(k, n), 4), "met": line["met"] and x["met"]}
     return out
 
 

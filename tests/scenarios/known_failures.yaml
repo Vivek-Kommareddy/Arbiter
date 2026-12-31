@@ -1339,6 +1339,14 @@ relations:
   broken: 7
   pairs: 200
   at_most: 0.0647
+- relation: figure_reformatted
+  criterion: '5'
+  reruns: false
+  rules: current
+  rate: 0.0025
+  broken: 1
+  pairs: 400
+  at_most: 0.0118
 - relation: fault_removed
   criterion: '5'
   reruns: false
@@ -1379,6 +1387,14 @@ relations:
   broken: 7
   pairs: 200
   at_most: 0.0647
+- relation: figure_reformatted
+  criterion: '5'
+  reruns: true
+  rules: current
+  rate: 0.0025
+  broken: 1
+  pairs: 400
+  at_most: 0.0118
 - relation: fault_removed
   criterion: '5'
   reruns: true
@@ -1419,6 +1435,14 @@ relations:
   broken: 6
   pairs: 200
   at_most: 0.0583
+- relation: figure_reformatted
+  criterion: '5'
+  reruns: false
+  rules: v2
+  rate: 0.0025
+  broken: 1
+  pairs: 400
+  at_most: 0.0118
 - relation: fault_removed
   criterion: '5'
   reruns: false
@@ -1459,6 +1483,14 @@ relations:
   broken: 6
   pairs: 200
   at_most: 0.0583
+- relation: figure_reformatted
+  criterion: '5'
+  reruns: true
+  rules: v2
+  rate: 0.0025
+  broken: 1
+  pairs: 400
+  at_most: 0.0118
 - relation: fault_removed
   criterion: '5'
   reruns: true
