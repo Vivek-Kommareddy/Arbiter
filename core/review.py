@@ -11,8 +11,7 @@ from core.log import activity, setting
 
 
 def _written_reason(reason: str) -> None:
-    if len((reason or "").strip()) < 10:
-        raise ValueError("a written reason of at least 10 characters is required")
+    privacy.reason_given(reason)
 
 
 def _judge(store, current: dict, reviewer: str, outcome: str, note: str) -> None:
@@ -47,15 +46,12 @@ def _overturn(store, case: dict, current: dict, reviewer: str, note: str, verdic
             activity(store, reviewer, "precedent.corrected" if others else "precedent.retired", p["precedent_id"], {"case_id": case["case_id"], "why": "the verdict it rests on was overturned"})
 
 
-OPEN_FIX = ("drafted", "proving", "awaiting_approval", "approved")
-
-
 def _draft_again(store, case_id: str, by: str, why: str, state: str = "act") -> None:
-    """Send the case back to be drafted again. What was drafted before is history: what has not left is withdrawn, and a
-    fix that is being sent, or was sent, stays on record as it is."""
-    for fix in store.select("fixes", {"case_id": case_id, "state": ("in", list(OPEN_FIX))}):
-        if fix["type"] != "recall_notice":
-            store.claim("fixes", {"fix_id": fix["fix_id"], "state": fix["state"]}, {"state": "rejected", "reason": f"withdrawn: {why}"}, "decision_token")
+    """Send the case back to be drafted again. What was drafted before is history: what has not left is withdrawn, approved
+    or not, and a fix that is being sent, or was sent, stays on record as it is. A notice that takes an answer back stays
+    for as long as the verdict says that the answer was wrong."""
+    now = approvals.current_verdict(store, case_id) or {}
+    approvals.withdraw_unsent(store, case_id, by, why, keep=("recall_notice",) if now.get("verdict") in approvals.WRONG else ())
     case = store.get("cases", case_id)
     activity(store, by, "case.reopened", case_id, {"by_a_person": True, "why": why})
     set_state(store, case_id, state, by, note=why, closed_at=None, reopened=(case["reopened"] or 0) + 1, reopened_at=util.iso())
@@ -87,13 +83,15 @@ def review(store, cfg, platform, case_id: str, reviewer: str, outcome: str, reas
         _judge(store, current, reviewer, "confirmed", note)
         activity(store, reviewer, "verdict.confirmed", case_id, {"verdict": current["verdict"], "reason": note})
     learning.absorb(store, cfg, case_id)         # a person's ruling is what the system learns from
-    for fix in store.select("fixes", {"case_id": case_id, "type": "follow_up", "state": ("in", ["drafted", "awaiting_approval"])}):     # an unanswered follow-up question is withdrawn
-        store.claim("fixes", {"fix_id": fix["fix_id"], "state": fix["state"]}, {"state": "rejected", "reason": "withdrawn: the case was reviewed"}, "decision_token")
-    refused = [f for f in current_fixes(store, case_id) if f["state"] == "rejected" and not str(f["reason"] or "").startswith("withdrawn:")]
+    approvals.withdraw_unsent(store, case_id, reviewer, "the case was reviewed", types=("follow_up",))      # an unanswered follow-up question
+    current_ones = current_fixes(store, case_id)
+    refused = [f for f in current_ones if f["state"] == "rejected" and not str(f["reason"] or "").startswith("withdrawn:")]
     sent_back = refused and all(str(f["reason"] or "").startswith("sent back (") for f in refused)
     if outcome == "closed_no_action" or (refused and not sent_back and outcome == "confirmed"):
+        if outcome == "closed_no_action":
+            approvals.withdraw_unsent(store, case_id, reviewer, "the case was closed without further action", keep=("recall_notice",))
         set_state(store, case_id, "close", reviewer, note="closed by a reviewer without further action")
-    elif refused:           # the draft was sent back, or it answered a verdict that has just been corrected
+    elif refused or (outcome == "overturned" and current_ones):           # the draft was sent back, or it answered a verdict that has just been corrected
         _draft_again(store, case_id, reviewer, "the reviewer asked for a new draft")
     else:
         set_state(store, case_id, "act", reviewer)

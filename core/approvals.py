@@ -11,6 +11,10 @@ Two modes, chosen by an admin for each fix type:
 A decision is a claim on the row (`store.claim`): of two people who decide at the same moment one succeeds and the
 other is told who did. The decision is about one exact text, by its digest. That digest is checked again just before
 sending, so a text that differs from the one approved never leaves.
+
+The decision is written to the append-only log before it is taken (`fix.deciding`) and confirmed there afterwards. A
+fix whose decision is not in the log does not leave, and an approval of one verdict does not send a fix once the case
+has another.
 """
 from __future__ import annotations
 
@@ -24,10 +28,13 @@ from board.schema import DECISIONS
 from core import controls, duties, privacy, truth, util
 from core.config import effective
 from core.store import WriteConflict
-from core.log import activity, change_setting, setting
+from core.log import activity, change_setting, digest_of, setting
 
 PROVABLE = ("ontology_page", "agent_instruction", "clarification_rule")
 DONE = ("handed_off", "watching", "confirmed")
+UNSENT = ("drafted", "proving", "awaiting_approval", "approved")
+TELLING = ("follow_up", "recall_notice", "reply", "explanation")        # what is said to a person. The rest is about the cause
+WRONG = ("ai_wrong", "data_wrong")                                      # the verdicts under which an answer is taken back
 TERMINAL = DONE + ("rejected", "reverted", "failed")
 MIN_REASON = 10
 
@@ -68,7 +75,7 @@ def did_not_hold(store, case_id: str) -> list[dict]:
     if not back:        # a person who reopened it corrected the verdict or the draft: that says nothing about whether a fix held
         return []
     return [f for f in store.select("fixes", {"case_id": case_id, "state": ("in", list(DONE))}, order="handed_off_at asc")
-            if f["type"] not in ("follow_up", "recall_notice", "reply", "explanation") and f["handed_off_at"] and f["handed_off_at"] < back[0]["time"]]
+            if f["type"] not in TELLING and f["handed_off_at"] and f["handed_off_at"] < back[0]["time"]]
 
 
 def auto_checks(store, cfg, fix: dict) -> list[dict]:
@@ -151,9 +158,8 @@ def submit(store, cfg, platform, fix_id: str) -> dict:
         return fix
     activity(store, "desk", "fix.submitted", fix_id, {"type": fix["type"], "mode": mode, "digest": fix["digest"]})
     if mode == "auto" and all(c["ok"] for c in checks):
-        if _settle(store, fix, "approved", "auto", "policy", "Passed by admin policy: " + "; ".join(c["detail"] for c in checks[1:4]),
-                   {"thresholds": {"min_confidence": policy.get("min_confidence")}, "checks": checks}):
-            activity(store, "desk", "fix.auto_approved", fix_id, {"type": fix["type"], "checks": checks})
+        _settle(store, fix, "approved", "auto", "policy", "Passed by admin policy: " + "; ".join(c["detail"] for c in checks[1:4]),
+                {"thresholds": {"min_confidence": policy.get("min_confidence")}, "checks": checks})
         return handoff(store, cfg, platform, fix_id)
     return fix
 
@@ -176,8 +182,7 @@ def decide(store, cfg, platform, fix_id: str, approver: str, decision: str, reas
         raise ApprovalError("a draft is sent back for one of these reasons: " + ", ".join(SENT_BACK))
     if not str(approver or "").strip():
         raise ApprovalError("an approval needs a named person")
-    if len((reason or "").strip()) < MIN_REASON:
-        raise ApprovalError(f"a written reason of at least {MIN_REASON} characters is required")
+    _reason(reason)
     if digest_seen is not None and digest_seen != digest(fix):
         raise AlreadyDecided("the draft has changed since you opened it: read it again before you decide")
     duties.check(store, "fix.decide", fix_id, approver, cfg)
@@ -187,8 +192,6 @@ def decide(store, cfg, platform, fix_id: str, approver: str, decision: str, reas
         if now["state"] == "awaiting_approval":
             raise AlreadyDecided("the draft changed while you were deciding: read it again before you decide")
         raise AlreadyDecided(f"this draft was already decided by {now['approver'] or 'somebody else'} (state: {now['state']})")
-    activity(store, approver, f"fix.{decision}", fix_id, {"type": fix["type"], "reason": note, "digest": digest(fix), "approval_id": store.get("fixes", fix_id)["decision_token"],
-                                                          **({"sent_back": sent_back} if sent_back else {})})
     if decision == "approved":
         return handoff(store, cfg, platform, fix_id)
     if decision == "sent_back":
@@ -200,51 +203,165 @@ def decide(store, cfg, platform, fix_id: str, approver: str, decision: str, reas
     return store.get("fixes", fix_id)
 
 
+def _reason(text) -> None:
+    try:
+        privacy.reason_given(text, MIN_REASON)
+    except ValueError as exc:
+        raise ApprovalError(str(exc)) from None
+
+
 def _settle(store, fix, decision, mode, approver, reason, policy=None, opened=None) -> bool:
-    """Take the decision for exactly this text, once. False when somebody else decided, or the text moved, first."""
-    token = util.new_id("apr")
+    """Take the decision for exactly this text, once. False when somebody else decided, or the text moved, first.
+
+    The log hears of it first: were it told afterwards only, a write that failed there would leave a decision that nothing
+    shows. The entry of somebody who came second is taken back by another one."""
+    token, verdict = util.new_id("apr"), current_verdict(store, fix["case_id"]) or {}
+    activity(store, approver, DECIDING, fix["fix_id"], {"approval_id": token, "decision": decision, "mode": mode, "type": fix["type"], "digest": digest(fix), "reason": reason,
+                                                        **{k: verdict.get(k) for k in ("verdict", "sub_cause", "confidence")},
+                                                        **({"sent_back": policy["sent_back"]} if decision == "sent_back" else {})})
     state = "approved" if decision == "approved" else "rejected"
     said = reason if decision != "sent_back" else f"sent back ({policy['sent_back']}): {reason}"
     here = {"fix_id": fix["fix_id"], "state": "awaiting_approval", **{k: fix[k] for k in ("type", "title", "target", "draft", "patch", "proof")}}
     if not store.claim("fixes", here, {"state": state, "mode": mode, "approver": approver, "reason": said, "decided_at": util.iso(), "decision_token": token,
                                        "digest": digest(fix)}, "decision_token"):
+        activity(store, approver, NOT_DECIDED, fix["fix_id"], {"approval_id": token})
         return False
-    _record(store, fix, decision, mode, approver, reason, policy, token, opened)
+    _record(store, fix, decision, mode, approver, reason, policy, token, verdict, opened)
     return True
 
 
-def _record(store, fix, decision, mode, approver, reason, policy, approval_id, opened=None) -> None:
-    """What was decided, by whom, on which text. The row's id is the token on the fix, so it is written once."""
-    verdict = current_verdict(store, fix["case_id"]) or {}
+def _record(store, fix, decision, mode, approver, reason, policy, approval_id, verdict: dict, opened=None) -> None:
+    """What was decided, by whom, on which text and under which verdict. The row's id is the token on the fix, so it is written once. The log then
+    gets the decision with the fingerprint of the whole row, so that no later change to the row goes unseen."""
     store.insert_absent("approvals", [{
         "approval_id": approval_id, "fix_id": fix["fix_id"], "case_id": fix["case_id"], "decision": decision,
         "mode": mode, "approver": approver, "reason": reason, "policy": policy,
         # The digest stands for the text. The text itself stays on the fix: this table can never be erased from.
         "shown": {"type": fix["type"], "target": fix["target"], "draft_chars": len(fix["draft"] or ""),
-                  "proof": {k: v for k, v in (fix.get("proof") or {}).items() if k in ("status", "reason", "failing", "benchmark")}, "verdict": verdict.get("verdict"), "confidence": verdict.get("confidence")},
+                  "proof": {k: v for k, v in (fix.get("proof") or {}).items() if k in ("status", "reason", "failing", "benchmark")}, "verdict": verdict.get("verdict"), "sub_cause": verdict.get("sub_cause"), "confidence": verdict.get("confidence")},
         "time": util.iso(), "digest": digest(fix), "opened": opened}])
+    _confirm(store, store.get("approvals", approval_id), fix["type"])
+
+
+# In the log: what is about to be decided, what became of it, and an attempt that came second.
+DECIDING, NOT_DECIDED = "fix.deciding", "fix.not_decided"
+DECIDED = {"fix.approved": "approved", "fix.auto_approved": "approved", "fix.rejected": "rejected", "fix.sent_back": "sent_back"}
+
+
+def fingerprint(row: dict) -> str:
+    """Of one row of `approvals`. A column added to the table later does not change it."""
+    return digest_of({k: v for k, v in row.items() if v is not None})
+
+
+def _confirm(store, row: dict, ftype: str | None) -> None:
+    auto, policy = row["mode"] == "auto", row["policy"] or {}
+    activity(store, "desk" if auto else row["approver"], "fix.auto_approved" if auto else f"fix.{row['decision']}", row["fix_id"],
+             {"type": ftype, "digest": row["digest"], "approval_id": row["approval_id"], "record": fingerprint(row),
+              **({"checks": policy.get("checks")} if auto else {"reason": row["reason"]}), **({"sent_back": policy["sent_back"]} if policy.get("sent_back") else {})})
+
+
+def _logged(store, fix_ids: list[str], since: str | None = None) -> dict[str, dict]:
+    """What the log says about each decision, by its id: {"said": entry, "void": bool, "confirmed": bool}."""
+    out: dict[str, dict] = {}
+    where = {"action": ("in", [DECIDING, NOT_DECIDED, *DECIDED]), **({"subject": ("in", fix_ids)} if fix_ids else {}), **({"time": (">=", since)} if since else {})}
+    for a in store.select("activity_log", where, order="time asc"):
+        d = a["detail"] or {}
+        if d.get("approval_id"):
+            e = out.setdefault(d["approval_id"], {"said": None, "void": False, "confirmed": False})
+            e["void"] = e["void"] or a["action"] == NOT_DECIDED
+            e["confirmed"] = e["confirmed"] or a["action"] in DECIDED
+            if a["action"] == DECIDING or (a["action"] in DECIDED and e["said"] is None):
+                e["said"] = {"fix_id": a["subject"], "decision": d.get("decision") or DECIDED.get(a["action"]), "digest": d.get("digest"), "by": a["actor"], "time": a["time"], **d}
+    return out
+
+
+def _late(store, fix, token: str, said: dict) -> None:
+    """The record of a decision, from what the log said before it was taken."""
+    _record(store, fix, said["decision"], said.get("mode") or fix["mode"], said["by"] if said.get("mode") else fix["approver"], said.get("reason"),
+            {"written_later": True, **({"sent_back": said["sent_back"]} if said.get("sent_back") else {})}, token, said)
+
+
+def finish_records(store) -> int:
+    """Decisions whose record was cut off by a failed write: the approvals row and the closing log entry are made from what
+    the log said first. Only recent ones are looked at; `verify_audit` compares everything."""
+    now, n = util.now(), 0
+    for token, e in _logged(store, [], util.iso(now - timedelta(days=2))).items():
+        said = e["said"]
+        if e["confirmed"] or e["void"] or not said or said["time"] > util.iso(now - timedelta(minutes=2)):
+            continue
+        row, fix = store.get("approvals", token), store.get("fixes", said["fix_id"])
+        if row is None and fix and fix["decision_token"] == token and digest(fix) == said["digest"]:
+            _late(store, fix, token, said)
+        elif row is not None:
+            _confirm(store, row, fix and fix["type"])
+        else:
+            continue            # it was never taken, or its fix has moved on since: the first entry stays as the only trace
+        n += 1
+    return n
 
 
 def may_leave(store, fix: dict) -> str | None:
-    """Why an approved fix may not be sent after all, or None. The text must be the approved one, letter for letter."""
+    """Why an approved fix may not be sent after all, or None. The text must be the approved one, letter for letter, and
+    the approval must be in the log: a row in `approvals` alone is something anybody who can write there can make."""
     token = fix.get("decision_token")
-    row = store.get("approvals", token) if token else None
-    if row is None:
-        if not token or not fix.get("digest"):
-            return "no approval is on record for it"
-        if fix["digest"] != digest(fix):
-            return "its text is not the text that was approved"
-        # The decision was taken and its record was lost on the way: the fix's own row says who, when and on which text.
-        _record(store, fix, "approved", fix["mode"], fix["approver"], fix["reason"], {"written_later": True}, token)
+    logged = _logged(store, [fix["fix_id"]]).get(token) if token else None
+    said = logged["said"] if logged and not logged["void"] else None
+    if said is None or said["decision"] != "approved":
+        return "no approval is on record for it"
+    if said["digest"] != digest(fix):
+        return "its text is not the text that was approved"
+    row = store.get("approvals", token)
+    if row is None:         # the decision was taken and its record was lost on the way: the log says who, when and on which text
+        _late(store, fix, token, said)
+        row = store.get("approvals", token)
     elif row["fix_id"] != fix["fix_id"] or row["decision"] != "approved":
         return "no approval is on record for it"
     elif row["digest"] != digest(fix):
         return "its text is not the text that was approved"
     if identifiers(fix["title"]) or identifiers(fix["draft"]):
         return "its text holds something that identifies a person"
-    if fix["type"] in ("reply", "explanation") and truth.check(fix["draft"], facts(store, fix)) is False:
+    shown, now = row["shown"] or {}, current_verdict(store, fix["case_id"]) or {}
+    if fix["type"] == "recall_notice" and shown.get("verdict") and (shown["verdict"], shown.get("sub_cause")) != (now.get("verdict"), now.get("sub_cause")):
+        return "the verdict was corrected after it was approved, and the notice names the cause"
+    if fix["type"] in ("reply", "explanation", "recall_notice") and truth.check(fix["draft"], facts(store, fix)) is False:
         return "what it says is not true now"
     return None
+
+
+def overtaken(store, fix: dict) -> str | None:
+    """Why an approved fix has nothing left to say, or None: the case has another verdict than the one it was approved
+    under, or the fix a reply reports was taken back. It is withdrawn; nobody has to read it again."""
+    shown = (store.get("approvals", fix["decision_token"]) or {}).get("shown") or {} if fix.get("decision_token") else {}
+    if shown.get("verdict"):
+        now = current_verdict(store, fix["case_id"]) or {}
+        if fix["type"] == "recall_notice":
+            changed = now.get("verdict") not in WRONG
+        else:
+            changed = now.get("verdict") != shown["verdict"] or ("sub_cause" in shown and now.get("sub_cause") != shown["sub_cause"])
+        if changed:
+            return "the verdict it was approved under was corrected"
+    if fix["type"] == "reply":
+        about = [f for f in store.select("fixes", {"case_id": fix["case_id"]}, order="created_at asc") if f["type"] not in TELLING]
+        if about and about[-1]["state"] == "reverted" and fix["created_at"] <= (about[-1]["handed_off_at"] or ""):
+            return "the fix it announced was rolled back"
+    return None
+
+
+def withdraw(store, fix: dict, by: str, why: str) -> bool:
+    """Take back something that has not been sent. False when it has moved on, for instance because it is being sent."""
+    if not store.claim("fixes", {"fix_id": fix["fix_id"], "state": fix["state"], "decision_token": fix["decision_token"]}, {"state": "rejected", "reason": f"withdrawn: {why}", "handoff_ref": None}, "decision_token"):
+        return False
+    activity(store, by, "fix.withdrawn", fix["fix_id"], {"why": why, "was": fix["state"], "approval_id": fix["decision_token"]})
+    rid = (fix.get("undo") or {}).get("recall_id") if fix["type"] == "recall_notice" else None
+    if rid:
+        store.update("recalls", {"recall_id": rid, "state": "awaiting_signoff"}, {"state": "withdrawn"})
+    return True
+
+
+def withdraw_unsent(store, case_id: str, by: str, why: str, types=None, keep=()) -> int:
+    """Everything of a case that has not left, approved or not. `types` and `keep` narrow it down."""
+    return sum(withdraw(store, f, by, why) for f in store.select("fixes", {"case_id": case_id, "state": ("in", list(UNSENT))})
+               if (types is None or f["type"] in types) and f["type"] not in keep)
 
 
 def facts(store, fix: dict) -> dict:
@@ -265,17 +382,18 @@ def _back_to_the_desk(store, fix: dict, state: str, why: str) -> dict:
     return store.get("fixes", fix["fix_id"])
 
 
-SURE = ("NotConfigured", "ConnectionRefusedError", "ConnectionError", "gaierror")
+SURE = ("NotConfigured", "ConnectionRefusedError", "ConnectionError", "gaierror")      # nothing was sent, or nobody was there to take it
 
 
 def _never_arrived(exc: BaseException) -> bool:
     """Whether a failed send is known not to have reached its target. Anything else, a timeout above all, may have been
-    delivered: nobody but a person who looks at the target can tell."""
-    if hasattr(exc, "code") and isinstance(exc.code, int):              # the target answered, and refused
-        return 400 <= exc.code < 500 and exc.code != 408
-    if type(exc).__name__ == "Unavailable":
-        return str(exc) in ("HTTP 429", "HTTP 503")                     # turned away at the door
-    return type(exc).__name__ in SURE
+    delivered: nobody but a person who looks at the target can tell. An answer of the target, 503 or 409 alike, is no
+    proof either: the connector may have tried more than once, and only the last answer is seen here. A connector that
+    knows says so with `maybe_applied`."""
+    if "HTTP 409" in str(exc) or getattr(exc, "code", None) == 409:     # "I have that already" is the answer to a second delivery
+        return False
+    known = getattr(exc, "maybe_applied", None)
+    return known is False if known is not None else type(exc).__name__ in SURE
 
 
 def handoff(store, cfg, platform, fix_id: str) -> dict:
@@ -286,6 +404,8 @@ def handoff(store, cfg, platform, fix_id: str) -> dict:
         return fix
     if not cfg.flag("outbound") or controls.halted(store):
         return fix    # approved and held: it leaves when outbound is switched on
+    if _overtaken(store, fix):
+        return store.get("fixes", fix_id)
     why = may_leave(store, fix)
     if why:
         return _back_to_the_desk(store, fix, "approved", why)
@@ -304,6 +424,8 @@ def handoff(store, cfg, platform, fix_id: str) -> dict:
     if not mine:
         return fix
     # The row is read again after the claim, and this copy is what is sent: a change made in between is found here.
+    if fix["state"] == "sending" and _overtaken(store, fix):
+        return store.get("fixes", fix_id)
     why = may_leave(store, fix) if fix["state"] == "sending" else None
     if why:
         return _back_to_the_desk(store, fix, "sending", why)
@@ -331,6 +453,13 @@ def handoff(store, cfg, platform, fix_id: str) -> dict:
     return _sent(store, cfg, fix, sent)
 
 
+def _overtaken(store, fix: dict) -> bool:
+    why = overtaken(store, fix)
+    if why and withdraw(store, fix, "outbound", why):
+        nudge(store, fix["case_id"])
+    return bool(why)
+
+
 def _look_at_the_target(store, fix: dict, error: str) -> dict:
     """The send ended without an answer. It may have arrived, so nothing sends it again: a person looks and says."""
     fix_id = fix["fix_id"]
@@ -345,8 +474,7 @@ def at_target(store, cfg, platform, fix_id: str, by: str, found: bool, reason: s
     fix = store.get("fixes", fix_id)
     if found is not True and found is not False:
         raise ApprovalError("say whether the fix is at the target: true or false")
-    if len((reason or "").strip()) < MIN_REASON:
-        raise ApprovalError(f"a written reason of at least {MIN_REASON} characters is required")
+    _reason(reason)
     if not fix or not (fix["state"] == "check_at_target" or (fix["state"] == "failed" and fix["handoff_ref"] == "interrupted")):
         raise AlreadyDecided("only a fix whose delivery is in doubt can be settled this way")
     note, was = privacy.staff_text(store, fix_id, by, reason), fix["state"]
@@ -415,6 +543,7 @@ def retry_handoff(store, cfg, platform, fix_id: str, by: str, reason: str = "") 
 def release_held(store, cfg, platform) -> int:
     """Approved fixes that waited for outbound to be switched on, and failed sends that may be tried again."""
     n, cfg = 0, effective(cfg, store)
+    finish_records(store)
     if cfg.flag("outbound") and not controls.halted(store):
         for fix in store.select("fixes", {"state": "failed"}):
             tries = int((fix.get("undo") or {}).get("handoff_tries") or 0)
@@ -459,6 +588,8 @@ def rollback(store, cfg, platform, fix_id: str, by: str, reason: str) -> dict:
     # person is told plainly that the change must be undone at the target by hand.
     store.update("fixes", {"fix_id": fix_id}, {"state": "reverted", "undo": {**(fix.get("undo") or {}), "undone_at_target": undone}})
     activity(store, by, "fix.rolled_back", fix_id, {"reason": reason, "undone_at_target": undone})
+    if fix["type"] not in TELLING:          # a reply that says it was made would no longer be true
+        withdraw_unsent(store, fix["case_id"], by, "the fix it announced was rolled back", types=("reply",))
     case = store.get("cases", fix["case_id"])
     if case and case["state"] in ("prove", "close", "learn"):       # the problem is open again: a person decides what follows
         from board.cases import set_state

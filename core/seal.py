@@ -9,8 +9,10 @@ reads, never the app: whoever can write the tables can therefore change a row or
 
 What this does not show, and why (docs/security.md):
   * a change made before a row was sealed: a row is sealed about an hour after it is written;
-  * the newest seals removed together with the rows they cover. The head that every run prints is kept in the job's
-    output, outside these tables. Give an earlier one as `expect_head` to check that it is still there.
+  * the newest seals removed, or all of them, by somebody who may write the table `seals`: what is left is a whole, shorter
+    chain. Only a record outside these tables shows that. Set ARBITER_SEAL_HEADS to a folder that the seal identity alone
+    may write, such as a volume: every run leaves the newest head there, and both jobs then refuse a chain that lacks one.
+    Without it the result says so (`head_kept_outside`), and an earlier head from a job's output can be given as `expect_head`.
 UNTESTED in a workspace (docs/untested.md U47).
 """
 from __future__ import annotations
@@ -19,6 +21,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 from datetime import timedelta
 from difflib import SequenceMatcher
 
@@ -26,6 +29,7 @@ from board.schema import TABLES
 from core import util
 
 KEY_ENV = "ARBITER_SEAL_KEY"
+HEADS_ENV = "ARBITER_SEAL_HEADS"
 TABLE = "activity_log"
 ROWS_PER_SEAL = 200
 SETTLE_MINUTES = 60         # a row is written after its time was taken; one that is still on its way is not called an insertion
@@ -81,6 +85,22 @@ def _rows(store, after: str, until: str | None = None, page: int = 5000):
         seen = {r["activity_id"] for r in got if r["time"] == since} | {r["activity_id"] for r in new if r["time"] == since}
 
 
+def _heads() -> list[str] | None:
+    """The heads kept outside the tables, one empty file for each, named by it. None when no folder is set."""
+    folder = os.environ.get(HEADS_ENV, "").strip()
+    if not folder:
+        return None
+    os.makedirs(folder, exist_ok=True)
+    return [n.partition("-")[2] for n in sorted(os.listdir(folder)) if re.fullmatch(r"\d{8}-[0-9a-f]{64}", n)]
+
+
+def _keep_head(number: int, head: str) -> None:
+    kept = _heads()
+    if kept is not None and head not in kept:
+        with open(os.path.join(os.environ[HEADS_ENV].strip(), f"{number:08d}-{head}"), "x"):
+            pass
+
+
 def _chain(store) -> list[dict]:
     """The seals in the order they were made: each one's place comes after the one before."""
     return sorted(store.select("seals", {"table_name": TABLE}), key=lambda s: (s["last_id"] or "", s["sealed_at"] or "", s["seal_id"]))
@@ -92,6 +112,8 @@ def seal(store, cfg, settle_minutes: float = SETTLE_MINUTES, rows_per_seal: int 
     key, seals = _key(cfg), _chain(store)
     if seals and not _whole(key, seals[-1]):
         raise RuntimeError("the newest seal does not carry a valid signature: run verify_audit and find out why before sealing again")
+    if set(_heads() or []) - {_head(s) for s in seals}:
+        raise RuntimeError("a head kept outside the tables is no longer in the chain, so seals were removed: run verify_audit and find out why before sealing again")
     after, previous = (seals[-1]["last_id"], _head(seals[-1])) if seals else ("", FIRST)
     until = util.iso(util.now() - timedelta(minutes=settle_minutes)) + " ~"
     made, batch, covered = 0, [], 0
@@ -110,7 +132,9 @@ def seal(store, cfg, settle_minutes: float = SETTLE_MINUTES, rows_per_seal: int 
             batch = []
     if batch:
         close()
-    return {"sealed_rows": covered, "seals_made": made, "head": previous, "seals": len(seals) + made}
+    if seals or made:
+        _keep_head(len(seals) + made, previous)
+    return {"sealed_rows": covered, "seals_made": made, "head": previous, "seals": len(seals) + made, "head_kept_outside": _heads() is not None}
 
 
 def _head(s: dict) -> str:
@@ -170,12 +194,14 @@ def _verify(store, key: bytes, expect_head: str | None) -> dict:
         held = next(log, None)
     for r in store.select(TABLE, {"time": None}, columns=["activity_id"], limit=200):
         problems.append({"seal": None, "number": None, "what": "row_added", "where": r["activity_id"], "detail": "this row has no time: Arbiter never writes one"})
-    if expect_head and expect_head not in [_head(s) for s in seals]:
-        problems.append({"seal": None, "number": None, "what": "seals_removed", "where": expect_head, "detail": "a head recorded earlier is no longer in the chain"})
+    outside = _heads()
+    for head in sorted({expect_head, *(outside or [])} - {None, ""} - {_head(s) for s in seals}):
+        problems.append({"seal": None, "number": None, "what": "seals_removed", "where": head, "detail": "a head recorded earlier is no longer in the chain"})
     out = {"ok": not problems, "problems": problems[:200], "problem_count": len(problems), "seals": len(seals), "rows_checked": checked, "not_sealed_yet": open_rows,
            "oldest_not_sealed": oldest_open, "head": previous if seals else None, "since": seals[0]["first_id"].split(" ")[0] if seals and seals[0]["first_id"] else None,
-           "decisions": _decisions(store),
-           "covers": "Rows written before the first seal were sealed as they stood then. A change made earlier than that cannot be shown."}
+           "decisions": _decisions(store), "head_kept_outside": outside is not None,
+           "covers": "Rows written before the first seal were sealed as they stood then. A change made earlier than that cannot be shown."
+                     + ("" if outside is not None else f" No head is kept outside the tables ({HEADS_ENV}): that the newest seals were removed cannot be shown either.")}
     wrong = out["decisions"].get("problems") or []
     out["ok"] = out["ok"] and not wrong
     return out
@@ -212,21 +238,54 @@ def _differences(rows: list[dict], have: list[str], want: list[str], after: str,
 
 
 def _decisions(store) -> dict:
-    """The approvals table against the sealed log: every decision a person took is in both, about the same text."""
+    """The approvals table against the sealed log, both ways: every decision a person or the policy took is in both, about the
+    same text and with the same words, and nothing was sent that nobody approved."""
+    from core import approvals
     try:
-        rows = {a["approval_id"]: a for a in store.select("approvals", columns=["approval_id", "fix_id", "decision", "approver", "digest", "mode"])}
+        rows = {a["approval_id"]: a for a in store.select("approvals")}
     except Exception as exc:        # the seal identity needs SELECT on `approvals` for this part (board/grants.py)
         return {"checked": None, "why_not": type(exc).__name__}
-    problems, n = [], 0
-    for a in store.select(TABLE, {"action": ("in", ["fix.approved", "fix.rejected", "fix.sent_back"])}, order="time asc"):
-        d = a["detail"] or {}
-        if not d.get("approval_id"):
+    problems, said, void, n, first = [], {}, set(), 0, None
+    wrong = lambda what, where, detail: problems.append({"what": what, "where": where, "detail": detail})      # noqa: E731
+    who = lambda a: "policy" if a["action"] == "fix.auto_approved" else a["actor"]      # noqa: E731
+    for a in store.select(TABLE, {"action": ("in", [approvals.DECIDING, approvals.NOT_DECIDED, *approvals.DECIDED])}, order="time asc"):
+        d, token = a["detail"] or {}, (a["detail"] or {}).get("approval_id")
+        if not token:
             continue                # written before decisions carried their id
+        if a["action"] == approvals.NOT_DECIDED:
+            void.add(token)
+            continue
+        decision = d.get("decision") or approvals.DECIDED.get(a["action"])
+        if a["action"] == approvals.DECIDING:
+            first = first or a["time"]
+            said.setdefault(token, (a, {**d, "decision": decision}))
+            continue
         n += 1
-        row = rows.get(d["approval_id"])
-        if row is None or (row["fix_id"], "fix." + row["decision"], row["approver"], row["digest"]) != (a["subject"], a["action"], a["actor"], d.get("digest")):
-            problems.append({"what": "decision_missing" if row is None else "decision_changed", "where": d["approval_id"], "detail": f"the approvals table does not agree with log entry {a['activity_id']}"})
-    return {"checked": n, "problems": problems}
+        row = rows.get(token) or store.get("approvals", token)          # it may have been written since the table was read
+        if row is None:
+            wrong("decision_missing", token, f"the approvals table does not agree with log entry {a['activity_id']}")
+            continue
+        # An entry that reconciliation wrote late carries neither digest: then who, what and which fix must agree.
+        agrees = (row["fix_id"], row["decision"], row["approver"]) == (a["subject"], decision, who(a)) and (d.get("recorded_late") or row["digest"] == d.get("digest"))
+        if not agrees or (d.get("record") and d["record"] != approvals.fingerprint(row)):
+            wrong("decision_changed", token, f"the approvals table does not agree with log entry {a['activity_id']}")
+        said.setdefault(token, (a, {**d, "decision": decision}))
+    older = 0
+    for token, row in rows.items():
+        entry = said.get(token)
+        if entry is None and row["digest"] is None and (first is None or (row["time"] or "") < first):
+            older += 1              # from before decisions were written to the log first
+        elif entry is None or token in void or (row["fix_id"], row["decision"], row["approver"]) != (entry[0]["subject"], entry[1]["decision"], who(entry[0])) \
+                or (row["digest"] != entry[1].get("digest") and not entry[1].get("recorded_late")):
+            wrong("decision_not_logged", token, "this row of the approvals table has no decision in the log that matches it")
+    for a in store.select(TABLE, {"action": "fix.sent"}, order="time asc"):
+        d = a["detail"] or {}
+        entry = said.get(d.get("approval_id"))
+        if entry is None and (first is None or a["time"] < first):
+            continue
+        if entry is None or d["approval_id"] in void or (entry[1]["decision"], entry[0]["subject"], entry[1].get("digest")) != ("approved", a["subject"], d.get("digest")):
+            wrong("sent_without_approval", a["subject"], f"log entry {a['activity_id']} says it was sent, and no approval of that text is in the log")
+    return {"checked": n, "older_without_digest": older, "problems": problems}
 
 
 def _say(store, out: dict) -> None:
