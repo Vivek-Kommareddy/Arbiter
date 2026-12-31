@@ -628,6 +628,7 @@ def _recovery(store, bucket, by_action) -> None:
     lost = now.get("sent_but_no_longer_on_record") or []
     b.title = "A backup was put back and has not been checked yet" if b.active else "A backup was put back"
     b.cause = (f"Arbiter's tables are as they were at {now.get('made_at')}. {_plural(len(todo), 'approved fix', 'approved fixes')} may already have been delivered and must be checked at the target. " if now else "") + \
+              ("The log since then is missing, so every draft on the approval desk may have been sent as well: look before approving. " if now.get("look_before_approving") else "") + \
               (f"{_plural(len(lost), 'fix', 'fixes')} left after the backup was made and {'is' if len(lost) == 1 else 'are'} no longer on record." if lost else "")
     b.severity, b.why = "critical", "Arbiter is stopped until a person has checked what was sent"
 

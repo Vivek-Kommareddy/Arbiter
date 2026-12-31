@@ -154,8 +154,8 @@ def _verdict(store, cfg, platform, case) -> bool:
 def _issue(store, case, v, reviewer=None, outcome=None, reason=None) -> tuple[str, list]:
     """A verdict as effects: the new row, the older ones closed by name, and the log entry. Returns (verdict_id, effects)."""
     live = store.select("verdicts", {"case_id": case["case_id"], "superseded": False}, columns=["verdict_id", "verdict", "sub_cause", "confidence", "rule", "reviewer", "created_at"])
-    for old in live:        # the same verdict from an attempt at this very step that was cut short: it is on record already
-        if not reviewer and not old["reviewer"] and old["created_at"] >= case["updated_at"] and all(old[k] == v.get(k) for k in ("verdict", "sub_cause", "confidence", "rule")):
+    for old in live:        # the same verdict from an attempt at this step that was cut short: it is on record already
+        if not reviewer and not old["reviewer"] and old["created_at"] >= (case["reopened_at"] or "") and all(old[k] == v.get(k) for k in ("verdict", "sub_cause", "confidence", "rule")):
             return old["verdict_id"], []
     vid = util.new_id("vdt")
     row = {"verdict_id": vid, "case_id": case["case_id"], "verdict": v["verdict"], "sub_cause": v.get("sub_cause"),

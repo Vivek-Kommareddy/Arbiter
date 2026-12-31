@@ -10,6 +10,7 @@ received. So nothing that was approved, or being sent, is sent again by itself:
 * the append-only tables only gain rows, so the log still knows every send made since the copy: such a fix is marked
   as sent;
 * an approved or half-sent fix the log cannot account for becomes `check_at_target`: a person looks, and settles it from the approval desk;
+* where the log itself was lost, every draft still waiting says that it may have been sent already;
 * auto mode is off until an admin turns it on again;
 * the intake checkpoints go back to the time of the copy, so every complaint since is read again.
 
@@ -29,6 +30,7 @@ ACTOR = "backup"
 KEEP = 7                                    # copies kept; the job runs once a day
 SKIPPED = ("spans", "metrics")              # measurements of the running system: they say nothing about any case
 PENDING = ("approved", "sending", "failed")
+MAYBE_SENT = "A backup was put back and the log since then is missing: this may already have been sent. Look at the target before approving it."
 
 
 class RestoreError(ValueError):
@@ -130,7 +132,14 @@ def _settle_sends(store, cfg, made: str) -> dict:
     ask = [f["fix_id"] for f in store.select("fixes", {"state": ("in", list(PENDING))}, columns=["fix_id"])]
     if ask:
         store.update("fixes", {"fix_id": ("in", ask)}, {"state": "check_at_target"})
+    # A draft that waited for a decision may have been approved and sent since. The log would say so, unless it was lost too.
+    last = store.select("activity_log", {"action": ("in", ["pipeline.run", "intake.run"])}, columns=["time"], order="time desc", limit=1)
+    warned = []
+    if not last or last[0]["time"] < util.ago(hours=2):
+        warned = [f["fix_id"] for f in store.select("fixes", {"state": ("in", ["drafted", "awaiting_approval"])}, columns=["fix_id"])]
+        if warned:
+            store.update("fixes", {"fix_id": ("in", warned)}, {"reason": MAYBE_SENT})
     # Fixes written and sent after the copy have no row any more. Their cases will be drafted again, so whoever
     # approves the new draft has to know that the person or the target already received one.
     lost = [i for i in sent if i not in fixes]
-    return {"marked_as_sent": late, "check_at_target": ask, "sent_but_no_longer_on_record": lost}
+    return {"marked_as_sent": late, "check_at_target": ask, "look_before_approving": warned, "sent_but_no_longer_on_record": lost}

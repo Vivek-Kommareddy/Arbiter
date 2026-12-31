@@ -89,7 +89,7 @@ class Down:
     """The platform with some calls failing. `down(name)` says whether a call fails now."""
 
     def __init__(self, platform, down):
-        self.__dict__.update(_platform=platform, _down=down, calls=collections.Counter(), failed=collections.Counter())
+        self.__dict__.update(_platform=platform, _down=down, _began=util._CLOCK_OFFSET, calls=collections.Counter(), failed=collections.Counter())
 
     def __getattr__(self, name):
         target = getattr(self._platform, name)
@@ -103,6 +103,12 @@ class Down:
                 raise Unavailable("injected")
             if name == "ask":
                 self._platform._runs = 0        # the simulated answer varies with the number of the call: fix it, so a repeated step reads the same
+            if name == "asset_health":          # the simulator gives a table's age as of now: here as of the start, so that waiting does not age the evidence
+                now, util._CLOCK_OFFSET = util._CLOCK_OFFSET, self._began
+                try:
+                    return target(*a, **k)
+                finally:
+                    util._CLOCK_OFFSET = now
             return target(*a, **k)
         return call
 
@@ -131,7 +137,10 @@ def people(store, platform, tries: list) -> None:
             tries.append(type(exc).__name__)
         store.down = False
     for f in store.select("fixes", {"state": "awaiting_approval"}):
-        attempt(approvals.decide, store, BASE, platform, f["fix_id"], "approver@example.invalid", "approved", "Proof reviewed and the draft is correct.")
+        if (f["reason"] or "").startswith("A backup was put back") and f["fix_id"] in platform.delivered:       # they read the warning, look, and find it there
+            attempt(approvals.decide, store, BASE, platform, f["fix_id"], "approver@example.invalid", "rejected", "Already at the target, sent before the restore.")
+        else:
+            attempt(approvals.decide, store, BASE, platform, f["fix_id"], "approver@example.invalid", "approved", "Proof reviewed and the draft is correct.")
     doubt = store.select("fixes", {"state": "failed", "handoff_ref": "interrupted"}) + store.select("fixes", {"state": "check_at_target"})
     for f in doubt:             # a person looks at the target, then says what is there
         there = f["fix_id"] in platform.delivered
@@ -202,7 +211,7 @@ def state(store, sent) -> dict:
         "fixes": count(f"{f['type']}|{f['state']}|{(f['proof'] or {}).get('status')}" for f in fixes.values()),
         "sent": count(f"{fixes[i]['type'] if i in fixes else 'gone'}|{n}" for i, n in sent.items()),
         "approvals": count(f"{fixes[a['fix_id']]['type'] if a['fix_id'] in fixes else 'gone'}|{a['decision']}" for a in store.select("approvals")),
-        "recalls": count(f"{r['state']}|{r['impact_tier']}" for r in store.select("recalls")),
+        "recalls": count(f"{state}|{tier}" for _, state, tier in {(r["turn_id"], r["state"], r["impact_tier"]) for r in store.select("recalls")}),      # per answer: two cases may both find it
         "clusters": count(str(c["open"]) for c in store.select("clusters")),
         "precedents": count(f"{p['verdict']}|{p['state']}" for p in store.select("precedents")),
         "benchmark": store.count("benchmark"), "memory": store.count("memory"),
