@@ -265,7 +265,10 @@ class _Work:
                 self.causes.append(Cause("lost_context", self.target, hit[0].experiment if hit else "sql_forensics", derived="none"))
             return
         spoke = any(f["claim"] not in ("skipped", "could_not_check") for f in ctx.findings(agent="context_keeper"))
-        if ctx.asked().turns_used > 1 and not spoke and any(c.sub in ("wrong_time_window", "wrong_filter") for c in self.causes):
+        turn, talk = ctx.turn, ("conversation_id", "person_hash", "time")
+        # A clause from an earlier turn can be left out of a follow-up, and can be kept after a change of subject.
+        earlier = ctx.asked().turns_used > 1 or all(turn.get(k) for k in talk) and bool(ctx.store.select("turns", {**{k: turn[k] for k in talk[:2]}, "time": ("<", turn["time"])}, limit=1))
+        if earlier and not spoke and any(c.sub in ("wrong_time_window", "wrong_filter") for c in self.causes):
             self.whole = False
 
     # -- asking again ------------------------------------------------------------------------------------

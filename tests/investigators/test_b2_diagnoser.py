@@ -2,12 +2,14 @@
 else being left says so; a table is blamed by asking again only when the rates differ. Invented data only."""
 import os
 import random
+from datetime import timedelta
 
 import pytest
 
 from agents.diagnoser import rates
 from agents.diagnoser.agent import Diagnoser
 from board.findings import FindingError, Finding
+from core import util
 from core.platform import Asked, CertifiedRoute, Definition, QuestionContext, Unavailable, Variant
 from test_b2_figures import AT, JULY, JUNE, LINES, OLD, OWN, QUESTION, RIGHT, STATEMENTS, T, WHERE, ran, rows, scene, spec, total, values, wrong
 
@@ -195,6 +197,11 @@ def test_what_the_conversation_lost_is_not_called_a_wrong_period(store, cfg):
     _again(store)
     found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told)], follow=Asked(QUESTION, turns_used=2)))
     assert confidence(found)["wrong_time_window"] < 0.7            # a follow-up, and nobody has said what was lost: a person looks
+    _again(store)
+    ctx = scene(store, cfg, sql, told, [wrong(told)])
+    store.insert("turns", {**store.get("turns", "t1"), "turn_id": "t0", "time": util.iso(AT - timedelta(minutes=5)), "question": "Something else in June"})
+    assert confidence(ran(Diagnoser(), ctx))["wrong_time_window"] < 0.7                         # another subject before it: a period may have been kept
+    store.delete("turns", {"turn_id": "t0"})
 
 
 @pytest.mark.parametrize("error,cause", [("PERMISSION_DENIED: no SELECT on main.sales.orders", "access_gap"), ("TIMEOUT: tool took too long", "tool_error")])

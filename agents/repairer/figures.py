@@ -113,7 +113,7 @@ def columns(r: Reading, table: str) -> set[str]:
     """The columns of one table that the statement's figure uses, or the certified figure's when the statement was not read. Empty: not known."""
     v, out = r.value, set()
     if v is None:
-        if r.route and sqldiff._table(table, r.route.source):
+        if r.route and sqldiff._table(table, r.route.source) and r.route.time_column:       # without it one column in use is missing, and the list may not be used to leave a table out
             out = {r.route.measure, r.route.time_column, *(r.route.filters or {})}
         return {str(c).lower() for c in out if c}
     refs = {ref for ref, t in v.refs.items() if sqldiff._table(t, table)}
