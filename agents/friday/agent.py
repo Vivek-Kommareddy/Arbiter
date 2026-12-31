@@ -222,7 +222,8 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
                                                          "budget": float(cfg.get("budget.case_cost_cap", 8.0))})
     board = ctx.findings()      # read again after each agent that ran, and only then
     worthless = lambda a: not settled and reasoning.EXPERIMENTS[a]["cost"] > 0 and a != "verifier" and not worth.could_matter(  # noqa: E731
-        a, board, rules, ruled, threshold, hold, ctx.failed_turn(), approved, **_about(ctx))
+        a, board, rules, ruled, threshold, hold, ctx.failed_turn(), approved,
+        lambda found, v: _doubted(cfg, belief.with_more(reasoning.observe(found, turn)), v, _broken(found)), **_about(ctx))
     ran: set[str] = set(idle)
     ran_ok: list[str] = []
     while remaining and step < 2 * len(ROSTER):
@@ -284,8 +285,7 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     crossexam.post(store, case_id, findings)
     if not settled:
         told = {a for a in ran_ok if any(v in belief.seen for v in reasoning.EXPERIMENTS[a]["variables"])}
-        broken = any(f["claim"] == "sceptic_test" and f["value"].get("outcome") == "broke" for f in findings)
-        hold += _challenge(store, case_id, belief, [a for a in ROSTER if ROSTER[a].built and a not in told], broken)
+        hold += _challenge(store, case_id, belief, [a for a in ROSTER if ROSTER[a].built and a not in told], _broken(findings))
     decided = engine.decide(findings, rules, precedents=ruled, review_threshold=threshold)
     if not settled:      # a ruling or a shipped fix that covers this case was made by people who saw its evidence
         hold += holds.reasons(findings, decided, approved, **_about(ctx))
@@ -364,7 +364,7 @@ def _challenge(store, case_id: str, belief, open_to_run: list[str], broken: bool
     clears nothing by itself: it is one attempt that failed.
     `open_to_run` are the agents that have settled nothing yet: only their experiments could still tell two causes apart."""
     could_show = ["status"] + [v for a in ROSTER if ROSTER[a].built for v in reasoning.EXPERIMENTS[a]["variables"]]
-    hold, ranked = [], belief.ranked()
+    ranked = belief.ranked()
     leader = ranked[0][0]
     for alt, p_alt in ranked[1:3]:
         if p_alt < 0.05:
@@ -372,18 +372,40 @@ def _challenge(store, case_id: str, belief, open_to_run: list[str], broken: bool
         variable, would = max(((v, max(reasoning.LIKELIHOOD[v], key=lambda o: reasoning.LIKELIHOOD[v][o][alt] - reasoning.LIKELIHOOD[v][o][leader]))
                                for v in could_show), key=lambda vo: reasoning.LIKELIHOOD[vo[0]][vo[1]][alt] - reasoning.LIKELIHOOD[vo[0]][vo[1]][leader])
         asked = messages.post(store, case_id, NAME, "all", "challenge", {"against": leader, "alternative": alt, "p": round(p_alt, 3), "would_show": f"{variable}: {would}"})
-        sep = belief.separates(alt, leader)
-        if sep and sep[2] >= 1.0 and not broken:
+        if sep := _ruled_out(belief, alt, leader, broken):
             messages.post(store, case_id, "board", NAME, "rebuttal", {"outcome": "refuted", "alternative": alt, "by": f"{sep[0]}: {sep[1]}", "log_odds": sep[2]}, reply_to=asked)
         elif needs := belief.would_separate(alt, leader, open_to_run):
             messages.post(store, case_id, "board", NAME, "rebuttal", {"outcome": "untestable", "alternative": alt, "needs": needs}, reply_to=asked)
-            if p_alt >= 0.25:
-                hold.append("alternative_not_ruled_out")
         else:
             messages.post(store, case_id, "board", NAME, "rebuttal", {"outcome": "stands", "alternative": alt}, reply_to=asked)
-            if p_alt >= 0.25:
-                hold.append("alternative_not_ruled_out")
-    return hold
+    return ["alternative_not_ruled_out"] if _still_open(belief, broken) else []
+
+
+def _ruled_out(belief, alternative: str, leader: str, broken: bool) -> tuple | None:
+    """What on the board speaks clearly for the leader and against this alternative, or None."""
+    sep = belief.separates(alternative, leader)
+    return sep if sep and sep[2] >= 1.0 and not broken else None
+
+
+def _still_open(belief, broken: bool) -> bool:
+    """Is one of the two strongest alternatives likely enough to matter, with nothing that rules it out?"""
+    (leader, _), *others = belief.ranked()[:3]
+    return any(p >= 0.25 and not _ruled_out(belief, alt, leader, broken) for alt, p in others)
+
+
+def _broken(findings: list[dict]) -> bool:
+    return any(f["claim"] == "sceptic_test" and f["value"].get("outcome") == "broke" for f in findings)
+
+
+def _agrees(cfg, belief, v: dict) -> bool:
+    """Does the belief go along with the verdict? Unless it is sure of another cause, it does."""
+    top, p = belief.ranked()[0]
+    return top == reasoning.hypothesis_of(v["verdict"], v["sub_cause"]) or reasoning.verdict_of(top)[0] == v["verdict"] and v["verdict"] != "ai_wrong" or p < cfg.threshold("dissent_belief", 0.8)
+
+
+def _doubted(cfg, belief, v: dict, broken: bool) -> bool:
+    """Would the belief send this verdict to a person?"""
+    return _still_open(belief, broken) or not _agrees(cfg, belief, v)
 
 
 def _about(ctx) -> dict:
@@ -397,8 +419,7 @@ def _compare(store, cfg, case, belief, findings, settled, decided: dict | None =
     said = reasoning.hypothesis_of(v["verdict"], v["sub_cause"])
     top, p = belief.ranked()[0]
     hold = []
-    agree = settled or top == said or reasoning.verdict_of(top)[0] == v["verdict"] and v["verdict"] != "ai_wrong" or p < cfg.threshold("dissent_belief", 0.8)
-    if agree:
+    if settled or _agrees(cfg, belief, v):
         messages.post(store, case["case_id"], NAME, "rules", "consensus", {"verdict": v["verdict"], "sub_cause": v["sub_cause"], "rule": v["rule"], "p": round(belief.p.get(said, 0.0), 3)})
     else:
         messages.post(store, case["case_id"], NAME, "reviewer", "dissent", {"rules": said, "belief": top, "p": round(p, 3), "rule": v["rule"]})

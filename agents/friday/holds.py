@@ -17,6 +17,9 @@ from rules import engine
 
 FAR = 100                   # two figures this many times apart
 SHARE = 0.05                # a part of the gap smaller than this is not a cause of its own
+# A cause that shows in another part than its own: the wrong agent reads its own table, an undefined metric is added up some other way.
+ALSO_IN = {"wrong_agent": ("source",), "missing_knowledge": ("measure", "aggregate"), "should_have_asked": ("measure", "aggregate"), "wrong_metric_definition": ("aggregate",),
+           "wrong_aggregation": ("measure",), "lost_context": ("window", "filter", "measure")}
 CLEAR_RATINGS = 6           # a team split read from fewer ratings than this is not clear, unless its test says so
 
 
@@ -34,8 +37,10 @@ def _scale_slip(answer, verified) -> bool:
 
 def _compound(b, v: dict, approved) -> bool:
     """Is there, or could there be, a second cause that acting on this verdict would leave in place?"""
-    if len({p["part"] for p in b.lists.get("gap_part", []) if p.get("part") != "unexplained" and abs(p.get("share") or 0) >= SHARE}) > 1:
-        return v["verdict"] != "unresolved"
+    named = {v["sub_cause"], *(_names(c["cause"]) for c in v["contributing"])}
+    gap = {p["part"] for p in b.lists.get("gap_part", []) if p.get("part") in engine.PART_CAUSES and abs(p.get("share") or 0) >= SHARE}
+    if v["verdict"] != "unresolved" and any(engine.PART_CAUSES[p] not in named and not any(p in ALSO_IN.get(n, ()) for n in named) for p in gap):
+        return True      # a part of the gap that none of the named causes accounts for
     beside, seen, doubts = v["contributing"], engine.departures(b), engine.doubts(b)
     if v["verdict"] == "unresolved":
         return len(beside) > 1
@@ -110,7 +115,7 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
             or _misread(turn or {}, metric, right or wrong) or wrong and "aggregate" not in seen and _scale_slip(wrong.get("answer_value"), wrong.get("verified_value")):
         hold.append("ambiguous_number")
     sick = b.lists.get("source_unhealthy", [])
-    if any(s.get("material") not in ("yes", "no") and (verdict == "data_wrong" or _touches(s, b)) for s in sick) or verdict == "data_wrong" and "source_unhealthy.material" not in b:
+    if any(s.get("material") not in ("yes", "no") and _touches(s, b) for s in sick) or verdict == "data_wrong" and "source_unhealthy.material" not in b:
         hold.append("source_material_unknown")
     if "visibility_scoped.affects" in b:
         hold.append("visibility_scoped")

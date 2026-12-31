@@ -25,6 +25,7 @@ disagrees with the rules.
 """
 from __future__ import annotations
 
+import copy
 import math
 
 from board.schema import CORE_SUB_CAUSES, PROPOSED_SUB_CAUSES, SUB_CAUSES
@@ -273,6 +274,12 @@ class Belief:
             self.p = _normal({h: self.p[h] * self.likelihood(variable, outcome, h) for h in HYPOTHESES})
             self.seen[variable] = outcome
         return self
+
+    def with_more(self, outcomes: dict[str, str]) -> "Belief":
+        """What this belief would become with these outcomes. It stays as it is itself."""
+        other = copy.copy(self)
+        other.p, other.seen = dict(self.p), dict(self.seen)
+        return other.update(outcomes)
 
     def entropy(self, p: dict | None = None) -> float:
         p = p or self.p

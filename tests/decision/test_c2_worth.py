@@ -82,6 +82,8 @@ def test_every_paid_agent_but_the_verifier_has_its_answers_listed_and_each_fits_
 
 
 def test_a_skipped_agent_is_told_why_and_the_verdict_is_the_one_it_would_have_been(make_world, monkeypatch):
+    from fixtures.sim import SimPlatform
+    monkeypatch.setattr(SimPlatform, "_runs", property(lambda self: 0, lambda self, n: None), raising=False)      # the same question gets the same answer in both worlds, however many were asked before it
     runs = {}
     for whole in (False, True):
         with monkeypatch.context() as m:
