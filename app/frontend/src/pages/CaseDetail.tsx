@@ -7,7 +7,7 @@ import { clock, count, day, dec, fig, num, pct, person, units } from "../format"
 import { Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Icon, Meter, Panel, pending, Segmented, StateChip, VerdictChip, When } from "../ui";
 import { agent, cause, codes, say, says, verdictLine, words } from "../words";
 import { Investigation } from "./Agents";
-import { Claims, Decision, Lifecycle, PageHead, Proof, shortId, Watch } from "./common";
+import { Claims, Decision, Lifecycle, PageHead, Proof, shortId, teamName, Watch } from "./common";
 import { EvidenceDossier } from "./Evidence";
 
 /* ---------- a person's part: review, second look, assignment ---------- */
@@ -82,7 +82,7 @@ function Verdict({ data, verdict }: { data: any; verdict: any }) {
         {data.verdicts.length > 1 && <><dt>Earlier</dt><dd>{count(data.verdicts.length - 1, "verdict")} replaced</dd></>}
       </dl>
       {verdict.reviewer ? <Banner tone={verdict.review_outcome === "overturned" ? "warning" : "good"} icon={verdict.review_outcome === "overturned" ? "undo" : "check"}><b>{say("review_outcome", verdict.review_outcome)}</b> by {person(verdict.reviewer)}. {verdict.review_reason}</Banner> : <p className="small faint">No person has read it. Fixed rules gave it, not a model.</p>}
-      {(would || ev?.would_change_note) && <section className="well"><h3>What would change it</h3>{would ? <><ul className="ticks" style={{ margin: "8px 0" }}>{would.changes.map((x: any) => <li key={x.finding_id} className="open"><Icon name="arrow" />{x.sentence}</li>)}</ul><p className="small">{would.sentence}</p></> : <p className="small muted" style={{ marginTop: 6 }}>{ev.would_change_note}</p>}</section>}
+      {(would || ev?.would_change_note) && <section className="well"><h3>What would change it</h3>{would ? <><ul className="ticks" style={{ margin: "8px 0" }}>{would.changes.map((x: any) => <li key={x.finding_id} className="open"><Icon name="arrow" />{x.sentence}</li>)}</ul><p className="small">{would.sentence}</p>{would.others?.length > 0 && <details className="small" style={{ marginTop: 6 }}><summary>Other changes that would</summary>{would.others.map((o: any, i: number) => <p key={i} style={{ marginTop: 4 }}>{typeof o === "string" ? o : o.sentence}</p>)}</details>}</> : <p className="small muted" style={{ marginTop: 6 }}>{ev.would_change_note}</p>}</section>}
     </Glass>);
 }
 /* `verifier.answer_incorrect` or `answer_incorrect` as its sentence */
@@ -97,7 +97,7 @@ function Answer({ r, first }: { r: any; first: any }) {
     <div className="stack">
       <Banner icon={r ? "eye" : "lock"}>{r ? <><b>Restricted.</b> You see the original with your reviewer rights. Opening it is on the record.</> : "This is the cleaned record. The original question, answer and SQL are for reviewers only."}</Banner>
       <dl className="kv"><dt>Question</dt><dd>{x.question}</dd><dt>Answer</dt><dd>{x.answer || <span className="faint">None was recorded</span>}</dd>{r?.error && <><dt>Error</dt><dd className="bad">{r.error}</dd></>}
-        <dt>Asked</dt><dd>{clock(x.time)}{first?.channel ? `, through ${words(first.channel)}` : ""}{first?.team ? `, team ${words(first.team)}` : ""}</dd><dt>Answered by</dt><dd className="mono">{x.agent || "Not known"}</dd>
+        <dt>Asked</dt><dd>{clock(x.time)}{first?.channel ? `, through ${words(first.channel)}` : ""}{first?.team ? `, ${teamName(first.team).toLowerCase()}` : ""}</dd><dt>Answered by</dt><dd className="mono">{x.agent || "Not known"}</dd>
         <dt>Tables cited</dt><dd>{x.cited_assets?.length ? <span className="mono">{x.cited_assets.join(", ")}</span> : <span className="faint">None</span>}</dd>{r?.tools?.length > 0 && <><dt>Tools used</dt><dd>{r.tools.map((t: any) => words(t.name)).join(", ")}</dd></>}</dl>
       {r?.sql && <div><h3 style={{ marginBottom: 8 }}>The SQL Genie One ran</h3><pre className="draft mono sql" tabIndex={0} aria-label="SQL">{r.sql}</pre></div>}
     </div>);
@@ -112,7 +112,7 @@ function Reports({ turns }: { turns: any[] }) {
   const [all, setAll] = useState(false), shown = all ? turns : turns.slice(0, 10);
   return <><ul className="list">{shown.map((t) => (
     <li key={t.turn_id} style={{ padding: "12px 0" }} className="stack tight"><div className="row between top"><b className="strong">{t.question || "The question was removed"}</b><span className="small faint nowrap">{t.time?.length === 10 ? day(t.time) : clock(t.time)}</span></div><p className="muted">{t.answer || "No answer"}</p>
-      <div className="meta">{t.signals?.thumb && <Chip tone={t.signals.thumb === "down" ? "critical" : "good"} icon={t.signals.thumb === "down" ? "thumbDown" : "check"}>Thumbs {t.signals.thumb}</Chip>}{codes("signal").filter((k) => t.signals?.[k]).map((k) => <span key={k}>{say("signal", k)}</span>)}{t.team && <span>Team {words(t.team)}</span>}
+      <div className="meta">{t.signals?.thumb && <Chip tone={t.signals.thumb === "down" ? "critical" : "good"} icon={t.signals.thumb === "down" ? "thumbDown" : "check"}>Thumbs {t.signals.thumb}</Chip>}{codes("signal").filter((k) => t.signals?.[k]).map((k) => <span key={k}>{say("signal", k)}</span>)}{t.team && <span>{teamName(t.team)}</span>}
         {t.score && <span className="row" style={{ gap: 8 }}>Satisfaction {pct(t.score.satisfaction, 0)}<span style={{ width: 80 }}><RangeBar value={t.score.satisfaction} low={t.score.low} high={t.score.high} /></span></span>}</div></li>))}</ul>{turns.length > 10 && <button type="button" className="link" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${turns.length}`}</button>}</>;
 }
 function History({ list }: { list: any[] }) {

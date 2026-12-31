@@ -45,6 +45,12 @@ function Nav({ pages, counts, onGo }: { pages: Page[]; counts: any; onGo?: () =>
     setDrop({ top: el.offsetTop, on: true });
     el.scrollIntoView?.({ block: "nearest" });
   }, [loc.pathname, pages.length]);
+  useEffect(() => {      // a lower window has tighter rows: the drop stays under its item
+    if (!nav.current || typeof ResizeObserver === "undefined") return;
+    const o = new ResizeObserver(() => { const el = nav.current?.querySelector<HTMLElement>("a.active"); if (el) setDrop({ top: el.offsetTop, on: true }); });
+    o.observe(nav.current.firstElementChild!);
+    return () => o.disconnect();
+  }, []);
   const groups = [...new Set(pages.map((p) => p.group))];
   return (
     <nav className="nav" ref={nav} aria-label="Main">

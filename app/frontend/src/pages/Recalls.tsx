@@ -4,7 +4,7 @@ import { useApi } from "../api";
 import { clock, fig, num, person } from "../format";
 import { Empty, Glass, Pager, pending, Pips, Stat, StateChip } from "../ui";
 import { codes, say, words } from "../words";
-import { PageHead, Table } from "./common";
+import { PageHead, Table, teamName } from "./common";
 
 const STATES: [string, string, string, string][] = [["awaiting_signoff", "Wait for sign-off", "desk", "var(--warning)"], ["notified", "Told", "recall", "var(--s1)"], ["acknowledged", "Read by the person", "check", "var(--good)"], ["corrected", "Corrected without a notice", "info", "var(--s-neutral)"]];
 export function Recalls() {
@@ -20,7 +20,7 @@ export function Recalls() {
         <div className="row between wrap"><select className="select" style={{ width: 280 }} aria-label="State" value={state} onChange={(e) => set({ state: e.target.value })}><option value="">Every state</option>{codes("recall_state").map((s) => <option key={s} value={s}>{say("recall_state", s)}{d.counts[s] ? ` (${num(d.counts[s])})` : ""}</option>)}</select></div>
         {d.recalls.length ? <>
           <Table label="Recalled answers" head={["Question", { name: "It said", r: true }, "It should be", "Impact", "State", "Signed off by"]}>{d.recalls.map((x: any) => (
-            <tr key={x.recall_id}><td style={{ minWidth: 240 }}><Link className="link plain" to={`/cases/${x.case_id}`}>{x.question || "The question was removed"}</Link><div className="small faint">{clock(x.answered_at)}{x.team ? `, team ${words(x.team)}` : ""}</div></td>
+            <tr key={x.recall_id}><td style={{ minWidth: 240 }}><Link className="link plain" to={`/cases/${x.case_id}`}>{x.question || "The question was removed"}</Link><div className="small faint">{clock(x.answered_at)}{x.team ? `, ${teamName(x.team).toLowerCase()}` : ""}</div></td>
               <td className="r num struck">{fig(x.wrong_value)}</td><td style={{ minWidth: 170 }}>{x.corrected_value != null && <b className="num">{fig(x.corrected_value)}</b>}{(x.sentence || x.corrected_value == null) && <div className="small faint">{x.sentence || say("recall_reason", x.reason || "unknown")}</div>}</td>
               <td><Pips value={x.impact_tier} /></td><td><StateChip kind="recall_state" state={x.state} /></td><td>{x.signed_off_by ? person(x.signed_off_by) : <span className="faint">Nobody yet</span>}</td></tr>))}</Table>
           <Pager page={d.page} pages={d.pages} total={d.total} size={d.page_size} onPage={(p) => set({ page: String(p) })} noun="answer" /></>

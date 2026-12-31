@@ -18,7 +18,7 @@ export function Beliefs() {
   return (
     <div className="page">{head}
       <Banner icon="lock">{d.note} Groups of fewer than {d.floor} people are not shown{d.rounded_down_to ? `, and every count is rounded down to a multiple of ${d.rounded_down_to}` : ""}.</Banner>
-      <Glass label="Belief gaps"><Head title="Where people expect another figure than the certified one">Darker means more cases. A person reads every such verdict before an explanation is sent.</Head>
+      <Glass label="Belief gaps"><Head title="Where people expect another figure than the certified one">A stronger colour means more cases. A person reads every such verdict before an explanation is sent.</Head>
         {d.cells.length ? <HeatGrid rows={d.teams.map(words)} cols={d.topics.map(words)} cell={cell} rowLabel="Team" colLabel="topic" /> : <Empty icon="belief">No gap is recorded for a group large enough to be shown.</Empty>}</Glass>
     </div>
   );
@@ -49,8 +49,8 @@ export function Metrics() {
   return (
     <div className="page">{head}
       {list.length ? list.map((m: any) => (
-        <Glass key={`${m.metric}:${m.domain}`} label={m.label || words(m.metric)} className="stack">
-          <Head title={cap(m.label || words(m.metric))} aside={m.ruling ? <Chip tone="good" icon="check">Settled</Chip> : m.waiting ? <Chip tone="warning" icon="clock">Waits for an admin</Chip> : <Chip tone="warning" icon="scale">Waits for a ruling</Chip>}>{m.domain ? `${cap(words(m.domain))}. ` : ""}{count(m.case_count, "case")}, {num(m.open_cases)} open{m.last_seen ? <>. Last seen <When iso={m.last_seen} /></> : null}</Head>
+        <Glass key={m.cases[0] || `${m.metric}:${m.domain}`} label={m.label || words(m.metric)} className="stack">
+          <Head title={cap(m.label || words(m.metric))} aside={m.ruling ? <Chip tone="good" icon="check">Settled</Chip> : m.waiting ? <Chip tone="warning" icon="clock">Waits for an admin</Chip> : <Chip tone="warning" icon="scale">Waits for a ruling</Chip>}>{(m.domains || [m.domain]).filter(Boolean).length ? `${cap((m.domains || [m.domain]).filter(Boolean).map(words).join(", "))}. ` : ""}{count(m.case_count, "case")}, {num(m.open_cases)} open{m.last_seen ? <>. Last seen <When iso={m.last_seen} /></> : null}</Head>
           {m.ruling && <Banner tone="good" icon="scale"><b>{m.ruling.decision}</b> Since {day(m.ruling.effective_from || m.ruling.decided_at)}{m.ruling.expires_at ? `, until ${day(m.ruling.expires_at)}` : ""}{m.ruling.domain ? `, for ${words(m.ruling.domain)}` : ", for every subject area"}.</Banner>}
           {m.waiting && <Banner tone="warning" icon="clock"><b>{m.waiting.decision}</b> Proposed by {person(m.waiting.proposed_by)}, <When iso={m.waiting.created_at} />. <Link className="link" to="/learning">An admin decides on the learning page</Link></Banner>}
           <div className="grid cols-21" style={{ alignItems: "start" }}>

@@ -161,11 +161,11 @@ export function Switch({ on, onChange, disabled, label, danger }: { on: boolean;
    set of radio buttons. Either way Tab reaches it once and the arrow keys move the choice. */
 export function Segmented<T extends string>({ value, options, onChange, label, tabs }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; label: string; tabs?: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [blob, setBlob] = useState<{ l: number; r: number } | null>(null);
+  const [blob, setBlob] = useState<{ l: number; w: number } | null>(null);
   useLayoutEffect(() => {
     const box = ref.current, el = box?.querySelector<HTMLButtonElement>("button.on");
     if (!box || !el) return;
-    const place = () => setBlob({ l: el.offsetLeft - 4, r: Math.max(0, box.scrollWidth - 4 - el.offsetLeft - el.offsetWidth) });
+    const place = () => setBlob({ l: el.offsetLeft, w: el.offsetWidth });
     place();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(place) : null;
     ro?.observe(box);
@@ -180,7 +180,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, t
   };
   return (
     <div className="seg" role={tabs ? "tablist" : "radiogroup"} aria-label={label} ref={ref} onKeyDown={move}>
-      <span className="seg-blob" aria-hidden="true" style={{ clipPath: blob ? `inset(0 ${blob.r}px 0 ${blob.l}px round 9px)` : "inset(0 100% 0 0 round 9px)" }} />
+      <span className="seg-blob" aria-hidden="true" style={{ left: blob?.l ?? 0, width: blob?.w ?? 0 }} />
       {options.map((o) => { const on = o.value === value; return (
         <button key={o.value} type="button" className={on ? "on" : ""} tabIndex={on ? 0 : -1} onClick={() => onChange(o.value)}
           {...(tabs ? { role: "tab", "aria-selected": on, id: `${tabs}-${o.value}`, "aria-controls": on ? `${tabs}-panel` : undefined } : { role: "radio", "aria-checked": on })}>{o.label}</button>); })}

@@ -20,6 +20,9 @@ export async function contrast(page, blank) {
       range.selectNodeContents(n);
       const r = [...range.getClientRects()].filter((r) => r.width > 2 && r.height > 4)[0];
       if (!r || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) continue;
+      let cut = false;       // scrolled out of its list
+      for (let p = el.parentElement; p && !cut; p = p.parentElement) if (/auto|scroll|hidden|clip/.test(getComputedStyle(p).overflowY + getComputedStyle(p).overflowX)) { const q = p.getBoundingClientRect(); cut = r.top < q.top || r.bottom > q.bottom + 1 || r.left < q.left - 1 || r.right > q.right + 1; }
+      if (cut) continue;
       const mid = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       if (!mid || !(el.contains(mid) || mid.contains(el))) continue;       // under another pane
       let alpha = 1;

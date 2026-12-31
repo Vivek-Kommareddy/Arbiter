@@ -4,6 +4,7 @@ import { Banner, Chip, Empty, Icon } from "../ui";
 import { agent, cause, say, says, words } from "../words";
 import { Table } from "./common";
 
+const up = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /* The evidence behind a verdict, in the order a reviewer asks about it. All of it is built by the server from typed
    findings and recorded reruns. What could not be read or checked is said to be so: it is never a match and never a zero. */
 
@@ -45,7 +46,7 @@ function Statement({ parts, sql, statement }: { parts: any[]; sql: any; statemen
       {rows.length ? <Table label="The SQL compared with the certified definition" head={["Part", "Certified definition", "What ran", "Compared"]}>{rows.map((r: any) => (
         <tr key={r.part} className={r.outcome === "different" ? "differs" : r.outcome === "cannot_tell" ? "unread" : ""}>
           <td className="strong">{r.label || say("sql_part", r.part)}</td><td className="mono">{value(r.expected) ?? <span className="faint">Not set</span>}</td><td className="mono">{r.outcome === "cannot_tell" ? <span className="faint">Not read</span> : value(r.found) ?? <span className="faint">None</span>}</td>
-          <td>{r.outcome === "same" ? <Chip tone="good" icon="check">{say("sql_outcome", "same")}</Chip> : r.outcome === "different" ? <Chip tone="critical" icon="x">{r.relation ? say("sql_relation", r.relation) : say("sql_outcome", "different")}</Chip> : <Chip icon="hidden">{say("sql_outcome", "cannot_tell")}</Chip>}{r.sentence && <div className="small faint" style={{ marginTop: 4 }}>{r.sentence}</div>}</td></tr>))}</Table>
+          <td>{r.outcome === "same" ? <Chip tone="good" icon="check">{say("sql_outcome", "same")}</Chip> : r.outcome === "different" ? <Chip tone="critical" icon="x">{r.relation ? up(say("sql_relation", r.relation)) : say("sql_outcome", "different")}</Chip> : <Chip icon="hidden">{say("sql_outcome", "cannot_tell")}</Chip>}{r.sentence && <div className="small faint" style={{ marginTop: 4 }}>{r.sentence}</div>}</td></tr>))}</Table>
         : <p className="muted">The statement could not be compared part by part.</p>}
       {unread > 0 && <p className="small faint">{cap(count(unread, "part"))} could not be read. That is neither a match nor a difference, and nothing was concluded from {unread === 1 ? "it" : "them"}.</p>}
       {sql && <div className="meta"><span>{count(sql.tables?.length || 0, "table")} read</span><span>{count(sql.joins ?? 0, "join")}</span><span>{count(sql.filters ?? 0, "filter")}</span>{sql.aggregates?.length ? <span>Worked out with <span className="mono">{sql.aggregates.join(", ")}</span></span> : null}</div>}

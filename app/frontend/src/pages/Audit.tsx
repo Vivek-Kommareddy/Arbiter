@@ -12,7 +12,7 @@ const KEYS = ["q", "actor", "action", "subject", "since", "until"] as const;
 type Filters = Record<(typeof KEYS)[number], string>;
 const OFTEN: [string, string][] = [["fix.", "Fixes"], ["verdict.", "Verdicts"], ["change.", "Changes by two people"], ["incident.", "Incidents"], ["guard.", "Guardrails"], ["restricted.viewed", "Restricted records opened"], ["audit.exported", "Exports"]];
 const to = (s?: string | null) => (!s ? null : s.startsWith("case_") ? `/cases/${s}` : s.startsWith("fix_") ? `/desk/${s}` : s.startsWith("inc-") ? `/incidents/${s}` : s.startsWith("chg_") ? "/changes?show=all" : null);
-const brief = (d: any) => { const s = Object.entries(d || {}).filter(([, v]) => v != null && typeof v !== "object").map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join("; ") || (Object.keys(d || {}).length ? "Open it to read the detail" : ""); return s.length > 150 ? s.slice(0, 150) + "…" : s; };
+const brief = (d: any) => { const s = Object.entries(d || {}).filter(([, v]) => v != null && typeof v !== "object" && !/^[0-9a-f]{32,}$/.test(String(v))).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join("; ") || (Object.keys(d || {}).length ? "Open it to read the detail" : ""); return s.length > 150 ? s.slice(0, 150) + "…" : s; };
 
 function Entry({ e, onClose }: { e: any; onClose: () => void }) {
   const toast = useToast(), full = JSON.stringify({ activity_id: e.activity_id, time: e.time, actor: e.actor, action: e.action, subject: e.subject, cost: e.cost, detail: e.detail }, null, 2), link = to(e.subject);

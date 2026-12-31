@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { post, useApi, verdictColor } from "../api";
+import { change, post, useApi, verdictColor } from "../api";
 import { can, useMe } from "../App";
 import { hypName, SlotBars, SlotLines } from "../charts";
 import { clock, count, dec, hours as ago, num, pct } from "../format";
@@ -47,7 +47,7 @@ export function Health() {
         <Glass label="Cases and work by hour"><Head title="Opened, and worked off">When the second falls behind the first for long, the queue grows.</Head><SlotLines label="Cases opened and work finished in each hour" unit="" slots={series.map((s: any) => hourTick(s.hour))} series={[{ name: "Cases opened", color: "var(--s1)", values: series.map((s: any) => s.cases) }, { name: "Work finished", color: "var(--s2)", values: series.map((s: any) => s.worked) }]} /></Glass>
       </div>
       <div className="grid cols-2">
-        <Glass label="Speed"><Head title="How long one case takes" /><Table label="Speed" head={["", { name: "Typical", r: true }, { name: "Slowest 5%", r: true }]}>
+        <Glass label="Speed"><Head title="How long one case takes" /><Table label="Speed" head={["What", { name: "Typical", r: true }, { name: "Slowest 5%", r: true }]}>
           <tr><td>From opening to the first verdict</td><td className="r num">{mins(latency.time_to_verdict_p50_minutes)}</td><td className="r num">{mins(latency.time_to_verdict_p95_minutes)}</td></tr>
           {latency.held_up_by_an_outage > 0 && <tr><td>The same, without the {num(latency.held_up_by_an_outage)} held up by an outage</td><td className="r num" /><td className="r num">{mins(latency.time_to_verdict_p95_minutes_not_held_up)}</td></tr>}
           <tr><td>Time spent working on it</td><td className="r num">{secs(latency.work_p50_ms)}</td><td className="r num">{secs(latency.work_p95_ms)}</td></tr><tr><td>SQL statements sent</td><td className="r num">{num(cost.statements_p50)}</td><td className="r num">{num(cost.statements_p95)}</td></tr></Table></Glass>
@@ -60,16 +60,17 @@ export function Health() {
 }
 
 /* ---------- quality ---------- */
+const up = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const RESULT: Record<string, [string, string]> = { current: ["Accepted", "Got worse"], what_if: ["Would hold", "Would do worse"], proposal: ["May be used", "Blocked"], evidence: ["Reads the same", "Reads differently"] };
 export function Quality() {
   const r = useApi("/quality"), d = r.data, me = useMe(), toast = useToast(), admin = can(me, "admin"), [busy, setBusy] = useState(false), [ask, setAsk] = useState<any>(null), [page, setPage] = useState(1);
   const run = async () => { setBusy(true); try { const x = await post("/quality/run"); toast(x.passed ? `Scored. ${count(x.set.added, "newly confirmed case")} added to the set.` : `Worse than the last accepted run: ${x.reasons.join("; ")}`, x.passed ? "good" : "critical"); r.reload(); } catch (e: any) { toast(e.message, "critical"); } setBusy(false); };
   const head = <PageHead title="Quality" actions={d && admin && <Button kind="primary" icon="play" disabled={busy} onClick={run}>{busy ? "Scoring…" : "Score the rules now"}</Button>}>Confirmed cases are frozen with the evidence the agents had. Every change to the rules is replayed on them first, and blocked when it does worse or when more wrong verdicts would go unread.</PageHead>;
   if (!d) return <div className="page">{head}{pending(r)}</div>;
-  const m = d.current?.metrics, size = 12, hist = d.history.slice((page - 1) * size, page * size), evidence = d.history.find((h: any) => h.kind === "evidence"), sets: any[] = d.rule_sets || [];
+  const m = d.current?.metrics, size = 10, hist = d.history.slice((page - 1) * size, page * size), evidence = d.history.find((h: any) => h.kind === "evidence"), sets: any[] = d.rule_sets || [];
   return (
     <div className="page">{head}
-      {d.current && !d.current.passed && <Banner tone="critical"><b>The latest run is worse than the last accepted one.</b> {d.current.reasons.join("; ")}.</Banner>}
+      {d.current && !d.current.passed && <Banner tone="critical"><b>The latest run is worse than the last accepted one.</b> {up(d.current.reasons.join("; "))}.</Banner>}
       {d.set.size < d.set.min_items && <Banner>The labelled set has {count(d.set.size, "case")}. Below {d.set.min_items} there is too little to judge a change by.</Banner>}
       <div className="grid cols-4">
         <Stat label="Right" value={pct(m?.accuracy, 1)} sub={m?.accuracy_range ? `Between ${pct(m.accuracy_range[0], 0)} and ${pct(m.accuracy_range[1], 0)}, of ${count(d.set.size, "labelled case")}` : `Of ${count(d.set.size, "labelled case")}`} icon="target" color="var(--s1)" />
@@ -93,14 +94,14 @@ export function Quality() {
             <h3 style={{ margin: "12px 0 4px" }}>Wrong and not read</h3>{d.sweep.some((x: any) => x.escaped) ? <SlotBars height={130} label="Wrong verdicts not read at each bar" unit="wrong" color="var(--s2)" data={d.sweep.map((x: any) => ({ key: `Bar at ${pct(x.threshold)}`, tick: pct(x.threshold), value: x.escaped, mark: x.current }))} /> : <p className="muted small">None at any bar tried: on this set a person already reads every verdict the rules get wrong. {me.sim ? "The invented set is small and clean. Expect real use to differ." : ""}</p>}</> : <Empty>The labelled set is empty.</Empty>}</Glass>
       </div>
       <div className="grid cols-21">
-        <Glass label="Runs"><Head title="Every run" />{hist.length ? <><Table label="Runs" head={["When", "Result", "What was scored", { name: "Cases", r: true }, { name: "Right", r: true }, { name: "Not read", r: true }]}>{hist.map((h: any) => <tr key={h.run_id}><td className="nowrap faint">{clock(h.time)}</td><td><Chip tone={h.passed ? "good" : "critical"} icon={h.passed ? "check" : "x"}>{(RESULT[h.kind] || RESULT.current)[h.passed ? 0 : 1]}</Chip></td><td style={{ minWidth: 200 }}><b className="strong">{say("run_kind", h.kind)}</b><div className="small faint">{[h.label, ...h.reasons].filter(Boolean).join("; ")}</div></td><td className="r num">{num(h.n)}</td><td className="r num">{h.accuracy == null ? <span className="faint">Not measured</span> : pct(h.accuracy, 1)}</td><td className="r num">{num(h.escaped)}</td></tr>)}</Table><Pager page={page} pages={Math.ceil(d.history.length / size)} total={d.history.length} size={size} onPage={setPage} noun="run" /></> : <Empty>None yet. The rules are scored every night.</Empty>}</Glass>
+        <Glass label="Runs"><Head title="Every run" />{hist.length ? <><Table label="Runs" head={["When", "Result", "What was scored", { name: "Cases", r: true }, { name: "Right", r: true }, { name: "Not read", r: true }]}>{hist.map((h: any) => <tr key={h.run_id}><td className="nowrap faint">{clock(h.time)}</td><td><Chip tone={h.passed ? "good" : "critical"} icon={h.passed ? "check" : "x"}>{(RESULT[h.kind] || RESULT.current)[h.passed ? 0 : 1]}</Chip></td><td style={{ minWidth: 200 }}><b className="strong">{say("run_kind", h.kind)}</b><div className="small faint">{h.label}</div>{h.reasons.length > 0 && <details className="small"><summary>Why</summary><p className="faint">{up(h.reasons.join("; "))}</p></details>}</td><td className="r num">{num(h.n)}</td><td className="r num">{h.accuracy == null ? <span className="faint">Not measured</span> : pct(h.accuracy, 1)}</td><td className="r num">{num(h.escaped)}</td></tr>)}</Table><Pager page={page} pages={Math.ceil(d.history.length / size)} total={d.history.length} size={size} onPage={setPage} noun="run" /></> : <Empty>None yet. The rules are scored every night.</Empty>}</Glass>
         <Glass label="The set"><Head title="What is in the set" />{d.set.labels.length ? <ul className="list">{d.set.labels.map((l: any) => <li key={l.label} className="row between"><span>{hypName(l.label)}</span><b className="num">{num(l.n)}</b></li>)}</ul> : <Empty>Empty.</Empty>}
           <h3 style={{ margin: "18px 0 6px" }}>Where the labels came from</h3><ul className="list">{d.set.sources.map((s: any) => <li key={s.source} className="row between"><span>{s.source === "answer_key" ? "The invented answer key, in the simulator only" : s.source === "reviewer" ? "A person's review" : say("basis", s.source)}</span><b className="num">{num(s.n)}</b></li>)}</ul>
           <p className="small faint" style={{ marginTop: 10 }}>A change may ship when it gets at most {pct(d.tolerance)} fewer right and lets no more wrong ones through.</p></Glass>
       </div>
       {ask && (ask.what === "evidence"
         ? <Ask title="Accept the new reading" go="Accept" keep="accept-evidence" onClose={() => setAsk(null)} send={async (reason) => { const x = await post("/quality/accept-evidence", { reason }); r.reload(); return x.sentence || `Accepted for ${count(x.cases, "case")}.`; }}><p>From now on the labelled cases carry the evidence as the agents read it today. Do this when you know why the reading changed.</p></Ask>
-        : <Ask title={ask.what === "back" ? "Go back to the rule set before" : `Propose rule set ${ask.s.version}`} go="Score and propose" icon="scale" reason={false} keep={`rules:${ask.what}`} onClose={() => setAsk(null)} send={async () => { const x = ask.what === "back" ? await post("/quality/rule-set/back") : await post("/quality/rule-set", { version: ask.s.version }); r.reload(); me.refresh?.(); return x.proposed === false ? { text: x.sentence, tone: "info" } : x.sentence; }}><p>It is scored on the labelled cases and put before an admin with what it would change. Nothing changes until then.</p></Ask>)}
+        : <Ask title={ask.what === "back" ? "Go back to the rule set before" : `Propose rule set ${ask.s.version}`} go="Score and propose" icon="scale" reason={false} keep={`rules:${ask.what}`} onClose={() => setAsk(null)} send={async () => { const x = ask.what === "back" ? await change("/quality/rule-set/back", "POST", {}, "Put before an admin, under Learning.") : await change("/quality/rule-set", "POST", { version: ask.s.version }, "Put before an admin, under Learning."), y = x.body || {}; r.reload(); me.refresh?.(); return y.proposed === false ? { text: y.sentence, tone: "info" } : y.sentence || x.text; }}><p>It is scored on the labelled cases and put before an admin with what it would change. Nothing changes until then.</p></Ask>)}
     </div>
   );
 }

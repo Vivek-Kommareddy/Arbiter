@@ -98,9 +98,9 @@ function Card({ a, limit, admin, act }: { a: any; limit: number; admin: boolean;
       <p className="muted small">{a.role}</p>
       {a.state !== "active" && a.reason && <Banner tone="critical">{a.reason}</Banner>}
       <dl className="kv small">
-        <dt>Record</dt><dd>{a.calibration?.n ? `Right ${pct(a.calibration.hit_rate)} of ${count(a.calibration.n, "time")} a person checked` : <span className="faint">Nobody has checked it yet</span>}</dd>
-        <dt>Runs</dt><dd className="num">{num(a.runs)}, {units(a.spent)} in all</dd>
-        <dt>Limit</dt><dd className="num">{units(a.max_cost)} for a case</dd>
+        {a.built !== false && <><dt>Record</dt><dd>{a.calibration?.n ? `Right ${pct(a.calibration.hit_rate)} of ${count(a.calibration.n, "time")} a person checked` : <span className="faint">Nobody has checked it yet</span>}</dd>
+        <dt>Runs</dt><dd className="num">{num(a.runs)}{a.spent ? `, for ${units(a.spent)}` : ", at no cost"}</dd></>}
+        <dt>Limit</dt><dd className="num">{a.max_cost ? `${units(a.max_cost)} for a case` : "It may spend nothing"}</dd>
         <dt>Strikes</dt><dd className="row" style={{ gap: 8 }}><Pips value={a.strikes} max={limit} color="var(--critical)" />{a.strikes} of {limit}</dd>
         <dt>Model</dt><dd>{a.may_call_model ? a.model ? <span className="mono">{a.model}</span> : "May use one; hosted models are off" : "None: code only"}</dd>
         {a.reruns && <><dt>Reruns</dt><dd>May ask Genie One again, when reruns are on</dd></>}

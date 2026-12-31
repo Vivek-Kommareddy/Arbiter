@@ -263,7 +263,7 @@ export function LiquidGauge({ value, size = 92, color = "var(--accent)", label, 
         )}
         <circle cx="50" cy="50" r="38" fill={`url(#${id}h)`} />
         <circle cx="50" cy="50" r="37.5" fill="none" stroke="var(--line-strong)" />
-        <text x="50" y="58" textAnchor="middle" style={{ fill: "var(--ink)", fontSize: 23, fontWeight: 660, fontFamily: "var(--display)", letterSpacing: "-0.03em", paintOrder: "stroke", stroke: "var(--knock)", strokeWidth: 3, strokeOpacity: 0.55, strokeLinejoin: "round" }}>{value == null ? "–" : Math.round(v * 100)}</text>
+        {size >= 80 && <text x="50" y="58" textAnchor="middle" style={{ fill: "var(--ink)", fontSize: 23, fontWeight: 660, fontFamily: "var(--display)", letterSpacing: "-0.03em", paintOrder: "stroke", stroke: "var(--knock)", strokeWidth: 3, strokeOpacity: 0.55, strokeLinejoin: "round" }}>{value == null ? "–" : Math.round(v * 100)}</text>}
       </svg>
       {caption && <div className="faint small">{caption}</div>}
     </div>
@@ -319,7 +319,7 @@ export function SlotLines({ slots, series, height = 190, label, unit, format }: 
           onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); const i = Math.max(0, Math.min(slots.length - 1, Math.round((((e.clientX - r.left) / r.width) * W - L) / ((W - L - R) / Math.max(1, slots.length - 1))))); setHover(i);
             show(e, <div><b>{slots[i]}</b>{series.map((s) => <div key={s.name} className="k"><i className="sw" style={{ background: s.color }} />{s.name}: {s.values[i] == null ? "–" : f(s.values[i]!)} {unit}</div>)}</div>); }}
           onMouseLeave={() => { setHover(null); hide(); }}>
-          {[0, 0.5, 1].map((g) => (<g key={g}><line className="axis" x1={L} x2={W - R} y1={y(max * g / 1.1)} y2={y(max * g / 1.1)} /><text x={L - 6} y={y(max * g / 1.1) + 4} textAnchor="end">{f(max * g / 1.1)}</text></g>))}
+          {[0, 0.5, 1].map((g) => (<g key={g}><line className="axis" x1={L} x2={W - R} y1={y(max * g / 1.1)} y2={y(max * g / 1.1)} /><text x={L - 6} y={y(max * g / 1.1) + 4} textAnchor="end">{format || max / 1.1 >= 2 || g !== 0.5 ? f(max * g / 1.1) : ""}</text></g>))}
           <defs>
             <clipPath id={id + "c"}><rect className="wipe" x="0" y={-20} width={W + 20} height={H + 40} /></clipPath>
             {series.map((s, k) => <linearGradient key={k} id={`${id}a${k}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={s.color} stopOpacity={k === 0 ? 0.3 : 0.12} /><stop offset="1" stopColor={s.color} stopOpacity="0" /></linearGradient>)}
@@ -360,15 +360,16 @@ export function RangeBar({ value, low, high, color }: { value: number; low: numb
 }
 
 /* Magnitude on a grid: one hue, light to dark. */
+const big = (s: string) => s.charAt(0).toUpperCase() + s.slice(1), short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
 export function HeatGrid({ rows, cols, cell, rowLabel, colLabel }: { rows: string[]; cols: string[]; cell: (r: string, c: string) => number; rowLabel: string; colLabel: string }) {
   const max = Math.max(1, ...rows.flatMap((r) => cols.map((c) => cell(r, c))));
   return (
     <div className="table" role="region" tabIndex={0} aria-label={`${rowLabel} by ${colLabel}`}>
       <table>
-        <thead><tr><th scope="col">{rowLabel}</th>{cols.map((c) => <th key={c} scope="col" style={{ textAlign: "center" }}>{c}</th>)}</tr></thead>
+        <thead><tr><th scope="col">{rowLabel}</th>{cols.map((c) => <th key={c} scope="col" style={{ textAlign: "center" }}>{big(c)}</th>)}</tr></thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r}><th scope="row" className="mid" style={{ color: "var(--ink)", borderBottom: 0 }}>{r}</th>
+            <tr key={r}><th scope="row" className="mid" style={{ color: "var(--ink)", borderBottom: 0 }}>{big(r)}</th>
               {cols.map((c) => { const n = cell(r, c); return (
                 <td key={c} style={{ textAlign: "center", padding: 6 }}>
                   <div className="num" title={`${r}, ${c}: ${n}`} style={{ borderRadius: 10, padding: "10px 0", fontWeight: 650, border: "1px solid var(--line)",
@@ -397,7 +398,7 @@ export function BeliefChart({ steps, lead, upto, height = 250 }: { steps: { step
   const id = useId();
   if (steps.length < 2) return <div className="empty">FRIDAY has not investigated this case yet.</div>;
   const narrow = CW < 620, W = CW, H = height, L = 40, R = narrow ? 14 : 268, T = 26, B = 44;
-  const n = steps.length, shown = upto == null ? n : Math.max(1, Math.min(n, upto));
+  const n = steps.length, dense = (W - L - R) / Math.max(1, n - 1) < 66, shown = upto == null ? n : Math.max(1, Math.min(n, upto));
   const x = (i: number) => L + (i / (n - 1)) * (W - L - R);
   const y = (v: number) => T + (1 - v) * (H - T - B);
   const used: Record<string, number> = {};
@@ -419,8 +420,8 @@ export function BeliefChart({ steps, lead, upto, height = 250 }: { steps: { step
       <div className="chart" ref={ref}>
         <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="FRIDAY's belief in each candidate cause after every experiment" onMouseMove={onMove} onMouseLeave={() => { hide(); setHover(null); }}>
           {[0, 0.5, 1].map((g) => (<g key={g}><line className="axis" x1={L} x2={W - R} y1={y(g)} y2={y(g)} /><text x={L - 8} y={y(g) + 4} textAnchor="end">{g * 100}%</text></g>))}
-          {steps.map((s, i) => (<text key={i} x={x(i)} y={H - B + 18} textAnchor="middle" opacity={i < shown ? 1 : 0.35}>{i === 0 ? "at the start" : narrow ? i : agentShort(s.after)}</text>))}
-          <text x={L} y={H - 6}>{narrow ? "experiments in the order they ran" : "the agents that ran an experiment, in order"}</text>
+          {steps.map((s, i) => (<text key={i} x={x(i)} y={H - B + 18} textAnchor="middle" opacity={i < shown ? 1 : 0.35}>{i === 0 ? "start" : dense ? i : agentShort(s.after)}</text>))}
+          <text x={L} y={H - 6}>{dense ? "tests in the order they ran" : "the agents that ran a test, in order"}</text>
           <defs><clipPath id={id}><rect className="wipe" x="0" y={-20} width={W} height={H + 40} /></clipPath></defs>
           <g clipPath={`url(#${id})`}>
             {series.map((s) => (
@@ -428,7 +429,7 @@ export function BeliefChart({ steps, lead, upto, height = 250 }: { steps: { step
             ))}
           </g>
           {series.map((s) => <g key={s.h}><circle cx={x(last)} cy={y(steps[last].posterior[s.h] ?? 0)} r="7" fill={s.color} opacity="0.25" /><circle cx={x(last)} cy={y(steps[last].posterior[s.h] ?? 0)} r="4" fill={s.color} stroke="var(--knock)" strokeWidth="1.5" /></g>)}
-          {!narrow && ends.map((s) => <text key={s.h} className="label-strong" x={x(last) + 10} y={s.ly + 4}>{hypName(s.h)} {pct(s.v)}</text>)}
+          {!narrow && ends.filter((s) => s.v >= 0.05).map((s) => <text key={s.h} className="label-strong" x={x(last) + 10} y={s.ly + 4}>{short(hypName(s.h), 34)} {pct(s.v)}</text>)}
           {hover != null && <line x1={x(hover)} x2={x(hover)} y1={T} y2={H - B} stroke="var(--ink3)" strokeDasharray="3 4" />}
         </svg>
         <Tip tip={tip} />

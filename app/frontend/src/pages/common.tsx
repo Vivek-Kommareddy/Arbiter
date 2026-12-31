@@ -19,7 +19,7 @@ export function PageHead({ title, name, children, actions, under }: { title: str
 /** A table that scrolls inside its pane on a narrow window, and can be reached with the keyboard when it does. */
 export function Table({ label, head, children }: { label: string; head: (string | { name: string; r?: boolean; hide?: boolean; width?: number })[]; children: ReactNode }) {
   return (
-    <div className="table" role="region" aria-label={label} tabIndex={0}><table>
+    <div className="table" role="region" aria-label={`${label}, table`} tabIndex={0}><table>
       <thead><tr>{head.map((h, i) => { const c = typeof h === "string" ? { name: h } : h; return <th key={i} scope="col" className={(c as any).r ? "r" : undefined} style={(c as any).width ? { width: (c as any).width } : undefined}>{(c as any).hide ? <span className="sr">{c.name}</span> : c.name}</th>; })}</tr></thead>
       <tbody>{children}</tbody></table></div>
   );
@@ -27,6 +27,8 @@ export function Table({ label, head, children }: { label: string; head: (string 
 
 export const shortId = (id?: string | null) => (id ? id.replace(/^[a-z]+_/, "").slice(0, 8) : "–");
 
+/* A team too small to name comes as `a small team`. */
+export const teamName = (t: string) => (/^a /.test(t) ? "A" + words(t).slice(1) : `Team ${words(t)}`);
 export function CaseItem({ c, stale }: { c: any; stale?: boolean }) {
   const hidden = c.withheld === "small_group";
   return (
@@ -35,7 +37,7 @@ export function CaseItem({ c, stale }: { c: any; stale?: boolean }) {
         <span className="row wrap">{c.awaiting_approval ? <Chip tone="warning" icon="desk">{count(c.awaiting_approval, "decision")} waiting</Chip> : null}<StateChip state={c.state} /></span></span>
       <span className="row wrap"><VerdictChip verdict={c.cause} sub={c.sub_cause} withheld={c.withheld} />{c.reopened ? <Chip tone="serious" icon="undo">Reopened{c.reopened > 1 ? ` ${c.reopened} times` : ""}</Chip> : null}{c.planted ? <Chip tone="accent" icon="target">Planted test</Chip> : null}</span>
       <span className="meta">
-        <span>{say("trigger", c.trigger)}</span><span>{c.domain ? words(c.domain) : "No subject area"}</span>{c.team ? <span>Team {words(c.team)}</span> : null}<span>{count(c.members, "report")}</span>
+        <span>{say("trigger", c.trigger)}</span><span>{c.domain ? words(c.domain) : "No subject area"}</span>{c.team ? <span>{teamName(c.team)}</span> : null}<span>{count(c.members, "report")}</span>
         {!hidden && c.reach != null && <span>Reach <b className="num">{c.reach}</b></span>}
         {!hidden && c.impact != null && <span className="row" style={{ gap: 5 }}>Impact <Pips value={c.impact} /></span>}
         {!hidden && c.priority != null && <span>Priority <b className="num">{dec(c.priority)}</b></span>}

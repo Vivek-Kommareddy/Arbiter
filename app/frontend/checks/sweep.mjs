@@ -25,7 +25,7 @@ for (const role of roles) {
       await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
       await page.waitForTimeout(350);
       const a = await axe(page, process.env.LAX ? [] : []), sideways = await page.evaluate(() => { const m = document.querySelector("main") || document.documentElement; return Math.max(m.scrollWidth - m.clientWidth, document.documentElement.scrollWidth - innerWidth); });
-      const nav = await page.evaluate(() => [...document.querySelectorAll("nav a, button[aria-controls='menu']")].some((e) => e.getClientRects().length));
+      const nav = await page.evaluate(() => [...document.querySelectorAll("nav a, .menu-button button")].some((e) => e.getClientRects().length));
       // the first screen, and one further down: text is measured where it is painted
       let seen = { checked: 0, least: 99, low: [] };
       for (const down of process.env.DEEP ? [0, 0.5, 1] : [0, 1]) {

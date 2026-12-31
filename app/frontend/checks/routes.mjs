@@ -7,7 +7,7 @@ export async function routes() {
   const cases = (await get("/cases?limit=100")).body?.cases || [], desk = (await get("/desk")).body || {}, incidents = (await get("/incidents")).body || {};
   const one = (v) => cases.find((c) => c.cause === v)?.case_id;
   const ids = [...new Set([one("ai_wrong"), one("data_wrong"), one("belief_wrong"), one("org_disagrees"), one("unresolved"), cases.find((c) => c.state === "review")?.case_id].filter(Boolean))];
-  const fix = (desk.waiting || desk.items || [])[0]?.fix_id, inc = (incidents.incidents || incidents.open || [])[0]?.incident_id;
+  const fix = (desk.waiting || desk.items || [])[0]?.fix_id, inc = (incidents.incidents || incidents.open || [])[0]?.id;
   return [...FIXED, ...ids.map((i) => `/cases/${i}`), ...(fix ? [`/desk/${fix}`] : []), ...(inc ? [`/incidents/${inc}`] : [])];
 }
 export { STAFF };
