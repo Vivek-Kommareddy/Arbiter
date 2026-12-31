@@ -88,6 +88,39 @@ def test_the_year_so_far_is_no_slip_when_the_conversation_spoke_of_a_year():
     assert slips(follow(ytd, "And last year?", said)) == set()
 
 
+@pytest.mark.parametrize("window, start, end", [("this_month", "2026-04-01", "2026-05-01"), ("this_quarter", "2026-04-01", "2026-07-01"), ("this_year", "2026-01-01", "2027-01-01")])
+@pytest.mark.parametrize("until, slip", [("2026-04-16", False), ("2026-04-15", False), (None, False), ("2026-04-02", True)])
+def test_a_period_that_is_still_running_up_to_today_was_not_carried_over(window, start, end, until, slip):
+    """Rows of a running period end today, however the statement writes the end of it. One that stops earlier is another period."""
+    sql = SQL.replace("2026-03-01", start).replace("2026-04-01'", f"{until or end}'") if start != "2026-04-01" else f"SELECT SUM(o.net_amount) AS v FROM {TABLE} o WHERE o.order_date >= '{start}' AND o.order_date < '{until or end}'"
+    said = Asked(f"What was net revenue {window.replace('_', ' ')} for West?", "net_revenue", window, start, end, "West", "total", 2, True)
+    found = follow(sql + WEST, "And for West?", said, earlier=((f"What was net revenue {window.replace('_', ' ')}?", sql),))
+    assert slips(found) == ({("context_overcarried", "window")} if slip else set())
+
+
+def test_the_year_so_far_is_the_year_up_to_today_and_not_up_to_some_day():
+    for end, slip in (("2026-04-16", True), ("2026-04-15", True), ("2026-03-10", False), ("2026-02-01", False)):       # a period that ends elsewhere is wrong in another way
+        ytd = SQL.replace("2026-03-01", "2026-01-01").replace("2026-04-01", end) + WEST
+        assert slips(follow(ytd)) == ({("context_lost", "window")} if slip else set()), end
+
+
+@pytest.mark.parametrize("sql, earlier", [
+    (SQL.replace("orders_certified", "orders_west"), BEFORE),                                                                      # the table itself holds only the west
+    (SQL + " AND o.region_id = 7", ("What was net revenue in February for West?", FEB + " AND o.region_id = 7"))])               # the west by its number, as before
+def test_a_segment_that_a_table_or_a_code_may_hold_is_not_called_lost(sql, earlier):
+    assert slips(follow(sql, earlier=(earlier,))) == set()
+
+
+def test_a_segment_lost_from_the_table_of_the_turn_before_is_lost_wherever_the_certified_figure_comes_from():
+    old = "main.sales.orders_raw"
+    assert slips(follow(SQL.replace(TABLE, old), earlier=((BEFORE[0], (FEB + WEST).replace(TABLE, old)),))) == {("context_lost", "segment")}
+    assert slips(follow(SQL + " AND o.status = 'complete'")) == {("context_lost", "segment")}         # a condition of another kind holds nothing of it
+
+
+def test_a_turn_that_failed_dropped_nothing():
+    assert slips(follow(SQL, status="error")) == set() and slips(follow(FEB + WEST, status="error")) == set()
+
+
 def test_what_nothing_completes_is_open_and_so_is_a_metric_with_two_readings():
     found = run(K, desk(question="And in March?", earlier=[("What was the thing?", None)], said=Asked("And in March?"), known=QuestionContext()))
     assert found["ambiguous_slot"] == [{"slot": "metric"}] and "resolved_request" not in found

@@ -67,9 +67,11 @@ class ContextKeeper(Agent):
         now = ctx.turn.get("question")
         held = [f for f in value.filters if f.op == "in" and len(f.values) == 1]
         out = []
+        before = self._read(ctx, earlier[-1])
         if followed and asked.segment and not _names(now, asked.segment) and any(_names(t.get("question"), asked.segment) for t in earlier) \
                 and all(sqldiff._same(asked.segment, x) is False for f in value.filters for x in f.values) \
-                and (column := self._column(ctx, asked.segment, earlier[-1])) and column not in {sqldiff._name(f.column) for f in value.filters}:      # another value there is a wrong filter
+                and (column := self._column(ctx, asked.segment, before)) and column not in {sqldiff._name(f.column) for f in value.filters} \
+                and self._could_be_seen(ctx, value, before):      # another value in that column is a wrong filter
             out.append(Finding(self.name, "context_lost", {"slot": "segment"}, ev, 0.85))
         kept = self._certified(ctx)
         for f in held:
@@ -80,9 +82,24 @@ class ContextKeeper(Agent):
                 break
         return out
 
-    def _column(self, ctx: Ctx, segment: str, before: dict) -> str | None:
+    @staticmethod
+    def _could_be_seen(ctx: Ctx, value, before) -> bool:
+        """Would a statement that kept the segment show it as a filter? Not when it reads a table of its own (`orders_west`),
+        and not when it kept a condition from the turn before on a column nobody can read a name in (`region_id = 7`)."""
+        route, was = ctx.route(), before.values[0][0] if before else None
+        known = [t.lower() for t in [*(was.refs.values() if was else []), *((route.source, route.base) if route else [])] if t]
+        one = lambda a, b: a == b or a.endswith("." + b) or b.endswith("." + a)  # noqa: E731
+        if any(t is None or not any(one(t.lower(), k) for k in known) for t in value.refs.values()):
+            return False
+        mine = {sqldiff._name(c) for c in route.filters} if route else None
+        kept = {(sqldiff._name(f.column), f.op, f.values) for f in was.filters} if was else set()
+        coded = lambda f: sqldiff._name(f.column) not in mine if mine is not None else not all(isinstance(x, str) for x in f.values)  # noqa: E731
+        return not any((sqldiff._name(f.column), f.op, f.values) in kept and coded(f) for f in value.filters)
+
+    @staticmethod
+    def _column(ctx: Ctx, segment: str, shape) -> str | None:
         """The column that holds the segment: as the certified route says, or as the SQL of the turn before did."""
-        route, shape = ctx.route(), self._read(ctx, before)
+        route = ctx.route()
         held = list(route.filters.items()) if route else []
         held += [(f.column, v) for f in shape.values[0][0].filters if f.op == "in" and len(f.values) == 1 for v in f.values] if shape else []
         return next((sqldiff._name(c) for c, v in held if not isinstance(v, (list, tuple, set)) and sqldiff._same(segment, v) is not False), None)
@@ -103,7 +120,7 @@ class ContextKeeper(Agent):
         if value.period == (periods.ALL,):
             return [Finding(self.name, "context_lost", {"slot": "window"}, ev, 0.8)]
         w = periods.as_interval(got)
-        if w is None or (w.start.isoformat(), w.end.isoformat()) == want:
+        if w is None or ctx.one_period((w.start.isoformat(), w.end.isoformat()), want):
             return []
         before = self._read(ctx, earlier[-1])
         if before is not None and before.values[0][0].period == value.period:

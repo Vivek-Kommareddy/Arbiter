@@ -48,6 +48,28 @@ def test_a_name_that_leads_to_no_one_table_is_never_called_open(cited, sql, dark
     assert found.get("visibility_unknown", []) == ([{"assets": dark}] if dark else []) and ("visibility_full" in found) == (not dark)
 
 
+PAY = "main.hr.pay"
+
+
+@pytest.mark.parametrize("sql", ["SELECT ### FROM main.hr.pay WHERE", "SELECT SUM(x) FROM IDENTIFIER(:t)", "SELECT SUM(x) FROM main.hr.pay_fn(1)", "SELECT SUM(x) FROM delta.`/mnt/x`", "SELECT SUM(x) FROM read_files('/v')", "SELECT main.hr.pay_fn(x) FROM " + TABLE,
+                                 f"SELECT SUM(x) FROM {TABLE} WHERE k IN (SELECT k FROM IDENTIFIER(:t))", "x" * 50_000])
+def test_no_policy_is_never_said_of_a_statement_whose_tables_are_not_all_known(sql):
+    found = run(A, desk(sql=sql, policies={TABLE: policy(TABLE, "open")}))
+    assert "visibility_full" not in found and found["visibility_unknown"] == [{"assets": ["other_value"]}] and "/mnt" not in str(found)
+
+
+@pytest.mark.parametrize("sql", [f"SELECT 1; SELECT SUM(x) FROM {PAY}", f"SELECT SUM(x) FROM {TABLE} WHERE k IN (SELECT k FROM {PAY})", f"WITH q AS (SELECT * FROM {PAY}) SELECT my_fn(SUM(x)) FROM q", f"SELECT * FROM {TABLE} PIVOT (SUM(y) FOR z IN (1)) CROSS JOIN {PAY}",
+                                 f"SELECT 1 UNION SELECT x FROM {PAY}"])
+def test_a_table_is_found_wherever_the_statement_reads_it(sql):
+    found = run(A, desk(sql=sql, policies={TABLE: policy(TABLE, "open"), PAY: policy(PAY, "filtered")}))
+    assert [v["asset"] for v in found["visibility_scoped"]] == [PAY] and "visibility_unknown" not in found
+
+
+def test_with_the_sql_reader_off_a_statement_is_not_read_and_that_is_said():
+    found = run(A, desk(policies={TABLE: policy(TABLE, "open")}, config={"features": {"sql_parser": False}}))
+    assert "visibility_full" not in found and found["visibility_unknown"] == [{"assets": ["other_value"]}]
+
+
 def test_nothing_named_nothing_looked_for():
     c = desk(cited=[], sql=None)
     assert run(A, c)["skipped"] == [{"reason": "not_applicable"}] and not any(n == "visibility" for n, _ in c.platform.calls)

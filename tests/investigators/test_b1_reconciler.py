@@ -144,6 +144,32 @@ def test_parts_of_a_distinct_count_an_average_or_a_rate_are_never_added_up(aggre
         assert "reconciles" not in found and "does_not_reconcile" not in found
 
 
+@pytest.mark.parametrize("rule", [{"identity": "sub_periods"}, {"identity": "sum_of_parts", "by": "region", "values": ["west", "east"]}])
+def test_a_metric_view_is_cut_into_parts_only_when_the_admin_says_it_adds_up(rule):
+    """1,000 customers in the month and 600 in each part of it: they come back. The view does not say that it counts people."""
+    figures = lambda s: 1000.0 if not s.filters and (s.window.end - s.window.start).days == 31 else 600.0  # noqa: E731
+    found, _ = work(sql=None, config=told([rule]), path=route(aggregate="measure"), figures=figures)
+    assert not {"does_not_reconcile", "check_conflict", "reconciles"} & set(found)
+    for said, tried in ((True, True), ("yes", False), (False, False)):
+        found, _ = work(sql=None, config=told([{**rule, "adds_up": said}]), path=route(aggregate="measure"), figures=figures)
+        assert ("does_not_reconcile" in found) is tried
+    found, _ = work(sql=None, config=told([{**rule, "adds_up": True}]), path=route(aggregate="count_distinct"), figures=figures)       # known to be a distinct count: no word changes that
+    assert "does_not_reconcile" not in found
+    found, _ = work(sql=None, config=told(["new_business", "renewals"]), path=route(aggregate="measure"), figures=PARTS)              # metrics named one by one are the admin's word already
+    assert found["reconciles"]
+
+
+@pytest.mark.parametrize("change", ["filter", "source", "join", "none"])
+def test_sql_follows_the_route_only_when_every_part_was_compared(change):
+    """The parts as Forensic posts them: one left out, or one nobody could tell, is no proof."""
+    parts = [{"part": p, "outcome": "same"} for p in ("source", "measure", "aggregate", "window", "filter", "join", "rows") if p != change or change == "join"]
+    parts = [{**p, "outcome": "cannot_tell"} if p["part"] == change == "join" else p for p in parts] + [{"part": "grain", "outcome": "cannot_tell"}]
+    c = desk("Net revenue last month was $700.", path=route(), check=Verified(1000.0, "sim", None, 0.1), figures={"net_amount": 1000.0},
+             findings=[("forensic", "sql_diff", {"kind": "none", "quality": "exact"}), *(("forensic", "sql_part", p) for p in parts)])
+    run(Verifier(), c)
+    assert ("check_conflict" in run(R, c)) is (change == "none")
+
+
 @pytest.mark.parametrize("rules", [None, "new_business", [], ["nobody_knows", "renewals"], [{"identity": "made_up"}], [{"identity": "sum_of_parts", "by": "region; DROP", "values": ["a", "b"]}], [{"identity": "roll_forward"}],
                                    [{"identity": "numerator_over_denominator", "over": ["denied"]}], [{"identity": "sum_of_parts", "parts": ["new_business"]}], [7, 8]])
 def test_a_rule_that_cannot_be_read_declares_nothing(rules):

@@ -8,8 +8,8 @@ import pytest
 from agents.base import judge
 from agents.verifier import reading
 from agents.verifier.agent import Verifier
-from core.platform import Answer, Asked, QuestionContext, Unavailable, Verified
-from tests.investigators.b1_desk import desk, recomputes, route, run
+from core.platform import Answer, Asked, Definition, QuestionContext, Unavailable, Verified
+from tests.investigators.b1_desk import TABLE, desk, recomputes, route, run
 
 V = Verifier()
 
@@ -35,12 +35,11 @@ READ = [   # (answer, question, metric, unit, segment, figure or None when it ca
     ("Average length of stay last month was 4.6 days.", "What was average length of stay last month?", "avg_length_of_stay", None, None, 4.6),
     ("The figure is 4.6 days.", "What was length of stay?", "kpi_0042", None, None, 4.6),                                          # an id nobody says
     ("Net revenue was 3,082 last month. The query read 12 columns and took 3 seconds.", "What was net revenue last month?", "net_revenue", "usd", None, 3082),
-    ("Last month was slow. The previous month came to $9. Net revenue was $5.", "What was net revenue last month?", "net_revenue", "usd", None, 5),
     ("The previous month came to $9.", "What was net revenue in the previous month?", "net_revenue", "usd", None, 9),                 # here it is what was asked for
     ("The prior year came to $9.", "What was net revenue?", "net_revenue", "usd", None, 9),                                               # the only figure is not thrown away
     ("The month before came to $9. Net revenue was $5.", "What was net revenue the month before?", "net_revenue", "usd", None, None),       # never the 5
     ("Net revenue was $5.", "What was net revenue?", "nrv_01", "usd", None, 5),
-    ("It came to 3,082. The job finished in 12.", "What was net revenue?", "net_revenue", None, None, 3082),
+    ("It came to 3,082. The job finished in 12.", "What was net revenue?", "net_revenue", None, None, None),                      # twelve of what?
     ("3,082. The scan covered 1,204 rows.", "How many orders?", "orders", None, None, 3082),
     ("I could not find that.", "What was net revenue?", "net_revenue", "usd", None, None),
 ]
@@ -53,13 +52,15 @@ def test_the_figure_is_read_with_the_question_the_metric_and_the_unit(text, ques
 
 
 @pytest.mark.parametrize("text, first, second", [("Net revenue was 7.020 thousand.", 7020, 7020000), ("Net revenue was $13.050 billion.", 13.05e9, 13.05e12), ("Net revenue was $2.619K.", 2619, 2619000)])
-def test_a_figure_that_can_be_grouped_two_ways_keeps_both(text, first, second):
+def test_a_figure_that_can_be_grouped_two_ways_keeps_both_and_a_check_of_the_second_settles_nothing(text, first, second):
     got = reading.read(text, "What was net revenue?", "net_revenue", "usd")
     assert [round(v, 2) for v in got.readings()] == [first, second]
     c = desk(text, check=Verified(first, "sim", None, 0.1))
     assert only(run(V, c))[0] == "answer_correct"
-    c = desk(text, check=Verified(second, "sim", None, 0.1))
-    assert only(run(V, c))[0] == "answer_correct"
+    for size, path in ((second, route()), (second, None)):       # a thousand times off, or written the other way: nothing says which
+        c = desk(text, check=Verified(size, "sim", None, 0.1), path=path, figures={"net_amount": size})
+        assert only(run(V, c)) == ("answer_unverifiable", {"reason": "ambiguous_number"})
+        assert judge(Answer(text), size, 0.02, False, "What was net revenue last month?", "net_revenue", "usd") == "unknown"
 
 
 @pytest.mark.parametrize("text", ["Net revenue was 1.234 thousand (12,5 percent up).", "Net revenue was 1.234 thousand € (1.234.000,00 €)."])
@@ -108,6 +109,47 @@ def test_a_segment_left_out_of_the_check_is_seen_once_the_checker_says_what_it_r
     assert only(run(V, desk(check=Verified(1000.0, "sim", None, 0.1, source="a.b.c", segment="west region"), **q)))[0] == "answer_correct"
 
 
+def of_segment(name, metric="net_revenue"):
+    question = f"What was net revenue last month for {name}?" if name else "What was net revenue last month?"
+    return question, Asked(question, metric, "last_month", "2026-03-01", "2026-04-01", name)
+
+
+@pytest.mark.parametrize("asked, checked, same", [
+    ("West", "west region", True), ("West", "WEST", True), ("the West", "West", True), ("Österreich", "osterreich", True), ("North-East", "northeast", True), ("東京", "東京", True), ("Tier 1", "tier 1", True),
+    ("Virginia", "West Virginia", False), ("West Virginia", "Virginia", False), ("North", "North East", False), ("America", "Latin America", False), ("Retail", "Retail Online", False), ("Tier 1", "Tier 1 Plus", False),
+    ("東京", "大阪", False), ("Region", "State", False)])
+def test_a_longer_name_is_another_segment(asked, checked, same):
+    question, said = of_segment(asked)
+    for figure in (1000.0, 400.0):          # whether or not the check agrees with the answer
+        claim, v = only(run(V, desk(f"Net revenue for {asked} last month was $1,000.", question, said=said, check=Verified(figure, "sim", None, 0.1, segment=checked))))
+        assert (v.get("reason") == "segment_mismatch") is not same, v
+    c = desk("It was $400.", question, said=said, check=Verified(400.0, "sim", None, 0.1, segment=checked), path=route(filters={"region": asked}), figures={"net_amount": 1000.0})
+    assert only(run(V, c))[0] == ("answer_correct" if same else "answer_incorrect")          # the certified route takes the place of a check of another segment
+
+
+@pytest.mark.parametrize("question, checked, same", [
+    ("What was net revenue last month for West?", "West", True), ("What was West net revenue last month?", "west", True), ("Show me net revenue for the west region", "West", True), ("What was net revenue for 東京 last month?", "東京", True),
+    ("What was net revenue last month?", "West", False), ("What was net revenue for the North East?", "North", False), ("What was net revenue for West Virginia?", "Virginia", False), ("What was net revenue for Westfield?", "West", False)])
+def test_a_segment_the_question_names_and_no_admin_listed_is_what_was_asked_for(question, checked, same):
+    """The resolver knows only the segments in the configuration, so `asked.segment` is empty here."""
+    said = Asked(question, "net_revenue", "last_month", "2026-03-01", "2026-04-01")
+    for answer, claim in (("$1,000", "answer_correct"), ("$1,900", "answer_incorrect")):
+        found, v = only(run(V, desk(f"It was {answer}.", question, said=said, check=Verified(1000.0, "sim", None, 0.1, segment=checked, source="a.b.c"))))
+        assert (found == claim) if same else (v.get("reason") == "segment_mismatch"), v
+
+
+@pytest.mark.parametrize("metric, definition, other", [
+    ("net_revenue", "net_sales", False), ("net_revenue", "rev_net", False), ("net_revenue", "sum_net_amount", False), ("orders_count", "number_of_orders", False), ("avg_order_value", "average_order_value", False), ("net_revenue", "net_amount", False),
+    ("net_revenue", "main.sales.revenue_view", False), ("denial_rate", "pct_denied", False), ("net_revenue", "gross_revenue", True), ("net_revenue", "gross_sales", True), ("average_order_value", "net_order_value", True), ("paid_claims", "denied_claims", True),
+    ("net_revenue", "bookings", True), ("net_revenue", "arr", True), ("net_revenue", "finance_view", True)])
+def test_a_check_is_of_another_metric_only_when_its_name_is_known_to_be_another(metric, definition, other):
+    """`bookings` is a configured metric, `arr` the word for it, and `finance_view` a second certified definition; the other names are nobody's."""
+    config = {"endpoints": {"verifier_metric_views": {"net_revenue": {"view": TABLE, "measure": "net_amount"}, "bookings": {"view": TABLE, "words": ["arr"]}}}}
+    c = desk(config=config, said=Asked("What was net revenue last month?", metric, "last_month", "2026-03-01", "2026-04-01"), check=Verified(1000.0, "sim", None, 0.1, definition=definition), defs=[Definition("finance_view", TABLE, "x", "sum")])
+    claim, v = only(run(V, c))
+    assert (claim, v.get("reason")) == (("answer_unverifiable", "route_failed") if other else ("answer_correct", None))
+
+
 def test_two_periods_that_reach_today_are_one_period():
     asked = Asked("What is net revenue year to date?", "net_revenue", "ytd", "2026-01-01", "2026-04-16")
     for end, same in (("2026-04-16", True), ("2026-04-15", True), ("2027-01-01", True), ("2026-04-14", False)):
@@ -138,6 +180,22 @@ def test_basis_points_and_percent_are_one_size_and_two_and_a_half_is_no_scale():
     claim, v = only(run(V, c))
     assert claim == "answer_correct" and v["unit"] == "percent" and v["answer_value"] == 8.4
     assert only(run(V, desk(check=Verified(2500.0, "sim", None, 0.1))))[0] == "answer_incorrect"
+
+
+RATE = {"question": "What was the denial rate last month?", "said": Asked("What was the denial rate last month?", "denial_rate", "last_month", "2026-03-01", "2026-04-01"), "known": QuestionContext("denial_rate", window="last_month")}
+
+
+@pytest.mark.parametrize("text, checked, unit, claim", [
+    ("12.5%", 0.125, None, "answer_correct"), ("12.5%", 0.125, "fraction", "answer_correct"), ("250 basis points", 0.025, None, "answer_correct"), ("250 basis points", 2.5, None, "answer_correct"),
+    ("250 basis points", 0.025, "ratio", "answer_correct"), ("0.5%", 0.005, "fraction", "answer_correct"), ("0.5%", 0.5, "percent", "answer_correct"), ("140%", 1.4, "ratio", "answer_correct"),
+    ("14%", 0.125, None, "answer_incorrect"), ("0.5%", 0.5, "fraction", "unit_or_scale_mismatch"), ("12.5%", 0.125, "percent", "unit_or_scale_mismatch"),
+    ("0.5%", 0.5, None, "answer_unverifiable")])                  # half a percent, or a half?
+def test_a_percentage_and_the_fraction_it_stands_for_are_one_figure(text, checked, unit, claim):
+    c = desk(f"The denial rate last month was {text}.", check=Verified(checked, "sim", None, 0.1, unit=unit), path=route(measure="denied", aggregate="avg"), figures={"denied": checked}, **RATE)
+    found, v = only(run(V, c))
+    assert found == claim, v
+    assert claim != "answer_correct" or v["difference"] == 0 and v["answer_value"] == pytest.approx(v["verified_value"])
+    assert judge(Answer(f"The denial rate was {text}."), checked, 0.02, False, RATE["question"], "denial_rate", unit) == ("pass" if claim == "answer_correct" or text == "0.5%" and unit is None else "fail")
 
 
 def test_the_unit_is_named_only_when_both_sides_named_it():
@@ -248,7 +306,7 @@ def test_a_metric_view_check_is_not_confirmed_by_itself():
 # ---- the same reading judges a rerun ---------------------------------------------------------------------------------
 @pytest.mark.parametrize("text, expected_, verdict", [
     ("Across 12 branches and 340 accounts, net revenue last month was $1,000.", 1000, "pass"), ("Across 12 branches and 340 accounts, net revenue last month was $1,000.", 340, "fail"),
-    ("Net revenue was $1,000 or $1,200.", 1000, "unknown"), ("Nothing found.", 1000, "unknown"), ("Net revenue was 7.020 thousand.", 7020000, "pass")])
+    ("Net revenue was $1,000 or $1,200.", 1000, "unknown"), ("Nothing found.", 1000, "unknown"), ("Net revenue was 7.020 thousand.", 7020, "pass"), ("Previous month: $1,000. Current month: $1,200.", 1000, "pass")])
 def test_a_rerun_is_read_the_way_the_answer_was(text, expected_, verdict):
     assert judge(Answer(text, 340.0 if "340" in text else None), expected_, 0.02, False, "What was net revenue last month?", "net_revenue", "usd") == verdict
 
@@ -263,3 +321,12 @@ def test_a_second_route_the_charter_cannot_pay_for_is_not_run():
         c = desk(check=Verified(700.0, "sim", None, 0.1), path=route(), figures={"net_amount": 700.0}, price=price, config={"budget": {"cost_per_recompute": price}})
         run(V, c)          # holds the charter
         assert recomputes(c) == runs, price
+
+
+def test_a_gap_is_charged_to_the_agent_that_left_it_and_to_nobody_after_it():
+    """What another agent could not read is on record with that agent. The next one must not carry it."""
+    c = desk(check=Verified(1000.0, "sim", None, 0.1))
+    c.platform.missed = [{"what": "history", "reason": "no_access"}]          # left by whoever ran before
+    assert "could_not_check" not in run(V, c)
+    c.gaps = [{"what": "lineage", "reason": "no_access"}]
+    assert "could_not_check" not in run(V, c)

@@ -176,11 +176,14 @@ def _declared(ctx: Ctx) -> list[tuple[str, list | dict]]:
 
     `verify.metric_identities` maps a metric to a list of parts that add up to it, or to a list of rules:
         net_revenue: [new_business, renewals]                                          names of configured metrics
-        net_revenue: [{identity: sum_of_parts, by: region, values: [west, east]}]      every value of a column
+        net_revenue: [{identity: sum_of_parts, by: region, values: [west, east], adds_up: true}]      every value of a column
         net_revenue: [{identity: sum_of_parts, parts: [gross_revenue, {metric: refunds, sign: -1}]}]
-        net_revenue: [{identity: sub_periods}]                                         the months, weeks or days of the period
+        net_revenue: [{identity: sub_periods, adds_up: true}]                          the months, weeks or days of the period
         denial_rate: [{identity: numerator_over_denominator, over: [denied, claims], scale: 100}]
-        closing:     [{identity: roll_forward, opening: balance, changes: [paid_in, {metric: paid_out, sign: -1}]}]"""
+        closing:     [{identity: roll_forward, opening: balance, changes: [paid_in, {metric: paid_out, sign: -1}]}]
+
+    A metric view does not say how its measure is added up, and customers of two weeks are not the customers of both. So
+    cutting such a metric by a column or by time needs `adds_up: true` beside the rule: the admin says that it is a sum."""
     named = (ctx.cfg.get("verify.metric_identities") or {}) if isinstance(ctx.cfg.get("verify.metric_identities"), dict) else {}
     rules = named.get(ctx.metric() or "")
     base = ctx.spec() if rules else None
@@ -189,17 +192,18 @@ def _declared(ctx: Ctx) -> list[tuple[str, list | dict]]:
     if not all(isinstance(r, dict) and r.get("identity") for r in rules):
         rules = [{"identity": "sum_of_parts", "parts": rules}]
     known, out = certified.metrics(ctx.cfg), []
-    adds = _kind(ctx, base) in ADDS_UP
+    kind = str(base.aggregate).lower()
     for r in rules:
+        adds, cuts = kind in (*ADDS_UP, "measure"), kind in ADDS_UP or kind == "measure" and r.get("adds_up") is True
         what, terms = r["identity"], None
-        if what == "sum_of_parts" and adds and r.get("by"):
+        if what == "sum_of_parts" and cuts and r.get("by"):
             values = r.get("values") or []
             taken = {k.lower() for k in base.filters}
             if certified.is_column(r["by"]) and isinstance(values, list) and str(r["by"]).lower() not in taken:
                 terms = [(1, replace(base, filters={**base.filters, r["by"]: v})) for v in values]
-        elif what == "sum_of_parts" and adds:
+        elif what == "sum_of_parts" and adds and not r.get("by"):
             terms = _terms(r.get("parts"), base, known)
-        elif what == "sub_periods" and adds:
+        elif what == "sub_periods" and cuts:
             terms = [(1, replace(base, window=w)) for w in _pieces(base.window)]
         elif what == "numerator_over_denominator":
             over = _terms(r.get("over"), base, known)
@@ -213,11 +217,6 @@ def _declared(ctx: Ctx) -> list[tuple[str, list | dict]]:
         if 2 <= len(specs) <= PARTS_MAX:
             out.append((what, terms))
     return out
-
-
-def _kind(ctx: Ctx, base: RecomputeSpec) -> str:
-    """How the metric is added up. A metric view keeps that to itself (`measure`): only the declaration can say it adds up."""
-    return "sum" if base.aggregate == "measure" else str(base.aggregate).lower()
 
 
 def _terms(parts, base: RecomputeSpec, known: dict) -> list[tuple[int, RecomputeSpec]] | None:

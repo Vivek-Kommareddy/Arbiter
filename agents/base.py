@@ -4,12 +4,14 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import replace
+from datetime import date
 
 from agents.verifier import reading
 from board.findings import Finding
-from core import certified, controls, privacy, util
+from core import answer as answers
+from core import certified, controls, periods, privacy, util
 from core.log import activity
-from core.platform import Asked, CertifiedRoute, Definition, RecomputeSpec, Verified
+from core.platform import Asked, CertifiedRoute, Definition, Interval, RecomputeSpec, Verified
 from core.platform import asked as resolve_asked
 
 
@@ -101,6 +103,25 @@ class Ctx:
         v = self._once(key, lambda: self.platform.recompute(spec, self.turn.get("time")))
         return replace(v, cost=0.0) if paid else v
 
+    # -- the period asked for --------------------------------------------------------------
+    def dates(self, window: str | None) -> Interval | None:
+        """The days behind the name of a period, in the configured calendar, as of the turn."""
+        return certified.dates(self.cfg, window, self.turn.get("time")) if window and self.turn.get("time") else None
+
+    def asked_period(self) -> tuple[str, str] | None:
+        """The first day asked for and the day after the last, from whatever says it: the resolved question, the ontology, the route."""
+        asked = self.asked()
+        if _is_day(asked.window_start) and _is_day(asked.window_end):
+            return asked.window_start, asked.window_end
+        w = self.dates(asked.window or self.context().window) or (r.window if (r := self.route()) else None)
+        return (w.start.isoformat(), w.end.isoformat()) if isinstance(w, Interval) and w.start and w.end else None
+
+    def one_period(self, a: tuple[str, str], b: tuple[str, str]) -> bool:
+        """Do two periods, each a first day and the day after the last, cover the same rows? Beyond the day the question was
+        asked there are none yet, so "this month" to its end and "this month" up to today are one period."""
+        now = periods.clock(self.turn.get("time"), str(self.cfg.get("calendar.timezone") or "UTC")).now
+        return a[0] == b[0] and (a[1] == b[1] or now is not None and min(a[1], b[1]) >= now.date().isoformat())
+
     # -- the figure in the answer --------------------------------------------------------
     def metric(self) -> str | None:
         return self.asked().metric or self.context().metric
@@ -113,7 +134,8 @@ class Ctx:
     def figure(self, unit: str | None = None) -> reading.Figure:
         """The figure the answer states, read with the question, the metric and its unit. `unit`: what the checker says it measured."""
         unit = self.unit() or unit
-        return self._once(("figure", unit), lambda: reading.read(self.turn.get("answer"), self.asked().question, self.metric(), unit, self.asked().segment))
+        want = self.asked_period()
+        return self._once(("figure", unit), lambda: reading.read(self.turn.get("answer"), self.asked().question, self.metric(), unit, self.asked().segment, self.dates, Interval(*map(date.fromisoformat, want)) if want else None))
 
     def answer_value(self) -> float | None:
         return self.figure().value
@@ -184,6 +206,7 @@ class Stub(Agent):
 
 
 _ELLIPSIS = re.compile(r"(?:and|or|but|also|then|ok(?:ay)?|now|again|same|just|only|what about|how about|for|in|by|split|break)\b", re.I)
+_is_day = lambda v: bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(v or "")))  # noqa: E731
 _ID_SAFE = re.compile(r"[^A-Za-z0-9_.:\-/ ]")
 
 
@@ -194,16 +217,19 @@ def trial(name: str, outcome: str, points_to: str, subject, ev: list, runs=None,
 
 
 def judge(answer, expected: float | None, tolerance: float, accept_clarification: bool = False, question: str = "", metric: str | None = None, unit: str | None = None) -> str:
-    """pass | fail | unknown — code, not a model."""
+    """pass | fail | unknown — code, not a model. Digits that agree only when they are grouped another way ("7.020 million" as
+    7,020 million) prove nothing."""
     if answer.status != "ok":
         return "fail"
     if answer.clarifying:
         return "pass" if accept_clarification else "fail"
     said = reading.read(answer.text, question, metric, unit)
-    figures = said.readings() or ([] if said.ambiguous or answer.value is None else [answer.value])
-    if expected is None or not figures:
+    if expected is None or said.value is None and (said.ambiguous or answer.value is None):
         return "unknown"
-    return "pass" if any(util.same_number(f, expected, tolerance) for f in figures) else "fail"
+    first, *others = (said.beside(expected, answers.unit_name(unit)).readings() or [answer.value])
+    if util.same_number(first, expected, tolerance):
+        return "pass"
+    return "unknown" if any(util.same_number(f, expected, tolerance) for f in others) else "fail"
 
 
 def rerun(ctx: Ctx, question: str, expected: float | None, purpose: str, kind: str = "original", identity: dict | None = None,
