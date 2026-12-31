@@ -136,3 +136,23 @@ def test_ordinary_statements_read_for_the_first_time():
 def test_conditions_tied_to_the_period_by_an_or_are_not_called_the_same(where):
     parts = sqldiff.compare(sqlshape.read(f"SELECT SUM(net_revenue) FROM {g.R} WHERE " + where.replace("{NOV}", g.NOV), AT, "UTC", 1), route())
     assert [(p.outcome, p.why) for p in parts if p.part == "filter"] == [("cannot_tell", "mixed_conditions")]
+
+
+@pytest.mark.parametrize("says,sql,outcome,why", [
+    ({"unknown": ["filters"]}, "SELECT SUM(net_revenue) FROM {R} WHERE {NOV}", "cannot_tell", "not_known"),
+    ({"unknown": ["segment"]}, "SELECT SUM(net_revenue) FROM {R} WHERE {NOV}", "cannot_tell", "not_known"),
+    ({}, "SELECT SUM(net_revenue) FROM {R} WHERE {NOV}", "same", None),
+    ({}, "SELECT SUM(r.net_revenue) FROM {R} r JOIN {C} c ON r.customer_id = c.id WHERE {RN} AND c.valid_to IS NULL", "cannot_tell", "may_change_nothing"),
+    ({}, "SELECT SUM(r.net_revenue) FROM {R} r JOIN {C} c ON r.customer_id = c.id WHERE {RN} AND c.active = true", "cannot_tell", "may_change_nothing"),
+    ({}, "SELECT SUM(r.net_revenue) FROM {R} r JOIN {C} c ON r.customer_id = c.id WHERE {RN} AND c.tier = 'gold'", "different", None),
+])
+def test_what_the_route_leaves_open_and_a_version_of_a_row(says, sql, outcome, why):
+    parts = sqldiff.compare(sqlshape.read(sql.format(R=g.R, C=g.C, NOV=g.NOV, RN=g.RN), AT, "UTC", 1), route(**says))
+    assert [(p.outcome, p.why) for p in parts if p.part == "filter"] == [(outcome, why)]
+
+
+@pytest.mark.parametrize("a,b,same", [
+    ("north", "north", True), ("north", "NORTH", None), ("Massach", "Massachusetts", None), ("US", "United States", None), ("DEU", "Germany", None), ("BCBS", "blue cross blue shield", None), ("PPO", "HMO", False), ("TX", "Canada", None),
+    ("canceled", "cancelled", None), ("North America", "Americas - North", None), ("", "north", None), ("007", "7", None), ("007", "8", False), (7, 7.0, True), (7, 8, False), (1, True, None), ("1", 1, None), ("north", "south", False), ("medical", "dental", False)])
+def test_two_spellings_of_one_value(a, b, same):
+    assert sqldiff._same(a, b) is same and sqldiff._same(b, a) is same
