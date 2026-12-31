@@ -31,6 +31,15 @@ def test_one_wrong_clause_is_the_one_repair_and_the_whole_gap(store, cfg, name):
     assert parts(found) == {clause: 1.0, "unexplained": 0.0} and not values(found, "no_single_repair")
 
 
+def test_two_changes_that_account_for_the_gap_together_are_not_an_open_question(store, cfg):
+    sql = STATEMENTS["gross"][0].replace("2025-07", "2025-06").replace("2025-08", "2025-07")
+    told = total(rows(), spec(measure="gross", window=JUNE))
+    for answer, tried in ((told, []), (told * 0.5, [{"tried": 2}])):
+        _again(store)
+        found = ran(Repairer(), scene(store, cfg, sql, answer, [wrong(answer)]))
+        assert not [v for v in values(found, "minimal_repair") if v["matches"]] and values(found, "no_single_repair") == tried
+
+
 PERIODS = {"july": (JULY, "o.sold_on >= DATE '2025-07-01' AND o.sold_on < DATE '2025-08-01'"),
            "june": (JUNE, "o.sold_on >= DATE '2025-06-01' AND o.sold_on < DATE '2025-07-01'"),
            "part": (Interval(date(2025, 7, 1), date(2025, 7, 20)), "o.sold_on >= DATE '2025-07-01' AND o.sold_on < DATE '2025-07-20'"),

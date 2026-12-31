@@ -69,6 +69,11 @@ def test_a_month_that_grows_by_a_day_with_every_load_has_not_moved(store, cfg):
     assert verdicts(ran(Sceptic(), scene(store, cfg, "SELECT", RIGHT, [right(), sick], route=route, versions={T: until}))) == [("data_wrong", "value_as_of", "could_not_test")]
 
 
+def test_of_two_unhealthy_tables_the_one_that_was_shown_to_move_the_figure_leads(store, cfg):
+    sick = [("lineage", "source_unhealthy", {"asset": a, "check": "changed_just_before", "material": m}, c) for a, m, c in ((T, "yes", 0.8), (OLD, "unknown", 0.9))]
+    assert Sceptic._lead(scene(store, cfg, None, RIGHT, [right(), *sick])) == ("data_wrong", T)
+
+
 def test_a_missing_definition_that_is_there_breaks_the_explanation(store, cfg):
     assert verdicts(ran(Sceptic(), scene(store, cfg, None, RIGHT * 0.6, [wrong(RIGHT * 0.6), blames("missing_knowledge")]))) == [("missing_knowledge", "definition", "broke")]
     _again(store)

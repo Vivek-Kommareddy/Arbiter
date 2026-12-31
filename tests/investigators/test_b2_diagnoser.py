@@ -344,6 +344,13 @@ def test_two_suspects_that_both_pass_name_neither(store, again):
     assert not [v for v in values(ran(Diagnoser(), ctx), "context_cause") if v["experiment"] == "access_removed"]
 
 
+def test_only_tables_the_statement_read_are_taken_away(store, again):
+    sql = STATEMENTS["as certified"][0].replace(T, OLD)
+    ctx = scene(store, again, sql, 7.0, [wrong(7.0, 100.0)], turn={"cited_assets": [OLD, LINES]})
+    ran(Diagnoser(), ctx)
+    assert {a[1] for a in ctx.platform.asked if a[0] == "ask"} == {(), (OLD,)}
+
+
 def test_what_the_statement_cleared_is_not_taken_away(store, again):
     ctx = scene(store, again, STATEMENTS["gross"][0], 7.0, [wrong(7.0, 100.0)])
     ran(Diagnoser(), ctx)
@@ -384,6 +391,12 @@ def test_the_more_tables_are_looked_at_the_more_it_takes_to_blame_one():
         runs = {None: iter([(0, 3)] * 3), "t0": iter([(3, 3), (2, 3), (2, 3)])}
         return rates.compare(lambda s: next(runs[s]) if s in runs else (0, 3), names).named
     assert told(["t0"]) == "t0" and told([f"t{k}" for k in range(5)]) is None
+
+
+def test_one_lucky_answer_in_the_quick_look_is_not_worth_a_test():
+    """Right once in three without a table: that is what luck looks like, and testing it would cost twelve more reruns."""
+    for right, tested in ((1, set()), (2, {"t0"})):
+        assert set(rates.compare(lambda s: (0 if s is None else right, 3), ["t0"]).tested) == tested
 
 
 def test_a_table_that_is_to_blame_is_found():

@@ -221,7 +221,7 @@ class _Look:
         written = [t for t, op, _ in self.events(s.cited) if op != "metadata"]
         if s.since is None or not self._certified(s.cited) or self.window is None or not written:
             return "unknown"
-        if s.depth and written[-1] <= s.since:
+        if s.depth and not failed and written[-1] <= s.since:
             return "no"                    # the answer's table has not been written since: nothing of it has arrived there
         older = [n for n, t in enumerate(written) if t < s.since]
         short = not older                      # all that is on record is from the last day: the oldest of it will have to do

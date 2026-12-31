@@ -7,7 +7,7 @@ import pytest
 
 from agents.lineage.agent import Lineage
 from core.platform import CertifiedRoute, Edge, Health, Interval, Unavailable
-from test_b2_figures import AT, FEED, JULY, LANDING, MEMO, RIGHT, T, WHERE, ran, right, rows, scene, values
+from test_b2_figures import AT, FEED, JULY, LANDING, MEMO, OLD, RIGHT, T, WHERE, ran, right, rows, scene, values
 
 GRAPHS = 2000 if os.environ.get("ARBITER_DEEP") else 150
 
@@ -152,8 +152,71 @@ def test_one_that_never_reached_the_answers_table_moved_nothing(store, cfg):
     feed = loads((1, "data_load", doubled()), (27, "data_load", rows()), table=FEED)
     for last, material in ((8, None), (0.5, "yes")):
         mine = loads((last, "data_load", rows() if last > 1 else doubled()), *SAME)
-        found = ran(Lineage(), scene(_clean(store), cfg, None, 100.0, [right()], edges=CHAIN[:1], health={FEED: Health(True, True, 1.0, True, 1.0)}, versions=mine | feed))
+        ctx = scene(_clean(store), cfg, None, 100.0, [right()], edges=CHAIN[:1], health={FEED: Health(True, True, 1.0, True, 1.0)}, versions=mine | feed)
+        found = ran(Lineage(), ctx)
+        assert material or "value_as_of" not in {a[0] for a in ctx.platform.asked}          # and that takes no money to see
         assert [(s["asset"], s["material"]) for s in values(found, "source_unhealthy")] == ([(FEED, material)] if material else [])
+
+
+def _running(day):
+    """This month up to a day, and a statement that asks for it."""
+    first = day.replace(day=1)
+    route = CertifiedRoute(T, "net", "sum", Interval(first, day), {"status": "paid", "region": "north"}, "north", None, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+    return {"route": route}, f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE.replace('2025-08-01', day.isoformat()).replace('2025-07-01', first.isoformat())}"
+
+
+def test_a_month_still_running_is_held_to_the_version_from_before_the_day_of_loads(store, cfg):
+    """Three bad loads this morning, the first of them already holds the whole period: only yesterday's version shows it."""
+    change, sql = _running(AT.date())
+    versions = loads(*((h, "data_load", doubled()) for h in (1, 3, 5)), *((24 * k + 27, "data_load", without_last(k + 1)) for k in range(3)))
+    found = ran(Lineage(), scene(store, cfg, sql, 100.0, [right()], health=flagged(1, False), versions=versions, **change))
+    assert [s["material"] for s in values(found, "source_unhealthy")] == ["yes"]
+
+
+def test_a_failed_check_is_cleared_only_over_the_whole_period_and_more_than_a_day(store, cfg):
+    change, sql = _running(AT.date())
+    twice = lambda data: [{**r, "net": r["net"] * 1.4} for r in data]  # noqa: E731
+    grown = loads(*((24 * k + 3, "data_load", without_last(k)) for k in range(4)))                                      # sound, and no older version has the last day
+    mended = loads((1, "data_load", without_last(0)), (27, "data_load", twice(without_last(1))), (51, "data_load", without_last(2)))
+    for versions, more in ((grown, change), (mended, change), (loads(*((h, "data_load", rows()) for h in (1, 2, 3))), {})):
+        found = ran(Lineage(), scene(_clean(store), cfg, sql if more else None, 100.0, [right()], health=flagged(1, False), versions=versions, **more))
+        assert [s["material"] for s in values(found, "source_unhealthy")] == ["unknown"]
+
+
+def test_the_figure_of_one_day_is_held_to_the_only_version_that_had_it(store, cfg):
+    """Yesterday's sales, a load this morning and a changed unit after it. The version from the day before has nothing of yesterday."""
+    day = AT.date()
+    route = CertifiedRoute(T, "net", "sum", Interval(day - timedelta(days=1), day), {"status": "paid", "region": "north"}, "north", None, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+    sql = f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE.replace('2025-08-01', day.isoformat()).replace('2025-07-01', (day - timedelta(days=1)).isoformat())}"
+    versions = loads((3, "schema_change", doubled()), *((24 * k + 8, "data_load", without_last(k)) for k in range(3)))
+    found = ran(Lineage(), scene(store, cfg, sql, 100.0, [right()], health=flagged(3), versions=versions, route=route))
+    assert [(s["check"], s["material"]) for s in values(found, "source_unhealthy")] == [("schema_change", "yes")]
+
+
+def test_a_feed_that_is_on_time_and_left_a_hole_is_still_the_origin(store, cfg):
+    """It comes once a week, and the month asked for goes on past its last load. The table it fills is loaded every day, with nothing new."""
+    change, sql = _running(AT.date())
+    versions = loads(*((24 * k + 8, "data_load", without_last(9)) for k in range(4))) | loads(*((24 * 7 * k + 24 * 9, "data_load", []) for k in range(4)), table=FEED)
+    found = ran(Lineage(), scene(store, cfg, sql, 100.0, [right()], edges=CHAIN[:1], health={FEED: Health(True, False, 24.0 * 9)}, versions=versions, **change))
+    assert [(s["asset"], s["material"]) for s in values(found, "source_unhealthy")] == [(FEED, "yes")]
+
+
+def test_the_state_of_a_table_that_is_not_certified_is_not_read_off_the_certified_one(store, cfg):
+    """The answer came from a copy. The certified table has the same trouble, and says nothing about the copy."""
+    sql = f"SELECT SUM(o.net) AS v FROM {OLD} AS o WHERE {WHERE}"
+    stopped, moved = [(24 * 25, "data_load", without_last(25)), (24 * 26, "data_load", without_last(26))], [(3, "data_load", doubled()), *SAME]
+    for h, events in ((STALE, stopped), (Health(True, True, 3.0, True, 3.0), moved), (Health(True, True, 3.0, False), moved)):
+        found = ran(Lineage(), scene(_clean(store), cfg, sql, 100.0, [right()], turn={"cited_assets": [OLD]}, health={OLD: h}, versions=loads(*events) | loads(*events, table=OLD)))
+        assert [(s["asset"], s["material"]) for s in values(found, "source_unhealthy")] == [(OLD, "unknown")]
+
+
+def test_a_feed_nobody_could_test_or_that_stopped_later_does_not_clear_the_table_that_was_shown(store, cfg):
+    region = "main.ref.regions"
+    stopped = loads((24 * 25, "data_load", without_last(25)), (24 * 26, "data_load", without_last(26)))
+    found = ran(Lineage(), scene(store, cfg, None, 100.0, [right()], edges=[Edge(region, T, None)], health={T: STALE, region: Health(True, False, 24.0 * 40)}, versions=stopped))
+    assert {(s["asset"], s["material"]) for s in values(found, "source_unhealthy")} == {(T, "yes"), (region, "unknown")}
+    found = ran(Lineage(), scene(_clean(store), cfg, None, 100.0, [right()], edges=[Edge(FEED, T, None)], health={T: STALE, FEED: Health(True, False, 24.0 * 20)}, versions=stopped))
+    assert (T, "yes") in {(s["asset"], s["material"]) for s in values(found, "source_unhealthy")}          # the feed ran for five days more
 
 
 def test_a_feed_nobody_looked_at_leaves_the_look_incomplete(store, cfg):
