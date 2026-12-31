@@ -81,8 +81,8 @@ def expire_notes(store, cfg, held_back: dict | None) -> int:
     if setting(store, HOLD) not in (None, {}):
         keep.add(HOLD)
     go = [n["note_id"] for n in old if about.get(n["subject"], n["subject"]) not in keep]
-    for i in range(0, len(go), 500):
-        store.update("staff_notes", {"note_id": ("in", go[i:i + 500])}, {"text": None, "digest": None, "erased": True})
+    if go:
+        store.update("staff_notes", {"note_id": ("in", go)}, {"text": None, "digest": None, "erased": True})
     return len(go)
 
 

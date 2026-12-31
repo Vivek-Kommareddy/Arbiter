@@ -248,23 +248,27 @@ def retention(store, cfg) -> dict:
         removed["copies"] = backup.clear(store, cfg)
         activity(store, ACTOR, "retention.run", "", {"cutoff": cutoff, "removed": removed, "held": "everything"})
         return removed
-    keep = lambda table: {} if not hold else {k: ("not in", hold[w]) for k, w in (("turn_id", "turns"), ("case_id", "cases")) if k in SCHEMA[table]["columns"]}  # noqa: E731
+
+    def drop(table, cond):
+        """Remove what is old, less what a hold names."""
+        named = {c: set(hold[w]) for c, w in (("turn_id", "turns"), ("case_id", "cases")) if c in SCHEMA[table]["columns"]} if hold else {}
+        if any(named.values()):
+            key = SCHEMA[table]["key"]
+            rows = store.select(table, cond, columns=list(dict.fromkeys([key, *named])))
+            cond = {key: ("in", [r[key] for r in rows if not any(r[c] in ids for c, ids in named.items())])}
+        removed[table] = store.count(table, cond)
+        if removed[table]:
+            store.delete(table, cond)
     # Everything that holds question or answer text, raw or redacted. Redaction can miss an identifier, so the
     # redacted copies are not kept longer than the raw ones. What staff typed has a time of its own (`expire_notes`).
     for table, col in (("turns", "time"), ("turns_redacted", "time"), ("findings", "created_at"), ("reruns", "created_at"), ("deliberations", "time"),
                        ("spans", "started_at")):
-        cond = {**keep(table), col: ("<", cutoff)}
-        removed[table] = store.count(table, cond)
-        if removed[table]:
-            store.delete(table, cond)
+        drop(table, {col: ("<", cutoff)})
     # Operational history that only grows: attempts, read alerts, the spend ledger, finished agent threads, steps that
     # were carried out, measurements and the shares behind old signals.
     for table, col, where in (("work_runs", "finished_at", {}), ("alerts", "time", {"seen": True}), ("spend", "time", {}), ("messages", "time", {}),
                               ("intents", "updated_at", {"state": "done"}), ("metrics", "at", {}), ("intake_shares", "at", {})):
-        cond = {**(keep(table) if table in ("messages", "intake_shares") else {}), col: ("<", cutoff), **where}
-        removed[table] = store.count(table, cond)
-        if removed[table]:
-            store.delete(table, cond)
+        drop(table, {col: ("<", cutoff), **where})
     old = store.select("cases", {"opened_at": ("<", cutoff), "state": ("in", ["learn", "close"])}, columns=["case_id", "search"])
     old = [c["case_id"] for c in old if c["search"] and c["case_id"] not in set((hold or {}).get("cases") or [])]
     if old:                                     # a closed case keeps its verdict and its record, not the question text

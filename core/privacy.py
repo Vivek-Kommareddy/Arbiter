@@ -10,6 +10,9 @@ import hmac
 import os
 import re
 
+from board.schema import TABLES as SCHEMA
+from core.store import day_column
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Redaction by pattern. It is the first line, not the only one: see `second_pass` below and docs/security.md.
 # The rules lean towards removing too much. A removed span keeps a keyed tag in the grouping key (`key`), so two
@@ -529,24 +532,25 @@ class Gate:
         self._fix_case: dict[str, str] = {}
 
     # -- who had asked about what, and when ------------------------------------------------------------------------
-    def _reached(self) -> tuple[dict[str, str], str | None]:
-        """For each subject, the moment the fifth different person had asked about it; and the moment after which no case
-        can be small (None while some subject has not reached five)."""
+    def _reached(self) -> tuple[dict[str, str], str | None, list[str]]:
+        """For each subject, the moment the fifth different person had asked about it; the last of those moments (None when
+        no subject has reached five); and the subjects that have not."""
         from core import util
         at = util.now().timestamp()
         hit = getattr(self.store, "_reached_floor", None)
         if hit and hit[0] == self.floor and abs(at - hit[1]) < 600 and hit[2] == self.store.count("turns_redacted"):
             return hit[3]
         first: dict[str, dict[str, str]] = {}
-        for t in self.store.select("turns_redacted", columns=["domain", "person_hash", "time"]):
-            if t["person_hash"] and t["time"]:
+        subjects = {c["domain"] or "unknown" for c in self.store.group("cases", ["domain"])}
+        for t in self.store.group("turns_redacted", ["domain", "person_hash"], {"first": ("min", "time")}):
+            subjects.add(t["domain"] or "unknown")
+            if t["person_hash"] and t["first"]:
                 seen = first.setdefault(t["domain"] or "unknown", {})
-                seen[t["person_hash"]] = min(seen.get(t["person_hash"], t["time"]), t["time"])
+                seen[t["person_hash"]] = min(seen.get(t["person_hash"], t["first"]), t["first"])
         fifth = lambda seen: sorted(seen.values())[self.floor - 1] if len(seen) >= self.floor else None    # noqa: E731
         by_subject = {d: f for d, seen in first.items() if (f := fifth(seen))}
         # A subject whose questions are gone, by retention or by an erasure, is one nobody can count people for: it has not reached five.
-        subjects = set(first) | {c["domain"] or "unknown" for c in self.store.select("cases", columns=["domain"])}
-        out = (by_subject, max(by_subject.values()) if by_subject and subjects <= set(by_subject) else None)
+        out = (by_subject, max(by_subject.values()) if by_subject else None, sorted(subjects - set(by_subject)))
         try:
             self.store._reached_floor = (self.floor, at, self.store.count("turns_redacted"), out)
         except AttributeError:
@@ -560,7 +564,7 @@ class Gate:
         rows = {c["case_id"]: c for c in self.store.select("cases", {"case_id": ("in", ids)}, columns=["case_id", "turn_id", "state", "cause", "domain", "opened_at"])}
         turns = {t["turn_id"]: t for t in self.store.select("turns_redacted", {"turn_id": ("in", [c["turn_id"] for c in rows.values() if c["turn_id"]])},
                                                             columns=["turn_id", "domain", "person_hash", "time"])} if rows else {}
-        reached, _ = self._reached()
+        reached = self._reached()[0]
         waiting = {f["case_id"] for f in self.store.select("fixes", {"case_id": ("in", list(rows)), "state": ("in", ["awaiting_approval", "approved", "failed", "check_at_target"])},
                                                            columns=["case_id"])} if self.roles & {"approver", "admin"} and rows else set()
         looks = set((self.store.get("settings", "audit.queue") or {}).get("value") or []) if "reviewer" in self.roles else set()
@@ -584,9 +588,18 @@ class Gate:
 
     def closed_cases(self, where: dict | None = None) -> dict[str, dict]:
         """Every case matching `where` whose verdict this viewer may not see, for lists and counts made from verdicts."""
-        settled = self._reached()[1]
-        early = {"opened_at": ("<", settled)} if settled else {}        # every case opened later has five people beside it
-        rows = {c["case_id"]: c for c in self.store.select("cases", {**early, **(where or {})}, columns=["case_id", "cause", "opened_at", "planted", "state", "owner", "domain", "closed_at"])}
+        _, last, few = self._reached()
+        # Only three kinds of case can be small, and only those are read: one opened before the last subject reached five,
+        # one of a subject that never did, and one whose question was of such a subject before the case was given another.
+        named = [("in", few), *([None] if "unknown" in few else [])]
+        ways = [{"opened_at": ("<", last)}] if last else []
+        ways += [{"domain": d} for d in named if few]
+        odd = [t["turn_id"] for d in named if few for t in self.store.select("turns_redacted", {"domain": d}, columns=["turn_id"])]
+        ways += [{"turn_id": ("in", odd)}] if odd else []
+        rows: dict[str, dict] = {}
+        for way in ways:                # where the caller asks about the same column their condition stands, which reads more and never less
+            got = self.store.select("cases", {**way, **(where or {})}, columns=["case_id", "cause", "opened_at", "planted", "state", "owner", "domain", "closed_at"])
+            rows |= {c["case_id"]: c for c in got}
         self._load(rows)
         return {i: c for i, c in rows.items() if self.small(i)}
 
@@ -718,9 +731,16 @@ class View:
 
     def __init__(self, gate: Gate, cases, only: str | None = None):
         self._gate, self._store, self._cases, self._only = gate, gate.store, set(cases), only
+        self._fixes: set | None = None
 
     def __getattr__(self, name):
         return getattr(self._store, name)
+
+    def _names_one(self, values) -> bool:
+        """Whether one of these is a case whose verdict is withheld, or a fix of one."""
+        if self._fixes is None:
+            self._fixes = {f["fix_id"] for f in self._store.select("fixes", {"case_id": ("in", sorted(self._cases))}, columns=["fix_id"])}
+        return any(v in self._cases or v in self._fixes for v in values)
 
     def _row(self, table: str, r: dict) -> dict | None:
         if table == "cases":
@@ -729,12 +749,12 @@ class View:
             return None if self._only else {**r, **{k: None for k in UNSAID if k in r}, **({"state": r["state"] if r["state"] in BEFORE else SETTLED} if "state" in r else {}),
                                             **({"updated_at": r.get("opened_at")} if "updated_at" in r else {})}
         if table == "activity_log":
-            return None if self._gate.hides(r) else r
+            return None if r["action"] not in KEPT_ENTRIES and self._names_one(self._gate._names([r])) else r
         if table == "precedents":
             left = [c for c in r["cases"] or [] if c not in self._cases]
             return r if len(left) == len(r["cases"] or []) else {**r, "cases": left, **({"case_count": len(left)} if "case_count" in r else {})} if left or r.get("binding") else None
         about = str(r[ABOUT[table]] or "")
-        return None if about in self._cases or (about.startswith("fix_") and self._gate.hides({"subject": about})) else r
+        return None if about in self._cases or (about.startswith("fix_") and self._names_one([about])) else r
 
     def _need(self, table: str, columns) -> list | None:
         more = {"cases": ["case_id", "opened_at"], "activity_log": ["action", "subject", "detail"], "precedents": ["cases", "binding"]}.get(table) or [ABOUT.get(table)]
@@ -750,8 +770,6 @@ class View:
         need, take = None if limit is None else limit + (offset or 0), None if limit is None else 2 * (limit + (offset or 0)) + 50
         while True:                     # a page is filled up from further down when rows of it are left out
             got = self._store.select(table, where, columns=self._need(table, columns and [*columns, *asked]), order=order, limit=take)
-            if table in ("activity_log", "alerts"):
-                self._gate._find(self._gate._names(got))        # in one read, not one for each row
             rows = [(r, seen) for r in got if (seen := self._row(table, r)) is not None]
             rows = [seen for r, seen in rows if seen is r or all(seen.get(k) == r.get(k) for k in asked)]       # found by what is withheld: not found
             if need is None or len(rows) >= need or len(got) < take:
@@ -765,7 +783,21 @@ class View:
         return r if r is None or not self._touched(table) else self._row(table, r)
 
     def count(self, table, where=None):
-        return len(self.select(table, where)) if self._touched(table) else self._store.count(table, where)
+        return len(self.select(table, where, columns=[SCHEMA[table]["key"]])) if self._touched(table) else self._store.count(table, where)
+
+    def total(self, table, column, where=None):
+        return sum(r[column] or 0 for r in self.select(table, where, columns=[column])) if self._touched(table) else self._store.total(table, column, where)
+
+    def group(self, table, by, figures=None, where=None):
+        """As in the store, less what this viewer may not see: counted again here, over the columns that are asked for."""
+        if not self._touched(table):
+            return self._store.group(table, by, figures, where)
+        when, out = day_column(table), {}
+        for r in self.select(table, where, columns=list(dict.fromkeys([when if b == "day" else b for b in by] + [c for _, c in (figures or {}).values()])) or [SCHEMA[table]["key"]]):
+            out.setdefault(tuple((r[when] or "")[:10] or None if b == "day" else r[b] for b in by), []).append(r)
+        fns = {"min": min, "max": max, "sum": sum, "distinct": lambda v: len(set(v))}
+        said = lambda fn, vs: fns[fn](vs) if vs or fn == "distinct" else None  # noqa: E731
+        return [{**dict(zip(by, k)), "n": len(rows), **{f: said(fn, [r[c] for r in rows if r[c] is not None]) for f, (fn, c) in (figures or {}).items()}} for k, rows in out.items()]
 
 
 def project(row: dict, viewer, cohort: int | None = None, floor: int = 5) -> dict:
