@@ -139,3 +139,15 @@ defects:
   about: "The wrong agent answered, and with little context the period is blamed"
   open: true
   scenario: {"clock": "leap_day", "company": 1, "context": "sparse", "faults": [{"how": "desk", "kind": "agent"}], "segment": "region", "window": "last_quarter"}
+# What the random orders of steps break today. `breaks` is the sentence of fixtures/foundry/sequences.py that no longer holds.
+lifecycle:
+- name: changed_after_approval
+  about: "The text of an approved fix is changed while it waits to be sent, and the changed text leaves"
+  open: true
+  breaks: "a text that was changed after its approval left"
+  sequence: {"scenario": {"dates": "token", "faults": [{"how": "half", "kind": "stale"}], "remark": "direction"}, "reruns": false, "ops": ["work", "approve", "text_changed"], "seed": 58}
+- name: dismissal_learned
+  about: "A case closed as not worth pursuing teaches the verdict it had as if a person had confirmed it"
+  open: true
+  breaks: "a dismissal was learned as the truth"
+  sequence: {"scenario": {"dates": "token", "remark": "direction"}, "reruns": false, "ops": ["work", "dismiss"], "seed": 12}

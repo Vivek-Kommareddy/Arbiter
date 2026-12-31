@@ -333,13 +333,22 @@ def write_held(rows: list[dict], each: int = 12, path: Path = HELD) -> int:
     return len(kept)
 
 
+def _goes_wrong(d: dict) -> bool:
+    """Does a defect of the library still show? One of the lifecycle is a sequence of steps and says what it breaks."""
+    from fixtures.foundry import harness, sequences
+    if "sequence" in d:
+        out = sequences.play(sequences.Sequence.from_json(json.dumps(d["sequence"])), {d["breaks"]})
+        return d["breaks"] in out["open"] + out["bad"]
+    return any(harness.run(Scenario.from_json(json.dumps(d["scenario"])), r).outcome in oracle.ESCAPES + ("stuck",) for r in (False, True))
+
+
 def close_fixed(path: Path = DEFECTS) -> tuple[list[str], list[str]]:
     """Mark the open defects that no longer escape, reruns off or on, as closed. Returns those closed now, and closed ones that came back."""
     import yaml
-    from fixtures.foundry import harness
     text, closed, back = path.read_text(), [], []
-    for d in yaml.safe_load(text)["defects"]:
-        fine = not any(harness.run(Scenario.from_json(json.dumps(d["scenario"])), r).outcome in oracle.ESCAPES + ("stuck",) for r in (False, True))
+    library = yaml.safe_load(text)
+    for d in library["defects"] + library.get("lifecycle", []):
+        fine = not _goes_wrong(d)
         if fine and d["open"]:
             closed.append(d["name"])
             text = text.replace(f"- name: {d['name']}\n  about: {json.dumps(d['about'])}\n  open: true\n", f"- name: {d['name']}\n  about: {json.dumps(d['about'])}\n  open: false\n")
