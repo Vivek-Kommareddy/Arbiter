@@ -1,4 +1,4 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Component, createContext, ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { verdictColor } from "./api";
@@ -233,6 +233,12 @@ export function Loading({ rows = 3 }: { rows?: number }) {
 export function Problem({ error, retry, status }: { error: string; retry?: () => void; status?: number }) {
   return <Banner tone={status === 403 || status === 404 ? "info" : "critical"} icon={status === 403 ? "lock" : undefined} live><b>{status === 403 ? "This is not open to your role." : status === 404 ? "There is nothing here that you may see." : "That did not load."}</b> {error}{retry && status !== 403 && status !== 404 && <> <button type="button" className="link" onClick={retry}>Try again</button></>}</Banner>;
 }
+/** A screen that breaks says so and leaves the menu and every other screen working. It is made anew with each address. */
+export class Holds extends Component<{ children: ReactNode }, { broke: boolean }> {
+  state = { broke: false };
+  static getDerivedStateFromError() { return { broke: true }; }
+  render() { return this.state.broke ? <div className="page"><h1>This screen broke</h1><Banner tone="critical" live><b>Nothing was changed.</b> What the server sent could not be shown. The other screens still work. <button type="button" className="link" onClick={() => window.location.reload()}>Load it again</button></Banner></div> : this.props.children; }
+}
 /** What a page shows before it has its data, or null when the page can go on. */
 export const pending = (r: { data: any; error: string | null; status?: number; reload: () => void }, rows = 3): ReactNode => (r.data ? null : r.error ? <Problem error={r.error} status={r.status} retry={r.reload} /> : <Loading rows={rows} />);
 
@@ -250,7 +256,7 @@ export function Sheet({ label, labelledby, className = "", onClose, children }: 
   useLayoutEffect(() => {
     const d = ref.current!, back = document.activeElement as HTMLElement | null;
     d.showModal();
-    return () => { if (d.open) d.close(); if (back?.isConnected) back.focus(); else document.querySelector<HTMLElement>("main")?.focus(); };
+    return () => { if (d.open) d.close(); if (back?.isConnected && back !== document.body) back.focus(); else document.querySelector<HTMLElement>("main")?.focus(); };
   }, []);
   return createPortal(
     <dialog ref={ref} className={className} aria-label={label} aria-labelledby={labelledby} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>{children}</dialog>, document.body);

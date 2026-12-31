@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { post, useApi } from "../api";
 import { can, useMe } from "../App";
-import { count, dec, pct, person } from "../format";
+import { count, dec, num, pct, person } from "../format";
 import { Ask, Banner, Button, Empty, Glass, Head, pending, Segmented, StateChip, When } from "../ui";
 import { say, words } from "../words";
 import { PageHead } from "./common";
@@ -34,7 +34,7 @@ export function Changes() {
   const done = () => { r.reload(); me.refresh?.(); };
   return (
     <div className="page">
-      <PageHead title="Changes" actions={<Segmented label="Which changes" value={view} onChange={(v) => setQ(v === "all" ? { show: "all" } : {})} options={[{ value: "waiting", label: `Waiting${d ? ` ${d.waiting}` : ""}` }, { value: "all", label: "All" }]} />}>
+      <PageHead title="Changes" actions={<Segmented label="Which changes" value={view} onChange={(v) => setQ(v === "all" ? { show: "all" } : {})} options={[{ value: "waiting", label: `Waiting${d ? ` ${num(d.waiting)}` : ""}` }, { value: "all", label: "All" }]} />}>
         Anything that lets more leave Arbiter, or sends less to a person, takes two admins: one asks, another decides. Turning things off is always at once.</PageHead>
       {d && !d.two_person && <Banner tone="warning"><b>One admin is enough at the moment.</b> The rule that asks for a second one is switched off in the settings of this installation.</Banner>}
       {!d ? pending(r) : !d.requests.length ? <Glass><Empty icon="changes">{view === "waiting" ? "No change waits for a second admin." : "Nobody has asked for a change yet."}</Empty></Glass>

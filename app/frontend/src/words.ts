@@ -16,6 +16,8 @@ export function say(kind: Kind, code?: string | null): string {
   const mine = (own as Record<string, Record<string, string>>)[kind];
   return served[kind]?.[code] ?? mine?.[code] ?? cap(words(code));
 }
+/** Is there a text for this code in this list? */
+export const named = (kind: Kind, code: string) => !!(served[kind]?.[code] ?? (own as Record<string, Record<string, string>>)[kind]?.[code]);
 /** The same in the middle of a sentence. Names (FRIDAY, Genie One) keep their capitals. */
 export const says = (kind: Kind, code?: string | null) => { const s = say(kind, code); return /^[A-Z][a-z' ]/.test(s) && !/^(Genie|Verifier)/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s; };
 

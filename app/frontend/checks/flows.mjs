@@ -68,6 +68,16 @@ await flow("stop", async () => {
   need(!(await on()), "stop: it is still stopped after two admins"); await page.context().close(); await two.context().close(); return "stopped by one at once, released by two";
 });
 
+await flow("proposal", async () => {
+  /* a proposal that sends fewer verdicts to a person takes two admins; needs one in the store */
+  const list = async () => (await get("/learning")).body.proposals, p = (await list()).find((x) => x.kind === "threshold" && x.state === "proposed" && x.change.to < x.change.from); if (!p) return "none to lower the bar is in this store";
+  const one = await person(b, { role: "admin", user: "priya.admin@example.invalid", still: true }), two = await person(b, { role: "admin", user: "marcus.admin@example.invalid", still: true }), state = async () => (await list()).find((x) => x.proposal_id === p.proposal_id).state;
+  await open(one, "/learning"); const text = await one.locator("main").innerText(); need(/Lower the bar for a review/.test(text) && /between/.test(text), "proposal: the change or its range is not shown");
+  await one.locator("li", { hasText: "Lower the bar" }).getByRole("button", { name: "Approve" }).click(); await confirm(one, "The second looks support it."); const t = await say(one); need(/second admin/.test(t) && (await state()) === "proposed", `proposal: "${t}", and it is ${await state()}`);
+  await open(two, "/changes"); await two.getByRole("button", { name: "Approve" }).first().click(); await confirm(two, "Read the replay and agree with it."); need((await state()) === "approved", `proposal: ${await state()} after two admins`);
+  await one.context().close(); await two.context().close(); return `"${t}" then "${await state()}"`;
+});
+
 await flow("second look", async () => {
   const user = "flow.second@example.invalid", page = await person(b, { role: "reviewer", user, still: true }); await open(page, "/second-looks");
   const n = await page.getByRole("button", { name: "Say if it is right" }).count(); if (!n) return "none is drawn";

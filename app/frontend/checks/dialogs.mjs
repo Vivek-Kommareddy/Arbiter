@@ -15,7 +15,7 @@ const LIST = [
   ["hand over", "/desk", "approver", press("Hand over my work")], ["review", `/cases/${review}`, "reviewer", press(/^Review the verdict/)],
   ["review, corrected", `/cases/${review}`, "reviewer", async (p) => { await press(/^Review the verdict/)(p); await p.locator("dialog").getByRole("radio").nth(1).click(); }],
   ["assign a case", `/cases/${review}`, "reviewer", press("Assign")], ["second look", "/second-looks", "reviewer", press("Say if it is right")], ["still wrong", "/my-feedback", "none", press(/still wrong|Answer it/)],
-  ["stop", "/ops", "admin", press("Stop everything")], ["a switch", "/admin?tab=flags", "admin", async (p) => p.getByRole("switch").first().click()], ["a hold", "/admin?tab=privacy", "admin", press("Place a hold")], ["erase", "/admin?tab=privacy", "admin", press(/^Erase/)],
+  ["stop", "/ops", "admin", press("Stop everything")], ["a switch", "/admin?tab=flags", "admin", async (p) => p.getByRole("switch").first().click()], ["a hold", "/admin?tab=privacy", "admin", press("Place a hold")], ["erase", "/admin?tab=privacy", "admin", press(/^Erase|^Ask for/)],
   ["palette", "/", "admin", async (p) => { await p.keyboard.press("Control+k"); await p.keyboard.type("net"); await p.waitForTimeout(700); }], ["menu", "/", "admin", async (p) => p.locator(".menu-button button").click(), ["tablet", "phone"]],
   ["audit entry", "/audit", "admin", async (p) => p.locator(".cover-row").first().click()],
   ...["answer", "findings", "reports", "agents", "history"].map((t) => [`case, ${t}`, `/cases/${review}?tab=${t}`, "admin", null]), ...["sources", "modes", "gate", "privacy"].map((t) => [`admin, ${t}`, `/admin?tab=${t}`, "admin", null]),

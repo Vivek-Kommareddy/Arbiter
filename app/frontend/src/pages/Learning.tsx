@@ -18,6 +18,7 @@ function Shown({ p }: { p: any }) {
     row("Tried on", r.cases != null && count(r.cases, "past verdict")),
     row(r.extra_reviews < 0 ? "Fewer reviews" : "More reviews", r.extra_reviews != null && num(Math.abs(r.extra_reviews))),
     row("Wrong verdicts a person would have read first", r.overturns_seen != null && `${num(r.overturns_caught)} of ${num(r.overturns_seen)}`),
+    row("Slipped through, and led to this", e.escaped_overturns?.length && count(e.escaped_overturns.length, "wrong verdict")),
     row("Second looks behind it", e.shown && `${num(e.shown.wrong)} wrong of ${num(e.shown.n)}, so between ${pct(e.shown.lower)} and ${pct(e.shown.upper)}`),
     row("Target", r.target != null && `At most ${pct(r.target)} wrong`)]
     : p.kind === "rule_review" ? [row("Corrected by a person", `${num(e.overturned)} of ${num(e.reviewed)}`), row("More reviews", r.extra_reviews != null && num(r.extra_reviews))]

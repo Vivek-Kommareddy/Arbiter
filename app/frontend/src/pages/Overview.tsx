@@ -45,7 +45,7 @@ export function Overview({ data }: { data: any }) {
           {first.length ? <div className="list">{first.map((c: any) => <CaseItem key={c.case_id} c={c} />)}</div> : <Empty icon="check">{d.first ? "No case is open." : "This list is not available."}</Empty>}</Glass>
         <div className="grid">
           <KnownIssue />
-          <Glass label="Value"><Head title="What it brought" aside={over("value") || `Last ${v.days} days`} />
+          <Glass label="Value"><Head title="What it brought" aside={over("value") || `Last ${num(v.days)} days`} />
             <dl className="kv"><dt>Trusted answers</dt><dd className="num">{num(v.trusted_answers)} of {num(v.turns)}</dd><dt>Cost of each</dt><dd className="num">{units(v.cost_per_trusted_answer)}</dd><dt>Settled without an analyst</dt><dd className="num">{num(v.settled_without_analyst)}</dd>
               {v.recall_notices_sent != null ? <><dt>Recall notices</dt><dd className="num">{num(v.recall_notices_sent)} sent, {num(v.recall_notices_read)} read</dd></> : null}
               {k.approved_by_person != null && <><dt>Fixes approved</dt><dd className="num">{num(k.approved_by_person)} by a person, {num(k.approved_auto)} in auto mode</dd></>}

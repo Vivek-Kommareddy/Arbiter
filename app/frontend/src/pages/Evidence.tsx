@@ -61,7 +61,7 @@ function Reach({ reach }: { reach: any }) {
   const [open, setOpen] = useState(false), shown = open ? reach.variants : reach.variants.slice(0, 6);
   return (
     <div className="stack">
-      <dl className="sums">{reach.by_kind.map((k: any) => <div key={k.kind}><dt>{say("rows_kind", k.kind)}</dt><dd className="small">{k.failed} of {k.tested} fail</dd><div className="dots" aria-hidden="true">{Array.from({ length: Math.min(30, k.tested) }).map((_, i) => <i key={i} className={i < k.failed ? "bad" : ""} />)}</div></div>)}</dl>
+      <dl className="sums">{reach.by_kind.map((k: any) => <div key={k.kind}><dt>{say("rows_kind", k.kind)}</dt><dd className="small">{num(k.failed)} of {num(k.tested)} fail</dd><div className="dots" aria-hidden="true">{Array.from({ length: Math.min(30, k.tested) }).map((_, i) => <i key={i} className={i < k.failed ? "bad" : ""} />)}</div></div>)}</dl>
       <Table label="The questions asked again" head={["Question asked again", { name: "Answered", r: true }, { name: "Expected", r: true }, { name: "Runs wrong", r: true }]}>{shown.map((v: any, i: number) => <tr key={i}><td>{v.question}</td><td className={`r num ${v.fails ? "bad" : ""}`}>{fig(v.answer)}</td><td className="r num">{fig(v.expected)}</td><td className="r num">{v.failed} of {v.runs}</td></tr>)}</Table>
       {reach.variants.length > 6 && <div><button type="button" className="link" onClick={() => setOpen(!open)}>{open ? "Show fewer" : `Show all ${reach.variants.length} questions`}</button></div>}
       <p className="small faint">Each question is asked several times under a service identity and the majority counts, because the answers of Genie One vary from run to run.</p>
@@ -85,7 +85,7 @@ export function EvidenceDossier({ ev, statement }: { ev: any; statement?: string
         <ol className="trials">{ev.experiments.map((e: any, i: number) => { const o = TRIAL[e.outcome] || TRIAL.inconclusive; return (
           <li key={i}><div><b className="strong">{e.label || say("experiment", e.name)}</b>{e.points_to && <span className="faint small"> tests for: {says("cause", e.points_to.replace("ai_wrong:", ""))}</span>}<p className="muted small">{e.asks}</p><p>{e.sentence}</p></div><div><Chip tone={o.tone} icon={o.icon}>{o.label}</Chip></div></li>); })}</ol></Section>}
       {ev.sources?.length > 0 && <Section title="Were the tables sound?"><ul className="ticks">{ev.sources.map((s: any, i: number) => <li key={i} className={s.healthy ? "yes" : "no"}><Icon name={s.healthy ? "check" : "x"} /><span><span className="mono">{s.asset}</span><small>{sound(s)}</small></span></li>)}</ul></Section>}
-      {ev.reach && <Section title="How far does it reach?" aside={`${ev.reach.failed} of ${ev.reach.tested} related questions fail`}><Reach reach={ev.reach} /></Section>}
+      {ev.reach && <Section title="How far does it reach?" aside={`${num(ev.reach.failed)} of ${num(ev.reach.tested)} related questions fail`}><Reach reach={ev.reach} /></Section>}
       {(ev.impact || ev.expectation || ev.split) && <Section title="Who relied on it?">
         <dl className="kv">
           {ev.impact && <><dt>Use of the answer</dt><dd>{[count(ev.impact.similar_turns, "similar question"), count(ev.impact.follow_ups, "follow-up"), ev.impact.shared && "shared with others", ev.impact.scheduled && "runs on a schedule", ev.impact.artifact && "saved in a document", ev.impact.notified && "sent as a notification"].filter(Boolean).join(", ")}</dd></>}

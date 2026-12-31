@@ -39,7 +39,7 @@ export function Ops() {
         <Stat label="Pulse" value={p.ok ? "Healthy" : "Not well"} sub={`${checks.length - failing.length} of ${checks.length} checks pass`} color={p.ok ? "var(--good)" : "var(--critical)"} icon="pulse" />
         <Stat label="Spent today" value={units(p.spent_today)} still sub={`Of at most ${units(p.spend_cap)}`} color="var(--s1)" icon="bolt"><LiquidGauge value={p.spend_cap ? p.spent_today / p.spend_cap : 0} size={64} label="Share of the limit for today" /></Stat>
         <Stat label="Corrected when read" value={pct(a.overturn_rate, 0)} sub={`${num(a.overturned)} of ${num(a.reviewed)} verdicts a person read`} color={a.overturn_alarm ? "var(--critical)" : "var(--s4)"} icon="scale" />
-        <Stat label="Planted tests caught" value={`${a.planted_caught} of ${a.planted_done}`} sub={`${num(a.planted)} planted, ${num(a.planted_missed)} missed`} color="var(--s7)" icon="flag" />
+        <Stat label="Planted tests caught" value={`${num(a.planted_caught)} of ${num(a.planted_done)}`} sub={`${num(a.planted)} planted, ${num(a.planted_missed)} missed`} color="var(--s7)" icon="flag" />
       </div>
       <div className="grid cols-2">
         <Glass label="What slips through"><Head title="What slips through" aside={<Link className="link" to="/second-looks">{count(a.second_look_queue.length, "second look")} waiting</Link>}>Verdicts that no person read, and how many of them are wrong. This is another figure than the one above, which is about verdicts a person did read.</Head>

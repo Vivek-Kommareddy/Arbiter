@@ -21,7 +21,7 @@ export function Incidents() {
   useEffect(() => { const t = setInterval(() => document.visibilityState === "visible" && reload(), 30000); return () => clearInterval(t); }, [reload]);      // an incident resolves by itself: keep the list honest
   const live = d ? d.counts.open + d.counts.acknowledged : 0;
   const head = <PageHead title="Incidents" actions={d && <><select className="select" style={{ width: "auto" }} aria-label="Severity" value={severity} onChange={(e) => set({ severity: e.target.value })}><option value="">Every severity</option>{["critical", "major", "minor"].map((s) => <option key={s} value={s}>{cap(s)}</option>)}</select>
-    <Segmented label="Which incidents" value={show} onChange={(v) => set({ show: v === "active" ? "" : v })} options={[{ value: "active", label: `Need attention ${live}` }, { value: "resolved", label: `Resolved ${d.counts.resolved}` }, { value: "all", label: "All" }]} /></>}>What is broken, who has it, and what to do. An incident opens when a problem appears and resolves when the problem is gone. Nobody closes one by hand.</PageHead>;
+    <Segmented label="Which incidents" value={show} onChange={(v) => set({ show: v === "active" ? "" : v })} options={[{ value: "active", label: `Need attention ${num(live)}` }, { value: "resolved", label: `Resolved ${num(d.counts.resolved)}` }, { value: "all", label: "All" }]} /></>}>What is broken, who has it, and what to do. An incident opens when a problem appears and resolves when the problem is gone. Nobody closes one by hand.</PageHead>;
   if (!d) return <div className="page">{head}{pending(r, 4)}</div>;
   const c = d.counts, sev = d.by_severity;
   return (
@@ -30,7 +30,7 @@ export function Incidents() {
         <Stat label="Open" value={c.open} sub={c.open ? "Nobody has taken them" : "Nothing waits for an owner"} icon="warn" color={c.open ? "var(--critical)" : "var(--s-neutral)"} />
         <Stat label="Taken" value={c.acknowledged} sub="Somebody has them" icon="user" color={c.acknowledged ? "var(--warning)" : "var(--s-neutral)"} />
         <Stat label="Worst now" value={d.worst ? cap(d.worst) : "None"} sub={live ? `${sev.critical} critical, ${sev.major} major, ${sev.minor} minor` : "All clear"} icon="gauge" color={d.worst === "critical" ? "var(--critical)" : d.worst === "major" ? "var(--serious)" : "var(--good)"} />
-        <Stat label="Resolved" value={c.resolved} sub={`In the last ${d.window_days} days`} icon="check" color="var(--good)" />
+        <Stat label="Resolved" value={c.resolved} sub={`In the last ${num(d.window_days)} days`} icon="check" color="var(--good)" />
       </div>
       {d.incidents.length ? <><ul className="list">{d.incidents.map((i: any) => (
         <li key={i.id}><Link className="item edged" to={`/incidents/${i.id}`} style={{ "--c": i.status === "resolved" ? "var(--good)" : i.severity === "critical" ? "var(--critical)" : i.severity === "major" ? "var(--serious)" : "var(--s-neutral)" } as any}>
