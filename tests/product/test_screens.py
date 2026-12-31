@@ -117,11 +117,16 @@ def test_the_case_of_a_small_group_is_not_given_away_by_the_new_pages():
     _dispute(s, 2, "net_revenue", "finance", 6, state="prove")
     for n in (1, 2):
         s.insert("fixes", {"fix_id": f"fix_{n}", "case_id": f"case_{n}", "type": "decision_brief", "state": "awaiting_approval", "title": "t", "draft": f"Draft {n}", "target": "x", "created_at": util.iso(), "cause": "org_disagrees"})
+    _dispute(s, 3, "a_secret_metric", "a small subject", 1)
+    s.insert("fixes", {"fix_id": "fix_3", "case_id": "case_3", "type": "decision_brief", "state": "handed_off", "title": "t", "draft": "Draft 3", "target": "x", "created_at": AT, "decided_at": AT})
+    s.insert("approvals", {"approval_id": "a3", "fix_id": "fix_3", "case_id": "case_3", "decision": "approved", "mode": "manual", "time": AT})
     a = Api(s)
     try:
+        assert a("POST", "/governance/rulings", "governance", GOV, {"metric": "a_secret_metric", **RULING}).status_code == 404
         for role in ("reviewer", "governance"):
             got = a("GET", "/desk/items", role).json()
             assert [r["fix_id"] for r in got["items"]] == ["fix_2"] and got["total"] == got["counts"]["waiting"] == 1 and got["some_withheld"]
+            assert got["counts"]["approved_by_person"] == got["counts"]["decided"] == 0
             assert a("GET", "/desk/items/fix_1", role).status_code == 404 and a("GET", "/desk/items/fix_2", role).status_code == 200
             assert a("GET", "/desk/items/fix_2", role).json()["next_id"] is None
             m = a("GET", "/governance/metrics", role).json()["metrics"]

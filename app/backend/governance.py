@@ -100,12 +100,13 @@ def _definitions(platform, question: str | None, found: list[dict]) -> list[dict
     return sorted(out, key=lambda d: (not d["is_default"], d["id"]))
 
 
-def rule(store, base, user: dict, metric: str, domain: str | None, decision: str, reason: str, effective_from: str | None, expires_at: str | None) -> dict:
-    """Propose which definition of a metric stands. It decides nothing until an admin has approved it."""
+def rule(store, seen, base, user: dict, metric: str, domain: str | None, decision: str, reason: str, effective_from: str | None, expires_at: str | None) -> dict:
+    """Propose which definition of a metric stands. It decides nothing until an admin has approved it. `seen` is what this person
+    may see: a refusal must not tell them that somebody disputes a metric."""
     metric = metric.strip()
     for text in (decision, reason):
         privacy.reason_given(text)
-    cases = [c for c in store.select("cases", {"metric": metric, "cause": "org_disagrees", "planted": False}, columns=["case_id", "turn_ids", "domain"]) if domain in (None, c["domain"])]
+    cases = [c for c in seen.select("cases", {"metric": metric, "cause": "org_disagrees", "planted": False}, columns=["case_id", "turn_ids", "domain"]) if domain in (None, c["domain"])]
     if not cases:
         raise LookupError("No dispute about that metric is on record, so there is nothing a ruling on it would settle.")
     who = privacy.hash_person(user["email"], base)

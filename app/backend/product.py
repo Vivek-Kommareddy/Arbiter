@@ -218,7 +218,7 @@ def governance_ruling(body: MetricRuling, user=Depends(current_user)):
     main = _main()
     main.need(user, "governance", "admin")
     try:
-        return governance.rule(main.STORE, main.BASE, user, body.metric, body.domain, body.decision, body.reason, body.effective_from, body.expires_at)
+        return governance.rule(main.STORE, main._seen(user), main.BASE, user, body.metric, body.domain, body.decision, body.reason, body.effective_from, body.expires_at)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from None
 

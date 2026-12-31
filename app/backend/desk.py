@@ -89,7 +89,7 @@ def items(store, raw, cfg, user: dict, name: str = "waiting", page: int = 1, pag
         left.sort(key=lambda r: (r["decided_at"] or "", r["fix_id"]), reverse=True)
     some = left[(page - 1) * page_size:page * page_size]
     waiting = waiting if waiting is not None else short(store, cfg, "waiting")
-    count = lambda **w: raw.count("approvals", w)       # noqa: E731
+    count = lambda **w: store.count("approvals", w)     # noqa: E731    what is withheld is not found by subtracting one count from another
     return {"items": full(store, some, others), "total": len(left), "page": page, "page_size": page_size, "pages": max(1, -(-len(left) // page_size)),
             "counts": {**{k: len(every) if k == name else store.count("fixes", w) for k, w in LISTS.items()}, "overdue": sum(r["overdue"] for r in waiting), "mine": sum(map(mine, waiting)),
                        "approved_by_person": count(mode="manual", decision="approved"), "approved_auto": count(mode="auto", decision="approved"), "rejected": count(decision="rejected"),
