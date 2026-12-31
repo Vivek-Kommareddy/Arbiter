@@ -486,7 +486,3 @@ def _set_aside_since(store, before: dict | None, total: dict) -> dict:
     more = {k: n - before.get(k, 0) - (total.get("failed_dead", 0) - checks if k == "advance" else checks) for k, n in now.items()}
     by_reaper, of_checks = sum(n for n in more.values() if n > 0), sum(n for k, n in more.items() if n > 0 and k != "advance")
     return {**({"set_aside_by_reaper": by_reaper} if by_reaper else {}), **({"checks_set_aside": checks + of_checks} if of_checks else {})}
-
-
-def depth(store) -> dict:
-    return {state: store.count("work", {"state": state}) for state in ("queued", "leased", "done", "dead")}

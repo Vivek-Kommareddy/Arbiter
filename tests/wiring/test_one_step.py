@@ -240,3 +240,11 @@ def test_a_case_remembers_who_asked_however_it_took_the_question_in(store, cfg):
     cases.set_state(store, case_id, "close", "arbiter")
     cases.reopen(store, store.get("cases", case_id), "it failed again", "intake", {"turn_id": "t2"}, turn_id="t2")
     assert [[x["subject"] for x in privacy.asked_in(store, f"p_{i}")] for i in range(3)] == [[case_id]] * 3
+
+
+def test_a_note_handed_over_twice_is_the_same_words(store):
+    from core import privacy
+    note = privacy.staff_text(store, "case_1", WHO, WHY)
+    other = privacy.staff_text(store, "case_1", WHO, "Something else was meant.")
+    assert [privacy.same_words(store, note, x) for x in (note, other, WHY, f"  {WHY} ", "Something else was meant.", None)] == [True, False, True, True, False, False]
+    assert not privacy.same_words(store, None, WHY)
