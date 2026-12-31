@@ -9,6 +9,8 @@ What the route has to say:
   - Empty `filters` and no `segment` mean the certified figure has no other condition, unless `unknown` names `filters` or `segment`.
   - `joins` names the tables the certified figure joins: a table name, or {"table": name, "keys": [columns], "optional": True}.
     `optional` is a lookup that may be joined or left out: every row has a match in it, so it changes nothing.
+  - `time_column`, when the route has it, is the column the certified period is on. Without it a period on a column that dates
+    another event (shipping, payment, creation) cannot be told, and any other date column is taken to be the right one.
   - The certified figure is one number. When it is a breakdown, `unknown` names `grain`.
 """
 from __future__ import annotations
@@ -100,6 +102,8 @@ def _figure(alts: list[Value], shape: QueryShape, route: CertifiedRoute, repeats
 
 def _value(v: Value, shape: QueryShape, route: CertifiedRoute, repeats: dict) -> list[Part]:
     source = _source(v, route)
+    if not v.tables and not v.refs:      # the figure comes from something that was not read, so nothing else was either
+        return [Part(name, why=next(iter(v.unknown.values()), "not_read")) for name in PARTS[:-1]]
     return [source, _measured(v, shape, route, source), _aggregate(v, route), _window(v, shape, route), *_filters(v, route), _join(v, route, repeats),
             _grain(v, route), _rows(v)]
 
@@ -165,6 +169,12 @@ def _measured(v: Value, shape: QueryShape, route: CertifiedRoute, source: Part) 
         p.why = "other_source"        # a column of another table: its name proves nothing either way
     elif v.measure == wanted[1]:
         p.outcome = "same"
+    elif v.aggregate == _func(route) == "count" and sqlshape.NONE in (v.measure, wanted[1]) and len(cols := _cols(v.measure) | _cols(wanted[1])) == 1:
+        # Counting a column skips its empty rows, and a column that identifies the row has none.
+        if _rows_per_key(route.source, {_name(c) for c in cols}, route.unique_keys or {}, {}) == 1:
+            p.outcome = "same"
+        else:
+            p.why = "may_skip_empty_rows"
     elif _cols(v.measure) == _cols(wanted[1]):
         p.why = "same_columns"
     elif any(_name(n) == _name(route.measure) and sqlshape.plain(sqlshape.core(e)[0]) != wanted[1] for n, e in shape.renames):
@@ -211,6 +221,9 @@ def _window(v: Value, shape: QueryShape, route: CertifiedRoute) -> Part:
             p.outcome, p.relation, p.why = ("same", "none", None) if p.relation == "same" else ("cannot_tell", "none", p.relation)
         else:
             p.outcome = "different"
+        stated = getattr(route, "time_column", None)
+        if p.outcome == "same" and v.dated_on and (_name(stated) != v.dated_on if stated and v.dated_by == v.owner else periods.other_event(v.dated_on)):
+            p.outcome, p.why = "cannot_tell", "other_date_column"
     elif told & {"same", "future", "part_of_a_day", "mixed"}:
         p.why = "date_or_timestamp"
     else:
@@ -263,7 +276,7 @@ def _held(f: Filter, wanted: list) -> tuple[str, str]:
     """(outcome, relation) of one condition against the values the certified figure keeps."""
     if f.op == "not in":
         told = [_same(a, b) for a in f.values for b in wanted]
-        return ("different", "negated") if True in told else ("cannot_tell", "none") if None in told else ("different", "wider")
+        return ("different", "negated") if True in told else ("cannot_tell", "none")      # there may be no other value than these
     if f.op != "in":
         return "cannot_tell", "none"
     hits = [[_same(a, b) if not (f.any_case and isinstance(a, str) and isinstance(b, str)) else a.lower() == b.lower() for a in f.values] for b in wanted]
@@ -289,7 +302,7 @@ def _filters(v: Value, route: CertifiedRoute) -> list[Part]:
         for f in mine:
             left.remove(f)
             outcome, relation = _held(f, wanted)
-            out.append(Part("filter", outcome, relation, column, column, why="value" if outcome == "different" else None if outcome == "same" else "spelling"))
+            out.append(Part("filter", outcome, relation, column, column, why="value" if outcome == "different" else None if outcome == "same" else "may_change_nothing" if f.op == "not in" else "spelling"))
     if route.segment and "segment" not in route.unknown and not any(_same(route.segment, x) for x in (route.filters or {}).values()):
         tried = [(f, *_held(f, [route.segment])) for f in left if f.op in ("in", "not in")]
         tried.sort(key=lambda t: t[2] != "wider" or not any(_same(x, route.segment) for x in t[0].values))
@@ -394,8 +407,8 @@ def _grain(v: Value, route: CertifiedRoute) -> Part:
     found = cols[0][2] if cols else None
     if "grain" in route.unknown:
         return Part("grain", found=found, why="not_known")
-    if not any(periods.columns(k) and periods.unknown(k) in (None, "conditional_value") for k in v.keys):
-        return Part("grain", found=found, why="unknown_function")
+    if {"filter", "window"} & set(v.unknown):      # a condition that was not read may hold the group to one value
+        return Part("grain", found=found, why="condition_not_read")
     return Part("grain", "different", "extra", None, found)
 
 

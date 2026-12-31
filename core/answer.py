@@ -196,7 +196,7 @@ def _roles(text: str, figures: list[_Figure]) -> list[_Figure]:
             f.role = "asked"
         elif plain and f.scale is None and (_TOP.search(before) or re.match(r"-(?:day|week|month|year|hour|minute|point|bed|page)s?\b", after, re.I) or ("." not in f.raw and re.match(rf"\s?{_DIMENSION}\b", after, re.I) and _COUNT_BEFORE.search(before))):
             f.role = "count"
-        elif re.match(r"\s?(?:-|to)\s?point (?:scale|likert)", after, re.I):
+        elif re.match(r"\s?(?:-|to)\s?point (?:scale|likert)|\s?(?:seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?) (?:ago|old|later|earlier)\b", after, re.I):
             f.role = "count"
         elif _CHANGE_AFTER.match(after) or _CHANGE_BEFORE.search(before) or f.unit == "points":
             f.role = "change"

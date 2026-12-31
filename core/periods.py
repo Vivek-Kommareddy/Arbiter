@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 from calendar import monthrange
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from zoneinfo import ZoneInfo
@@ -47,6 +47,7 @@ class Clock:
     """The moment a statement ran, in the session's own time zone, and the first month of the fiscal year."""
     now: datetime | None = None
     fiscal: int | None = None
+    scans: list = field(default_factory=list, compare=False, repr=False)      # how often this statement had to be worked out day by day
 
     @property
     def today(self) -> date:
@@ -209,6 +210,15 @@ _BOOKKEEPING = {"load", "loaded", "ingest", "ingested", "ingestion", "etl", "upd
 _KINDS = {"year": "year", "yr": "year", "fy": "year", "month": "month", "mon": "month", "mth": "month", "ym": "month", "yearmonth": "month", "yyyymm": "month",
           "quarter": "quarter", "qtr": "quarter", "week": "week", "wk": "week", "period": "period", "window": "period", "timeframe": "period",
           "ts": "ts", "at": "ts", "timestamp": "ts", "datetime": "ts", "time": "ts", "date": "date", "dt": "date", "day": "date"}
+
+
+_OTHER_EVENTS = {"ship", "shipped", "shipping", "shipment", "deliver", "delivered", "delivery", "due", "paid", "payment", "settled", "settlement", "refund", "refunded", "return", "returned", "cancel", "canceled", "cancelled", "created", "creation",
+                 "entered", "signup", "signed", "registered", "registration", "start", "end", "expiry", "expires", "expired", "renewal", "closed", "approved", "received"}
+
+
+def other_event(name: str | None) -> bool:
+    """Does the column date something that need not be what the figure is counted by: shipping, payment, creation of the row?"""
+    return bool(_OTHER_EVENTS & set(words(name or "")))
 
 
 def words(name: str) -> list[str]:
@@ -460,6 +470,10 @@ def atom(op: str, a: tuple, b: tuple, ck: Clock) -> Atom:
             raise CannotTell("unknown_function") if kind and kind != "ts" else NotTime
         if kind in ("year", "month", "quarter", "week", "period"):
             raise CannotTell("unknown_function")
+        if not _rising(a) and not _coarse(a):
+            ck.scans.append(op)
+            if len(ck.scans) > 12:      # a real statement needs one or two of these; each takes a tenth of a second
+                raise CannotTell("too_many_conditions")
         days = _days(op, a, c, ck if _clocked(a) else None)
         return Atom(fam, days, days if _floored(a) else None, "date" if kind == "date" else "either")
     if c is None or isinstance(c, bool):

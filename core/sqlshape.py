@@ -15,7 +15,7 @@ days, not moments; and a table written without its catalog or schema is the one 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 import sqlglot
@@ -61,6 +61,7 @@ class Value:
     optional: set = field(default_factory=set)          # sources joined with an outer join: they cannot remove rows
     pinned: set = field(default_factory=set)            # (source, column) held to one constant
     dated_by: object = None                             # the row source whose column the period is on
+    dated_on: str | None = None                         # that column, when it is one column
     keys: list = field(default_factory=list)            # what the figure is still split by
     rows: dict = field(default_factory=dict)            # limit, sample, distinct, having, qualify, repeated
     unknown: dict = field(default_factory=dict)         # field -> reason: not read, or in doubt
@@ -106,6 +107,10 @@ class Rel:
     unknown: dict = field(default_factory=dict)
     parts: list | None = None                           # the branches of a UNION ALL
     merged: bool = False                                # an aggregate over all branches: one value, not a list of rows
+
+
+class Grouped(dict):
+    """The names a HAVING may use. After a GROUP BY a name that is not a group can only be one given in the SELECT."""
 
 
 class Refused(Exception):
@@ -164,7 +169,8 @@ class Reader:
             if type(node) is not exp.Union or node.args.get("distinct") or _set(node, "this", "expression", "distinct", "with_", "order"):
                 return self.lost("set_operation", left, right)
             parts = [p for r in (left, right) for p in (r.parts if r.parts and not r.merged else [r])]
-            if any(p.merged or len(p.out) != len(parts[0].out) or p.open for p in parts):
+            stars = all(len(p.open) == 1 and not p.out and not p.cols for p in parts)      # SELECT * from one table in every branch: each keeps its own names
+            if not stars and any(p.merged or len(p.out) != len(parts[0].out) or p.open for p in parts):
                 return self.lost("set_operation", left, right)
             names = [n for n, _ in parts[0].out]
             for p in parts:
@@ -401,7 +407,7 @@ class Reader:
             out.level, out.keys = "one", []
         having = node.args.get("having")
         if having is not None:
-            for c in self.conjuncts(self.cond(having.this, scope, env, aliases)):
+            for c in self.conjuncts(self.cond(having.this, scope, env, Grouped(aliases))):
                 if _has_agg(c) or out.level == "one":
                     out.rows["having"] = True
                 else:
@@ -451,7 +457,7 @@ class Reader:
         if hits:
             e = hits[0] if len(hits) == 1 or name in scope.get("\0shared", ()) else ("unk", "ambiguous_column")
         elif aliases and name in aliases and aliases[name][:1] != ("col",):
-            e = aliases[name] if not opens else ("unk", "alias_or_column")
+            e = aliases[name] if not opens or isinstance(aliases, Grouped) else ("unk", "alias_or_column")
         elif opens:
             e = ("col", opens[0] if len(opens) == 1 or name in scope.get("\0shared", ()) else tuple(opens), path[0])
         else:
@@ -471,6 +477,8 @@ class Reader:
         return e
 
     def expr(self, node, scope: dict, env: dict, aliases: dict | None = None) -> tuple:
+        if node is None:
+            return ("unk", "unknown_syntax")
         go = lambda n: self.expr(n, scope, env, aliases)  # noqa: E731
         t = type(node)
         if t is exp.Paren:
@@ -712,8 +720,12 @@ class Reader:
             if inner is NONE:
                 return self.outer("count", NONE, only)
         arg = go(inner) if isinstance(inner, exp.Expression) else inner
+        if name == "sum" and arg[:2] == ("fn", "coalesce") and arg[3:] == (("lit", 0),):      # a sum skips empty values anyway
+            arg = arg[2]
         if name == "count" and arg[0] == "lit" and arg[1] is not None:
             arg = NONE
+        elif name == "sum" and arg == ("lit", 1):
+            name, arg = "count", NONE
         return self.outer(name, arg, only)
 
     def conditional(self, name: str, node, only, scope, env, aliases) -> tuple:
@@ -766,6 +778,8 @@ class Reader:
         return [x for part in c[1:] for x in Reader.conjuncts(part)] if c[0] == "and" else [] if c == TRUE else [c]
 
     def cond(self, node, scope: dict, env: dict, aliases: dict | None = None) -> tuple:
+        if node is None:
+            return ("unk", "unknown_syntax")
         go = lambda n: self.expr(n, scope, env, aliases)  # noqa: E731
         t = type(node)
         if t is exp.Paren:
@@ -779,6 +793,9 @@ class Reader:
                 else:
                     items.append(self.cond(n, scope, env, aliases))
             return (word, *items)
+        if t is exp.Not and isinstance(node.this, exp.Is) and isinstance(node.this.expression, exp.Boolean):      # IS NOT TRUE keeps the empty rows too
+            c = self.cond(node.this.this, scope, env, aliases)
+            return ("nottrue", c if node.this.expression.this else ("not", c))
         if t is exp.Not:
             return ("not", self.cond(node.this, scope, env, aliases))
         if t in _OPS:
@@ -808,7 +825,7 @@ class Reader:
                 return ("null", go(node.this))
             if isinstance(right, exp.Boolean):
                 c = self.cond(node.this, scope, env, aliases)
-                return c if right.this else ("nottrue", c) if c[0] != "test" else ("not", c)
+                return c if right.this else ("not", c)
             return ("unk", "unknown_syntax", go(node.this))
         if t in (exp.Like, exp.ILike):
             pattern = go(node.expression)
@@ -908,7 +925,12 @@ class Conditions:
         if kind == "nottrue":
             inner = self.cases(c[1], True)
             timed = any(p[0] != "lost" and p[0] == "time" for case in inner for p in case if isinstance(p, tuple))
-            return [[("lost", "window", "conditional_nulls")]] if timed and not no else self.cases(c[1], False) if no else inner
+            if no:
+                return self.cases(c[1], False)
+            if timed:
+                return [[("lost", "window", "conditional_nulls")]]
+            # The rows where the column is empty are kept as well, so this is wider than the values it names.
+            return [[("lost", "filter", "conditional_nulls")]] if any(isinstance(p, Filter) and p.op == "in" for case in inner for p in case) else inner
         return [self.leaf(c, no)] if (p := self.fixed(c, no)) is None else [[]] if p else []
 
     @staticmethod
@@ -1163,10 +1185,13 @@ def _value(rel: Rel, owner, main: tuple, func, arg: tuple, only: tuple, lost: di
         except CannotTell as e:
             lost["window"] = e.reason
     v.dated_by = when.family[0] if when is not None else None
+    v.dated_on = when.family[2] if when is not None and when.family[1] == "column" else None
     v.pinned |= {(f.ref, f.column.lower()) for f in v.filters if f.op == "in" and len(f.values) == 1}
     if when is not None and when.family[1] == "column":
         v.pinned |= {(when.family[0], when.family[2])} if any(periods.role(when.family[2]) == "period" and len(p) == 1 for p in v.period) else set()
     v.keys = [k for k in rel.keys if not _held(k, v, when, ck)]
+    if (why := next((w for k in v.keys if (w := unknown(k))), None)):      # it may put every row in one group
+        lost.setdefault("grain", why)
     if main[0] == "nest":
         inner = [k for k in main[4:] if not _held(k, v, when, ck)]
         v.aggregate = main[2][1] if not inner and not main[3] else f"{func}_of_{main[2][1]}"
@@ -1222,8 +1247,7 @@ def _joined(parts: list[Value]) -> Value:
     for p in parts:
         for k, why in p.unknown.items():
             lost.setdefault(k, why)
-    out = Value(a.owner, a.refs, list(dict.fromkeys(t for p in parts for t in p.tables)), a.aggregate, a.measure, a.period, a.mixed, a.filters, a.edges, a.optional, a.pinned, a.keys,
-                {k: x for p in parts for k, x in p.rows.items()}, lost)
+    out = replace(a, tables=list(dict.fromkeys(t for p in parts for t in p.tables)), rows={k: x for p in parts for k, x in p.rows.items()}, unknown=lost)
     if len({p.measure for p in parts}) > 1:
         lost.setdefault("measure", "union_branches")
     if len({p.aggregate for p in parts}) > 1 or (a.aggregate or "").startswith(("avg_", "median", "count_distinct")):
