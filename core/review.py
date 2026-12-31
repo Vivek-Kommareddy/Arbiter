@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from board.cases import set_state
 from board.schema import SUB_CAUSES, VERDICTS
-from core import approvals, duties, learning, privacy, util
+from core import approvals, duties, intents, learning, privacy, util
 from core.config import effective
 from core.log import activity, setting
 
@@ -74,14 +74,19 @@ def review(store, cfg, platform, case_id: str, reviewer: str, outcome: str, reas
     duties.check(store, "case.review", case_id, reviewer, cfg)
     if outcome == "overturned":
         sub_cause = _named(verdict, sub_cause, current)
-    note = privacy.staff_text(store, case_id, reviewer, reason)
+    # The same person ruling the same way on a case that has not moved since: their first click was cut short. It is one
+    # ruling, with the words it was first given.
+    again = outcome != "overturned" and (current["reviewer"], current["review_outcome"]) == (reviewer, outcome) and (current["reviewed_at"] or "") >= (case["updated_at"] or "")
+    note = current["review_reason"] if again else privacy.staff_text(store, case_id, reviewer, reason)
     if outcome == "overturned":
         _overturn(store, case, current, reviewer, note, verdict, sub_cause)
         hit = approvals.suspend_for_case(store, cfg, case_id, "a verdict was overturned by a reviewer")
         activity(store, reviewer, "verdict.overturned", case_id, {"from": current["verdict"], "to": verdict, "reason": note, "auto_suspended": hit})
     else:
-        _judge(store, current, reviewer, "confirmed", note)
-        activity(store, reviewer, "verdict.confirmed", case_id, {"verdict": current["verdict"], "reason": note})
+        if not again:
+            _judge(store, current, reviewer, outcome, note)
+        intents.run(store, "verdict.confirm", case_id, None, [
+            intents.log(reviewer, "verdict.confirmed", case_id, {"verdict": current["verdict"], "reason": note, **({} if outcome == "confirmed" else {"outcome": outcome})}, once=f"{current['verdict_id']} {note}")])
     learning.absorb(store, cfg, case_id)         # a person's ruling is what the system learns from
     approvals.withdraw_unsent(store, case_id, reviewer, "the case was reviewed", types=("follow_up",))      # an unanswered follow-up question
     current_ones = current_fixes(store, case_id)
@@ -90,7 +95,10 @@ def review(store, cfg, platform, case_id: str, reviewer: str, outcome: str, reas
     if outcome == "closed_no_action" or (refused and not sent_back and outcome == "confirmed"):
         if outcome == "closed_no_action":
             approvals.withdraw_unsent(store, case_id, reviewer, "the case was closed without further action", keep=("recall_notice",))
-        set_state(store, case_id, "close", reviewer, note="closed by a reviewer without further action")
+            note = "closed by a reviewer without further action"
+        else:       # the person did name the cause: core/learning.py learns it, so the words must not be those of a dismissal
+            note = "the verdict was confirmed and its fix was rejected: closed without a fix"
+        set_state(store, case_id, "close", reviewer, note=note)
     elif refused or (outcome == "overturned" and current_ones):           # the draft was sent back, or it answered a verdict that has just been corrected
         _draft_again(store, case_id, reviewer, "the reviewer asked for a new draft")
     else:

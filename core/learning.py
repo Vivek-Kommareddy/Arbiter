@@ -29,7 +29,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from board import messages
-from core import reasoning, stats, util
+from core import intents, reasoning, stats, util
 from core.log import activity, set_setting, setting
 
 ACTOR = "friday"
@@ -210,9 +210,11 @@ def _learn(store, case_id: str, afresh: bool = False) -> dict | None:
         return None         # the same ruling: its evidence may have expired since, and what it taught has not
     record |= _evidence(store, case, last, None if afresh else before)
     record["lesson"] = _lesson(store, last, record["outcomes"], truth)
-    _put(store, "absorbed", case_id, record, 1.0)
-    if not afresh:          # a rebuild says so once, not once per case
-        activity(store, ACTOR, "memory.absorbed", case_id, {"truth": truth, "source": "reviewer"})
+    row = _row("absorbed", case_id, record, 1.0)
+    # One step: what was learned is never there without its entry, nor the entry twice. A rebuild says so once, not once per case.
+    intents.run(store, "memory.absorb", case_id, None, [
+        {"do": "update", "table": "memory", "where": {"memory_id": row["memory_id"]}, "values": {k: v for k, v in row.items() if k != "memory_id"}} if before else {"do": "insert", "table": "memory", "row": row}]
+        + ([] if afresh else [intents.log(ACTOR, "memory.absorbed", case_id, {"truth": truth, "source": "reviewer"}, once=f"{last['verdict_id']} {truth} {record['ruled']}")]))
     return record
 
 

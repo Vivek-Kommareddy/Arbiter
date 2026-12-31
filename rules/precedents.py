@@ -4,7 +4,7 @@ A precedent is what people settled, so it never outlives the ruling it came from
 settles nothing, and a case whose verdict was replaced no longer speaks for the old one."""
 from __future__ import annotations
 
-from core import util
+from core import intents, util
 from core.log import activity
 
 
@@ -57,15 +57,13 @@ def record(store, case: dict, verdict: dict, decision: str, binding: bool = Fals
             "decision": decision or same["decision"]})
         return same["precedent_id"]
     pid = util.new_id("prec")
-    supersedes = None
-    for old in existing:   # a different ruling on the same pattern replaces the old one
-        store.update("precedents", {"precedent_id": old["precedent_id"]}, {"state": "superseded"})
-        supersedes = old["precedent_id"]
-    store.insert("precedents", {
+    supersedes = existing[-1]["precedent_id"] if existing else None       # a different ruling on the same pattern replaces the old one
+    intents.run(store, "precedent.record", case["case_id"], None, [
+        {"do": "update", "table": "precedents", "where": {"precedent_id": old["precedent_id"]}, "values": {"state": "superseded"}} for old in existing] + [{"do": "insert", "table": "precedents", "row": {
         "precedent_id": pid, "pattern_key": case["pattern_key"], "domain": case.get("domain"), "verdict": verdict["verdict"],
         "sub_cause": verdict.get("sub_cause"), "decision": decision, "binding": binding, "cases": [case["case_id"]],
-        "case_count": 1, "state": "active", "supersedes": supersedes, "decided_at": util.iso(), "last_seen": util.iso(), "scope": "pattern"})
-    activity(store, actor, "precedent.recorded", pid, {"case_id": case["case_id"], "binding": binding})
+        "case_count": 1, "state": "active", "supersedes": supersedes, "decided_at": util.iso(), "last_seen": util.iso(), "scope": "pattern"}},
+        intents.log(actor, "precedent.recorded", pid, {"case_id": case["case_id"], "binding": binding})])
     return pid
 
 

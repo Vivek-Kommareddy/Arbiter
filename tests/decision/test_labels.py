@@ -1,5 +1,6 @@
 """What counts as the truth about a case (criterion 11): the latest ruling by a person, and nothing else. Time does not take
 it back, and neither does a write that failed."""
+import itertools
 import random
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -7,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from board.cases import set_state
-from core import evals, fixes, learning, pipeline, reasoning, util
+from core import evals, fixes, learning, pipeline, privacy, reasoning, util
 from intake import pipeline as intake
 from core.config import Config
 from core.platform import Asked
@@ -16,7 +17,12 @@ from tests.decision.worlds import size
 
 START = datetime(2026, 5, 1, tzinfo=timezone.utc)
 VERDICTS = [("ai_wrong", "wrong_source"), ("ai_wrong", "wrong_filter"), ("data_wrong", None), ("belief_wrong", None), ("org_disagrees", None), ("unresolved", None)]
-WHO, WHY = "r@example.invalid", "Checked against the source."
+WHY = "Checked against the source."
+
+
+def _somebody(n=itertools.count(1)):
+    """Every ruling is by another person: nobody judges a case twice (core/duties.py)."""
+    return f"r{next(n)}@example.invalid"
 
 
 class Desk:
@@ -97,26 +103,25 @@ class Desk:
         if self.quarters and self.rng.random() < 0.15:
             act = "quarter"
         if act == "confirm":
-            pipeline.review(self.store, self.cfg, None, cid, WHO, "confirmed", WHY)
-            # With a refused draft beside it, this is recorded in the same way as a dismissal: not known which, so nothing is learned.
-            self.truth[cid] = None if draft else self.known(cid, now["verdict"], now["sub_cause"])
+            pipeline.review(self.store, self.cfg, None, cid, _somebody(), "confirmed", WHY)
+            self.truth[cid] = self.known(cid, now["verdict"], now["sub_cause"])          # a refused draft beside it says nothing about the cause
             assert self.current(cid)["review_outcome"] == "confirmed"
         elif act == "quarter":
             self.quarter()
         elif act == "refuse":
             self.store.insert("fixes", {"fix_id": f"draft-{cid}-{now['verdict_id']}", "case_id": cid, "type": "ontology_page", "state": "rejected", "reason": "It names the wrong page.", "mode": "manual", "created_at": util.iso()})
         elif act in ("overturn", "disagree"):
-            verdict, sub = self.rng.choice(VERDICTS)
+            verdict, sub = self.rng.choice([v for v in VERDICTS if v != (now["verdict"], now["sub_cause"])])
             if act == "overturn":
-                pipeline.review(self.store, self.cfg, None, cid, WHO, "overturned", WHY, verdict, sub)
+                pipeline.review(self.store, self.cfg, None, cid, _somebody(), "overturned", WHY, verdict, sub)
             else:
-                pipeline.second_look(self.store, self.cfg, cid, WHO, False, WHY, verdict, sub)
+                pipeline.second_look(self.store, self.cfg, cid, _somebody(), False, WHY, verdict, sub)
             self.truth[cid] = self.known(cid, verdict, sub)
         elif act == "dismiss":
-            pipeline.review(self.store, self.cfg, None, cid, WHO, "closed_no_action", WHY)
+            pipeline.review(self.store, self.cfg, None, cid, _somebody(), "closed_no_action", WHY)
             self.truth[cid] = None
         elif act == "agree":
-            pipeline.second_look(self.store, self.cfg, cid, WHO, True, WHY)
+            pipeline.second_look(self.store, self.cfg, cid, _somebody(), True, WHY)
             self.truth[cid] = self.known(cid, now["verdict"], now["sub_cause"])
         elif act in ("helped", "harmed"):       # the watch of a shipped fix ends: this must teach nothing about the cause
             helped = act == "helped"
@@ -199,7 +204,7 @@ def test_a_write_that_fails_while_a_ruling_is_learned_is_repaired_by_the_next_ru
     store, cfg = w.store, w.cfg
     ids = [c["case_id"] for c in store.select("cases") if not c["planted"] and w.verdict(c["case_id"])][:4]
     for cid in ids:
-        store.update("verdicts", {"verdict_id": w.verdict(cid)["verdict_id"]}, {"reviewer": WHO, "review_outcome": "confirmed", "reviewed_at": util.iso()})
+        store.update("verdicts", {"verdict_id": w.verdict(cid)["verdict_id"]}, {"reviewer": _somebody(), "review_outcome": "confirmed", "reviewed_at": util.iso()})
         if cid != ids[-1]:
             learning.absorb(store, cfg, cid)
     snap = lambda: {m["memory_id"]: m["value"] for m in store.select("memory")}  # noqa: E731
@@ -252,35 +257,39 @@ def desk(monkeypatch):
 
 
 def test_a_dismissed_case_teaches_nothing_and_leaves_no_precedent(desk):
-    pipeline.review(desk.store, desk.cfg, None, "c0", WHO, "closed_no_action", WHY)
+    pipeline.review(desk.store, desk.cfg, None, "c0", _somebody(), "closed_no_action", WHY)
     assert learning.truth_for(desk.store, desk.case("c0")) is None and not learning.load(desk.store)["prior"]
     assert not desk.store.select("precedents") and evals.freeze(desk.store, desk.cfg)["size"] == 0
     desk.tick()
-    pipeline.second_look(desk.store, desk.cfg, "c0", WHO, True, WHY)        # somebody did look after all, and said so
+    pipeline.second_look(desk.store, desk.cfg, "c0", _somebody(), True, WHY)        # somebody did look after all, and said so
     assert learning.truth_for(desk.store, desk.case("c0")) == ("ai_wrong:wrong_source", "reviewer")
 
 
 def test_a_confirmation_beside_a_refused_draft_is_kept_as_it_was_given(desk):
-    """core/review.py records it as it records a dismissal. Nothing is learned from it, and nothing about it is rewritten."""
+    """The person named the cause, so it is learned. Rows from before core/review.py told the two apart are not clear: nothing
+    is learned from those, and nothing about them is rewritten."""
     desk.store.insert("fixes", {"fix_id": "x", "case_id": "c0", "type": "ontology_page", "state": "rejected", "reason": "Right cause, but the wrong page.", "mode": "manual", "created_at": util.iso()})
-    pipeline.review(desk.store, desk.cfg, None, "c0", WHO, "confirmed", WHY)
+    pipeline.review(desk.store, desk.cfg, None, "c0", _somebody(), "confirmed", WHY)
     v = desk.current("c0")
-    assert (v["review_outcome"], v["review_reason"]) == ("confirmed", WHY) and learning.truth_for(desk.store, desk.case("c0")) is None and not learning.load(desk.store)["prior"]
+    assert (v["review_outcome"], privacy.note_texts(desk.store, [v["review_reason"]])[v["review_reason"]]) == ("confirmed", WHY) and learning.truth_for(desk.store, desk.case("c0")) == ("ai_wrong:wrong_source", "reviewer") and learning.load(desk.store)["prior"]
+    desk.store.update("cases", {"case_id": "c0"}, {"note": "closed by a reviewer without further action"})          # as older code closed it
+    learning.absorb(desk.store, desk.cfg, "c0")
+    assert learning.truth_for(desk.store, desk.case("c0")) is None and not learning.load(desk.store)["prior"]
     desk.store.update("cases", {"case_id": "c0"}, {"note": "something else happened since"})
     assert learning.truth_for(desk.store, desk.case("c0")) is None and desk.store.count("activity_log", {"action": learning.UNCLEAR}) == 1
     desk.tick()
-    pipeline.second_look(desk.store, desk.cfg, "c0", WHO, True, WHY)
+    pipeline.second_look(desk.store, desk.cfg, "c0", _somebody(), True, WHY)
     assert learning.truth_for(desk.store, desk.case("c0")) == ("ai_wrong:wrong_source", "reviewer")
 
 
 def test_a_ruling_changed_after_the_evidence_expired_keeps_what_was_seen(desk):
     """The person changes their mind months later. The label follows, and the lesson still carries the signature of the case."""
-    pipeline.review(desk.store, desk.cfg, None, "c0", WHO, "confirmed", WHY)
+    pipeline.review(desk.store, desk.cfg, None, "c0", _somebody(), "confirmed", WHY)
     seen = learning._get(desk.store, "absorbed", "c0", None)
     evidence = desk.store.select("eval_set") or (evals.freeze(desk.store, desk.cfg), desk.store.select("eval_set"))[1]
     desk.quarter()
     desk.tick()
-    pipeline.second_look(desk.store, desk.cfg, "c0", WHO, False, WHY, "data_wrong", None)
+    pipeline.second_look(desk.store, desk.cfg, "c0", _somebody(), False, WHY, "data_wrong", None)
     now, item = learning._get(desk.store, "absorbed", "c0", None), (evals.freeze(desk.store, desk.cfg), desk.store.get("eval_set", "c0"))[1]
     assert seen["outcomes"] and now["outcomes"] == seen["outcomes"] and now["truth"] == "data_wrong"
     assert now["lesson"] == [learning.signature(seen["outcomes"]), "some_rule", "ai_wrong:wrong_source"] and learning.lesson_for(desk.store, seen["outcomes"], "ai_wrong:wrong_source")
@@ -298,18 +307,18 @@ def test_a_fix_that_helped_confirms_the_fix_and_not_the_cause(desk):
 
 
 def test_an_overturned_verdict_takes_back_what_the_first_ruling_taught(desk):
-    pipeline.review(desk.store, desk.cfg, None, "c0", WHO, "confirmed", WHY)
+    pipeline.review(desk.store, desk.cfg, None, "c0", _somebody(), "confirmed", WHY)
     assert learning.load(desk.store)["prior"]["*"] == {"ai_wrong:wrong_source": 1} and desk.store.select("precedents")[0]["state"] == "active"
     desk.tick()
-    pipeline.second_look(desk.store, desk.cfg, "c0", WHO, False, WHY, "data_wrong", None)
-    assert learning.load(desk.store)["prior"]["*"] == {"data_wrong": 1} and desk.store.select("precedents")[0]["state"] == "withdrawn"
+    pipeline.second_look(desk.store, desk.cfg, "c0", _somebody(), False, WHY, "data_wrong", None)
+    assert learning.load(desk.store)["prior"]["*"] == {"data_wrong": 1} and desk.store.select("precedents")[0]["state"] == "retired"
     assert evals.freeze(desk.store, desk.cfg)["size"] == 1 and desk.store.select("eval_set")[0]["label"] == "data_wrong"
     lesson = desk.store.select("memory", {"kind": "lesson"})[0]["value"]
     assert (lesson["said"], lesson["truth"], lesson["cases"]) == ("ai_wrong:wrong_source", "data_wrong", ["c0"])
     desk.checked["c0"] = False
     desk.store.delete("findings", {"claim": "answer_correct"})
     desk.tick()
-    pipeline.second_look(desk.store, desk.cfg, "c0", WHO, False, "Nobody can say which.", "unresolved", None)
+    pipeline.second_look(desk.store, desk.cfg, "c0", _somebody(), False, "Nobody can say which.", "unresolved", None)
     assert {m["kind"] for m in desk.store.select("memory")} <= {"calibration"} and not learning.load(desk.store)["prior"]
     assert evals.freeze(desk.store, desk.cfg)["removed"] == 1 and desk.store.count("eval_set") == 0
 

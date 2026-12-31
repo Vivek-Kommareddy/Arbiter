@@ -10,6 +10,9 @@ from core.log import activity
 from core.platform import asked
 
 
+WITHDRAWN = "withdrawn"         # a recall nobody was told about, taken back with the verdict it rested on (core/approvals.py)
+
+
 def _mark(key: str) -> str:
     """A short fingerprint of a question's key: enough to remember that it was checked, without the words."""
     return hashlib.sha256(key.encode()).hexdigest()[:12]
@@ -38,7 +41,9 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
     min_tier = int(cfg.threshold("recall_min_tier", 2))
     board = {f["claim"]: f["value"] for f in store.select("findings", {"case_id": case["case_id"]}, order="created_at asc")}
     members = set(case["turn_ids"] or [])
-    already = {r["turn_id"] for r in store.select("recalls", {"case_id": case["case_id"]})}
+    mine = store.select("recalls", {"case_id": case["case_id"]})
+    already = {r["turn_id"] for r in mine if r["state"] != WITHDRAWN}
+    taken_back = {r["turn_id"] for r in mine} - already        # the verdict behind them was withdrawn. It is in force again, so they are looked at again
     candidates: list[tuple[dict, float | None, float | None]] = []
     reasons: dict[str, str] = {}        # why an answer is taken back when no corrected figure is known
     cost, checked = 0.0, []
@@ -55,14 +60,14 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
         # region, and answers given since. An answer another case recalled with a corrected figure is settled too.
         earlier = store.select("activity_log", {"action": "recall.sweep", "subject": case["case_id"]}, order="time desc", limit=1)
         done, upto = set((earlier[0]["detail"] or {}).get("checked") or []) if earlier else set(), util.iso(util.parse_ts(earlier[0]["time"]) - timedelta(hours=6)) if earlier else ""
-        settled = {r["turn_id"] for r in store.select("recalls", columns=["turn_id", "corrected_value"]) if r["corrected_value"] is not None}
+        settled = {r["turn_id"] for r in store.select("recalls", {"state": ("!=", WITHDRAWN)}, columns=["turn_id", "corrected_value"]) if r["corrected_value"] is not None}
         checked = sorted(done | {_mark(k) for k in keys})
         figures: dict = {}          # the same question asked on the same day has one certified figure, and is paid for once
         for key in sorted(keys):
             for turn in store.select("turns", {"pattern_key": key}):
                 if turn["turn_id"] in members or turn["turn_id"] in already or turn["turn_id"] in settled or str(turn["turn_id"]).startswith("sentinel_"):
                     continue
-                if _mark(key) in done and turn["time"] < upto:
+                if _mark(key) in done and turn["time"] < upto and turn["turn_id"] not in taken_back:
                     continue
                 answer = util.extract_number(turn["answer"])
                 if answer is None:
@@ -96,7 +101,7 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
     # One wrong answer gets one recall, whichever case finds it first: nobody is told twice. A later case adds a
     # second only when it brings a corrected figure that the earlier recall did not have.
     told: dict[str, list] = {}
-    for r in store.select("recalls", {"turn_id": ("in", [c[0]["turn_id"] for c in candidates])}, columns=["turn_id", "corrected_value"]) if candidates else []:
+    for r in store.select("recalls", {"turn_id": ("in", [c[0]["turn_id"] for c in candidates]), "state": ("!=", WITHDRAWN)}, columns=["turn_id", "corrected_value"]) if candidates else []:
         told.setdefault(r["turn_id"], []).append(r["corrected_value"])
     out = []
     for turn, wrong, corrected in candidates:

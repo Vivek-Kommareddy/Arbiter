@@ -194,4 +194,5 @@ def test_an_outage_of_genie_one_proves_no_fix(company, workspace):
                 got = fixes.prove(Ctx(store, cfg, p, store.get("cases", cases["D2"][0])), store.get("fixes", "fix_x"), {"sub_cause": "wrong_metric_definition"})["status"]
             except Unavailable:
                 got = "postponed"
-            assert got in ("failed", "postponed") and (text or got == "failed"), (text, down, got)
+            # Where nothing fails to begin with there is nothing to show: `inconclusive`, which passes no gate either.
+            assert got in ("failed", "postponed", "inconclusive") and (text or got == "inconclusive"), (text, down, got)

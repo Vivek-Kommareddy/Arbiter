@@ -9,7 +9,8 @@ import logging
 
 from agents.base import Ctx, rerun
 from core.platform import LostLease
-from core import privacy, approvals, controls, effect, util
+from board import cases
+from core import approvals, controls, effect, intents, privacy, util
 from core.log import activity
 
 WATCH_LOOKS = 2         # an unclear watch runs once more for the same time; each look may be wrong 2.5% of the time
@@ -40,7 +41,7 @@ def prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
 
 def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
     store, cfg = ctx.store, ctx.cfg
-    candidate = {"type": fix["type"], "sub_cause": verdict.get("sub_cause"), "question": ctx.asked().question, "draft": fix["draft"]}
+    candidate = {"type": fix["type"], "sub_cause": verdict.get("sub_cause"), "question": ctx.asked().question, "draft": fix["draft"], "patch": fix.get("patch")}
     asks = verdict.get("sub_cause") == "should_have_asked"
     least = float(cfg.get("stats.min_effect", 0.1))
 
@@ -104,8 +105,9 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
              "improved": measured["verdict"] == "passed", "cost": round(cost, 3), "questions": rows, "identity": cfg.get("identities.hunter"),
              "caution": "Reruns use a service identity, so answers can differ from the original person's. "
                         "The benchmark shows a question that breaks. One that now fails only some of the time can pass unnoticed."}
-    store.update("fixes", {"fix_id": fix["fix_id"], "state": "proving"}, {"proof": proof, "state": "drafted"})   # never over a fix that moved on
-    activity(store, "prover", "fix.proved", fix["fix_id"], {"status": status, "reason": reason, "failing": failing, "benchmark": bench}, cost)
+    intents.run(store, "fix.proved", ctx.case["case_id"], None, [           # never over a fix that moved on
+        {"do": "move", "table": "fixes", "where": {"fix_id": fix["fix_id"], "state": "proving"}, "values": {"proof": proof, "state": "drafted"}},
+        intents.log("prover", "fix.proved", fix["fix_id"], {"status": status, "reason": reason, "failing": failing, "benchmark": bench}, cost)])
     return proof
 
 
@@ -228,17 +230,16 @@ def _settle(store, cfg, fix: dict, shipped: list[dict]) -> dict:
 
 
 def _reopen(store, fix: dict, case: dict, result: dict) -> None:
-    """Send the case back to be investigated, once. The log entry comes first: what was drafted before it is history, and
-    a worker that sees the case open must also see that."""
+    """Send the case back to be investigated, once, by the one way there is to reopen a case (board/cases.py)."""
+    if intents.replay(store, case["case_id"]):          # an earlier run was cut short in the middle of this
+        case = store.get("cases", case["case_id"])
     since = [a for a in store.select("activity_log", {"action": "case.reopened", "subject": case["case_id"]}) if a["time"] > fix["handed_off_at"]]
     mine = any((a["detail"] or {}).get("fix_id") == fix["fix_id"] for a in since)
     if case.get("reopened_by_fix") == fix["fix_id"] or (since and not mine):
         return              # done already, or a new complaint reopened it first and it is being worked on
-    if not mine:
-        activity(store, "watcher", "case.reopened", case["case_id"], {"fix_id": fix["fix_id"], **result})
-    now = util.iso()
-    store.update("cases", {"case_id": case["case_id"]}, {"state": "investigate", "reopened": (case["reopened"] or 0) + 1, "reopened_at": now, "reopened_by_fix": fix["fix_id"],
-                                                         "closed_at": None, "note": "reopened: the fix did not help", "updated_at": now})
+    cases.reopen(store, case, "the fix did not help", "watcher", {"fix_id": fix["fix_id"], **result}, by_fix=fix["fix_id"])
+    if (store.get("cases", case["case_id"]) or {}).get("reopened_by_fix") != fix["fix_id"]:
+        raise RuntimeError("the case moved on while it was being reopened")         # the fix stays `watching`: the next run looks again
 
 
 def _measure(store, cfg, fix: dict, case: dict, shipped: list[dict], look: int) -> dict:

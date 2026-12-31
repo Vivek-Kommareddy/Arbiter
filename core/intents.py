@@ -25,7 +25,7 @@ from core.store import StoreError
 LATE_MINUTES = 30       # a log entry written later than this after it was planned carries the time it was written
 
 # The tables an effect may write. The append-only tables are reached through `log` alone.
-TABLES = {"cases", "verdicts", "clusters", "fixes", "recalls", "work", "breakers"}
+TABLES = {"cases", "verdicts", "clusters", "fixes", "recalls", "work", "breakers", "precedents", "memory"}
 
 
 def _table(name: str) -> str:
