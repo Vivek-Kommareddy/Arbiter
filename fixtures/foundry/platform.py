@@ -320,7 +320,7 @@ class ScenarioPlatform(Platform):
         filters = {c.col["status"]: c.status["complete"]} if p.status else {}
         if i.segment:                                 # a real route names the column that holds the segment, and the one the period is on
             filters[c.col[i.segment]] = c.segment(i.segment, i.value)
-        col = {"complete": "status"}.get(p.column, p.column)
+        col = {"complete": "status", "pending": "status"}.get(p.column, p.column)
         nobody = s.page == "absent" and i.metric == s.metric
         return CertifiedRoute(c.table["certified"], None if nobody else c.col[col], None if nobody else p.aggregate, Interval(p.period.start, p.period.end), filters, c.segment(i.segment, i.value) if i.segment else None, c.agent, joins,
                               {c.table["certified"]: [c.col["row_id"]], c.table["accounts"]: [c.col["customer_id"]], c.table["lines"]: [c.col["row_id"], "line_no"]}, "metric_view",
@@ -333,7 +333,7 @@ class ScenarioPlatform(Platform):
         if i.metric is None or self.s.page in ("absent", "missed", "unknown"):
             return []
         names = [i.metric] + ([NEIGHBOUR[i.metric]] if self.s.definitions == 2 and i.metric == self.s.metric else [])
-        return [Definition(self.c.token[m], self.c.table["certified"], self.c.col[{"complete": "status"}.get(MEASURES[m][1], MEASURES[m][1])], MEASURES[m][0],
+        return [Definition(self.c.token[m], self.c.table["certified"], self.c.col[{"complete": "status", "pending": "status"}.get(MEASURES[m][1], MEASURES[m][1])], MEASURES[m][0],
                            self.c.owner if k == 0 else "another_team", k == 0) for k, m in enumerate(names)]
 
     def recompute(self, spec, at=None) -> Verified:

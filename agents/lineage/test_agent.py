@@ -1,7 +1,7 @@
 """lineage: the smallest checks that it stays inside its job. Invented data only."""
 from board.findings import CLAIMS
 
-ALLOWED = {"source_unhealthy", "source_healthy", "experiment", "skipped"}
+ALLOWED = {"source_unhealthy", "source_healthy", "source_changed", "source_unknown", "experiment", "could_not_check", "skipped"}
 
 
 def test_lineage_writes_only_its_own_typed_claims_and_costs_nothing(stage3):

@@ -34,6 +34,7 @@ PARTS = ("source", "measure", "aggregate", "window", "filter", "join", "grain", 
 OUTCOMES = ("same", "different", "cannot_tell")
 LEAD = ("agent", "source", "measure", "aggregate", "window", "filter", "join", "grain", "rows")
 SAME_ROWS = ("max", "min", "count_distinct", "sum_distinct", "avg_distinct")      # a repeated row does not change these
+KNOWN_AGGREGATES = ("sum", "avg", "min", "max", "median", "count", "measure", *SAME_ROWS[2:])
 _CURRENT = {"current", "active", "valid", "effective", "expired", "expiry", "latest", "rownum"}      # conditions that pick one version of a lookup row
 _AGGREGATES = {"mean": "avg", "average": "avg", "count(distinct)": "count_distinct", "count distinct": "count_distinct", "distinct_count": "count_distinct"}
 
@@ -231,6 +232,8 @@ def _measured(v: Value, shape: QueryShape, route: CertifiedRoute, source: Part) 
         p.why = "not_known"
     elif "measure" in v.unknown and not (v.unknown["measure"] == "rounded" and v.measure != wanted[1]):
         p.why = v.unknown["measure"]
+    elif v.unknown.get("aggregate") == "several_aggregates" and _func(route) and _func(route) not in KNOWN_AGGREGATES:
+        p.why = "several_aggregates"  # the certified figure is worked out in a way that has no name here (a rate): its parts were not compared
     elif source.outcome != "same":
         p.why = "other_source"        # a column of another table: its name proves nothing either way
     elif v.measure == wanted[1]:

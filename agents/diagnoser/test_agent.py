@@ -1,7 +1,7 @@
 """diagnoser: the smallest checks that it stays inside its job. Invented data only."""
 from board.findings import CLAIMS
 
-ALLOWED = {"experiment", 'no_context_cause', 'identity_differs', 'context_cause', 'skipped'}
+ALLOWED = {"experiment", "no_context_cause", "identity_differs", "context_cause", "intermittent", "could_not_check", "skipped"}
 
 
 def test_diagnoser_writes_only_its_own_typed_claims(stage3):
