@@ -15,6 +15,7 @@ from board.schema import CORE_SUB_CAUSES
 from core import answer, util
 from rules import engine
 
+FAR = 100                   # two figures this many times apart
 SHARE = 0.05                # a part of the gap smaller than this is not a cause of its own
 CLEAR_RATINGS = 6           # a team split read from fewer ratings than this is not clear, unless its test says so
 
@@ -24,11 +25,11 @@ def _names(cause: str) -> str:
 
 
 def _scale_slip(answer, verified) -> bool:
-    """Are two figures a power of ten apart? 13.4 against 13,400,000 is a missing "million" more often than a wrong query."""
-    if not answer or not verified or (answer < 0) != (verified < 0):
+    """Are two figures so far apart that a unit, not a query, is the likely reason? 13.4 against 13,400,000 is a missing "million"
+    more often than another table, and the table that differs as well must not hide it."""
+    if not answer or not verified:
         return False
-    tens = math.log10(verified / answer)
-    return abs(round(tens)) >= 2 and abs(tens - round(tens)) < 0.012
+    return abs(math.log10(abs(verified / answer))) >= math.log10(FAR) - 0.005      # a rounded figure is not exactly a power of ten away
 
 
 def _compound(b, v: dict, approved) -> bool:
@@ -92,7 +93,7 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
     if "check_conflict" in b or wrong and follows or right and seen and engine.read_whole(b) or any(r.get("side") != "answer" for r in b.lists.get("does_not_reconcile", [])):
         hold.append("check_conflict")
     if b.get("answer_unverifiable", {}).get("reason") in ("ambiguous_number", "scale") or "unit_or_scale_mismatch" in b \
-            or _misread(turn or {}, metric, right or wrong) or wrong and _scale_slip(wrong.get("answer_value"), wrong.get("verified_value")):
+            or _misread(turn or {}, metric, right or wrong) or wrong and "aggregate" not in seen and _scale_slip(wrong.get("answer_value"), wrong.get("verified_value")):
         hold.append("ambiguous_number")
     sick = b.lists.get("source_unhealthy", [])
     if any(s.get("material") not in ("yes", "no") and (verdict == "data_wrong" or _touches(s, b)) for s in sick) or verdict == "data_wrong" and "source_unhealthy.material" not in b:
