@@ -269,3 +269,9 @@ def test_a_bound_is_not_a_figure(word):
     for metric in ("net revenue", None):
         f = answer.read(f"Net revenue was {word} $5M.", metric, "$")
         assert f.value is None and f.ambiguous
+
+
+@pytest.mark.parametrize("text,value", [("Net revenue was 4.2 x 10^6 USD", 4.2e6), ("Net revenue by region:\n- West: $4M\n- East: $9M\n- Total: $13M", 13e6), ("Net revenue by region:\n- West: $4M\n- East: $9M", None), ("| region | net revenue |\n|---|---|\n| West | $4M |\n| East | $9M |\n| Total | $13M |", 13e6)])
+def test_powers_of_ten_and_a_total_in_a_list(text, value):
+    f = answer.read(text, "net revenue", "$")
+    assert f.value is None and f.ambiguous if value is None else f.value == pytest.approx(value)

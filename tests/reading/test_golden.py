@@ -213,3 +213,9 @@ def test_one_other_value_where_the_segment_should_be_is_another_segment():
     assert _one("SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND region = 'east'", "filter", r) == ("different", "other", "region", "segment")
     assert _one("SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND region = 'west'", "filter", r) == ("cannot_tell", "none", "region", "segment_column_not_stated")
     assert _one("SELECT SUM(net_revenue) FROM {R} WHERE {NOV}", "filter", r) == ("different", "missing", None, "segment")
+
+
+@pytest.mark.parametrize("sql", ["SELECT SUM(net_revenue) FROM (SELECT DISTINCT ON (customer_id) customer_id, net_revenue FROM {R} WHERE {NOV})", "SELECT region FROM {R} WHERE {NOV}", "SELECT 13020000", "SELECT SUM(net_revenue) FROM {R}, {G} WHERE {NOV}"])
+def test_a_statement_without_the_figure_or_with_rows_picked_from_it_is_not_cleared(sql):
+    _, _, head, _ = read(sql.format(R=g.R, G=g.G, NOV=g.NOV), r=route())
+    assert head != "none"
