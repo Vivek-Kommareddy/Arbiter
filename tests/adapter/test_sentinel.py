@@ -265,10 +265,10 @@ def test_a_check_that_keeps_failing_is_set_aside_and_a_person_is_told(make, stor
 def test_a_check_waits_while_no_checker_is_switched_on(make, store, cfg, monkeypatch):
     p = make(2)
     p.change()
-    monkeypatch.setattr(benchmark, "can_check", lambda cfg: False)
-    out = sentinel.run(store, cfg, p)
+    with monkeypatch.context() as patch:
+        patch.setattr(benchmark, "can_check", lambda cfg: False)
+        out = sentinel.run(store, cfg, p)
     assert (out["checked"], out["pending"], out["waiting_on"]) == (0, 2, "verifier") and not p.log
-    monkeypatch.undo()
     assert sentinel.run(store, cfg, p)["checked"] == 2
 
 

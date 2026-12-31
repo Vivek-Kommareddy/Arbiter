@@ -258,14 +258,14 @@ def test_how_a_run_ended_decides_what_was_learned(answering, adapter, monkeypatc
             with pytest.raises(Unavailable):
                 p.verify("What was net revenue last month?")
     real = answering._jobs
-    for kind, outage in (("CLOUD_FAILURE", True), ("INTERNAL_ERROR", True), ("CLIENT_ERROR", False)):          # the same code, and whose failure it was
-        monkeypatch.setattr(answering, "_jobs", lambda path, body, k=kind: (200, {"status": {"state": "TERMINATED", "termination_details": {"code": "RUN_EXECUTION_ERROR", "type": k}}}) if "runs/get?" in path else real(path, body), raising=False)
-        if outage:
-            with pytest.raises(Unavailable):
-                p.verify("What was net revenue last month?")
-        else:
-            assert p.verify("What was net revenue last month?").reason == "route_failed"
-    monkeypatch.undo()
+    with monkeypatch.context() as patch:
+        for kind, outage in (("CLOUD_FAILURE", True), ("INTERNAL_ERROR", True), ("CLIENT_ERROR", False)):          # the same code, and whose failure it was
+            patch.setattr(answering, "_jobs", lambda path, body, k=kind: (200, {"status": {"state": "TERMINATED", "termination_details": {"code": "RUN_EXECUTION_ERROR", "type": k}}}) if "runs/get?" in path else real(path, body), raising=False)
+            if outage:
+                with pytest.raises(Unavailable):
+                    p.verify("What was net revenue last month?")
+            else:
+                assert p.verify("What was net revenue last month?").reason == "route_failed"
     answering.runs, answering.ends = {}, lambda run: ("TERMINATED", "FAILED" if run["token"] == answering.runs[1]["token"] else "SUCCESS")
     assert p.verify("What was net revenue last month?").value == 40, "one failed run gets one second try"
     assert len(answering.runs) == 2
