@@ -1,7 +1,9 @@
 """Invented traces, thumbs, audit events and table changes, shaped like real ones.
 
 Every thumbs-down carries, in a separate answer key, the verdict a careful human
-would reach. Arbiter never sees that key; the exit tests compare against it.
+would reach, and in `causes` every cause that is true: a paid-claims question for one
+plan is answered by the wrong agent, over a table that is itself days late. Arbiter never
+sees that key; the exit tests compare against it.
 """
 from __future__ import annotations
 
@@ -124,10 +126,10 @@ def build(seed: int = 7, days: int = 30) -> dict:
             r = rng.random()
             if wrong and r < 0.22:
                 thumb(tid, person, when + timedelta(minutes=1), "thumbs_down")
-                out["expected"][tid] = {"verdict": verdict, "sub_cause": sub, "scenario": "background"}
+                out["expected"][tid] = {"verdict": verdict, "sub_cause": sub, "scenario": "background", "causes": W.expected_causes(p, team)}
             elif verdict == "unresolved" and r < 0.012:
                 thumb(tid, person, when + timedelta(minutes=1), "thumbs_down")
-                out["expected"][tid] = {"verdict": "unresolved", "sub_cause": None, "scenario": "noise"}
+                out["expected"][tid] = {"verdict": "unresolved", "sub_cause": None, "scenario": "noise", "causes": []}
             elif not wrong and verdict != "data_wrong" and metric != W.CONTESTED and r > 0.7:
                 thumb(tid, person, when + timedelta(minutes=1), "thumbs_up")
             if wrong and a["status"] == "ok" and rng.random() < 0.25:
@@ -151,7 +153,7 @@ def build(seed: int = 7, days: int = 30) -> dict:
             thumb(tid, person, when + timedelta(seconds=40), "thumbs_up")       # changed their mind: one row per change
         thumb(tid, person, when + timedelta(minutes=1), "thumbs_down")
         verdict, sub = W.expected_verdict(W.parse(q), team)
-        out["expected"][tid] = {"verdict": verdict, "sub_cause": sub, "scenario": label}
+        out["expected"][tid] = {"verdict": verdict, "sub_cause": sub, "scenario": label, "causes": W.expected_causes(W.parse(q), team)}
         if remark:
             turn(person, team, when + timedelta(minutes=2), remark, conv,
                  canned=dict(text="I computed this from the cited source for the period you asked about.", cited=[], status="ok"))
@@ -166,7 +168,7 @@ def build(seed: int = 7, days: int = 30) -> dict:
             when = now - timedelta(hours=hours - 4 - i * 2)
             tid, _, _ = turn(by_team["finance"][i + 3], "finance", when, q)
             thumb(tid, by_team["finance"][i + 3], when + timedelta(minutes=1), "thumbs_down")
-            out["expected"][tid] = {"verdict": "org_disagrees", "sub_cause": None, "scenario": "O1"}
+            out["expected"][tid] = {"verdict": "org_disagrees", "sub_cause": None, "scenario": "O1", "causes": []}
 
     # -- wrong answers nobody complained about, already used ------------------------
     for i, (metric, window, segment, team, days_ago, kind) in enumerate(RECALL_SEEDS):
@@ -248,7 +250,7 @@ def stream(n: int, start, end, seed_value: int = 1, tag: str = "ld", down_rate: 
                     "trace_id": tid + "r", "request_time": util.iso(when + timedelta(seconds=45)), "conversation_id": f"c{tid}", "user": person, "channel": "web",
                     "request": {"question": remark}, "response": {"answer": "I computed this from the cited source for the period you asked about."},
                     "cited_assets": [], "status": "ok", "error": None, "duration_ms": 2400, "tool_calls": [], "agent": None, "sql": None})
-            out["expected"][tid] = {"verdict": verdict, "sub_cause": sub, "scenario": "load"}
+            out["expected"][tid] = {"verdict": verdict, "sub_cause": sub, "scenario": "load", "causes": W.expected_causes(W.parse(q), team)}
         elif verdict == "unresolved" and r > 0.75:
             out["annotations"].append({"annotation_id": f"an-{tid}", "trace_id": tid, "user": person, "value": "thumbs_up", "created_at": util.iso(when + timedelta(seconds=20))})
     return out

@@ -1,0 +1,48 @@
+# Runs on invented data only. No job here has a workspace, a token or a hosted model.
+name: tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  change-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ARBITER_MODE: sim
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Tests, one file per process, four at a time
+        run: |
+          set -o pipefail
+          find tests agents -name 'test_*.py' -print0 | xargs -0 -n 1 -P 4 python -m pytest -q -p no:cacheprovider | tee tests.log
+      - name: What does not meet the enterprise bar yet
+        if: always()
+        run: |
+          { echo '### Not met yet'; echo '```'; grep '^criterion' tests.log | sort -u || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build

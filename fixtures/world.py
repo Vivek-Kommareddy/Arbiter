@@ -154,6 +154,15 @@ def expected_verdict(p: dict, team: str | None) -> tuple[str, str | None]:
     return "unresolved", None
 
 
+def expected_causes(p: dict, team: str | None) -> list[str]:
+    """Every cause that is true of this answer, the leading one first. A wrong turn over a table that is itself bad has two."""
+    verdict, sub = expected_verdict(p, team)
+    if verdict not in ("ai_wrong", "data_wrong"):
+        return []
+    bad = p["metric"] == "member_churn" or p["metric"] in METRICS and METRICS[p["metric"]]["source"] == STALE_ASSET
+    return ([f"ai_wrong/{sub}"] if verdict == "ai_wrong" else []) + (["data_wrong"] if bad else [])
+
+
 def stable(*parts) -> float:
     """A repeatable number in [0, 1) from any values."""
     h = hashlib.sha256("|".join(str(x) for x in parts).encode()).hexdigest()

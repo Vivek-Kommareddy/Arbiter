@@ -9,8 +9,10 @@ call, to stand in for a SQL warehouse and for Genie reruns; with no delay it mea
 overhead only.
 
 It reports, per hour and overall: responses, complaints, cases opened and joined, seconds spent in
-intake and in the queue, statements sent, the rate Arbiter could sustain, and how many verdicts
-matched the answer key. The result is written to docs/loadtest-result.json.
+intake and in the queue, statements sent, the rate Arbiter could sustain, how many verdicts
+matched the answer key, and how many wrong or incomplete ones no person was asked to check. It
+passes when the rate is sustained, nothing is set aside, and there is not one of those.
+The result is written to docs/loadtest-result.json.
 
 What it does not show: the behaviour of a real SQL warehouse, real Genie latency or rate limits,
 or Delta write conflicts. Those are listed in docs/untested.md.
@@ -41,6 +43,17 @@ class Slow:
             time.sleep(self._seconds)
             return attr(*a, **k)
         return call
+
+
+def escaped(expected: dict, verdict: dict, state: str) -> bool:
+    """Is this verdict wrong, for the wrong cause or missing a second cause, with nobody asked to look?"""
+    if state == "review" or not verdict.get("skipped_review"):
+        return False
+    said = {c.get("cause") if isinstance(c, dict) else c for c in verdict.get("contributing") or []}
+    said = {c if "/" in c or c == "data_wrong" else f"ai_wrong/{c}" for c in (str(c).replace(":", "/") for c in said if c)}
+    said |= {f"ai_wrong/{verdict['sub_cause']}"} if verdict["verdict"] == "ai_wrong" else {"data_wrong"} if verdict["verdict"] == "data_wrong" else set()
+    causes = set(expected.get("causes") or [])
+    return said != causes or not causes and verdict["verdict"] != expected["verdict"]
 
 
 def run(rate: int = 500, hours: int = 3, workers: int = 4, statement_ms: float = 0, call_ms: float = 0, seed_value: int = 11, db: str | None = None, out: str | None = None) -> dict:
@@ -101,18 +114,20 @@ def run(rate: int = 500, hours: int = 3, workers: int = 4, statement_ms: float =
     set_setting(store, "sim.expected", expected, "loadtest")
 
     # quality under load: verdicts against the answer key
-    right = total = 0
+    right = total = escapes = 0
     for case in store.select("cases"):
         e, v = expected.get(case["turn_id"]), approvals.current_verdict(store, case["case_id"])
         if e and v:
             total += 1
             right += v["verdict"] == e["verdict"]
+            escapes += escaped(e, v, case["state"])
     cfg = effective(base, store)
     snap = health.snapshot(store, cfg)
     moved = [w for w in store.select("work_runs", columns=["duration_ms", "statements"]) if (w["statements"] or 0) > 50]
     per_case = sorted(w["duration_ms"] / 1000 for w in moved)
     secs = sum(r["intake_seconds"] + r["queue_seconds"] for r in rows)
     steady = rows[1:] or rows
+    kept_up = all(r["sustainable_per_hour"] >= rate for r in rows) and snap["queue"]["set_aside"] == 0
     result = {
         "ran_at": util.iso(), "simulated": True, "rate_per_hour": rate, "hours": hours, "workers": workers,
         "delay_per_statement_ms": statement_ms, "delay_per_platform_call_ms": call_ms,
@@ -126,8 +141,8 @@ def run(rate: int = 500, hours: int = 3, workers: int = 4, statement_ms: float =
         "investigation_seconds_p95": per_case[int(len(per_case) * 0.95)] if per_case else None,
         "investigations_per_hour_capacity": int(workers * 3600 / (sum(per_case) / len(per_case))) if per_case else None,
         "statements_per_investigation_p50": snap["cost"]["statements_p50"], "statements_per_investigation_p95": snap["cost"]["statements_p95"],
-        "verdicts_checked": total, "verdicts_right": right, "set_aside": snap["queue"]["set_aside"], "failed_attempts": sum(r["failed"] for r in rows),
-        "hours_detail": rows, "passed": all(r["sustainable_per_hour"] >= rate for r in rows) and snap["queue"]["set_aside"] == 0,
+        "verdicts_checked": total, "verdicts_right": right, "escapes": escapes, "set_aside": snap["queue"]["set_aside"], "failed_attempts": sum(r["failed"] for r in rows),
+        "hours_detail": rows, "kept_up": kept_up, "passed": kept_up and escapes == 0,
     }
     set_setting(store, "loadtest.last", result, "loadtest")
     if out:

@@ -6,9 +6,13 @@ reject, review, roll back and operate through the same functions the app calls. 
 (core/util.py set_clock), so the records carry the dates on which they would have been written.
 
     the first two weeks   outbound is off: fixes are approved and held
-    day 14                an admin turns outbound on; held fixes are sent and watched
+    day 14                a second admin turns outbound on; held fixes are sent and watched
     later                 a stop-switch drill, a day of failed sends, two rollbacks, an agent suspended
                           and reinstated, learning proposals decided
+
+Nobody checks their own work: one admin sets the workspace up and another turns outbound on, the stop switch is
+pressed by one and released by the other, reviewers never approve, and a fix is rolled back by somebody who did
+not approve it.
 
 Invented data only. Used by the app's simulator start-up (app/backend/main.py) and by nothing else.
 """
@@ -229,7 +233,7 @@ def play(store, cfg, days: int = 60, seed_value: int = 21, log=None) -> dict:
 
         if d == outbound_day:
             util.set_clock(max(util.now(), day_start + timedelta(hours=8, minutes=40)))
-            _features(store, ADMIN, outbound=True)
+            _features(store, ADMIN2, outbound=True)
             approvals.release_held(store, cfg, platform)
             for c in store.select("cases", {"state": "prove"}):
                 pipeline.carry_on(store, cfg, platform, c["case_id"])
@@ -287,8 +291,9 @@ def play(store, cfg, days: int = 60, seed_value: int = 21, log=None) -> dict:
             if sent:
                 f = sent[len(sent) // 2]
                 util.set_clock(max(util.now(), day_start + timedelta(hours=15, minutes=10)))
+                said_yes = {a["approver"] for a in store.select("approvals", {"fix_id": f["fix_id"]})}
                 try:
-                    approvals.rollback(store, cfg, platform, f["fix_id"], rng.choice(APPROVERS),
+                    approvals.rollback(store, cfg, platform, f["fix_id"], rng.choice([a for a in APPROVERS if a not in said_yes]),
                                        "Two teams reported the new wording changed answers for neighbouring metrics. Rolling back while we look.")
                     stats["rolled_back"] += 1
                 except (ValueError, RuntimeError):
