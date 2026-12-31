@@ -50,7 +50,7 @@ ACTION = {
     "recall.sweep": "Earlier answers were checked", "recall.acknowledged": "A recall notice was read", "reconcile.repaired": "A half-finished step was finished", "restricted.viewed": "The raw question was read",
     "sentinel.run": "Arbiter's own checks ran", "sentinel.check": "One of Arbiter's own checks", "sentinel.change": "A change was noticed", "setting.changed": "A setting was changed",
     "source.attached": "A source was attached", "source.detached": "A source was detached", "steward.drafted": "The Steward wrote drafts", "steward.follow_up": "The Steward wrote a question",
-    "stop_switch.on": "Everything was stopped", "stop_switch.off": "The stop switch was released", "verdict.issued": "A verdict was given", "verdict.confirmed": "A reviewer confirmed the verdict",
+    "stop_switch.on": "Everything was stopped", "stop_switch.off": "The stop switch was released", "verdict.issued": "A verdict was given", "verdict.confirmed": "A reviewer confirmed the verdict", "verdict.reason_corrected": "A reviewer corrected the reason for a verdict",
     "verdict.overturned": "A reviewer changed the verdict", "verdict.second_look": "A second person looked", "verdict.ruling_unclear": "Two rulings apply and they disagree",
     "work.dead": "A piece of work was given up", "work.lease_expired": "A worker stopped answering", "work.requeued": "A piece of work was put back", "work.retry": "A piece of work is tried again", "work.set_aside": "A piece of work was set aside"}
 FEEDBACK = {
