@@ -194,3 +194,22 @@ TOLD = [      # (what the route adds, statement, the parts that differ, the head
 def test_what_is_told_of_a_statement(says, sql, differs, kind):
     _, different, head, _ = read(sql.format(R=g.R, NOV=g.NOV), r=_reviewed(says, True))
     assert (different, head) == (differs, kind)
+
+
+def _one(sql, part, r):
+    return next((p.outcome, p.relation, p.found, p.why) for p in sqldiff.compare(sqlshape.read(sql.format(R=g.R, G=g.G, NOV=g.NOV), AT, "UTC", 1), r) if p.part == part)
+
+
+def test_another_table_instead_of_or_beside_the_certified_one():
+    assert _one("SELECT SUM(net_revenue) FROM {G} WHERE {NOV}", "source", route()) == ("different", "other", g.G, None)
+    both = "SELECT SUM(net_revenue) FROM (SELECT net_revenue FROM {R} WHERE {NOV} UNION ALL SELECT net_revenue FROM {G} WHERE order_date >= '2026-10-01' AND order_date < '2026-11-01')"
+    assert _one(both, "source", route()) == ("different", "extra", g.G, None)
+    assert _one(both, "window", route())[::3] == ("cannot_tell", "union_branches")      # each table has a period of its own
+
+
+def test_one_other_value_where_the_segment_should_be_is_another_segment():
+    """The route gives the value and not the column."""
+    r = route("west", told=False)
+    assert _one("SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND region = 'east'", "filter", r) == ("different", "other", "region", "segment")
+    assert _one("SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND region = 'west'", "filter", r) == ("cannot_tell", "none", "region", "segment_column_not_stated")
+    assert _one("SELECT SUM(net_revenue) FROM {R} WHERE {NOV}", "filter", r) == ("different", "missing", None, "segment")
