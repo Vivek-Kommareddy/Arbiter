@@ -159,7 +159,8 @@ def _one(shape, route) -> sqlshape.Value | None:
         return None
     alts = shape.values[0]
     near = [v for v in alts if route and v.tables and all(sqldiff._table(t, route.source) for t in v.tables)]
-    return alts[0] if len(alts) == 1 else near[0] if len(near) == 1 else None
+    v = alts[0] if len(alts) == 1 else near[0] if len(near) == 1 else None
+    return None if v is None or v.unknown.get("measure") == "no_figure" else v        # a statement that returns no figure says nothing about one
 
 
 def _repeats(ctx, shape, route) -> dict:
@@ -243,6 +244,7 @@ class Bench:
         self.ctx, self.r, self.budget = ctx, reading, budget
         self.cost, self.asked, self._kept = 0.0, 0, {}
         self.refused = False                    # the platform cannot run this query at all: not a source it may read, or not a form it has
+        self.none = set()                       # queries that were run and gave no number: there was no row for them
 
     def spec(self, clauses: dict) -> RecomputeSpec | None:
         c, source = clauses, self.r.certified.get("source")
@@ -267,7 +269,24 @@ class Bench:
             self.cost, self.asked = round(self.cost + (v.cost or 0.0), 4), self.asked + 1
             self.refused = self.refused or v.value is None and v.reason in ("no_route", "not_cleared")
             self._kept[key] = v.value
+            if v.value is None and v.reason == "no_number":
+                self.none.add(key)
         return self._kept[key]
+
+    def empty(self, clauses: dict, version_at: str | None = None) -> bool | None:
+        """Is there no row at all for this mix? Rows are counted where the figure itself is a rate, or has no closed form. None: not known."""
+        for c in (clauses, {**clauses, "measure": self._key() or "*", "aggregate": "count"}):
+            v, spec = self.value(c, version_at), self.spec(c)
+            if v is not None:
+                return v == 0 if c["aggregate"] in ("count", "count_distinct") else False
+            if spec is not None and (repr(spec), version_at) in self.none:
+                return True
+        return None
+
+    def _key(self) -> str | None:
+        """The column that names a row of the certified source, where the route says so."""
+        r = self.r.route
+        return next((k[0] for t, k in (r.unique_keys or {}).items() if len(k) == 1 and sqldiff._table(t, r.source)), None) if r else None
 
     def _dearest(self) -> float:
         return max(float(self.ctx.cfg.get("budget.cost_per_recompute", 0.02)), self.cost / self.asked if self.asked else 0.0)

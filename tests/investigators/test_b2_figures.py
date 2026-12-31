@@ -76,12 +76,18 @@ class Company(Platform):
     def recompute(self, spec, at=None):
         self._call("recompute", spec)
         data = self.at(spec.source, at)
-        return Verified(None, reason="not_cleared", cost=0.0) if data is None else Verified(total(data, spec), cost=self.cost)
+        return Verified(None, reason="not_cleared", cost=0.0) if data is None else self._told(data, spec)
+
+    def _told(self, data, spec):
+        if spec.aggregate not in figures.AGGREGATES:
+            return Verified(None, reason="no_route", cost=0.0)            # core/certified.py has no such query
+        v = total(data, spec)
+        return Verified(v, reason="no_number" if v is None else None, cost=self.cost)
 
     def value_as_of(self, spec, version_at):
         self._call("value_as_of", version_at)
         data = self.at(spec.source, version_at)
-        return Verified(None, reason="no_number", cost=self.cost) if data is None else Verified(total(data, spec), cost=self.cost)
+        return Verified(None, reason="no_number", cost=self.cost) if data is None else self._told(data, spec)
 
     def certified_route(self, question, at=None):
         self._call("certified_route", question)

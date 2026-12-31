@@ -7,7 +7,7 @@ import pytest
 
 from agents.lineage.agent import Lineage
 from core.platform import CertifiedRoute, Edge, Health, Interval, Unavailable
-from test_b2_figures import AT, FEED, LANDING, MEMO, T, WHERE, ran, right, rows, scene, values
+from test_b2_figures import AT, FEED, JULY, LANDING, MEMO, RIGHT, T, WHERE, ran, right, rows, scene, values
 
 GRAPHS = 2000 if os.environ.get("ARBITER_DEEP") else 150
 
@@ -26,6 +26,14 @@ def doubled():
     return [{**r, "net": r["net"] * 1.4} for r in rows()]
 
 
+def quarter():
+    return [r for r in rows() if r["order_id"] % 4 == 0]
+
+
+def flagged(hours, quality=True):
+    return {T: Health(True, True, hours, quality, hours if quality else None)}
+
+
 SAME = [(24 * k + 27, "data_load", rows()) for k in range(4)]
 CASES = {      # what happened to the certified table -> (the unhealthy source expected, material, the lead expected)
     "nothing": ({}, {}, None, None),
@@ -38,6 +46,20 @@ CASES = {      # what happened to the certified table -> (the unhealthy source e
     "a check failed and the figure held": ({"health": {T: Health(True, True, 3.0, False)}, "versions": loads((3, "data_load", rows()), *SAME)}, {}, None, "data_load"),
     "stopped before the month was over": ({"health": {T: Health(True, False, 24.0 * 25)}, "versions": loads((24 * 25, "data_load", without_last(25)), (24 * 26, "data_load", without_last(26)))}, {"check": "freshness", "material": "yes"}, "yes", None),
     "stopped after the month was over": ({"health": {T: Health(True, False, 50.0)}, "versions": loads((50, "data_load", rows()), (74, "data_load", rows()), (98, "data_load", rows()))}, {}, None, None),
+    # The damage is not the last thing that happened to the table.
+    "half a load, then compacted": ({"health": flagged(2, False), "versions": loads((2, "metadata", quarter()), (5, "data_load", quarter()), *SAME)}, {"check": "partial_load", "material": "yes"}, "yes", None),
+    "half a load, then the next load": ({"health": flagged(1, False), "versions": loads((1, "data_load", quarter()), (5, "data_load", quarter()), *SAME)}, {"check": "partial_load", "material": "yes"}, "yes", None),
+    "a check that fails for the third day": ({"health": flagged(3, False), "versions": loads(*((h, "data_load", doubled()) for h in (3, 27, 51)), *((24 * k + 75, "data_load", rows()) for k in range(3)))}, {"check": "quality", "material": "yes"}, "yes", None),
+    "a check that failed and only yesterday to compare with": ({"health": flagged(3, False), "versions": loads((3, "data_load", rows()), (27, "data_load", rows()))}, {"check": "quality", "material": "unknown"}, "unknown", None),
+    "other figures, then compacted": ({"health": flagged(2.5), "versions": loads((2.5, "metadata", doubled()), (3, "data_load", doubled()), *SAME)}, {"check": "changed_just_before", "material": "yes", "age_hours": 3.0}, "yes", None),
+    "other figures, loaded twice": ({"health": flagged(3), "versions": loads((3, "data_load", doubled()), (3.5, "data_load", doubled()), *SAME)}, {"check": "changed_just_before", "material": "yes"}, "yes", None),
+    "a unit changed, then the next load": ({"health": flagged(5), "versions": loads((1, "data_load", doubled()), (5, "schema_change", doubled()), *SAME)}, {"check": "schema_change", "material": "yes"}, "yes", None),
+    # The change is what put it right.
+    "yesterday's bad load restored": ({"health": flagged(3), "versions": loads((3, "restore", rows()), (27, "data_load", doubled()), *SAME[1:])}, {}, None, "restore"),
+    "yesterday's bad load loaded again": ({"health": flagged(3), "versions": loads((3, "schema_change", rows()), (27, "data_load", doubled()), *SAME[1:])}, {}, None, "schema_change"),
+    "put right, and the check has not run again": ({"health": flagged(3, False), "versions": loads((3, "data_load", rows()), (27, "data_load", doubled()), *SAME[1:])}, {}, None, "data_load"),
+    "restored to figures it never had here": ({"health": flagged(3), "versions": loads((3, "restore", doubled()), *SAME)}, {"check": "changed_just_before", "material": "unknown"}, "unknown", None),
+    "it moves as much every day": ({"health": flagged(3), "versions": loads(*((24 * k + 3, "data_load", [{**r, "net": r["net"] * f} for r in rows()]) for k, f in enumerate((1.5, 1.2, 1.0))))}, {"check": "changed_just_before", "material": "unknown"}, "unknown", None),
     "changed, and nothing on record about it": ({"health": {T: Health(True, True, 3.0, True, 3.0)}, "versions": {T: [(AT - timedelta(hours=3), "data_load", rows())]}}, {"check": "changed_just_before", "material": "unknown"}, "unknown", None),
 }
 
@@ -87,7 +109,7 @@ def test_the_one_furthest_up_that_stopped_is_named(store, cfg):
 
 def test_with_no_lineage_and_an_unreadable_statement_every_cited_table_counts_and_nothing_is_complete(store, cfg):
     found = ran(Lineage(), scene(store, cfg, None, 100.0, [right()], turn={"sql": None, "cited_assets": [T, MEMO, OWN_AGENT]}, edges=None, health={MEMO: STALE}))
-    assert [(s["asset"], s["material"]) for s in values(found, "source_unhealthy")] == [(MEMO, "yes")]
+    assert [(s["asset"], s["material"]) for s in values(found, "source_unhealthy")] == [(MEMO, "unknown")]        # no figure of it was compared with another
     found = ran(Lineage(), scene(_clean(store), cfg, None, 100.0, [right()], edges=None))
     assert values(found, "source_healthy")[0]["complete"] is False
 
@@ -100,6 +122,123 @@ def _clean(store):
         for r in store.select(t):
             store.delete(t, {k: r[k] for k in ({"turns": "turn_id", "cases": "case_id", "findings": "finding_id"}[t],)})
     return store
+
+
+def test_a_suspicion_nobody_could_test_is_left_to_a_person(store, cfg):
+    """Rule set 1 needs no more than an unhealthy source to blame the data: what was not tested has to stay below the review threshold."""
+    from rules import engine
+    region = Edge("main.ref.regions", T, ["region"])
+    for n, change in enumerate(({"turn": {"sql": None, "cited_assets": [T, MEMO]}, "edges": None, "health": {MEMO: STALE}},
+                                {"edges": [region], "health": {region.upstream: Health(True, False, 24.0 * 40)}}, {"edges": [Edge(region.upstream, T, None)], "health": {region.upstream: Health(True, False, 24.0 * 40)}},
+                                {"health": {T: Health(True, True, 3.0, False)}, "versions": loads((3, "data_load", rows()))})):
+        found = ran(Lineage(), scene(_clean(store), cfg, None, RIGHT, [right()], **change))
+        assert [s["material"] for s in values(found, "source_unhealthy")] == ["unknown"], n
+        board = [{"claim": f.claim, "value": f.value, "confidence": f.confidence, "agent": "lineage"} for f in found] + [{"claim": c, "value": v, "confidence": p, "agent": a} for a, c, v, p in [right()]]
+        for path in (None, "rules/challenger.yaml"):
+            assert engine.decide(board, engine.load_rules(path))["needs_review"], (n, path)
+
+
+def test_a_table_that_comes_once_a_week_is_not_late_after_nine_days(store, cfg):
+    """Every table without a limit of its own has the default one of a day and a half. Its own loads say better."""
+    region = "main.ref.regions"
+    for age, step, late in ((24 * 9, 24 * 7, False), (24 * 12, 24 * 7, True), (24 * 9, 24, True)):
+        versions = loads((8, "data_load", rows()), (32, "data_load", rows())) | loads(*((age + step * k, "data_load", []) for k in range(4)), table=region)
+        found = ran(Lineage(), scene(_clean(store), cfg, None, RIGHT, [right()], edges=[Edge(region, T, None)], health={region: Health(True, False, float(age))}, versions=versions))
+        assert [s["asset"] for s in values(found, "source_unhealthy")] == ([region] if late else []), (age, step)
+
+
+def test_one_that_never_reached_the_answers_table_moved_nothing(store, cfg):
+    """The feed was loaded with other figures an hour ago. The answer's table was last written before that."""
+    feed = loads((1, "data_load", doubled()), (27, "data_load", rows()), table=FEED)
+    for last, material in ((8, None), (0.5, "yes")):
+        mine = loads((last, "data_load", rows() if last > 1 else doubled()), *SAME)
+        found = ran(Lineage(), scene(_clean(store), cfg, None, 100.0, [right()], edges=CHAIN[:1], health={FEED: Health(True, True, 1.0, True, 1.0)}, versions=mine | feed))
+        assert [(s["asset"], s["material"]) for s in values(found, "source_unhealthy")] == ([(FEED, material)] if material else [])
+
+
+def test_a_feed_nobody_looked_at_leaves_the_look_incomplete(store, cfg):
+    for n in (11, 12, 20):
+        feeds = [f"main.land.f{k}" for k in range(n)]
+        found = ran(Lineage(), scene(_clean(store), cfg, None, 100.0, [right()], edges=[Edge(f, T, ["net"]) for f in feeds], health={f: Health(True, True, 8.0, True) for f in feeds}))
+        assert values(found, "source_healthy")[0]["complete"] is (n < 12), n
+    found = ran(Lineage(), scene(_clean(store), cfg, None, 100.0, [right()], edges=[Edge(FEED, T, ["net"])], health={FEED: Health()}))
+    assert values(found, "source_healthy")[0]["complete"] is False           # and so does one whose state is not known
+
+
+def test_stopped_loads_count_only_where_they_left_a_hole(store, cfg):
+    """No row for the days after the last load says nothing where those weekdays never have one, and rows that did come clear the age."""
+    weekdays = lambda data: [r for r in data if r["sold_on"].weekday() < 5]  # noqa: E731
+    sunday = AT.replace(day=3)               # 3 August 2025 is a Sunday; the figure is of the month up to it
+    def scenario(data, age, until):
+        route = CertifiedRoute(T, "net", "sum", Interval(until.replace(day=1) - timedelta(days=31), until), {"status": "paid", "region": "north"}, "north", None, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+        sql = f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE.replace('2025-07-01', route.window.start.isoformat()).replace('2025-08-01', until.isoformat())}"
+        return ran(Lineage(), scene(_clean(store), cfg, sql, 5.0, [right()], route=route, health={T: Health(True, False, age)}, versions={T: [(AT - timedelta(hours=age), "data_load", data)]}))
+    friday, monday = AT - timedelta(days=13), (sunday + timedelta(days=1)).date()
+    age = (AT - friday).total_seconds() / 3600
+    for keep, material in ((lambda data: data, "yes"), (weekdays, "unknown")):
+        found = scenario(keep([r for r in rows() if r["sold_on"] <= friday.date()]), age, monday)
+        assert [s["material"] for s in values(found, "source_unhealthy")] == [material]
+    assert [s["material"] for s in values(scenario(rows(), age, monday), "source_unhealthy")] == ["unknown"]
+
+
+def test_a_rate_that_cannot_be_asked_for_still_shows_a_hole_by_its_rows(store, cfg):
+    route = CertifiedRoute(T, "status", "share_paid", JULY, {"region": "north"}, "north", None, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+    found = ran(Lineage(), scene(store, cfg, "SELECT", 100.0, [right()], route=route, health={T: STALE}, versions=loads((24 * 25, "data_load", without_last(25)))))
+    assert [s["material"] for s in values(found, "source_unhealthy")] == ["yes"]
+
+
+def test_a_late_correction_is_looked_for_only_where_two_versions_can_tell(store, cfg):
+    """July was over before the last load. Did the last loads still move it?"""
+    for change, material in ((rows(), None), (doubled(), "unknown")):
+        found = ran(Lineage(), scene(_clean(store), cfg, None, 100.0, [right()], health={T: Health(True, False, 60.0)}, versions=loads((60, "data_load", change), (84, "data_load", change), (120, "data_load", rows()))))
+        assert [s["material"] for s in values(found, "source_unhealthy")] == ([material] if material else [])
+    late = AT.replace(day=1, hour=6)          # the last load came on the first of August, six hours after the month was over: there is no version to hold it against
+    found = ran(Lineage(), scene(_clean(store), cfg, None, 100.0, [right()], health={T: Health(True, False, (AT - late).total_seconds() / 3600)}, versions={T: [(late, "data_load", rows())]}, route=_until(late.date())))
+    assert [s["material"] for s in values(found, "source_unhealthy")] == ["unknown"]
+
+
+def _until(day):
+    return CertifiedRoute(T, "net", "sum", Interval(day - timedelta(days=31), day), {"status": "paid", "region": "north"}, "north", None, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+
+
+HISTORIES = 3000 if os.environ.get("ARBITER_DEEP") else 300
+
+
+def _history(r: random.Random):
+    """A table that was sound at the start: some daily or hourly loads, one bad change somewhere, routine operations around it,
+    and sometimes a repair. Returns its versions (newest first), its health, and whether what it holds at the end is right."""
+    step, n = r.choice((1, 6, 24)), r.randint(4, 9)
+    good, bad = rows(), {"times": doubled(), "part": quarter(), "twice": rows() + rows()}[r.choice(("times", "part", "twice"))]
+    start = r.uniform(0.5, 6)
+    at = [start + step * (k + r.uniform(0, 0.4)) for k in range(n)]    # hours before the answer, newest first
+    broke, fixed = r.choice((None, *range(n - 2))), None
+    if broke is not None and broke > 0 and r.random() < 0.4:
+        fixed = r.randrange(broke)
+    sick = lambda k: broke is not None and k <= broke and not (fixed is not None and k <= fixed)  # noqa: E731
+    out = [(at[k], "restore" if k == fixed and r.random() < 0.5 else r.choice(("data_load", "schema_change")) if k == broke else "data_load", bad if sick(k) else good) for k in range(n)]
+    if r.random() < 0.5:
+        out.append((r.uniform(0.1, at[-1]), "metadata", None))
+    out.sort(key=lambda e: e[0])
+    out = [(h, op, data if data is not None else next(d for a, o, d in out[k:] if d is not None)) for k, (h, op, data) in enumerate(out)]
+    how = r.choice(("quality", "change"))
+    failed = broke is not None and (sick(0) or r.random() < 0.3)       # a check that has not run again since the repair
+    last = next((h for h, op, _ in out if op != "data_load"), out[0][0])
+    health = Health(True, True, out[0][0], not failed) if how == "quality" else Health(True, True, out[0][0], True, last)
+    return out, health, sick(0), (step, n, broke, fixed, how, len(bad), tuple(op for _, op, _ in out))
+
+
+def test_generated_histories_blame_a_table_only_for_what_it_holds_now(store, cfg):
+    """HISTORIES histories against what was planted, more than two in three of them different: damage at any depth, buried under later loads and OPTIMIZE, repaired or not."""
+    seen, told = set(), {"yes": 0, "unknown": 0, None: 0}
+    for seed in range(HISTORIES):
+        versions, health, sick, shape = _history(random.Random(seed))
+        found = ran(Lineage(), scene(_clean(store), cfg, None, 100.0, [right()], health={T: health}, versions=loads(*versions)))
+        material = next((s["material"] for s in values(found, "source_unhealthy")), None)
+        assert material != "yes" or sick, (seed, shape)
+        assert material is not None or not (sick and health.quality_ok is False), (seed, shape)        # a check failed and the table does hold it
+        seen.add(shape)
+        told[material] += 1
+    assert len(seen) > 0.6 * HISTORIES and told["yes"] > 0.2 * HISTORIES and told["unknown"] < 0.25 * HISTORIES, (len(seen), told)
 
 
 def test_what_cannot_be_looked_at_is_said_and_never_called_healthy(store, cfg):
@@ -161,7 +300,8 @@ def test_generated_graphs_name_the_origin_and_never_a_table_that_does_not_feed_t
                                      versions=loads((24 * 25, "data_load", without_last(25)), (24 * 26, "data_load", without_last(26)))))
         sick = [s["asset"] for s in values(found, "source_unhealthy")]
         assert not set(sick) & set(decoys), seed
-        if len(feeds) <= 11:                 # the agent looks at twelve tables at most
+        assert sick or len(feeds) > 12 and not values(found, "source_healthy")[0]["complete"], seed
+        if len(feeds) <= 12:                 # the agent looks at twelve tables at most
             assert sick == [origin], seed
             named, deep = named + 1, deep | {feeds[origin]}
         shapes.add((tuple(sorted((e.upstream, e.downstream, str(e.columns)) for e in edges)), origin))
