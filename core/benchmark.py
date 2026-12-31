@@ -25,15 +25,17 @@ def same_request(want: Asked, got: Verified) -> bool:
     return all(a is None or b is None or str(a).lower() == str(b).lower() for a, b in pairs)
 
 
-def refresh(store, cfg, platform, item: dict) -> tuple[str, Verified]:
+def refresh(store, cfg, platform, item: dict, retire: bool = True) -> tuple[str, Verified]:
     """Check one item's figure again and store what it is now. Returns (same | moved | retired | unsettled, the check).
 
+    `retired`: the checker says it cannot compute this one. With `retire=False` that is said and the item is left alone.
     `unsettled`: the checker ran and failed, or measured something else. The item is left as it was and stays due.
     An outage is raised, and changes nothing."""
     want = platform.resolve([{"question": item["question"], "time": util.iso()}])
     v = platform.verify(item["question"], None, want)
     if v.value is None and v.reason in ("no_route", "no_number"):
-        store.update("benchmark", {"benchmark_id": item["benchmark_id"]}, {"state": "retired"})
+        if retire:
+            store.update("benchmark", {"benchmark_id": item["benchmark_id"]}, {"state": "retired"})
         return "retired", v
     if v.value is None or not same_request(want, v):
         return "unsettled", v
@@ -97,7 +99,10 @@ def privacy_risk(question: str) -> bool:
 
 
 def reverify(store, cfg, platform, max_age_days: int = 7) -> dict:
-    """Re-verify items on a schedule. An item whose figure moved is updated; one that cannot be verified is retired."""
+    """Re-verify items on a schedule. An item whose figure moved is updated; one that cannot be verified is retired, but only by
+    a run that could verify something else. A checker that can compute nothing at all has been switched, moved or broken:
+    that says nothing about the questions, and they are kept."""
+    gone: list[str] = []
     stats, cost = {"checked": 0, "moved": 0, "retired": 0}, 0.0
     if not can_check(cfg):
         return {**stats, "skipped": "no verifier route is switched on"}
@@ -107,10 +112,16 @@ def reverify(store, cfg, platform, max_age_days: int = 7) -> dict:
             continue
         if controls.stopped(store):
             break
-        what, v = refresh(store, cfg, platform, item)
+        what, v = refresh(store, cfg, platform, item, retire=False)
         cost += v.cost
+        if what == "retired":
+            gone.append(item["benchmark_id"])
         stats["checked"] += 1
         if what != "same":
             stats[what] = stats.get(what, 0) + 1
+    if gone and stats["checked"] == len(gone) + stats.get("unsettled", 0):
+        stats["retired"], stats["kept"] = 0, len(gone)
+    elif gone:
+        store.update("benchmark", {"benchmark_id": ("in", gone)}, {"state": "retired"})
     activity(store, "benchmark", "benchmark.reverify", "", stats, cost)
     return stats

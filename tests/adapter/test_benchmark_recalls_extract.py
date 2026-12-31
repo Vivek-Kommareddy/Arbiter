@@ -6,6 +6,7 @@ import pytest
 from core import benchmark, recalls, util
 from core.platform import Asked, HistoryEvent, Platform, Unavailable, Verified
 from intake.extract import as_list, as_text, pick
+from tests.adapter.fake_workspace import commit
 
 TABLE = "main.finance.orders"
 
@@ -53,6 +54,26 @@ def test_what_a_check_does_to_a_benchmark_item(store, cfg):
     assert store.get("benchmark", item["benchmark_id"])["verified_value"] == 100.0
 
 
+def test_a_checker_that_can_compute_nothing_retires_nothing(store, cfg):
+    """Switched to another route, or moved: it says "no route" to every question. That is about the checker."""
+    for i in range(5):
+        benchmark.add(store, f"What was churn in segment {i}?", 100.0, "correction")
+    p = Checker(cfg, store, Verified(None, reason="no_route"))
+    assert (benchmark.reverify(store, cfg, p, max_age_days=0) | {"cost": 0})["kept"] == 5 and store.count("benchmark", {"state": "active"}) == 5
+    p.verify = lambda q, at=None, asked=None: Verified(100.0) if "0" in q else Verified(None, reason="no_number") if "1" in q else Verified(None, reason="route_failed")
+    out = benchmark.reverify(store, cfg, p, max_age_days=0)
+    assert (out["checked"], out["retired"], out["unsettled"]) == (5, 1, 3) and store.count("benchmark", {"state": "active"}) == 4
+
+
+def test_a_liked_answer_is_not_kept_on_a_figure_for_another_period(store, cfg):
+    turn = {"turn_id": "t1", "time": util.iso(), "question": "What was churn last month?", "answer": "It was 100.", "cited_assets": [TABLE], "person_hash": "p", "team": "finance", "status": "ok", "pattern_key": "k"}
+    store.insert("turns", turn)
+    store.insert("signals", {"turn_id": "t1", "thumb": "up", "impact_tier": 0, "follow_ups": 0})
+    for period, added in (("2026-10-01", 0), ("2026-11-01", 1)):
+        out = benchmark.harvest(store, cfg, Checker(cfg, store, Verified(100.0, period_start=period)))
+        assert (out["added"], out.get("not_compared", 0)) == (added, 1 - added)
+
+
 def test_with_no_checker_switched_on_nothing_is_retired(store, cfg):
     off = cfg.with_overrides({"deployment": {"mode": "databricks"}})
     benchmark.add(store, "What was net revenue last month?", 100.0, "correction")
@@ -83,6 +104,34 @@ def test_only_answers_given_while_the_table_was_late_are_taken_back(store, cfg):
     loads = [HistoryEvent(util.iso(answered - timedelta(hours=h)), op, 10, i) for i, (h, op) in enumerate(((100, "data_load"), (-2, "metadata"), (-10, "data_load"), (-34, "data_load")))]
     recalls.sweep(store, cfg, Checker(cfg, store, Verified(None, reason="no_route"), loads), case)
     assert {(r["turn_id"], r["reason"]) for r in store.select("recalls")} == {("late_1", "source_was_stale"), ("late_2", "source_was_stale")}
+
+
+def test_only_new_rows_end_the_time_a_table_was_late(adapter, lake, workspace):
+    """Late when asked, loaded at last 23 hours after. Between the two: nothing, an empty load, a small delete, both, a commit nobody can name."""
+    at = "2026-11-10T10:00:00Z"
+    empty, delete, odd = commit(2, "2026-11-10 11:00:00", "MERGE", 0), commit(3, "2026-11-10 11:30:00", "DELETE", 3), commit(3, "2026-11-10 16:00:00", "SOMETHING NEW", 9)
+    for between, taken, last in (([], "abc", "WRITE"), ([empty], "abc", "WRITE"), ([delete], "abc", "WRITE"), ([empty, delete], "abc", "WRITE"), ([odd], "a", "WRITE"), ([empty], "abc", "TRUNCATE")):      # last: emptied, and not filled until the 11th
+        lake.commits[TABLE] = [commit(0, "2026-11-01 00:00:00", "WRITE"), commit(1, "2026-11-08 00:00:00", last), *between, commit(4, "2026-11-11 09:00:00", "WRITE", 1000)]
+        util.set_now(util.parse_ts("2026-11-12T00:00:00Z"))
+        for t in ("turns", "recalls", "findings", "cases", "signals"):
+            lake._run(f"DELETE FROM {lake._table(t)}", [])
+        hours = lambda t: (util.parse_ts(at) - util.parse_ts(t)).total_seconds() / 3600  # noqa: E731
+        case = stale_case(lake, util.parse_ts(at), [{"asset": TABLE, "check": "freshness", "age_hours": 58.0}],
+                          [(n, hours(t), TABLE) for n, t in (("a", "2026-11-10T15:00:00Z"), ("b", "2026-11-10T20:00:00Z"), ("c", "2026-11-11T08:00:00Z"), ("d", "2026-11-11T10:00:00Z"))])
+        p = adapter()
+        recalls.sweep(lake, p.cfg, p, case)
+        assert "".join(sorted(r["turn_id"] for r in lake.select("recalls"))) == taken, between
+
+
+def test_a_history_that_starts_after_the_case_takes_no_sound_answer_back(adapter, lake, workspace):
+    """The case is 40 days old and the table has loaded twice a day since. A first look at its history reaches back 25 days."""
+    at = util.parse_ts("2026-11-10T10:00:00Z")
+    lake.commits[TABLE] = [commit(0, "2026-11-01 00:00:00", "WRITE")] + [commit(i, util.iso(at + timedelta(hours=12 * i))[:19].replace("T", " "), "WRITE") for i in range(1, 80)]
+    util.set_now(at + timedelta(days=40))
+    case = stale_case(lake, at, [{"asset": TABLE, "check": "freshness", "age_hours": 226.0}], [("late", -2, TABLE), ("sound_1", -30, TABLE), ("sound_2", -24 * 10, TABLE)])
+    p = adapter()
+    recalls.sweep(lake, p.cfg, p, case)
+    assert [r["turn_id"] for r in lake.select("recalls")] == ["late"]
 
 
 def test_every_unhealthy_table_is_swept_and_one_that_did_not_matter_is_not(store, cfg):

@@ -17,14 +17,20 @@ def _mark(key: str) -> str:
 
 def _unsound(cfg, platform, origin: dict, sick: dict) -> tuple:
     """From when until when answers built on this table were unsound. A late table was sound until it was late, a changed
-    one until it changed; it was sound again at its next load, where the platform can say when that was."""
+    one until it changed. It was sound again when new rows arrived: a load that brought none, or a delete, mends nothing.
+    A commit nobody can name may have brought them, so it ends the period too: what follows is not known to be unsound."""
     turn, hours, asset = util.parse_ts(origin["time"]), sick.get("age_hours"), sick.get("asset")
     since = turn if hours is None else turn - timedelta(hours=float(hours))
     if sick.get("check") == "freshness" and hours is not None:
         allowed = float((cfg.get("thresholds.expected_refresh_hours") or {}).get(asset, 24)) * cfg.threshold("freshness_grace", 1.5)
         since = min(turn, since + timedelta(hours=allowed))
-    later = [e.at for e in platform.history(asset) or [] if e.operation == "data_load" and e.at > util.iso(turn)]
-    return util.iso(since), min(later) if later else util.iso()
+    for e in platform.history(asset) or []:
+        if e.at <= util.iso(turn) or e.operation not in ("data_load", "unknown") or (e.operation == "data_load" and e.rows == 0):
+            continue
+        h = platform.asset_health(asset, e.at)
+        if e.operation == "unknown" or h.age_hours == 0 or (h.age_hours is None and h.fresh is None):
+            return util.iso(since), e.at
+    return util.iso(since), util.iso()
 
 
 def sweep(store, cfg, platform, case: dict) -> list[dict]:
@@ -80,6 +86,8 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
             since, until = _unsound(cfg, platform, origin, sick)
             for turn in store.select("turns", {"time": (">=", since)}):
                 if turn["time"] < until and tables & set(turn["cited_assets"] or []) and turn["turn_id"] not in taken and not str(turn["turn_id"]).startswith("sentinel_"):
+                    if sick.get("check") == "freshness" and platform.asset_health(sick.get("asset"), turn["time"]).fresh is True:
+                        continue        # a history that starts after the case does not show every load
                     taken.add(turn["turn_id"])
                     reasons[turn["turn_id"]] = "source_was_stale" if sick.get("check") == "freshness" else "unknown"
                     candidates.append((turn, util.extract_number(turn["answer"]), None))
