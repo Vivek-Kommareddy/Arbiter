@@ -89,7 +89,7 @@ class QueryShape:
     periods: list = field(default_factory=list)         # what the statement compares a period column with, as written. Literals: echo only what periods.named allows
     renames: list = field(default_factory=list)         # (new name, expression) for every AS
     today: object = None
-    odd: set = field(default_factory=set)               # names written with spaces or signs: text somebody typed, not to be repeated
+    odd: set = field(default_factory=set, repr=False)               # names written with spaces or signs: text somebody typed, not to be repeated
 
 
 @dataclass

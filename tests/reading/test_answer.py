@@ -262,3 +262,10 @@ def test_any_text_at_all_is_read_without_an_error():
 def test_a_plan_a_part_and_another_average_are_not_the_metric(text, metric, unit, value):
     f = answer.read(text, metric, unit)
     assert f.value is None and f.ambiguous if value is None else f.value == pytest.approx(value) and f.unit in (None, "usd", "days", "percent")
+
+
+@pytest.mark.parametrize("word", ["over", "at least", "more than", "under", "up to", "nearly", "no more than", "well over"])
+def test_a_bound_is_not_a_figure(word):
+    for metric in ("net revenue", None):
+        f = answer.read(f"Net revenue was {word} $5M.", metric, "$")
+        assert f.value is None and f.ambiguous

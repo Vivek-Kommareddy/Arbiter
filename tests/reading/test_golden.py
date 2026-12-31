@@ -111,7 +111,7 @@ def test_a_calendar_does_not_hide_the_date_column():
     assert told == {"order_date": ("same", None), "order_ts": ("same", None), "ship_date": ("cannot_tell", "other_date_column")}
 
 
-@pytest.mark.parametrize("total,shown,outcome", [("SUM(net_revenue) * 100", "times_100", "cannot_tell"), ("SUM(net_revenue) / 100", "per_100", "cannot_tell"), ("SUM(net_revenue) / 1000", "per_1000", "same"), ("SUM(net_revenue / 1e6)", "per_1000000", "same"), ("SUM(net_revenue)", None, "same")])
+@pytest.mark.parametrize("total,shown,outcome", [("SUM(net_revenue) * 100", "times_100", "cannot_tell"), ("SUM(net_revenue) / 100", "per_100", "cannot_tell"), ("SUM(net_revenue) / 1000", "per_1000", "same"), ("SUM(net_revenue / 1e6)", "per_1000000", "same"), ("SUM(net_revenue)", None, "same"), ("SUM(net_revenue) / 12", None, "cannot_tell")])
 def test_a_factor_is_said(total, shown, outcome):
     p = next(p for p in sqldiff.compare(sqlshape.read(f"SELECT {total} FROM {g.R} WHERE {g.NOV}", AT, "UTC", 1), route()) if p.part == "measure")
     assert (p.shown_as, p.outcome) == (shown, outcome)
@@ -144,6 +144,9 @@ def test_conditions_tied_to_the_period_by_an_or_are_not_called_the_same(where):
     ({}, "SELECT SUM(net_revenue) FROM {R} WHERE {NOV}", "same", None),
     ({}, "SELECT SUM(r.net_revenue) FROM {R} r JOIN {C} c ON r.customer_id = c.id WHERE {RN} AND c.valid_to IS NULL", "cannot_tell", "may_change_nothing"),
     ({}, "SELECT SUM(r.net_revenue) FROM {R} r JOIN {C} c ON r.customer_id = c.id WHERE {RN} AND c.active = true", "cannot_tell", "may_change_nothing"),
+    ({}, "SELECT SUM(r.net_revenue) FROM {R} r JOIN {C} c ON r.customer_id = c.id WHERE {RN} AND c.net_revenue IS NOT NULL", "cannot_tell", "may_change_nothing"),
+    ({}, "SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND net_revenue IS NOT NULL", "same", None),
+    ({"segment": "west", "filters": {"region": "west"}}, "SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND region IN ('west', NULL)", "cannot_tell", "null_comparison"),
     ({}, "SELECT SUM(r.net_revenue) FROM {R} r JOIN {C} c ON r.customer_id = c.id WHERE {RN} AND c.tier = 'gold'", "different", None),
 ])
 def test_what_the_route_leaves_open_and_a_version_of_a_row(says, sql, outcome, why):
@@ -156,3 +159,16 @@ def test_what_the_route_leaves_open_and_a_version_of_a_row(says, sql, outcome, w
     ("canceled", "cancelled", None), ("North America", "Americas - North", None), ("", "north", None), ("007", "7", None), ("007", "8", False), (7, 7.0, True), (7, 8, False), (1, True, None), ("1", 1, None), ("north", "south", False), ("medical", "dental", False)])
 def test_two_spellings_of_one_value(a, b, same):
     assert sqldiff._same(a, b) is same and sqldiff._same(b, a) is same
+
+
+@pytest.mark.parametrize("column", ["loaded_date", "etl_ts", "updated_at", "snapshot_date"])
+@pytest.mark.parametrize("start,end", [("2026-11-01", "2026-12-01"), ("2026-10-01", "2026-11-01")])
+def test_when_a_row_was_written_says_nothing_about_its_period(column, start, end):
+    parts = sqldiff.compare(sqlshape.read(f"SELECT SUM(net_revenue) FROM {g.R} WHERE {column} >= '{start}' AND {column} < '{end}'", AT, "UTC", 1), route())
+    assert [(p.outcome, p.why) for p in parts if p.part == "window"] == [("cannot_tell", "bookkeeping_date")]
+
+
+@pytest.mark.parametrize("path", ["csv.`/Volumes/main/up/Dana Whitfield/claims.csv`", "csv.`/Users/dana@example.invalid/claims.csv`", "json.`dana whitfield`"])
+def test_a_file_read_by_its_path_is_no_table_and_the_path_is_kept_nowhere(path):
+    shape = sqlshape.read(f"SELECT SUM(net_revenue) FROM {path} WHERE {g.NOV}", AT, "UTC", 1)
+    assert "dana" not in repr(shape).lower() and shape.reasons == ["file_path"] and shape.tables == []

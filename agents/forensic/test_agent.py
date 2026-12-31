@@ -115,6 +115,18 @@ def test_no_text_written_in_a_statement_reaches_a_finding(ask):
     assert tried == 4 * 13 * 4
 
 
+PATHS = ["csv.`/Volumes/main/up/Dana Whitfield MRN 4471/claims.csv`", "csv.`/Users/dana.whitfield@example.invalid/claims.csv`", "parquet.`s3://lake/dana_whitfield`", "json.`dana whitfield`", "delta.`dbfs:/x/whitfield`", "read_files('/x/Whitfield')", "main.sales.`Dana Whitfield`"]
+OWN_DATES = ["mbr_brth_dt", "bth_date", "brthdt", "bdate", "patient_dob", "date_of_birth", "member_birthday", "death_dt", "dod", "wedding_date", "reviewed_by_dana"]
+
+
+@pytest.mark.parametrize("sql", [*(GOOD.replace("main.sales.orders", path) for path in PATHS), *(f"SELECT SUM(o.amount) FROM main.sales.orders o JOIN {path} x ON o.id = x.id" for path in PATHS),
+                                 *(f"SELECT SUM(amount) FROM main.sales.orders WHERE {c} = '1980-05-17'" for c in OWN_DATES), *(GOOD + f" AND {c} >= '1980-05-17' AND {c} < '1980-05-18'" for c in OWN_DATES)])
+def test_no_file_path_and_no_persons_own_date_reaches_a_finding(ask, sql):
+    """A path can hold a name, and a date column that is not known to date something the business did may date a person."""
+    out = json.dumps([[f.claim, f.value, f.evidence] for f in ask(sql)]).lower()
+    assert not any(piece in out for piece in ("whitfield", "4471", "volumes", "s3:", "1980", "05-17", "05-18")) and ("reviewed_by_dana" in sql or "dana" not in out), (sql, out)
+
+
 def test_the_small_reader_refuses_what_it_cannot_read():
     assert sqlscan.scan("DROP TABLE main.finance.revenue")["parsed"] is False
     assert sqlscan.scan("select 'unterminated")["parsed"] is False
