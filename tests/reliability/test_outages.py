@@ -5,12 +5,15 @@ and ends as it does without the outage.
 Each parameter set below is one input: a different length, set of calls or pattern of failure. ARBITER_DEEP=1 adds the
 full grid of 6 lengths x 6 sets of calls and all 81 flapping patterns of 3 services x 3 pauses x 3 failures x 3 lengths.
 """
+import collections
 import itertools
+import re
 
 import pytest
 
 from core import approvals, breaker, health, queue, util
 from core.platform import Unavailable
+from core.store import StoreUnavailable
 from tests.reliability import harness as H
 
 CALLS = {"genie_one": ("ask",), "verifier": ("verify", "recompute", "value_as_of"), "ontology": ("describe", "definitions", "resolve", "certified_route"),
@@ -19,12 +22,16 @@ CALLS["everything"] = tuple(c for calls in list(CALLS.values()) for c in calls)
 MINUTES = (5, 45, 90, 240, 480, 720)
 
 
-def _board(board, when, calls=(), store_down=0, rounds=None, minutes=10):
-    """Work the whole board. `when(minutes since the start)` says whether the outage is on. The store's own outage
-    begins after `store_down` statements."""
+def _board(board, when, calls=(), store_down=0, rounds=None, minutes=10, one_process=False, cases=None):
+    """Work the whole board, or its first `cases`. `when(minutes since the start)` says whether the outage is on. The
+    store's own outage begins after `store_down` statements. Every run is a new process, as in the bundle, unless `one_process`."""
     path, _ = board
     with H.clock():
         store, start = H.copy_of(path), None
+        if cases:
+            keep = [c["case_id"] for c in store.select("cases", order="case_id asc", limit=cases)]
+            for t in ("cases", "clusters"):
+                store._run(f"DELETE FROM {t} WHERE case_id NOT IN ({','.join('?' * len(keep))})", keep)
         start = util.now()
         out_now = lambda: when((util.now() - start).total_seconds() / 60)  # noqa: E731
         platform = H.platform_for(store, lambda name: name in calls and out_now())
@@ -39,13 +46,18 @@ def _board(board, when, calls=(), store_down=0, rounds=None, minutes=10):
                 return real(sql, params)
             store._run = run
             store.armed = True
-        out = _drive(store, platform, out_now, rounds or 90, minutes)
+        out = _drive(store, platform, out_now, rounds or 90, minutes, one_process)
         return store, platform, out
 
 
-def _drive(store, platform, out_now, rounds, minutes):
+def _new_process(store):
+    """What a worker's memory held is gone; what is in the tables stays."""
+    store.__dict__.pop("_breakers", None)
+    breaker.forget()
+
+
+def _drive(store, platform, out_now, rounds, minutes, one_process=False):
     from core import pipeline, reconcile
-    import collections
     seen = {"sent": collections.Counter(), "dead": set(), "breached": set(), "rounds": 0, "runs": []}
     send = platform._platform.send
     platform.__dict__["delivered"] = seen["sent"]
@@ -57,6 +69,8 @@ def _drive(store, platform, out_now, rounds, minutes):
     platform._platform.send = counted
     quiet = 0
     for n in range(rounds):
+        if not one_process:
+            _new_process(store)
         try:
             seen["runs"].append(pipeline.run(store, H.BASE, platform, seconds=600))
             if n % 6 == 5:
@@ -96,7 +110,11 @@ def clean(board):
 
 def _same_end(clean, store, out, alerts, where):
     seen = {**H.state(store, out["sent"]), "answers": _answers(store)}
-    want = {**clean, "alerts": alerts}
+    want, seen_drafts = {**clean, "alerts": alerts}, seen["drafts"]
+    for x in (want, seen):          # two cases can find the same wrong answer: the first one tells the person, in the words of its own cause
+        x["drafts"] = collections.Counter()
+        for d, n in (clean["drafts"] if x is want else seen_drafts).items():
+            x["drafts"][re.sub(r"What was wrong: .*", "", d)] += n
     diff = H.differences(want, seen)
     assert not diff, f"{where}: {diff}"
     assert not out["dead"], f"{where}: {len(out['dead'])} cases were set aside"
@@ -118,6 +136,22 @@ def test_an_outage_only_delays(board, clean, minutes, what):
         assert n, "an outage that many calls ran into was not reported"
     _same_end(clean, store, out, {"dependency_down": n} if n else {}, f"{what} away for {minutes} minutes")
     assert breaker.status(store) == {} and store.count("work", {"waiting_on": ("!=", None)}) == 0
+
+
+@pytest.mark.parametrize("cases", [1, 2, 4, 8])
+def test_an_outage_that_only_a_few_cases_meet_is_reported_too(board, cases):
+    """Eleven hours, one run every ten minutes, each in a new process that meets as many failures as there are cases."""
+    store, platform, out = _board(board, lambda m: m < 660, CALLS["verifier"], cases=cases, rounds=100)
+    assert store.count("cases") == cases and sum(platform.failed.values()), "no case met the outage"
+    assert [a["subject"] for a in store.select("alerts")] == ["verifier"], "one outage, one alert, and none about the time lost"
+    assert not out["breached"] - {"Longest a case has waited for something outside Arbiter"}
+    assert sum(platform.failed.values()) <= 5 + 66, "while it is away one case tries, once a run"
+    assert not out["dead"] and {c["state"] for c in store.select("cases")} == {"learn"}
+
+
+def test_one_process_that_lives_through_the_outage_sees_the_same(board, clean):
+    store, _, out = _board(board, lambda m: m < 90, CALLS["genie_one"], one_process=True)
+    _same_end(clean, store, out, {"dependency_down": 1}, "one process")
 
 
 def test_twelve_hours_of_silence_cost_few_calls(board):
@@ -169,6 +203,71 @@ def test_one_call_probes_a_service_that_was_away(store_with_breaker):
     breaker.record("genie_one", True)
     assert breaker.status(store) == {} and breaker.allow("genie_one")
     assert [a["kind"] for a in approvals.alerts(store)] == ["dependency_down"]
+
+
+def test_failures_in_a_row_are_counted_across_processes(store_with_breaker):
+    store, _ = store_with_breaker
+
+    def fails(n, minutes=0.0):
+        for _ in range(n):
+            _new_process(store)
+            breaker.use(store, H.BASE)
+            breaker.record("verifier", False)
+            H.later(minutes)
+    fails(4, 1)
+    assert breaker.allow("verifier") and breaker.status(store) == {}
+    _new_process(store)
+    breaker.use(store, H.BASE)
+    breaker.record("verifier", True)
+    assert store.get("breakers", "verifier")["failures"] == 0, "it answered: a new row begins"
+    fails(4, 1)
+    assert breaker.allow("verifier")
+    fails(1)
+    assert not breaker.allow("verifier") and store.count("alerts") == 1, "the fifth in a row"
+    breaker.reset(store, "test")
+    fails(2, 10)
+    assert breaker.allow("verifier"), "two are chance"
+    fails(1)
+    assert not breaker.allow("verifier"), "three in a row over a quarter of an hour are not"
+
+
+def test_a_call_that_works_costs_no_statement(store_with_breaker):
+    store, _ = store_with_breaker
+    breaker.record("verifier", True)
+    n = store.statements
+    for _ in range(50):
+        breaker.record("verifier", True)
+    assert store.statements == n
+
+
+@pytest.mark.parametrize("table", ["breakers", "activity_log", "alerts"])
+def test_the_alert_about_an_outage_survives_a_store_that_fails_with_it(board, monkeypatch, table):
+    """The write that opens the breaker, its log entry or its alert fails for good. The next run finishes the step."""
+    from core import pipeline
+    path, _ = board
+    with H.clock():
+        store = H.copy_of(path)
+        breaker.use(store, H.BASE)
+        for _ in range(4):
+            breaker.record("genie_one", False)
+        real, tried = store._run, []
+
+        def run(sql, params):
+            if sql.lstrip()[:6].upper() in ("INSERT", "UPDATE") and f" {table} " in sql:
+                tried.append(sql)
+                raise StoreUnavailable("injected", maybe_applied=False)
+            return real(sql, params)
+        monkeypatch.setattr(store, "_run", run)
+        breaker.record("genie_one", False)
+        assert tried and not store.count("alerts")
+        monkeypatch.undo()
+        H.later(6)
+        _new_process(store)
+        platform = H.platform_for(store, lambda name: name == "ask")
+        for _ in range(3):
+            pipeline.run(store, H.BASE, platform)
+            H.later(10)
+        assert store.count("alerts", {"kind": "dependency_down"}) == 1 and store.count("activity_log", {"action": "breaker.opened"}) == 1
 
 
 def test_a_probe_that_never_reports_is_given_up(store_with_breaker):

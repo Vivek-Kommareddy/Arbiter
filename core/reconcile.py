@@ -14,6 +14,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from board import cases
+from board.schema import DECISIONS
 from core import approvals, breaker, intents, obs, queue, util
 from core.config import effective
 from core.log import activity, setting
@@ -33,7 +34,7 @@ class _Run:
     def steps_are_finished(self):
         """A step that was written down is carried out."""
         for r in self.store.select("intents", {"state": "open", "created_at": ("<", self.cutoff)}, order="created_at asc"):
-            yield r["subject"], lambda r=r: intents.apply(self.store, intents.Intent(r["kind"], r["subject"], r["target_state"], r["effects"] or [], r["intent_id"]))
+            yield r["subject"], lambda r=r: intents.apply(self.store, intents.Intent(r["kind"], r["subject"], r["target_state"], r["effects"] or [], r["intent_id"]), again=True)
 
     def a_verdict_replaces_the_one_before(self):
         """A case has at most one verdict in force."""
@@ -45,19 +46,21 @@ class _Run:
                 yield case_id, lambda vs=vs: self.store.update("verdicts", {"verdict_id": ("in", [v["verdict_id"] for v in vs[:-1]])}, {"superseded": True})
 
     def a_decision_is_in_the_log(self):
-        """Whoever decided about a draft is in the append-only log, not only in the approvals table."""
-        made = [a for a in self.store.select("approvals", {"time": (">=", util.ago(days=LOOK_BACK_DAYS))}) if a["mode"] == "manual" and a["time"] < self.cutoff]
+        """Whoever decided about a draft is in the append-only log, not only in the approvals table. An entry counts for
+        the decisions before it: a draft can be sent back twice, and a click that failed was made again."""
+        made = [a for a in self.store.select("approvals", {"time": (">=", util.ago(days=LOOK_BACK_DAYS))}) if a["mode"] == "manual" and a["decision"] in DECISIONS and a["time"] < self.cutoff]
         if not made:
             return
         state = {f["fix_id"]: f["state"] for f in self.store.select("fixes", {"fix_id": ("in", sorted({a["fix_id"] for a in made}))}, columns=["fix_id", "state"])}
-        logged = {(a["subject"], a["action"]) for a in self.store.select("activity_log", {"action": ("in", ["fix.approved", "fix.rejected"]), "time": (">=", util.ago(days=LOOK_BACK_DAYS + 1))}, columns=["subject", "action"])}
-        for a in made:
-            if (a["fix_id"], f"fix.{a['decision']}") not in logged and state.get(a["fix_id"]) not in (None, "awaiting_approval"):
-                logged.add((a["fix_id"], f"fix.{a['decision']}"))
+        logged = {(a["subject"], a["action"]): a["time"] for a in self.store.select("activity_log", {"action": ("in", [f"fix.{d}" for d in DECISIONS]), "time": (">=", util.ago(days=LOOK_BACK_DAYS + 1))},
+                                                                                     columns=["subject", "action", "time"], order="time asc")}
+        for a in sorted(made, key=lambda a: a["time"], reverse=True):
+            if logged.get((a["fix_id"], f"fix.{a['decision']}"), "") < a["time"] and state.get(a["fix_id"]) not in (None, "awaiting_approval"):
+                logged[(a["fix_id"], f"fix.{a['decision']}")] = util.iso()
                 yield a["fix_id"], lambda a=a: self._late(a["approver"], f"fix.{a['decision']}", a["fix_id"], {"approval_id": a["approval_id"], "decided_at": a["time"]})
 
     def _late(self, actor, action, subject, detail) -> None:
-        entry = intents.log(actor, action, subject, {**detail, "recorded_late": True}, once="late")
+        entry = intents.log(actor, action, subject, {**detail, "recorded_late": True}, once=detail.get("approval_id") or "late")
         intents.EFFECTS["log"](self.store, **{k: v for k, v in entry.items() if k != "do"})
 
     def what_was_sent_is_on_record(self):

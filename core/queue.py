@@ -34,7 +34,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
-from core import approvals, breaker, controls, obs, util
+from core import breaker, controls, intents, obs, util
 from core.log import activity
 from core.platform import TRANSIENT
 from core.store import StoreUnavailable, WriteConflict
@@ -112,9 +112,13 @@ def fill(store, steps) -> int:
     return n + len(new)
 
 
-def _set_aside(store, w: dict, attempts: int, why: str) -> None:
-    activity(store, "queue", "work.dead", w["subject"], {"attempts": attempts, "error": why})
-    approvals.alert(store, "work_dead", f"A case failed {attempts} times and was set aside. It needs a person (System health, Set aside).", w["subject"])
+def _set_aside(store, w: dict, values: dict, attempts: int, why: str, first: list | None = None) -> bool:
+    """Take a row out of the queue and tell a person, as one step: a case is never set aside in silence. False when the
+    lease was not ours to end any more."""
+    return not intents.run(store, "work.set_aside", w["subject"], "dead", [
+        {"do": "move", "table": "work", "where": {"work_id": w["work_id"], "state": "leased", "lease_owner": w["lease_owner"]}, "values": values}] + (first or []) + [
+        intents.log("queue", "work.dead", w["subject"], {"attempts": attempts, "error": why}),
+        intents.alert("work_dead", f"A case failed {attempts} times and was set aside. It needs a person (System health, Set aside).", w["subject"])]).void
 
 
 def reap(store, cfg=None) -> int:
@@ -129,15 +133,20 @@ def reap(store, cfg=None) -> int:
                   "not_before": None if dead else util.iso(util.now() + timedelta(seconds=wait * (2 ** (attempts - 1))))}
         if dead and case:
             values["seen"] = f"{case['state']}@{case['updated_at']}"
+        expired = ("queue", "work.lease_expired", w["subject"], {"worker": w["lease_owner"], "attempts": attempts})
+        if dead:
+            try:
+                n += _set_aside(store, w, values, attempts, "lease expired", [intents.log(*expired)])
+            except WriteConflict:           # written down, so the next run finishes it
+                pass
+            continue
         # Only the lease that was read is taken away: a row claimed again in the meantime is left alone.
         if not _quietly(store.update, "work", {"work_id": w["work_id"], "state": "leased", "lease_owner": w["lease_owner"]}, values):
             continue
         after = store.get("work", w["work_id"])
         if after["state"] != values["state"] or after["lease_owner"]:
             continue
-        activity(store, "queue", "work.lease_expired", w["subject"], {"worker": w["lease_owner"], "attempts": attempts})
-        if dead:
-            _set_aside(store, w, attempts, "lease expired")
+        activity(store, *expired)
         n += 1
     return n
 
@@ -285,13 +294,14 @@ def fail(store, cfg, item: dict, error: str, started: float, seen: str | None = 
     attempts, most = item["attempts"] or 1, int(_cfg(cfg, "max_attempts", 4))
     dead = attempts >= most
     wait = int(_cfg(cfg, "backoff_seconds", 30)) * (2 ** (attempts - 1))
-    store.update("work", {"work_id": item["work_id"], "lease_owner": item["lease_owner"]},
-                 {"state": "dead" if dead else "queued", "error": error[:120], "error_ref": ref, "lease_owner": None, "lease_until": None, "seen": seen if dead else None,
-                  "not_before": None if dead else util.iso(util.now() + timedelta(seconds=wait)), "duration_ms": int((time.time() - started) * 1000), "updated_at": util.iso()})
+    values = {"state": "dead" if dead else "queued", "error": error[:120], "error_ref": ref, "lease_owner": None, "lease_until": None, "seen": seen if dead else None,
+              "not_before": None if dead else util.iso(util.now() + timedelta(seconds=wait)), "duration_ms": int((time.time() - started) * 1000), "updated_at": util.iso()}
+    if not dead:
+        store.update("work", {"work_id": item["work_id"], "lease_owner": item["lease_owner"]}, values)
+    elif not _set_aside(store, item, values, attempts, error[:120]):
+        return "lost"
     _run_row(store, item, "failed", started, 0, ref)
-    if dead:
-        _set_aside(store, item, attempts, error[:120])
-    else:
+    if not dead:
         activity(store, "queue", "work.retry", item["subject"], {"attempts": attempts, "error": error[:120], "error_ref": ref, "retry_in_seconds": wait})
     return "dead" if dead else "queued"
 

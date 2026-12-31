@@ -2,6 +2,7 @@
 
 Every change here touches several rows, so each is written down first and then carried out (core/intents.py). A change
 cut short is finished by whoever comes next: a case never moves without its log entry, and never the other way round.
+Where somebody else moved the case first, the whole change is dropped: no entry, and nothing that follows from it.
 """
 from __future__ import annotations
 
@@ -98,17 +99,24 @@ def join(store, case_id: str, turn_id: str, actor: str, detail: dict) -> None:
                                                     intents.log(actor, "case.joined", case_id, {"turn_id": turn_id, **detail}, once=turn_id)])
 
 
+def _cluster(case_id: str, open: bool) -> dict:
+    return {"do": "update", "table": "clusters", "where": {"case_id": case_id}, "values": {"open": open, "updated_at": util.iso()}}
+
+
 def reopen(store, case: dict, why: str, actor: str, detail: dict | None = None, turn_id: str | None = None, by_fix: str | None = None) -> None:
     """Investigate a closed case again, because what was sent before did not hold.
 
     `reopened_at` is written in the same statement as the state: everything drafted before it is history."""
+    if intents.replay(store, case["case_id"]):      # closing it was cut short: that is finished before it is undone
+        case = store.get("cases", case["case_id"])
     at = _later(case["updated_at"])
     values = {"state": "investigate", "reopened": (case["reopened"] or 0) + 1, "reopened_at": at, "reopened_by_fix": by_fix, "closed_at": None,
               "note": f"reopened: {why}", "updated_at": at}
     if turn_id:
         values |= {"turn_id": turn_id, "turn_ids": (case["turn_ids"] or []) + [turn_id]}
     intents.run(store, "case.reopen", case["case_id"], "investigate",
-                [{"do": "update", "table": "cases", "where": {"case_id": case["case_id"], "state": case["state"]}, "values": values},
+                [{"do": "move", "table": "cases", "where": {"case_id": case["case_id"], "state": case["state"]}, "values": values},
+                 _cluster(case["case_id"], True),
                  intents.log(actor, "case.reopened", case["case_id"], detail, once=str(values["reopened"]))])
 
 
@@ -150,26 +158,29 @@ def start_cluster(store, cfg, case: dict) -> None:
         cluster.start(store, cfg, case["case_id"], _question(store, case), case["domain"])
 
 
-def set_state(store, case_id: str, state: str, actor: str, *, was: str | None = None, before: list | None = None, after: list | None = None, **more) -> None:
+def set_state(store, case_id: str, state: str, actor: str, *, was: str | None = None, before: list | None = None, after: list | None = None, **more) -> bool:
     """Move a case and say so in the log, as one step. `before` and `after` are further effects that belong to it.
 
-    `was` is the state the caller found the case in. A move that is finished later by another worker does nothing
-    when the case has moved on since."""
-    said = False
-    if was is None:
-        finished = intents.replay(store, case_id)       # a step of this case that was cut short is finished before a new one starts
-        was = (store.get("cases", case_id) or {}).get("state")
-        said = bool(finished) and was == state          # it was this very move, asked for again after an error: one entry is enough
-    values = {"state": state, "updated_at": util.iso(), **more}
-    if state == "close":
-        values.setdefault("closed_at", util.iso())
-    if not hasattr(_wrote, "versions"):
-        _wrote.versions = {}
-    _wrote.versions[case_id] = f"{state}@{values['updated_at']}"
-    effects = list(before or []) + [{"do": "update", "table": "cases", "where": {"case_id": case_id, "state": was}, "values": values}]
-    if state in TERMINAL:
-        effects.append({"do": "update", "table": "clusters", "where": {"case_id": case_id}, "values": {"open": False, "updated_at": util.iso()}})
-    intents.run(store, "case.move", case_id, state, effects + ([] if said else [intents.log(actor, "case.state", case_id, {"state": state})]) + list(after or []))
+    `was` is the state the caller found the case in. When somebody has moved the case on since, nothing is written but
+    what is in `before`, and the answer is False. Without `was` the case is moved from wherever it is."""
+    said, anywhere = False, was is None
+    for _ in range(4 if anywhere else 1):
+        if anywhere:
+            finished = intents.replay(store, case_id)       # a step of this case that was cut short is finished before a new one starts
+            was = (store.get("cases", case_id) or {}).get("state")
+            said = bool(finished) and was == state          # it was this very move, asked for again after an error: one entry is enough
+        values = {"state": state, "updated_at": util.iso(), **more}
+        if state == "close":
+            values.setdefault("closed_at", util.iso())
+        effects = list(before or []) + [{"do": "move", "table": "cases", "where": {"case_id": case_id, "state": was}, "values": values}]
+        if state in TERMINAL or was in TERMINAL:         # a closed case is not joined by similar complaints, one that is open again is
+            effects.append(_cluster(case_id, state not in TERMINAL))
+        if not intents.run(store, "case.move", case_id, state, effects + ([] if said else [intents.log(actor, "case.state", case_id, {"state": state})]) + list(after or [])).void:
+            if not hasattr(_wrote, "versions"):
+                _wrote.versions = {}
+            _wrote.versions[case_id] = f"{state}@{values['updated_at']}"
+            return True
+    return False
 
 
 def priority(cause: str | None, reach: int, impact: int, members: int = 1) -> float:

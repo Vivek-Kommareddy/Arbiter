@@ -6,6 +6,9 @@ one finishes the list. That is safe because every effect gives the same result w
 an id chosen when the step was written down, a change says what the row must still look like, and a log entry has its
 own id and time. An effect is data, never a function: {"do": <a name in EFFECTS>, ...arguments}.
 
+`move` is the effect that takes a row from one state to the next. When the row has moved on without us, the step did
+not happen: nothing after the move is carried out, so the log never tells of a move that was not made.
+
     intents.run(store, "case.move", case_id, "act", [move, log])          # write down, carry out, mark done
     intents.replay(store, case_id)                                        # finish what an earlier worker left
 """
@@ -15,13 +18,14 @@ import hashlib
 import logging
 from dataclasses import dataclass, field
 
+from board.schema import TABLES as SCHEMA
 from core import util
 from core.store import StoreError
 
 LATE_MINUTES = 30       # a log entry written later than this after it was planned carries the time it was written
 
 # The tables an effect may write. The append-only tables are reached through `log` alone.
-TABLES = {"cases", "verdicts", "clusters", "fixes", "recalls", "work"}
+TABLES = {"cases", "verdicts", "clusters", "fixes", "recalls", "work", "breakers"}
 
 
 def _table(name: str) -> str:
@@ -36,6 +40,20 @@ def _insert(store, table: str, row: dict) -> None:
 
 def _update(store, table: str, where: dict, values: dict) -> None:
     store.update(_table(table), {k: tuple(v) if isinstance(v, list) else v for k, v in where.items()}, values)
+
+
+def _move(store, table: str, where: dict, values: dict, stamp: str = "updated_at", again: bool = False) -> bool:
+    """Change a row that is still as `where` says, and tell whether this step is the one that changed it."""
+    if store.update(_table(table), {k: tuple(v) if isinstance(v, list) else v for k, v in where.items()}, values):
+        return True
+    # No row matched, or the backend does not say, or the reply was lost on the way: the row itself tells.
+    row = store.get(table, where[SCHEMA[table]["key"]])
+    if row is None:
+        return False
+    if all(row[k] == v for k, v in values.items() if v is None or isinstance(v, (str, int))):
+        return True
+    # Finished later: the move had been made if the row is still where it went. Whoever moves it on finishes this step first.
+    return again and row["state"] == values["state"] and (row[stamp] or "") >= values[stamp]
 
 
 def _log(store, id: str, time: str, actor: str, action: str, subject: str = "", detail: dict | None = None, cost: float = 0.0) -> None:
@@ -55,7 +73,7 @@ def _alert(store, id: str, time: str, kind: str, message: str, subject: str = ""
         logging.getLogger("arbiter").warning("alert %s: %s [%s]", kind, message, subject)
 
 
-EFFECTS: dict = {"insert": _insert, "update": _update, "log": _log, "alert": _alert, "enqueue": _enqueue}     # name -> fn(store, **arguments). An effect must be safe to run twice.
+EFFECTS: dict = {"insert": _insert, "update": _update, "move": _move, "log": _log, "alert": _alert, "enqueue": _enqueue}     # name -> fn(store, **arguments). An effect must be safe to run twice.
 
 
 def log(actor: str, action: str, subject: str = "", detail: dict | None = None, cost: float = 0.0, once: str | None = None) -> dict:
@@ -77,6 +95,7 @@ class Intent:
     effects: list = field(default_factory=list)
     intent_id: str = field(default_factory=lambda: util.new_id("int"))
     done: list = field(default_factory=list)
+    void: bool = False              # the row had moved on: the step was not taken
 
 
 def begin(store, kind: str, subject: str, target: str | None, effects: list[dict]) -> Intent:
@@ -90,12 +109,15 @@ def begin(store, kind: str, subject: str, target: str | None, effects: list[dict
     return it
 
 
-def apply(store, intent: Intent) -> Intent:
-    """Run what is left of an intent. A second call runs nothing again."""
+def apply(store, intent: Intent, again: bool = False) -> Intent:
+    """Run what is left of an intent. A second call runs nothing again. `again`: an earlier worker may have run part of it."""
     left = [i for i in range(len(intent.effects)) if i not in intent.done]
     for i in left:
         effect = intent.effects[i]
-        EFFECTS[effect["do"]](store, **{k: v for k, v in effect.items() if k != "do"})
+        extra = {"again": True} if again and effect["do"] == "move" else {}
+        intent.void = EFFECTS[effect["do"]](store, **{k: v for k, v in effect.items() if k != "do"}, **extra) is False
+        if intent.void:
+            break
         intent.done.append(i)
     if left:        # the effects are dropped once they have run: what they wrote is on record where it belongs
         store.update("intents", {"intent_id": intent.intent_id}, {"state": "done", "done": intent.done, "effects": [], "updated_at": util.iso()})
@@ -120,7 +142,7 @@ def replay(store, subject: str | None = None, older_than_minutes: float = 0) -> 
     failed = None
     for r in rows:
         try:
-            apply(store, Intent(r["kind"], r["subject"], r["target_state"], r["effects"] or [], r["intent_id"]))
+            apply(store, Intent(r["kind"], r["subject"], r["target_state"], r["effects"] or [], r["intent_id"]), again=True)
         except Exception as exc:
             if subject is not None:         # the case must not go on over a step that is still open
                 raise
