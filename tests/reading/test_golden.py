@@ -136,6 +136,7 @@ def test_ordinary_statements_read_for_the_first_time():
 def test_conditions_tied_to_the_period_by_an_or_are_not_called_the_same(where):
     parts = sqldiff.compare(sqlshape.read(f"SELECT SUM(net_revenue) FROM {g.R} WHERE " + where.replace("{NOV}", g.NOV), AT, "UTC", 1), route())
     assert [(p.outcome, p.why) for p in parts if p.part == "filter"] == [("cannot_tell", "mixed_conditions")]
+    assert "same" not in [p.outcome for p in parts if p.part == "window"]
 
 
 @pytest.mark.parametrize("says,sql,outcome,why", [
@@ -172,3 +173,24 @@ def test_when_a_row_was_written_says_nothing_about_its_period(column, start, end
 def test_a_file_read_by_its_path_is_no_table_and_the_path_is_kept_nowhere(path):
     shape = sqlshape.read(f"SELECT SUM(net_revenue) FROM {path} WHERE {g.NOV}", AT, "UTC", 1)
     assert "dana" not in repr(shape).lower() and shape.reasons == ["file_path"] and shape.tables == []
+
+
+TOLD = [      # (what the route adds, statement, the parts that differ, the headline)
+    ({}, "SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND order_date IS NULL", {"filter"}, "extra_filter"),
+    ({}, "SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND order_date IS NOT NULL", set(), "none"),
+    ({}, "SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND region <> 'east' AND region <> 'south'", {"filter"}, "extra_filter"),
+    ({}, "SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND region = 'east' AND region = 'south'", set(), "unclear"),
+    ({"segment": "west", "filters": {"region": "west"}}, "SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND region IN ('west', 'east') AND region <> 'east'", set(), "none"),
+    ({"segment": "west", "filters": {"region": "west"}}, "SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND region NOT IN ('west', 'east')", {"filter"}, "segment"),
+    ({"measure": None, "aggregate": "count", "filters": {"region": "west"}, "segment": "west"}, "SELECT COUNT(CASE WHEN region = 'west' THEN 1 END) FROM {R} WHERE {NOV}", set(), "none"),
+    ({"measure": None, "aggregate": "count"}, "SELECT COUNT(CASE WHEN region = 'west' THEN 1 END) FROM {R} WHERE {NOV}", {"filter"}, "extra_filter"),
+    ({"measure": None, "aggregate": "count"}, "SELECT COUNT(CASE WHEN region = 'west' THEN 1 ELSE 0 END) FROM {R} WHERE {NOV}", set(), "unclear"),      # it counts every row; the reader leaves that open
+    ({}, "SELECT SUM(net_revenue) FROM {R} WHERE period = '2026 Nov'", set(), "none"), ({}, "SELECT SUM(net_revenue) FROM {R} WHERE period = 'Oct-2026'", {"window"}, "window"),
+    ({}, "SELECT SUM(v) FROM (SELECT net_revenue AS v FROM {R} WHERE {NOV} UNION ALL SELECT net_revenue FROM {R} WHERE order_date >= '2026-10-01' AND order_date < '2026-11-01')", {"window"}, "window"),
+]
+
+
+@pytest.mark.parametrize("says,sql,differs,kind", TOLD)
+def test_what_is_told_of_a_statement(says, sql, differs, kind):
+    _, different, head, _ = read(sql.format(R=g.R, NOV=g.NOV), r=_reviewed(says, True))
+    assert (different, head) == (differs, kind)

@@ -50,6 +50,7 @@ def test_a_right_statement_is_cleared_and_every_part_is_on_the_board(ask):
     head, *parts = ask(GOOD)
     assert head.value["kind"] == "none" and head.value["quality"] == "exact" and head.value["differences"] == 0 and head.value["found_segment"] == "west"
     assert {p.value["part"] for p in parts} >= {"source", "measure", "aggregate", "window", "filter", "join", "grain", "rows", "agent"} and {p.value["outcome"] for p in parts} == {"same"}
+    assert head.confidence == 0.8 and {p.confidence for p in parts} == {0.88}
 
 
 def test_every_difference_is_reported_and_the_leading_one_is_named(ask):
@@ -61,6 +62,7 @@ def test_every_difference_is_reported_and_the_leading_one_is_named(ask):
 
 def test_a_statement_read_only_in_part_names_no_difference_as_the_kind(ask):
     head, *parts = ask(GOOD.replace("SUM(amount)", "SUM(cost)").replace("'2026-11-01'", ":start"))
+    assert {p.confidence for p in parts if p.value["outcome"] == "cannot_tell"} == {0.5} and head.confidence == 0.5
     assert head.value["quality"] == "partial" and head.value["kind"] == "unclear" and any(p.value["part"] == "measure" and p.value["outcome"] == "different" for p in parts)
 
 

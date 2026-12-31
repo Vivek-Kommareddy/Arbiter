@@ -97,6 +97,12 @@ def test_a_grammar_of_remarks_is_read_as_it_was_meant():
     assert not wrong, (len(wrong), wrong[:6])
 
 
+@pytest.mark.parametrize("turn,yes", [({"answer": "Yes, it did.", "cited_assets": ["main.finance.revenue"]}, True), ({"answer": "Yes, it did."}, False), ({"answer": "Net revenue was $4.2M and gross revenue $5.0M."}, True), ({"answer": "", "status": "error"}, True), ({"answer": None}, False)])
+def test_what_counts_as_an_answer(turn, yes):
+    from intake.signals import is_answering
+    assert is_answering(turn) is yes
+
+
 def test_the_reader_reports_the_last_word_and_stops_at_the_next_answer(stage2):
     """What was said after a later answer is about that answer."""
     from agents.base import Ctx
