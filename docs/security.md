@@ -26,8 +26,9 @@ outside party or in a real workspace.
 
 ## Who may do what, and with whom
 
-One person can never take a text of their own out of the workspace. These rules
-are in `core/duties.py`, and every route asks there.
+With these rules on, which is the default, no one person can switch sending on,
+approve a fix and see it leave. They are in `core/duties.py`, and every route asks
+there.
 
 | Nobody may | after they |
 |---|---|
@@ -60,8 +61,11 @@ logged as `duties.one_person` and shown as an open incident.
   not approved. The digest is checked again before the fix is claimed for sending
   and once more after. A text that changed goes back to the desk with an alert,
   and auto mode never passes it a second time.
-- A send that ended without an answer is never repeated by Arbiter. The fix
-  waits as `check_at_target` until a person has looked.
+- A send that ended without an answer is not started again by the worker. The fix
+  waits as `check_at_target` until a person has looked. **This does not hold inside
+  one send yet:** the HTTP call of the Databricks connector
+  (`core/databricks_platform.py` `_send`) tries again by itself after a timeout, so
+  one hand-off can reach the target more than once until that is changed.
 - Tested by running every order in which two approvers and a worker, or an
   approver, a worker and somebody who edits a field, can reach the database
   (`tests/control/test_interleavings.py`). That is on the local store. How a
@@ -69,11 +73,12 @@ logged as `duties.one_person` and shown as an open incident.
 
 ## The sealed log
 
-The job `seal` covers the activity log, 200 rows at a time, with a chain of
-digests signed with a key that only the seal identity can read
-(`ARBITER_SEAL_KEY`). The job `verify_audit` recomputes everything, and names the
-rows that were changed, removed, added or moved. It also holds the approvals
-table against the log.
+`seal` in `core/seal.py` covers the activity log, 200 rows at a time, with a chain
+of digests signed with a key meant for the seal identity only
+(`ARBITER_SEAL_KEY`). `verify_audit` recomputes everything, and names the rows that
+were changed, removed, added or moved. It also holds the approvals table against
+the log. **Neither is a scheduled job yet: until both are in `jobs/run.py` and the
+bundle, nothing is sealed.**
 
 What it does not show:
 
@@ -123,7 +128,8 @@ An admin asks for it, a second admin approves it, and `core/erasure.py` removes
 the person's questions, answers and everything written about them, by hash. A
 legal hold stops it, for one person or for everyone; governance or an admin places
 a hold, and only governance lifts one. In a workspace the app may not remove raw
-questions, so the job `erasure` does it.
+questions, so `run` in `core/erasure.py` does it, as a job. **That job is not
+scheduled yet either: until it is, an approved erasure waits.**
 
 The activity log, approvals and seals stay whole. They hold ids, digests and
 closed-list values. What staff typed is redacted, kept in the restricted table
