@@ -256,6 +256,19 @@ def test_a_step_cut_short_anywhere_is_finished_once(one):
     assert start is None, "the step has more writes than this test covers"
 
 
+@pytest.mark.parametrize("cut", [1, 2, 3])
+def test_a_move_asked_for_again_after_an_error_is_logged_once(one, cut):
+    """A reviewer's click ends in an error after the move was written down, and is made again."""
+    store, case, _ = one
+    store.arm({1 + cut}, "burst", "before")         # the case's row, its log entry, the mark that the step is done
+    with pytest.raises(StoreUnavailable):
+        cases.set_state(store, case, "act", "reviewer@example.invalid")
+    store.armed = False
+    cases.set_state(store, case, "act", "reviewer@example.invalid")
+    assert store.get("cases", case)["state"] == "act"
+    assert store.count("activity_log", {"subject": case, "action": "case.state", "actor": "reviewer@example.invalid"}) == 1
+
+
 def test_a_step_finished_late_does_not_undo_what_happened_since(one):
     store, case, _ = one
     late = intents.begin(store, "case.move", case, "act", [{"do": "update", "table": "cases", "where": {"case_id": case, "state": "open"}, "values": {"state": "act"}}])

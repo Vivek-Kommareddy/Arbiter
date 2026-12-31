@@ -155,9 +155,11 @@ def set_state(store, case_id: str, state: str, actor: str, *, was: str | None = 
 
     `was` is the state the caller found the case in. A move that is finished later by another worker does nothing
     when the case has moved on since."""
+    said = False
     if was is None:
-        intents.replay(store, case_id)          # a step of this case that was cut short is finished before a new one starts
+        finished = intents.replay(store, case_id)       # a step of this case that was cut short is finished before a new one starts
         was = (store.get("cases", case_id) or {}).get("state")
+        said = bool(finished) and was == state          # it was this very move, asked for again after an error: one entry is enough
     values = {"state": state, "updated_at": util.iso(), **more}
     if state == "close":
         values.setdefault("closed_at", util.iso())
@@ -167,7 +169,7 @@ def set_state(store, case_id: str, state: str, actor: str, *, was: str | None = 
     effects = list(before or []) + [{"do": "update", "table": "cases", "where": {"case_id": case_id, "state": was}, "values": values}]
     if state in TERMINAL:
         effects.append({"do": "update", "table": "clusters", "where": {"case_id": case_id}, "values": {"open": False, "updated_at": util.iso()}})
-    intents.run(store, "case.move", case_id, state, effects + [intents.log(actor, "case.state", case_id, {"state": state})] + list(after or []))
+    intents.run(store, "case.move", case_id, state, effects + ([] if said else [intents.log(actor, "case.state", case_id, {"state": state})]) + list(after or []))
 
 
 def priority(cause: str | None, reach: int, impact: int, members: int = 1) -> float:
