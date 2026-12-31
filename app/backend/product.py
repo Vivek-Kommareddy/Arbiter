@@ -190,9 +190,12 @@ def _moment(text: str | None) -> str | None:
     if not text:
         return None
     try:
-        return util.iso(text)
-    except ValueError:
-        raise HTTPException(400, "A time is written like 2027-01-31T09:00:00Z.") from None
+        at = util.iso(text)
+    except (ValueError, OverflowError):
+        at = ""
+    if not "2000" <= at[:4] < "2200":
+        raise HTTPException(400, "A time is written like 2027-01-31T09:00:00Z.")
+    return at
 
 
 # ---- definitions people do not agree on -----------------------------------------------------------------------------------

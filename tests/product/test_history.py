@@ -16,12 +16,12 @@ from product import by_hand, stores
 
 DEEP = os.environ.get("ARBITER_DEEP") == "1"
 DAYS = 60 if DEEP else 12
-# What happens depends on the moment the history ends: which weekday, how far into the day, what was still waiting. So the clock is
-# the test's own, and there are several. In the first two, a reply about one person's question once left after the case had been
-# opened again for somebody else's.
-ENDS = ["2026-12-31T20:56:00Z", "2026-12-15T09:12:00Z"]
+# What happens depends on the moment the history ends (which weekday, how far into the day, what was still waiting) and on who asks
+# what. So the clock is the test's own, and there are several histories: (its end, its seed). In the second a reply was approved while
+# the connector was down, and the case was opened again for somebody else's question before it was sent.
+ENDS = [("2026-12-31T20:56:00Z", 21), ("2026-12-15T09:12:00Z", 43)]
 if DEEP:
-    ENDS += ["2026-11-03T07:20:00Z", "2026-11-29T23:40:00Z", "2027-02-12T12:00:00Z"]
+    ENDS += [("2026-11-03T07:20:00Z", 5), ("2026-11-29T23:40:00Z", 6), ("2027-02-12T12:00:00Z", 38)]
 
 
 class Clock:
@@ -45,10 +45,10 @@ class Clock:
         return f"{prefix}_{self.rng.getrandbits(48):012x}"
 
 
-@pytest.fixture(scope="module", params=ENDS)
+@pytest.fixture(scope="module", params=ENDS, ids=lambda p: f"{p[0][:10]}-{p[1]}")
 def played(request):
     from fixtures import history
-    s, sent, real, clock = stores.empty(), {}, SqliteStore.update, Clock(request.param)
+    s, sent, real, clock = stores.empty(), {}, SqliteStore.update, Clock(request.param[0])
 
     def update(self, table, where, values, *a, **k):
         n = real(self, table, where, values, *a, **k)
@@ -61,7 +61,7 @@ def played(request):
         m.setattr(SqliteStore, "update", update)
         for name, fn in (("now", clock.now), ("set_clock", clock.set), ("advance", clock.advance), ("new_id", clock.new_id)):
             m.setattr(util, name, fn)
-        history.play(s, Config.load(), days=DAYS)
+        history.play(s, Config.load(), days=DAYS, seed_value=request.param[1])
         yield s, sent
 
 
@@ -106,3 +106,18 @@ def test_the_board_and_the_log_agree_on_what_was_drafted(played):
     said = Counter(a["subject"] for a in s.select("activity_log", {"action": "steward.drafted"}) for _ in a["detail"]["types"])
     there = Counter(f["case_id"] for f in s.select("fixes") if f["type"] not in ("follow_up", "recall_notice"))
     assert said == there
+
+
+def test_no_draft_for_an_owner_names_what_is_right_as_what_was_wrong(played):
+    """The certified source or agent is never the one to turn away from, and an incident names a table and what was found about it."""
+    s, _ = played
+    seen = Counter()
+    for f in s.select("fixes"):
+        part = (f["patch"] or {}).get("part")
+        if part in ("source", "agent"):
+            assert f["draft"].count(f"`{f['patch']['to']}`") == 1, f["draft"]          # named once: as what it should be
+        if f["type"] == "data_incident" and f["cause"] == "data_wrong":
+            assert f["title"].split(": ")[1] in f["target"] and f"`{f['title'].split(': ')[1]}`" in f["draft"], f["draft"]
+        seen[part or f["type"]] += 1
+    assert seen["source"] >= 5 and seen["data_incident"] >= 3, seen
+    assert s.count("activity_log", {"action": "fix.not_sent"}) == 0       # nothing that was approved had to go back: what is drafted stays true until it leaves

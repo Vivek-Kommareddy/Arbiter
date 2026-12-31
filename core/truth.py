@@ -17,8 +17,6 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
-from core import util
-
 
 SENT = ("handed_off", "watching", "confirmed")          # the states of a fix that has left and was not taken back
 TELLING = ("follow_up", "recall_notice", "reply", "explanation")
@@ -58,39 +56,28 @@ def facts(store, fix: dict) -> dict:
     """Everything the table below may rest on, for one draft. The app asks this too, and it may not read the raw questions."""
     from core import approvals
     case = store.get("cases", fix["case_id"]) or {}
-    turn_id, recall, asked = case.get("turn_id"), None, None
+    turn_id, recall = case.get("turn_id"), None
     if fix["type"] == "recall_notice":
         rid = (fix.get("undo") or {}).get("recall_id") or fix.get("handoff_ref")
         recall = store.get("recalls", rid) if rid else None
-        turn_id, asked = (recall or {}).get("turn_id"), _measured_for(store, case)
+        turn_id = (recall or {}).get("turn_id")
     turn = store.get("turns_redacted", turn_id) if turn_id else None
     earlier = []
     if (case.get("note") or "").startswith("known pattern") and case.get("related_cases"):
         earlier = store.select("fixes", {"case_id": case["related_cases"][0]}, order="created_at asc")
     return {**approvals.facts(store, fix), "findings": store.select("findings", {"case_id": fix["case_id"]}, order="created_at asc"), "recall": recall,
-            "question": readable((turn or {}).get("question")), "asked_at": (turn or {}).get("time"), "cited": (turn or {}).get("cited_assets") or [], "measured_for": asked,
+            "question": readable((turn or {}).get("question")), "asked_at": (turn or {}).get("time"),
             "thumb": (store.get("signals", turn_id) or {}).get("thumb") if turn_id else None, "earlier": earlier}
 
 
 def about(case: dict, entries: list[dict], at: str | None) -> str | None:
-    """Whose question a text or a finding of this moment was about. A case is about one question at a time: the one that
+    """Whose question a text of this moment was about. A case is about one question at a time: the one that
     opened it, or the one that opened it again. `entries` are its log entries for both, oldest first."""
     turn = None
     for a in entries:
         if (a["time"] or "") <= (at or "") or turn is None:
             turn = (a["detail"] or {}).get("turn_id") or turn
     return turn if entries and turn else case.get("turn_id")
-
-
-def _measured_for(store, case: dict) -> list[tuple]:
-    """When the questions were asked that the case was about, each with the moment from which it was: [(from, asked)]. How
-    late a table was is measured for that question, and somebody else asked at another time."""
-    log = store.select("activity_log", {"action": "case.reopened", "subject": case["case_id"]}, order="time asc", columns=["time", "detail"]) if case.get("reopened") else []
-    log = [a for a in log if (a["detail"] or {}).get("turn_id")]
-    first = store.select("activity_log", {"action": "case.opened", "subject": case["case_id"]}, order="time asc", limit=1, columns=["time", "detail"]) if log else []
-    turns = [("", ((first[0]["detail"] if first else None) or {}).get("turn_id") if log else case.get("turn_id")), *((a["time"], a["detail"]["turn_id"]) for a in log)]
-    times = {t["turn_id"]: t["time"] for t in store.select("turns_redacted", {"turn_id": ("in", sorted({t for _, t in turns if t}))}, columns=["turn_id", "time"])}
-    return [(since, times.get(t)) for since, t in turns]
 
 
 def readable(question: str | None) -> str | None:
@@ -145,28 +132,13 @@ def _sent(f, *types: str, rows: str = "fixes") -> list[dict]:
 
 
 def _sick(f, check: str) -> list[dict]:
-    """The tables that failed this check, each with its `age` in hours at the moment this very person asked. A recall goes to
-    somebody who asked at another time than the case did: only tables their own answer read count, and an age that does not
-    follow from what was measured is None. A table that was late when the case was asked had brought nothing new since its
-    last load, so its age is known back to that load, and not after."""
-    out = []
-    for x in _need(f, "findings"):
-        v = x["value"] or {}
-        if x["claim"] != "source_unhealthy" or v.get("check") != check or v.get("material") == "no":
-            continue
-        age = v.get("age_hours")
-        if f.get("recall"):
-            if not {v.get("asset"), v.get("cited")} & set(_need(f, "cited")):
-                continue
-            then = next((asked for since, asked in reversed(_need(f, "measured_for") or []) if since <= (x.get("created_at") or "9")), None)
-            apart = (util.parse_ts(then) - util.parse_ts(f["asked_at"])).total_seconds() / 3600 if then and f["asked_at"] else None
-            age = None if age is None or apart is None or (apart < 0 and check == "freshness") or age <= apart else age - apart
-        out.append({**v, "age": age})
-    return out
+    """The tables that failed this check. They were looked at for the question the case is about, as they were at that moment.
+    A recall goes to somebody who asked something else at another time: nothing of it is said to them."""
+    return [] if f.get("recall") else [v for v in _found(f, "source_unhealthy") if v.get("check") == check and v.get("material") != "no"]
 
 
 def _hours(rows: list[dict]) -> list[dict]:
-    return [{"n": hours(v["age"])} for v in rows if v["age"] is not None and v["age"] >= 0.05]
+    return [{"n": hours(v["age_hours"])} for v in rows if _is(v.get("age_hours")) and v["age_hours"] >= 0.05]
 
 
 def _yes(on) -> list[dict]:
@@ -198,8 +170,18 @@ class Claim:
         return re.compile("".join({"{q}": r'"[^"]*"', "{n}": r"[^\s\"]+", "{d}": r"[^\s\"]+"}.get(p) or re.escape(p) for p in parts))
 
 
+SEEN = {"wrong_source": "source", "wrong_metric_definition": "measure", "wrong_time_window": "window", "wrong_agent": "agent", "wrong_join_grain": "join", "wrong_filter": "filter", "wrong_aggregation": "aggregate"}
+
+
 def _cause(name: str) -> Callable:
-    return lambda f: _yes(name in causes(_verdict(f)))
+    """The verdict carries this cause, and the statement itself was not seen to have this very part right. A person can give a
+    verdict the evidence does not bear out: then the cause is not told to anybody as a fact."""
+    def holds(f):
+        if name not in causes(_verdict(f)):
+            return []
+        seen = {v.get("outcome") for v in _found(f, "sql_part") if v.get("part") == SEEN[name]} if name in SEEN else set()
+        return _yes("same" not in seen or "different" in seen)
+    return holds
 
 
 CAUSE_SAID = {
@@ -265,7 +247,7 @@ CLAIMS: dict[str, Claim] = {
     "marked": Claim("You marked the answer to {q} as unhelpful.", lambda f: [{"q": quoted(_need(f, "question"))}] if _need(f, "thumb") == "down" and f["question"] else [], "This person did not rate the answer down, or asked something else."),
     # the answer was wrong
     "answer_was_wrong": Claim("The answer was wrong.", lambda f: _yes(_says(f, "ai_wrong") and _verdict(f).get("sub_cause") not in (*NO_ANSWER, "should_have_asked")), "The verdict does not say that the answer was wrong."),
-    **{"cause_" + s: Claim(text, _cause(s), "The verdict does not carry this cause.") for s, text in CAUSE_SAID.items()},
+    **{"cause_" + s: Claim(text, _cause(s), "The verdict does not carry this cause, or the SQL was seen to have this part right.") for s, text in CAUSE_SAID.items()},
     "answer_said": Claim("It said {n}.", lambda f: [{"n": n} for n in _figures((v.get("answer_value"), v.get("verified_value")) for v in _found(f, "answer_incorrect"))], "No finding holds this figure as the answer that was given."),
     "certified_figure": Claim("The certified figure is {n}.", lambda f: [{"n": n} for n in _figures((v.get("verified_value"), v.get("answer_value")) for v in _found(f, "answer_incorrect" if _says(f, "ai_wrong") else "answer_correct"))]
                               if sees_all(f) and not _says(f, "data_wrong") else [],

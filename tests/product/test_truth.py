@@ -3,7 +3,6 @@ separately from the code that writes and checks them."""
 import itertools
 import os
 import random
-from collections import Counter
 from datetime import timedelta
 
 import pytest
@@ -68,7 +67,8 @@ def case_of(n, head, state, proof, sight, member):
             sub = second.split(":")[-1]
             fixes.append(fix("data_incident" if sub == "data_wrong" else steward.FIX_FOR[sub][0], rng.choice(FIX_STATES), sub, rng.choice(PROOFS), "f2"))
     earlier = [fix(kind or "ontology_page", state, cause, proof, "f9")] if member == "same problem as before" else []
-    findings = board(verdict, rng, sight) + (board("data_wrong", rng)[-1:] if second == "data_wrong" else [])
+    seen = [found("sql_part", part=rng.choice(["source", "measure", "window", "agent", "join", "filter", "aggregate", "rows"]), outcome=rng.choice(["same", "different", "cannot_tell"])) for _ in range(rng.choice([0, 0, 1, 3, 9]))]
+    findings = seen + board(verdict, rng, sight) + (board("data_wrong", rng)[-1:] if second == "data_wrong" else [])
     q = QUESTIONS[n % len(QUESTIONS)]
     f = {"fix": {"fix_id": "f0"}, "case": {}, "verdict": v, "findings": findings, "fixes": fixes, "recalls": [], "recall": None, "question": q, "asked_at": AT, "thumb": None if member == "never rated" else "down", "earlier": earlier}
     return f, by_hand.Case(v, findings, fixes, f["thumb"], q, None, earlier)
@@ -307,10 +307,10 @@ def test_a_reply_is_written_again_from_what_was_really_sent(make_world):
 def test_a_recall_notice_says_what_is_known_and_nothing_else(stage2, reason, corrected, sight):
     s = SqliteStore(":memory:")
     s.ensure_schema()
-    verdict, times = "ai_wrong" if reason == "corrected" else "data_wrong", {"t0": "2026-11-20T09:00:00.000Z", "t1": AT}
+    verdict = "ai_wrong" if reason == "corrected" else "data_wrong"
     s.insert("cases", {"case_id": "case_1", "state": "close", "turn_id": "t0", "turn_ids": ["t0"], "cause": verdict, "sub_cause": "wrong_source" if verdict == "ai_wrong" else None, "opened_at": AT})
     s.insert("verdicts", {"verdict_id": "v1", "case_id": "case_1", "verdict": verdict, "sub_cause": "wrong_source" if verdict == "ai_wrong" else None, "superseded": False, "created_at": AT})
-    s.insert("turns_redacted", [{"turn_id": t, "question": "What was net revenue in 2025?", "person_hash": "p_1", "time": at} for t, at in times.items()])
+    s.insert("turns_redacted", {"turn_id": "t1", "question": "What was net revenue in 2025?", "person_hash": "p_1", "time": AT})
     if sight:
         s.insert("findings", {"finding_id": "x", "case_id": "case_1", "agent": "access_steward", "claim": sight, "value": {}, "confidence": 1.0, "created_at": AT})
     recall = {"recall_id": "rcl_1", "case_id": "case_1", "turn_id": "t1", "person_hash": "p_1", "state": "awaiting_signoff", "wrong_value": 120.0, "corrected_value": corrected, "reason": reason, "created_at": AT}
@@ -322,62 +322,45 @@ def test_a_recall_notice_says_what_is_known_and_nothing_else(stage2, reason, cor
     assert "Corrected figure" in f["draft"] and ("90" in f["draft"]) == (corrected is not None and sight == "visibility_full") and "raw text" not in f["draft"] and "2025" in f["draft"]
 
 
-def _recalled(s, n, check, age, before, cited, reason="source_was_stale", created="2026-12-20T13:00:00.000Z", verdict="data_wrong", corrected=None):
+def _recalled(s, n, check, age, before=100, reason="source_was_stale", verdict="data_wrong", corrected=None, sight=None):
     """One recall: the case's question was asked at noon, this person's `before` hours earlier."""
-    asked = util.iso(util.parse_ts("2026-12-20T12:00:00.000Z") - timedelta(hours=before))
-    s.insert("cases", {"case_id": f"c{n}", "state": "close", "turn_id": f"o{n}", "turn_ids": [f"o{n}"], "cause": verdict, "sub_cause": "wrong_source" if verdict == "ai_wrong" else None, "opened_at": AT})
-    s.insert("verdicts", {"verdict_id": f"v{n}", "case_id": f"c{n}", "verdict": verdict, "sub_cause": "wrong_source" if verdict == "ai_wrong" else None, "superseded": False, "created_at": created})
-    s.insert("turns_redacted", [{"turn_id": f"o{n}", "question": "What was paid?", "person_hash": "p_0", "time": "2026-12-20T12:00:00.000Z", "cited_assets": ["main.a.b"]},
-                                {"turn_id": f"r{n}", "question": "What did we pay?", "person_hash": "p_1", "time": asked, "cited_assets": cited}])
-    s.insert("findings", {"finding_id": f"u{n}", "case_id": f"c{n}", "agent": "lineage", "claim": "source_unhealthy", "value": {"asset": "main.a.b", "check": check, "age_hours": age}, "confidence": 0.9, "created_at": created})
-    recall = {"recall_id": f"rcl{n}", "case_id": f"c{n}", "turn_id": f"r{n}", "person_hash": "p_1", "state": "awaiting_signoff", "wrong_value": 120.0, "corrected_value": corrected, "reason": reason, "created_at": created}
+    noon, sub = "2026-12-20T12:00:00.000Z", "wrong_source" if verdict == "ai_wrong" else None
+    s.insert("cases", {"case_id": f"c{n}", "state": "close", "turn_id": f"o{n}", "turn_ids": [f"o{n}"], "cause": verdict, "sub_cause": sub, "opened_at": AT})
+    s.insert("verdicts", {"verdict_id": f"v{n}", "case_id": f"c{n}", "verdict": verdict, "sub_cause": sub, "superseded": False, "created_at": noon})
+    s.insert("turns_redacted", [{"turn_id": f"{who}{n}", "question": "What did we pay?", "person_hash": f"p_{who}", "time": at, "cited_assets": ["main.a.b"]} for who, at in (("o", noon), ("r", util.iso(util.parse_ts(noon) - timedelta(hours=before))))])
+    s.insert("findings", [{"finding_id": f"u{n}", "case_id": f"c{n}", "agent": "lineage", "claim": "source_unhealthy", "value": {"asset": "main.a.b", "check": check, "age_hours": age}, "confidence": 0.9, "created_at": noon},
+                          {"finding_id": f"w{n}", "case_id": f"c{n}", "agent": "access_steward", "claim": sight or "visibility_unknown", "value": {}, "confidence": 0.9, "created_at": noon}])
+    recall = {"recall_id": f"rcl{n}", "case_id": f"c{n}", "turn_id": f"r{n}", "person_hash": "p_r", "state": "awaiting_signoff", "wrong_value": 120.0, "corrected_value": corrected, "reason": reason, "created_at": noon}
     s.insert("recalls", recall)
     row = steward.draft_recall_notice(s, s.get("cases", f"c{n}"), recall, "raw")
     s.update("fixes", {"fix_id": row["fix_id"]}, {"undo": {"recall_id": f"rcl{n}"}, "handoff_ref": None})
     return s.get("fixes", row["fix_id"])
 
 
-def test_a_notice_gives_the_age_at_the_moment_this_person_asked():
-    """A table is late by the clock of whoever asks. The age on the case was measured for the case's own question: somebody who asked
-    100 hours earlier met a younger table, somebody who asked before its last load a sound one, and what came after is not known."""
-    s, said, n = SqliteStore(":memory:"), Counter(), 0
+def test_a_notice_never_repeats_what_was_measured_for_somebody_elses_question():
+    """The age of a table is counted from when a question was asked. The case was asked at another time than this person's, and after the
+    case is opened again its findings are those of a third. A notice says none of it, and what it does say stays true."""
+    s, n = SqliteStore(":memory:"), 0
     s.ensure_schema()
-    for check, age, before, cited in itertools.product(("freshness", "changed_just_before", "quality"), (None, 5.0, 30.04, 219.98), (-300, -0.5, 0, 3, 29.9, 100, 219.9, 400), (["main.a.b"], ["main.x.y"])):
-        f = _recalled(s, n, check, age, before, cited, "source_was_stale" if check == "freshness" else "unknown")
-        text, theirs = f["draft"], cited == ["main.a.b"]
-        assert not by_hand.lies(text, by_hand.of(s, f)) and truth.check(text, truth.facts(s, f)) is True and not by_hand.blanks(text), text
-        known = theirs and age is not None and before < age and (before >= 0 or check != "freshness")
-        assert (" hours when you asked" in text) == (known and check == "freshness") and (" hours before you asked" in text) == (known and check == "changed_just_before"), (check, age, before, text)
-        assert ("One table was out of date when you asked." in text) == (check == "freshness" and not known) and ("failed a quality check" in text) == (check == "quality" and theirs)
-        if known and check != "quality":
-            assert by_hand.about_hours(text.split("One table had")[1], age - before), text
-            stale = text.replace(text.split("One table had")[1].split(" hours")[0], text.split("One table had")[1].split(" hours")[0].rsplit(" ", 1)[0] + f" {truth.hours(age)}")
-            assert (truth.check(stale, truth.facts(s, f)) is True) == (truth.hours(age) == truth.hours(age - before)) == (not by_hand.lies(stale, by_hand.of(s, f))), stale        # the case's own figure is known to be somebody else's
-        said[known], n = said[known] + 1, n + 1
-    print(f"\n{n} different combinations of check, age, distance and table, {said[True]} with an age that follows for this person")
-    assert min(said.values()) > 20
-
-
-def test_an_age_is_counted_from_the_question_it_was_measured_for():
-    """The case was opened again for somebody else's question. What was found before that was measured for the first."""
-    s = SqliteStore(":memory:")
-    s.ensure_schema()
-    f = _recalled(s, 1, "freshness", 220.0, 100, ["main.a.b"])
-    assert "for 120 hours when you asked" in f["draft"]
-    s.insert("turns_redacted", {"turn_id": "later", "question": "What was paid?", "person_hash": "p_2", "time": "2026-12-25T12:00:00.000Z", "cited_assets": ["main.a.b"]})
-    s.insert("activity_log", [{"activity_id": f"a{i}", "time": at, "actor": "intake", "action": "case." + what, "subject": "c1", "detail": {"turn_id": t}} for i, (at, what, t) in
-                              enumerate([("2026-12-20T12:30:00.000Z", "opened", "o1"), ("2026-12-25T13:00:00.000Z", "reopened", "later")])])
-    s.update("cases", {"case_id": "c1"}, {"turn_id": "later", "reopened": 1, "reopened_at": "2026-12-25T13:00:00.000Z"})
-    assert truth.check(f["draft"], truth.facts(s, f)) is True and not by_hand.lies(f["draft"], by_hand.of(s, f))
-    s.update("findings", {"finding_id": "u1"}, {"created_at": "2026-12-25T14:00:00.000Z"})          # 220 hours before the later question is 100 before the first: after this person asked
-    assert truth.check(f["draft"], truth.facts(s, f)) is False and by_hand.lies(f["draft"], by_hand.of(s, f))
+    for check, age, before in itertools.product(("freshness", "changed_just_before", "quality"), (None, 5.0, 30.04, 219.98), (-300, 0, 3, 100, 400)):
+        f = _recalled(s, n, check, age, before, "source_was_stale" if check == "freshness" else "unknown")
+        assert " hours" not in f["draft"] and "failed" not in f["draft"] and ("One table was out of date when you asked." in f["draft"]) == (check == "freshness")
+        for again in (False, True):
+            if again:       # opened again for a later question, with nothing wrong with the tables this time
+                s.update("findings", {"finding_id": f"u{n}"}, {"claim": "source_healthy", "value": {"assets": ["main.a.b"]}})
+            assert not by_hand.lies(f["draft"], by_hand.of(s, f)) and truth.check(f["draft"], truth.facts(s, f)) is True and not by_hand.blanks(f["draft"])
+        s.update("findings", {"finding_id": f"u{n}"}, {"claim": "source_unhealthy", "value": {"asset": "main.a.b", "check": check, "age_hours": age}})
+        for old in ("One table had not been updated for 220 hours when you asked.", "One table had changed 220 hours before you asked.", "One table failed a quality check."):       # the case's own sentence, true for whoever asked that
+            assert truth.check(f["draft"] + " " + old, truth.facts(s, f)) is False and old in by_hand.lies(f["draft"] + " " + old, by_hand.of(s, f))
+        n += 1
+    print(f"\n{n} combinations of check, age and distance")
 
 
 def test_a_notice_does_not_say_what_went_wrong_with_an_answer_nobody_examined():
     """The figure of this answer was checked and is wrong. What went wrong was established for the case's question, and the notice says so."""
     s = SqliteStore(":memory:")
     s.ensure_schema()
-    f = _recalled(s, 1, "quality", None, 48, ["main.a.b"], "corrected", verdict="ai_wrong", corrected=100.0)
+    f = _recalled(s, 1, "quality", None, 48, "corrected", verdict="ai_wrong", corrected=100.0)
     assert "With a question like yours, the answer was read from a table that is not the certified one for this figure." in f["draft"] and "failed" not in f["draft"]
     assert not any(line.startswith("The answer was") for line in f["draft"].split("\n"))
 
@@ -461,3 +444,11 @@ def test_the_reply_at_the_desk_says_what_the_test_of_the_fix_showed(make_world):
         assert reply["state"] == "awaiting_approval" and "In a test, the questions that had failed went right more often" in reply["draft"] and not by_hand.lies(reply["draft"], by_hand.of(s, reply))
         n += 1
     assert n
+
+
+def test_a_reviewers_cause_that_the_sql_contradicts_is_not_told_as_a_fact():
+    same, other = found("sql_part", part="source", outcome="same"), found("sql_part", part="source", outcome="different")
+    for rows, said in (([], True), ([same], False), ([same, other], True), ([found("sql_part", part="source", outcome="cannot_tell")], True), ([found("sql_part", part="window", outcome="same")], True)):
+        f = {**FACTS, "findings": FACTS["findings"] + rows}
+        text = steward._reply(f["verdict"], f)
+        assert ("not the certified one" in text) == said and "The answer was wrong." in text and truth.check(text, f) is True

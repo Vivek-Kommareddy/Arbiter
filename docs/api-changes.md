@@ -26,6 +26,13 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - Search: a fix leads to `/desk/{fix_id}`, and the second line of a hit is in words, not codes.
   - A bulk decision writes one approval row for each fix. `results[].detail` is a full sentence when `ok` is false.
   - The body of a delegation takes `role`: `reviewer` or `approver`.
+- 2026-12-31, after the review:
+  - `still-wrong`: `expected_value` that is not a plain number up to 1,000,000,000,000,000 either way is 400, and nothing is recorded.
+  - A recall under `my-feedback` and on the register says "This answer was wrong" only where a check gave another figure. Otherwise:
+    "This answer was read from data that was not right. Whether the figure itself was wrong is not known."
+  - Desk rows form a group only when their case names a table and the target is the same as well.
+  - Figures below a thousand are shown with four digits that count (`0.042`, not `0.0`). A client that rounds should do the same.
+  - A case can have more than one data incident: one for each table that was wrong.
 
 # Second wave: the screens
 
@@ -173,7 +180,7 @@ and an approval is always in the name of who gave it. Say so beside the form.
                "reply": null, "reply_at": null, "case_id": "case_1", "state": "review", "verdict": null,
                "may_say_still_wrong": false, "still_wrong": null}],
  "recalls": [{"recall_id": "r1", "turn_id": "t2", "question": "...", "state": "notified", "reason": "source_was_stale", "wrong_value": 12.0, "corrected_value": null,
-              "sentence": "The table behind this answer was out of date. There is no corrected figure yet: ask again before you use it.", "notified_at": "..."}],
+              "sentence": "The table behind this answer was out of date. Whether the figure itself was wrong is not known. Ask the question again before you use the figure.", "notified_at": "..."}],
  "about": ["period", "filter", "source", "definition", "figure", "unanswered"]}
 ```
 
@@ -191,7 +198,7 @@ and an approval is always in the name of who gave it. Say so beside the form.
 ```
 
 `about` is required, one of the list. `direction` (`higher` | `lower` | null) is what the right figure should be. There is no free text.
-409 when the case is still open or this was said already. Reply: the entry of `feedback` as it now stands. The case opens again.
+409 when the case is still open or this was said already. 400 when `expected_value` is no figure anybody could mean. Reply: the entry of `feedback` as it now stands. The case opens again.
 
 ## Governance: `GET /api/governance/metrics` (staff)
 

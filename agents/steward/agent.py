@@ -231,7 +231,7 @@ def _primary(ctx: Ctx, b: dict, told: dict, cause: str, assets: list[str], q: st
     }[cause]
     text += f"\n\nReach: {region['failed'] or 0} of {region['tested']} question variants failed the same way." if region.get("tested") else "\n\nReach was not measured."
     if cause in PATCH_FOR and not patch:
-        text += "\n\nNo exact change is attached: what it should be is not known to Arbiter. Say it in the page or instruction."
+        text += "\n\nNo exact change is attached: " + ("it would change nothing." if only_right else "what it should be is not known to Arbiter. Say it in the page or instruction.")
     return ftype, (f"Owner of {asset} ({owner})" if asset else "The owner of the data") if cause == "access_gap" else target, f"{title}: {metric or 'metric not known'}", text, patch
 
 
@@ -267,14 +267,11 @@ def _as_sent(row: dict) -> dict:
     return {**row, "state": truth.SENT[0], "handed_off_at": row["created_at"]}
 
 
-TABLE_SAID = ("table_late", "table_out_of_date"), "table_failed_check", "table_changed"
-
-
 def names_for(verdict: dict, fixes: list[dict]) -> list:
     """The claims a text for this verdict may make, in the order they are said. Those that are not true are left out by core.truth."""
     v, found = verdict["verdict"], [verdict.get("sub_cause"), *(str(c.get("cause") or "").split(":")[-1] for c in verdict.get("contributing") or [])]
     causes = [f"cause_{c}" for c in dict.fromkeys(found) if c in truth.CAUSE_SAID]
-    data = ["data_was_wrong", *TABLE_SAID] if v == "data_wrong" or "data_wrong" in found else []
+    data = ["data_was_wrong", ("table_late", "table_out_of_date"), "table_failed_check", "table_changed"] if v == "data_wrong" or "data_wrong" in found else []
     done = ["sent_ontology_page", "sent_agent_instruction", "sent_clarification_rule", "sent_access_request", "owner_told", "platform_told", "sent_decision_brief", "proved", "sent_before"]
     corrected = any(f["type"] in truth.CORRECTIONS and f["state"] in truth.SENT for f in fixes)
     if v == "ai_wrong":
@@ -324,9 +321,10 @@ def draft_recall_notice(store, case: dict, recall: dict, question: str) -> dict:
     row = _row(case, "recall_notice", "A person who used the answer", "Recall notice", "")
     row["handoff_ref"] = recall["recall_id"]
     f = {**truth.facts(store, {**row, "undo": None}), "recall": recall}
-    # What was found out about the case's own question is not said about this person's: theirs was asked at another time, and only its figure was checked.
+    # How late or how sound a table was is known for the case's own question. This person asked something else at another time, and only
+    # their figure was checked: a notice says what is on the recall itself, and what went wrong with questions like theirs.
     said = names_for(f["verdict"], []) if f["verdict"] else []
-    causes = [n.replace("cause_", "like_") for n in said if isinstance(n, str) and n.startswith("cause_")] + ([*TABLE_SAID] if "data_was_wrong" in said else [])
+    causes = [n.replace("cause_", "like_") for n in said if isinstance(n, str) and n.startswith("cause_")] + ["table_out_of_date"]
     row["draft"] = "\n\n".join(filter(None, (truth.compose([("recall_data", "recall_answer")], f), truth.compose(["recall_question", "recall_said", "recall_figure", "recall_figure_withheld", "recall_no_figure"], f, "\n"),
                                              truth.compose(causes, f), truth.compose((["ask_again_later"] if recall.get("corrected_value") is None else []) + ["check_what_you_built"], f))))
     store.insert("fixes", row)

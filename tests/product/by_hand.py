@@ -4,7 +4,6 @@ nobody has said what it would take to make it true."""
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
 
 LEFT = {"handed_off", "watching", "confirmed"}
 CHANGES = {"ontology_page", "agent_instruction", "clarification_rule"}
@@ -14,9 +13,7 @@ FIGURE = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 class Case:
     """The rows about one case, however they were read."""
 
-    def __init__(self, verdict, findings, fixes, thumb=None, question=None, recall=None, earlier=(), asked=None, cited=(), looked_at=None):
-        """`asked` and `cited`: when this person asked, and what their own answer read. `looked_at`: finding -> when the question was asked that it was measured for."""
-        self.asked, self.cited, self.looked_at = asked, set(cited or ()), looked_at
+    def __init__(self, verdict, findings, fixes, thumb=None, question=None, recall=None, earlier=()):
         self.v, self.findings, self.fixes, self.thumb, self.question, self.recall, self.earlier = verdict or {}, findings, fixes, thumb, question, recall, list(earlier)
 
     def values(self, claim):
@@ -35,31 +32,12 @@ class Case:
         return any(f["claim"] == "visibility_full" for f in self.findings) and not any(f["claim"] in ("visibility_scoped", "visibility_unknown") for f in self.findings)
 
     def sick(self, check):
-        rows = [f for f in self.findings if f["claim"] == "source_unhealthy" and f["value"].get("check") == check and f["value"].get("material") != "no"]
-        return [f for f in rows if not self.recall or self.cited & {f["value"].get("asset"), f["value"].get("cited")}]
-
-    def since(self, check):
-        """How many hours before THIS person asked the table was last loaded, or changed. Worked out from the moment itself: a
-        recall goes to somebody who asked at another time than the question the age was measured for."""
-        out = []
-        for f in self.sick(check):
-            age = f["value"].get("age_hours")
-            if age is None or not self.recall:
-                out += [] if age is None else [age]
-                continue
-            measured, mine = when(self.looked_at(f)), when(self.asked)
-            moment = measured - timedelta(hours=age)
-            if moment < mine and (mine <= measured or check != "freshness"):        # after the measurement another load may have come
-                out.append((mine - moment) / timedelta(hours=1))
-        return out
+        """What was found about the tables, for the question the case is about. It says nothing about somebody else's, asked at another time."""
+        return [] if self.recall else [v for v in self.values("source_unhealthy") if v.get("check") == check and v.get("material") != "no"]
 
     def every_owner_told(self):
-        tables = {f["value"].get("asset") for c in ("freshness", "quality", "changed_just_before") for f in self.sick(c)} - {None}
+        tables = {v.get("asset") for c in ("freshness", "quality", "changed_just_before") for v in self.sick(c)} - {None}
         return len(tables) < 2 or all(any(f"`{t}`" in f["draft"] for f in self.left("data_incident", tool=False)) for t in tables)
-
-
-def when(text):
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
 def close(text: str, value) -> bool:
@@ -73,13 +51,15 @@ def close(text: str, value) -> bool:
 def about_hours(text: str, value) -> bool:
     """A length of time: right to the hour, or to six minutes where it is short."""
     m = FIGURE.search(text)
-    return bool(m) and abs(float(m.group(0).replace(",", "")) - value) <= (0.501 if value >= 9.9 else 0.0501)
+    return bool(m) and value is not None and abs(float(m.group(0).replace(",", "")) - value) <= (0.501 if value >= 9.9 else 0.0501)
 
 
 CAUSE_WORDS = {
     "not the certified one": "wrong_source", "another measure": "wrong_metric_definition", "another period than": "wrong_time_window", "not the right one for this subject": "wrong_agent",
     "was not written down": "missing_knowledge", "should have asked": "should_have_asked", "refused access": "access_gap", "tool stopped": "tool_error", "rows more than once": "wrong_join_grain",
     "filters of the answer": "wrong_filter", "calculated in another way": "wrong_aggregation", "wrong unit or scale": "presentation_error", "set earlier in the conversation": "lost_context"}
+
+PART_OF = {"wrong_source": "source", "wrong_metric_definition": "measure", "wrong_time_window": "window", "wrong_agent": "agent", "wrong_join_grain": "join", "wrong_filter": "filter", "wrong_aggregation": "aggregate"}
 
 
 def judge(sentence: str, c: Case) -> bool | None:
@@ -116,6 +96,9 @@ def judge(sentence: str, c: Case) -> bool | None:
         return bool(c.recall) and c.v.get("verdict") == "data_wrong"
     for words, cause in CAUSE_WORDS.items():
         if words in s:
+            looked = [] if "question like yours" in s else [v["outcome"] for v in c.values("sql_part") if v["part"] == PART_OF.get(cause)]
+            if looked and set(looked) <= {"same", "cannot_tell"} and "same" in looked:
+                return False
             return cause in c.causes() and ("question like yours" not in s or c.v.get("verdict") == "ai_wrong")
     for words, kind in (("definition page has been sent", "ontology_page"), ("instructions of the agent has been sent", "agent_instruction"), ("rule to ask first has been sent", "clarification_rule"),
                         ("asked to decide about access", "access_request"), ("asked to settle", "decision_brief")):
@@ -136,13 +119,13 @@ def judge(sentence: str, c: Case) -> bool | None:
     if s.startswith("The answer matched what the table held"):
         return c.v.get("verdict") == "data_wrong" and bool(right) and not wrong
     if s.startswith("One table had not been updated"):
-        return any(about_hours(given, n) for n in c.since("freshness"))
+        return any(about_hours(given, v.get("age_hours")) for v in c.sick("freshness"))
     if s.startswith("One table was out of date"):
         return c.recall["reason"] == "source_was_stale" if c.recall else bool(c.sick("freshness"))
     if s.startswith("One table failed a quality check"):
         return bool(c.sick("quality"))
     if s.startswith("One table had changed"):
-        return any(about_hours(given, n) for n in c.since("changed_just_before"))
+        return any(about_hours(given, v.get("age_hours")) for v in c.sick("changed_just_before"))
     if s == "The figure was right.":
         return c.v.get("verdict") == "belief_wrong"
     if s.startswith(("We calculated it again", "We compared it")):
@@ -193,11 +176,6 @@ def of(store, fix: dict) -> Case:
     recall = store.get("recalls", rid) if rid else None
     turn = recall["turn_id"] if recall else case["turn_id"]
     row = store.get("turns_redacted", turn) or {}
-    log = [a for a in store.select("activity_log", {"subject": case["case_id"]}, order="time asc") if a["action"] in ("case.opened", "case.reopened") and a["detail"].get("turn_id")]
-
-    def looked_at(finding):         # the question the case was about when this was found
-        before = [a for a in log if a["time"] <= (finding.get("created_at") or "9")] or log[:1]
-        return store.get("turns_redacted", before[-1]["detail"]["turn_id"] if before else case["turn_id"])["time"]
     earlier = store.select("fixes", {"case_id": case["related_cases"][0]}) if (case["note"] or "").startswith("known pattern") and case["related_cases"] else []
     return Case(verdicts[-1] if verdicts else None, store.select("findings", {"case_id": fix["case_id"]}), [f for f in store.select("fixes", {"case_id": fix["case_id"]}) if f["fix_id"] != fix["fix_id"]],
-                (store.get("signals", turn) or {}).get("thumb"), row.get("question"), recall, earlier, row.get("time"), row.get("cited_assets"), looked_at)
+                (store.get("signals", turn) or {}).get("thumb"), row.get("question"), recall, earlier)

@@ -65,7 +65,17 @@ there. Before a text leaves, it is read again against the store: a sentence that
 is not on the list, or that has stopped being true, holds it back.
 
 - A reply waits until every correction it speaks of has been sent, and is then
-  written again from what was really sent.
+  written again from what was really sent. When the case is opened again for
+  somebody else's question, a reply that has not left yet is withdrawn.
+- A recall notice goes to somebody who asked at another time than the case did.
+  So it never repeats how late a table was for the case, and says what went wrong
+  "with a question like yours".
+- "The owner of the data has been told" is said once an incident has gone out for
+  every table that was found wrong. Each table gets an incident of its own.
+- A definition page names a table as the wrong one only where the evidence names
+  it. What the answer only cites is said to be cited. A certified table is never
+  named as the wrong one. When the evidence shows that the answer came from the
+  certified table already, the page says so and carries no change.
 - The certified figure is in a reply only when it was established that everybody
   may see the tables. Otherwise the reply says that it is left out, and why.
 - Every correction carries its change as typed fields as well, for example
