@@ -1,7 +1,7 @@
 """What the watch says about a shipped fix, against worlds where the truth is known (criterion 10)."""
 import pytest
 
-from core import effect, fixes, learning, util
+from core import effect, fixes, util
 from tests.decision.worlds import DEEP, Shop, at_most, note, size
 
 
@@ -30,6 +30,17 @@ def test_silence_after_a_fix_is_always_inconclusive(cfg, monkeypatch):
 def test_without_a_comparison_group_nothing_is_claimed(cfg, monkeypatch):
     out = _play(cfg, monkeypatch, 10, 4_000_000, effect_of_fix=lambda p: 0.02, control=False)
     assert all(o["helped"] is None and o["compared_with"] is None for o in out)
+
+
+def test_people_who_only_complain_do_not_make_a_fix_useless(monkeypatch, cfg):
+    """300 complaints and no approval on both sides: the share that failed cannot show what the fix did."""
+    monkeypatch.setattr(fixes, "_counts", lambda store, turns, sent: next(sides))
+    monkeypatch.setattr(fixes, "_region", lambda store, case: {"own"})
+    sides = iter([((300, 300), (300, 300), 0), ((300, 900), (300, 900), 0)] * 2)
+    nothing = type("Empty", (), {"select": lambda *a, **k: []})()
+    fix, case = {"handed_off_at": util.ago(days=14)}, {"case_id": "c", "turn_id": "t", "turn_ids": ["t"], "pattern_key": "own", "domain": "claims"}
+    out = fixes._measure(nothing, cfg, fix, case, [], look=2)
+    assert effect.fix_effect((300, 300), (300, 300), (300, 900), (300, 900))["no_use"] and out["helped"] is None and "only complained" in out["note"]
 
 
 @pytest.mark.parametrize("volume,react,least", [(1, 0.3, 0.0), (3, 0.3, 0.4), (8, 0.5, 0.9)])
