@@ -29,16 +29,17 @@ def _cases(store, ids: set[str]) -> dict[str, dict]:
 
 
 def _group(row: dict) -> str | None:
-    """Which fixes may be decided together: the same type, verdict, cause, assets and proof. None where one is always read by itself."""
-    if row["type"] in ALONE:
+    """Which fixes may be decided together: the same type, verdict, cause, assets, target and proof. None where one is always
+    read by itself, and where the asset is not known: two refusals that both name no table are not about the same one."""
+    if row["type"] in ALONE or not row["assets"]:
         return None
-    return hashlib.sha256("|".join(map(str, (row["type"], row["verdict"], row["cause"], sorted(row["assets"]), row["proof"]))).encode()).hexdigest()[:12]
+    return hashlib.sha256("|".join(map(str, (row["type"], row["verdict"], row["cause"], sorted(row["assets"]), row["target"], row["proof"]))).encode()).hexdigest()[:12]
 
 
 def short(store, cfg, name: str) -> list[dict]:
     """Every fix of one list, in short: what it is filtered, grouped and ordered by."""
     where = LISTS[name]
-    fixes = store.select("fixes", where, columns=["fix_id", "case_id", "type", "state", "cause", "created_at", "decided_at"])
+    fixes = store.select("fixes", where, columns=["fix_id", "case_id", "type", "target", "state", "cause", "created_at", "decided_at"])
     proofs = {f["fix_id"]: (f["proof"] or {}).get("status") for f in store.select("fixes", {**where, "type": ("in", list(approvals.PROVABLE))}, columns=["fix_id", "proof"])}
     cases = _cases(store, {f["case_id"] for f in fixes})
     # Due from the moment it came to the desk: a reply is written long before, and waits for its corrections.

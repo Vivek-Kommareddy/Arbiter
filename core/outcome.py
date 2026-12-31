@@ -69,12 +69,12 @@ def say(name: str, fixes: list[dict] = ()) -> tuple[str, str | None]:
     return sentence, then
 
 
-def recalled(recall: dict, everyone: bool) -> tuple[float | None, str]:
-    """(the corrected figure where it may be shown, the sentence beside it) for an answer that was taken back."""
-    value, why = recall.get("corrected_value"), recall.get("reason") or ("corrected" if recall.get("corrected_value") is not None else "unknown")
-    start = "The table behind this answer was out of date." if why == "source_was_stale" else "This answer was wrong."
-    if value is None:
-        return None, f"{start} The corrected figure is not known yet: ask the question again before you use it."
-    if not everyone:
-        return None, f"{start} The certified figure is not shown here, because it was not established that everybody may see it."
-    return value, f"{start} The certified figure is {truth.num(value)}."
+TAKEN_BACK = ("taken_back_stale", "taken_back_wrong", "taken_back_data", "taken_back_unknown", "taken_back_figure", "taken_back_withheld")
+
+
+def recalled(recall: dict, findings: list[dict]) -> tuple[float | None, str]:
+    """(the corrected figure where it may be shown, the sentences beside it) for an answer that was taken back. "Wrong" is said
+    only where a check gave another figure. `findings` say who may see it."""
+    f, value = {"recall": recall, "findings": findings}, recall.get("corrected_value")
+    said = truth.compose(TAKEN_BACK, f)
+    return (value if truth.sees_all(f) else None), said + ("" if value is not None else " " + truth.CLAIMS["ask_again_later"].text)

@@ -236,7 +236,7 @@ def still_wrong(turn_id: str, body: StillWrong, user=Depends(current_user)):
     try:
         entry = views.still_wrong(_main().STORE, user["person_hash"], turn_id, body.about, body.direction, body.expected_value)
     except ValueError as exc:
-        raise HTTPException(409, str(exc)) from None
+        raise HTTPException(400 if isinstance(exc, views.NoFigure) else 409, str(exc)) from None
     if entry is None:
         raise HTTPException(404, "No such question of yours.")
     return entry

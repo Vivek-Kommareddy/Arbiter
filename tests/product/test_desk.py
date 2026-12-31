@@ -21,10 +21,10 @@ def _queue(s, rng, n):
     """A desk of n waiting fixes, written straight: many share a priority and a time, so the order has ties to settle."""
     now = util.now()
     cases = [{"case_id": f"c{i}", "state": rng.choice(["prove", "prove", "learn"]), "turn_id": f"t{i}", "turn_ids": [f"t{i}"], "cause": rng.choice(["ai_wrong", "data_wrong"]), "sub_cause": rng.choice([None, "wrong_source"]),
-              "priority": rng.choice([None, 1.0, 2.0, 2.0, 5.5]), "assets": rng.choice([["a"], ["b"], ["a", "b"]]), "confidence": 0.9, "planted": False, "opened_at": util.iso(now)} for i in range(max(1, n // 2))]
+              "priority": rng.choice([None, 1.0, 2.0, 2.0, 5.5]), "assets": rng.choice([["a"], ["b"], ["a", "b"], []]), "confidence": 0.9, "planted": False, "opened_at": util.iso(now)} for i in range(max(1, n // 2))]
     times = [util.iso(now - timedelta(hours=h)) for h in (1, 30, 49, 100)]
     fixes = [{"fix_id": f"f{i:05d}", "case_id": rng.choice(cases)["case_id"], "type": rng.choice(["ontology_page", "data_incident", "reply", "recall_notice", "explanation"]), "state": "awaiting_approval", "draft": f"d{i}",
-              "title": "t", "target": "x", "created_at": rng.choice(times), "cause": None, "proof": rng.choice([None, {"status": "passed"}, {"status": "failed"}])} for i in range(n)]
+              "title": "t", "target": rng.choice(["x", "x", "y"]), "created_at": rng.choice(times), "cause": None, "proof": rng.choice([None, {"status": "passed"}, {"status": "failed"}])} for i in range(n)]
     s.insert("cases", cases)
     if fixes:
         s.insert("fixes", rng.sample(fixes, len(fixes)))        # the store hands ties back in no order one may lean on
@@ -32,10 +32,10 @@ def _queue(s, rng, n):
 
 
 def _alike(a, b, cases):
-    """Written from the plan: the same type, verdict (with its cause), assets and proof. Proof is only made for changes."""
+    """Written from the plan: the same type, verdict (with its cause), assets, target and proof. Proof is only made for changes. Assets nobody knows are not the same."""
     x, y, proof = cases[a["case_id"]], cases[b["case_id"]], lambda f: (f["proof"] or {}).get("status") if f["type"] == "ontology_page" else None
     return a["type"] == b["type"] and a["type"] not in ("recall_notice", "explanation") and all(x[k] == y[k] for k in ("cause",)) and (x["sub_cause"] or x["cause"]) == (y["sub_cause"] or y["cause"]) \
-        and sorted(x["assets"]) == sorted(y["assets"]) and proof(a) == proof(b)
+        and sorted(x["assets"]) == sorted(y["assets"]) != [] and a["target"] == b["target"] and proof(a) == proof(b)
 
 
 def test_nothing_on_a_desk_is_out_of_reach():
@@ -219,3 +219,24 @@ def test_assigning_and_delegating_move_work_and_no_right(api):
     assert api("POST", f"/delegations/{made['delegation_id']}/end", "approver", APP).json()["delegation"]["state"] == "ended"
     assert api("GET", "/desk/items?assignee=me", "reviewer", REV).json()["total"] == 0
     assert [a["action"] for a in api.store.select("activity_log", {"action": ("like", "delegation.%")}, order="time asc")] == ["delegation.made", "delegation.made", "delegation.ended"]
+
+
+def test_requests_about_different_tables_are_never_decided_together(make_world):
+    """Refused questions name no table on their case. Two requests for two tables stay two decisions, and so does a second
+    fix of a case that is about another table than the case itself."""
+    w = make_world(investigate=True)
+    s = w.store
+    asked = s.select("fixes", {"type": "access_request", "state": "awaiting_approval"}, order="fix_id asc")
+    assert len(asked) >= 2
+    s.update("fixes", {"fix_id": asked[1]["fix_id"]}, {"target": "Owner of main.hr.salaries (hr)", "title": "Request access to the asset: salaries"})
+    api = Api(s)
+    try:
+        for assets in ([], ["main.pharmacy.rx_fills"]):
+            for f in asked[:2]:
+                s.update("cases", {"case_id": f["case_id"]}, {"assets": assets})
+            rows = [r for r in api("GET", "/desk/items?page_size=200", "approver").json()["items"] if r["fix_id"] in {f["fix_id"] for f in asked[:2]}]
+            assert len(rows) == 2 and (rows[0]["group"] is None or rows[0]["group"] != rows[1]["group"])
+            got = api("POST", "/desk/decide-group", "approver", None, {"items": [{"fix_id": r["fix_id"], "digest": r["digest"]} for r in rows], "decision": "approved", "reason": WHY})
+            assert got.status_code == 400 and all(s.get("fixes", f["fix_id"])["state"] == "awaiting_approval" for f in asked[:2])
+    finally:
+        api.close()

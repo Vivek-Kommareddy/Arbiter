@@ -63,13 +63,11 @@ def called(cause: str | None) -> str:
     return CAUSE.get(name) or VERDICT.get(name) or W(name).capitalize()
 
 
-def num(v) -> str:
+def num(v, beside=None) -> str:
+    """A figure as every other text shows it (core/truth.py), so that the case page and the reply agree."""
     if v is None:
         return "a figure that is not on record"
-    v = float(v)
-    if abs(v) >= 1000 or v == int(v):
-        return f"{v:,.0f}"
-    return f"{v:,.2f}".rstrip("0").rstrip(".")
+    return truth.num(float(v), beside)
 
 
 # What a sentence cannot be said without. An older or half-filled finding is named as one instead of read out with holes in it.
@@ -85,7 +83,7 @@ def describe(f: dict) -> str:
     if any(v.get(k) in (None, "", []) for k in NEEDS.get(c, ())) or (c == "sql_diff" and v.get("kind") != "none" and not (v.get("expected") or v.get("found"))):
         return f"{W(c).capitalize()}: a part of what was found is not on record."
     if c == "answer_incorrect":
-        return f"Recomputed {num(v.get('verified_value'))} from the certified route; the answer said {num(v.get('answer_value'))}" + \
+        return f"Recomputed {num(v.get('verified_value'), v.get('answer_value'))} from the certified route; the answer said {num(v.get('answer_value'), v.get('verified_value'))}" + \
                (f", {float(v['difference']):.0%} apart (tolerance {float(v.get('tolerance') or 0):.0%})." if v.get("difference") is not None else ".")
     if c == "answer_correct":
         return f"Recomputed {num(v.get('verified_value'))} from the certified route; the answer said {num(v.get('answer_value'))}. They agree."
@@ -117,7 +115,7 @@ def describe(f: dict) -> str:
         return f"The answer varies from run to run: right in {v.get('passes', 0)} of {v.get('runs', 0)} runs" + \
                (f", between {num(v['low'])} and {num(v['high'])}." if v.get("low") is not None and v.get("high") is not None else ".")
     if c == "source_unhealthy":
-        hours = f"{num(v['age_hours'])} hours" if v.get("age_hours") is not None else None
+        hours = f"{truth.hours(v['age_hours'])} hours" if v.get("age_hours") is not None else None
         what = {"freshness": f"is stale: last loaded {hours} before the answer" if hours else "had not been updated when the answer was given", "quality": "failed a quality check",
                 "changed_just_before": f"changed {hours or 'shortly'} before the answer",
                 "schema_change": "had its columns changed before the answer", "partial_load": "was only partly loaded", "null_spike": "holds far more empty values than usual",
@@ -127,7 +125,7 @@ def describe(f: dict) -> str:
     if c == "source_healthy":
         return f"Sources healthy at the time of the answer: {', '.join(v.get('assets') or [])}."
     if c == "source_changed":
-        return f"{v.get('asset')} was changed ({W(v.get('operation') or 'unknown')})" + (f" {num(v['hours_before'])} hours before the answer." if v.get("hours_before") is not None else " before the answer.")
+        return f"{v.get('asset')} was changed ({W(v.get('operation') or 'unknown')})" + (f" {truth.hours(v['hours_before'])} hours before the answer." if v.get("hours_before") is not None else " before the answer.")
     if c == "source_unknown":
         return f"The state of {v.get('asset')} is not known: " + {"no_history": "it keeps no history", "no_access": "Arbiter may not read its history", "not_a_table": "it is not a table",
                                                                   "unreachable": "it did not answer"}.get(v.get("reason"), "no reason given") + "."
@@ -161,7 +159,7 @@ def describe(f: dict) -> str:
     if c == "visibility_unknown":
         return "Whether a policy limits what a person sees in the cited tables is not known."
     if c == "minimal_repair":
-        return (f"Changing only the {W(v.get('clause'))} gives {num(v.get('value'))}, " + ("the certified figure" if v.get("matches") else f"not the certified {num(v.get('target'))}")
+        return (f"Changing only the {W(v.get('clause'))} gives {num(v.get('value'), v.get('target'))}, " + ("the certified figure" if v.get("matches") else f"not the certified {num(v.get('target'), v.get('value'))}")
                 + (f". {v['alternatives']} different changes fit, so this names no cause." if (v.get("alternatives") or 0) > 1 else "."))
     if c == "no_single_repair":
         return f"No single change to the query gives the certified figure ({v.get('tried', 0)} tried)."
@@ -216,8 +214,8 @@ def trial(v: dict) -> str:
                 "inconclusive": f"Without {v.get('subject')} the answer came right once and did not repeat{votes}: not counted."}.get(out, f"{v.get('subject')} was taken away{votes}.")
     if name in ("window_match", "metric_match"):
         what = "period" if name == "window_match" else "metric"
-        return (f"The wrong figure {num(v.get('compared_with'))} equals the right figure for another {what} ({v.get('subject')}: {num(v.get('value'))})." if out == "supports"
-                else f"Not the figure for {v.get('subject')} ({num(v.get('value'))} against {num(v.get('compared_with'))}).")
+        return (f"The wrong figure {num(v.get('compared_with'), v.get('value'))} equals the right figure for another {what} ({v.get('subject')}: {num(v.get('value'), v.get('compared_with'))})." if out == "supports"
+                else f"Not the figure for {v.get('subject')} ({num(v.get('value'), v.get('compared_with'))} against {num(v.get('compared_with'), v.get('value'))}).")
     if name == "sql_forensics":
         return f"The statement departs from the certified route at {v.get('subject')}." if out == "supports" else "The statement follows the certified route."
     if name == "source_health":
@@ -227,9 +225,9 @@ def trial(v: dict) -> str:
     if name == "status":
         return f"The turn failed outright: {W(v.get('points_to'))}."
     if name == "clause_repair":
-        return f"Changing only the {W(v.get('subject'))} gives {num(v.get('value'))} against {num(v.get('compared_with'))}" + (": that explains the gap." if out == "supports" else ".")
+        return f"Changing only the {W(v.get('subject'))} gives {num(v.get('value'), v.get('compared_with'))} against {num(v.get('compared_with'), v.get('value'))}" + (": that explains the gap." if out == "supports" else ".")
     if name == "value_as_of":
-        return f"On {v.get('subject')} as it stood at the time the figure is {num(v.get('value'))}, against {num(v.get('compared_with'))}."
+        return f"On {v.get('subject')} as it stood at the time the figure is {num(v.get('value'), v.get('compared_with'))}, against {num(v.get('compared_with'), v.get('value'))}."
     if name == "rate_comparison":
         return f"Without {v.get('subject')}, {passed or 0} of {runs or 0} runs are right" + {"supports": ": more often than with it.", "refutes": ": no more often than with it."}.get(out, ": too close to call.")
     if name == "ambiguity":

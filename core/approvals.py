@@ -323,14 +323,17 @@ def may_leave(store, fix: dict) -> str | None:
     shown, now = row["shown"] or {}, current_verdict(store, fix["case_id"]) or {}
     if fix["type"] == "recall_notice" and shown.get("verdict") and (shown["verdict"], shown.get("sub_cause")) != (now.get("verdict"), now.get("sub_cause")):
         return "the verdict was corrected after it was approved, and the notice names the cause"
-    if fix["type"] in ("reply", "explanation", "recall_notice") and truth.check(fix["draft"], facts(store, fix)) is False:
+    if fix["type"] in TELLING and truth.check(fix["draft"], truth.facts(store, fix)) is False:
         return "what it says is not true now"
     return None
 
 
 def overtaken(store, fix: dict) -> str | None:
     """Why an approved fix has nothing left to say, or None: the case has another verdict than the one it was approved
-    under, or the fix a reply reports was taken back. It is withdrawn; nobody has to read it again."""
+    under, the fix a reply reports was taken back, or the case was opened again for somebody else's question since the text
+    was written. It is withdrawn; nobody has to read it again."""
+    if fix["type"] in TELLING and fix["type"] != "recall_notice" and fix["created_at"] < ((store.get("cases", fix["case_id"]) or {}).get("reopened_at") or ""):
+        return "the case was opened again after it was written"
     shown = (store.get("approvals", fix["decision_token"]) or {}).get("shown") or {} if fix.get("decision_token") else {}
     if shown.get("verdict"):
         now = current_verdict(store, fix["case_id"]) or {}

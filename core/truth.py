@@ -12,9 +12,12 @@ What it rests on: the findings and the verdict on record. It cannot tell whether
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from typing import Callable
+
+from core import util
 
 
 SENT = ("handed_off", "watching", "confirmed")          # the states of a fix that has left and was not taken back
@@ -23,9 +26,25 @@ NO_ANSWER = ("access_gap", "tool_error")
 CORRECTIONS = ("ontology_page", "agent_instruction", "clarification_rule")
 
 
-def num(v) -> str:
-    """A figure as every text shows it."""
-    return f"{v:,.1f}" if abs(v) < 1000 and v != int(v) else f"{v:,.0f}"
+def num(v, beside=None) -> str:
+    """A figure as every text shows it: whole from a thousand on, and below that to four digits that count, so that 0.042
+    is not shown as 0.0. `beside` is the figure it is told apart from: two that differ are never shown as the same."""
+    v = v + 0.0
+    places = 0 if abs(v) >= 1000 or v == int(v) else max(2, 3 - math.floor(math.log10(abs(v))))
+    while beside is not None and v != beside and places < 15 and _to(v, places) == _to(beside, places):
+        places += 1
+    return _to(v, places)
+
+
+def _to(v, places: int) -> str:
+    said = f"{v:,.{places}f}"
+    said = said.rstrip("0").rstrip(".") if places else said
+    return "0" if said == "-0" else said
+
+
+def hours(v) -> str:
+    """A length of time in hours: whole from ten on. The minutes behind it are not worth reading."""
+    return f"{v:,.0f}" if v >= 9.95 else _to(v, 1)
 
 
 def quoted(question: str | None) -> str | None:
@@ -39,18 +58,39 @@ def facts(store, fix: dict) -> dict:
     """Everything the table below may rest on, for one draft."""
     from core import approvals, privacy
     case = store.get("cases", fix["case_id"]) or {}
-    turn_id, recall = case.get("turn_id"), None
+    turn_id, recall, asked = case.get("turn_id"), None, None
     if fix["type"] == "recall_notice":
         rid = (fix.get("undo") or {}).get("recall_id") or fix.get("handoff_ref")
         recall = store.get("recalls", rid) if rid else None
-        turn_id = (recall or {}).get("turn_id")
+        turn_id, asked = (recall or {}).get("turn_id"), _measured_for(store, case)
     turn = (store.get("turns", turn_id) or store.get("turns_redacted", turn_id)) if turn_id else None
     earlier = []
     if (case.get("note") or "").startswith("known pattern") and case.get("related_cases"):
         earlier = store.select("fixes", {"case_id": case["related_cases"][0]}, order="created_at asc")
     return {**approvals.facts(store, fix), "findings": store.select("findings", {"case_id": fix["case_id"]}, order="created_at asc"), "recall": recall,
-            "question": readable(privacy.stored_question(store, turn)) if turn else None, "asked_at": (turn or {}).get("time"),
+            "question": readable(privacy.stored_question(store, turn)) if turn else None, "asked_at": (turn or {}).get("time"), "cited": (turn or {}).get("cited_assets") or [], "measured_for": asked,
             "thumb": (store.get("signals", turn_id) or {}).get("thumb") if turn_id else None, "earlier": earlier}
+
+
+def about(case: dict, entries: list[dict], at: str | None) -> str | None:
+    """Whose question a text or a finding of this moment was about. A case is about one question at a time: the one that
+    opened it, or the one that opened it again. `entries` are its log entries for both, oldest first."""
+    turn = None
+    for a in entries:
+        if (a["time"] or "") <= (at or "") or turn is None:
+            turn = (a["detail"] or {}).get("turn_id") or turn
+    return turn if entries and turn else case.get("turn_id")
+
+
+def _measured_for(store, case: dict) -> list[tuple]:
+    """When the questions were asked that the case was about, each with the moment from which it was: [(from, asked)]. How
+    late a table was is measured for that question, and somebody else asked at another time."""
+    log = store.select("activity_log", {"action": "case.reopened", "subject": case["case_id"]}, order="time asc", columns=["time", "detail"]) if case.get("reopened") else []
+    log = [a for a in log if (a["detail"] or {}).get("turn_id")]
+    first = store.select("activity_log", {"action": "case.opened", "subject": case["case_id"]}, order="time asc", limit=1, columns=["time", "detail"]) if log else []
+    turns = [("", ((first[0]["detail"] if first else None) or {}).get("turn_id") if log else case.get("turn_id")), *((a["time"], a["detail"]["turn_id"]) for a in log)]
+    times = {t["turn_id"]: t["time"] for table in ("turns_redacted", "turns") for t in store.select(table, {"turn_id": ("in", sorted({t for _, t in turns if t}))}, columns=["turn_id", "time"])}
+    return [(since, times.get(t)) for since, t in turns]
 
 
 def readable(question: str | None) -> str | None:
@@ -105,15 +145,41 @@ def _sent(f, *types: str, rows: str = "fixes") -> list[dict]:
 
 
 def _sick(f, check: str) -> list[dict]:
-    return [v for v in _found(f, "source_unhealthy") if v.get("check") == check and v.get("material") != "no"]
+    """The tables that failed this check, each with its `age` in hours at the moment this very person asked. A recall goes to
+    somebody who asked at another time than the case did: only tables their own answer read count, and an age that does not
+    follow from what was measured is None. A table that was late when the case was asked had brought nothing new since its
+    last load, so its age is known back to that load, and not after."""
+    out = []
+    for x in _need(f, "findings"):
+        v = x["value"] or {}
+        if x["claim"] != "source_unhealthy" or v.get("check") != check or v.get("material") == "no":
+            continue
+        age = v.get("age_hours")
+        if f.get("recall"):
+            if not {v.get("asset"), v.get("cited")} & set(_need(f, "cited")):
+                continue
+            then = next((asked for since, asked in reversed(_need(f, "measured_for") or []) if since <= (x.get("created_at") or "9")), None)
+            apart = (util.parse_ts(then) - util.parse_ts(f["asked_at"])).total_seconds() / 3600 if then and f["asked_at"] else None
+            age = None if age is None or apart is None or (apart < 0 and check == "freshness") or age <= apart else age - apart
+        out.append({**v, "age": age})
+    return out
+
+
+def _hours(rows: list[dict]) -> list[dict]:
+    return [{"n": hours(v["age"])} for v in rows if v["age"] is not None and v["age"] >= 0.05]
 
 
 def _yes(on) -> list[dict]:
     return [{}] if on else []
 
 
-def _figures(values) -> list[str]:
-    return [num(v) for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+def _is(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _figures(pairs) -> list[str]:
+    """Each figure as it is shown beside the one it is told apart from."""
+    return [num(v, other if _is(other) else None) for v, other in pairs if _is(v)]
 
 
 # ---- the table -------------------------------------------------------------------------------------------------------
@@ -151,6 +217,8 @@ CAUSE_SAID = {
     "presentation_error": "The answer gave the figure in the wrong unit or scale.",
     "lost_context": "The answer did not keep what was set earlier in the conversation.",
 }
+LIKE_YOURS = {**{s: "With a question like yours, " + (text if text.startswith("Genie") else text[0].lower() + text[1:]).replace(" you asked for", " asked for") for s, text in CAUSE_SAID.items()},
+              "should_have_asked": "A question like yours fits more than one certified figure, and Genie One should have asked which one was meant."}
 SENT_SAID = {
     "ontology_page": ("A correction to the definition page has been sent to the people who keep it.", "The correction to the definition page has not been sent, or was taken back."),
     "agent_instruction": ("A correction to the instructions of the agent has been sent to its owner.", "The correction to the agent's instructions has not been sent, or was taken back."),
@@ -160,10 +228,18 @@ SENT_SAID = {
 }
 
 
+def _every_table(f, sent: list[dict]) -> bool:
+    """Whether each table that was found wrong is named in an incident that went out. "The owner of the data has been told"
+    would not be true while the owner of a second table has heard nothing."""
+    tables = {v.get("asset") for check in ("freshness", "quality", "changed_just_before") for v in _sick(f, check)} - {None, ""}
+    return len(tables) < 2 or all(any(str(x.get("title") or "").endswith(f": {t}") for x in sent) for t in tables)
+
+
 def _told(f, team: bool) -> list[dict]:
     """The incident went out. One for a tool that stopped goes to the platform team, every other one to the owner of the data."""
     tool = lambda x: str(x.get("cause") or "").split(":")[-1] == "tool_error" or (not x.get("cause") and _verdict(f).get("sub_cause") == "tool_error")      # noqa: E731
-    return _yes([x for x in _sent(f, "data_incident") if tool(x) == team])
+    sent = [x for x in _sent(f, "data_incident") if tool(x) == team]
+    return _yes(sent and (team or _every_table(f, sent)))
 
 
 def _proved(f) -> list[dict]:
@@ -178,7 +254,7 @@ def _earlier(f) -> list[dict]:
 
 def _corrected(f) -> list[dict]:
     r = _recall(f)
-    return [{"n": n} for n in _figures([r.get("corrected_value")])] if sees_all(f) else []
+    return [{"n": n} for n in _figures([(r.get("corrected_value"), r.get("wrong_value"))])] if sees_all(f) else []
 
 
 CLAIMS: dict[str, Claim] = {
@@ -190,8 +266,8 @@ CLAIMS: dict[str, Claim] = {
     # the answer was wrong
     "answer_was_wrong": Claim("The answer was wrong.", lambda f: _yes(_says(f, "ai_wrong") and _verdict(f).get("sub_cause") not in (*NO_ANSWER, "should_have_asked")), "The verdict does not say that the answer was wrong."),
     **{"cause_" + s: Claim(text, _cause(s), "The verdict does not carry this cause.") for s, text in CAUSE_SAID.items()},
-    "answer_said": Claim("It said {n}.", lambda f: [{"n": n} for n in _figures(v.get("answer_value") for v in _found(f, "answer_incorrect"))], "No finding holds this figure as the answer that was given."),
-    "certified_figure": Claim("The certified figure is {n}.", lambda f: [{"n": n} for n in _figures(v.get("verified_value") for v in _found(f, "answer_incorrect" if _says(f, "ai_wrong") else "answer_correct"))]
+    "answer_said": Claim("It said {n}.", lambda f: [{"n": n} for n in _figures((v.get("answer_value"), v.get("verified_value")) for v in _found(f, "answer_incorrect"))], "No finding holds this figure as the answer that was given."),
+    "certified_figure": Claim("The certified figure is {n}.", lambda f: [{"n": n} for n in _figures((v.get("verified_value"), v.get("answer_value")) for v in _found(f, "answer_incorrect" if _says(f, "ai_wrong") else "answer_correct"))]
                               if sees_all(f) and not _says(f, "data_wrong") else [],
                               "This is not the figure that was checked, or it is not established that everybody may see it."),
     "figure_withheld": Claim("The certified figure is not shown here, because it was not established that everybody may see it.",
@@ -205,9 +281,10 @@ CLAIMS: dict[str, Claim] = {
     # the data was wrong
     "data_was_wrong": Claim("The data behind the answer was not right.", lambda f: _yes("data_wrong" in causes(_verdict(f))), "The verdict does not say that the data was wrong."),
     "answer_matched_table": Claim("The answer matched what the table held.", lambda f: _yes(_says(f, "data_wrong") and _found(f, "answer_correct") and not _found(f, "answer_incorrect")), "No check found that the answer matched the table."),
-    "table_late": Claim("One table had not been updated for {n} hours when you asked.", lambda f: [{"n": n} for n in _figures(v.get("age_hours") for v in _sick(f, "freshness"))], "No check found a table that was this late."),
+    "table_late": Claim("One table had not been updated for {n} hours when you asked.", lambda f: _hours(_sick(f, "freshness")), "No check found a table that was this late when this person asked."),
+    "table_out_of_date": Claim("One table was out of date when you asked.", lambda f: _yes(_recall(f).get("reason") == "source_was_stale" if f.get("recall") else _sick(f, "freshness")), "No check found a table that was late when this person asked."),
     "table_failed_check": Claim("One table failed a quality check.", lambda f: _yes(_sick(f, "quality")), "No quality check failed."),
-    "table_changed": Claim("One table had changed {n} hours before you asked.", lambda f: [{"n": n} for n in _figures(v.get("age_hours") for v in _sick(f, "changed_just_before"))], "No check found a change at this time."),
+    "table_changed": Claim("One table had changed {n} hours before you asked.", lambda f: _hours(_sick(f, "changed_just_before")), "No check found a change at this time."),
     # the answer was right
     "figure_was_right": Claim("The figure was right.", lambda f: _yes(_says(f, "belief_wrong")), "The verdict does not say that the figure was right."),
     "recomputed": Claim("We calculated it again from the certified source and got the same result.", lambda f: _yes(_found(f, "answer_correct") and not _found(f, "answer_incorrect")), "No check that agreed with the answer is on record."),
@@ -221,14 +298,24 @@ CLAIMS: dict[str, Claim] = {
     "not_settled": Claim("We could not establish what went wrong.", lambda f: _yes(_says(f, "unresolved")), "The verdict names a cause."),
     "person_read": Claim("A person read the case.", lambda f: _yes(_verdict(f).get("reviewer")), "No person has reviewed this case."),
     # a recall
-    "recall_answer": Claim("An answer you received was wrong.", lambda f: _yes((_says(f, "ai_wrong") or _says(f, "data_wrong")) and _recall(f)), "The verdict does not say that the answer was wrong, or no recall belongs to this notice."),
+    "recall_answer": Claim("An answer you received was wrong.", lambda f: _yes((_says(f, "ai_wrong") or _says(f, "data_wrong")) and _recall(f).get("corrected_value") is not None), "Nobody found that this answer was wrong, or no recall belongs to this notice."),
     "recall_data": Claim("An answer you received was read from data that was not right.", lambda f: _yes(_says(f, "data_wrong") and _recall(f)), "The verdict does not say that the data was wrong, or no recall belongs to this notice."),
     "recall_question": Claim("Your question: {q}.", lambda f: [{"q": quoted(_need(f, "question"))}] if _need(f, "question") else [], "This person asked something else."),
-    "recall_said": Claim("The answer you received: {n}.", lambda f: [{"n": n} for n in _figures([_recall(f).get("wrong_value")])], "The recall holds another figure."),
+    "recall_said": Claim("The answer you received: {n}.", lambda f: [{"n": n} for n in _figures([(_recall(f).get("wrong_value"), _recall(f).get("corrected_value"))])], "The recall holds another figure."),
     "recall_figure": Claim("Corrected figure: {n}.", _corrected, "The recall holds another figure, or it is not established that everybody may see it."),
     "recall_no_figure": Claim("Corrected figure: not known yet.", lambda f: _yes(_recall(f) and _recall(f).get("corrected_value") is None), "The recall holds a corrected figure."),
     "recall_figure_withheld": Claim("Corrected figure: not shown here, because it was not established that everybody may see it.",
                                     lambda f: _yes(_recall(f).get("corrected_value") is not None and not sees_all(f)), "The figure may be shown, or there is none."),
+    # what went wrong is known of the question the case is about. This person's answer was found wrong, not examined
+    **{"like_" + s: Claim(text, lambda f, s=s: _yes(_says(f, "ai_wrong") and s in causes(_verdict(f))), "The verdict does not carry this cause.") for s, text in LIKE_YOURS.items()},
+    # the same recall under My feedback
+    "taken_back_wrong": Claim("This answer was wrong.", lambda f: _yes(_recall(f).get("corrected_value") is not None), "Nobody found that this answer was wrong."),
+    "taken_back_stale": Claim("The table behind this answer was out of date.", lambda f: _yes(_recall(f).get("reason") == "source_was_stale"), "No check found that the table was late."),
+    "taken_back_data": Claim("This answer was read from data that was not right.", lambda f: _yes(_recall(f) and _recall(f).get("corrected_value") is None and _recall(f).get("reason") != "source_was_stale"), "This answer was taken back for another reason."),
+    "taken_back_unknown": Claim("Whether the figure itself was wrong is not known.", lambda f: _yes(_recall(f) and _recall(f).get("corrected_value") is None), "A corrected figure is on record."),
+    "taken_back_withheld": Claim("The certified figure is not shown beside it, because it was not established that everybody may see it.",
+                                 lambda f: _yes(_recall(f).get("corrected_value") is not None and not sees_all(f)), "The figure may be shown, or there is none."),
+    "taken_back_figure": Claim("The certified figure for it is {n}.", _corrected, "The recall holds another figure, or it is not established that everybody may see it."),
     # advice: it states nothing about the case
     "may_repeat": Claim("Until it is in place, the same question can go wrong in the same way.", None),
     "ask_again_later": Claim("Ask the question again before you use the figure.", None),
@@ -301,4 +388,4 @@ def compose(names: list, f: dict, sep: str = " ") -> str:
     return sep.join(s for n in names if (s := next((x for one in ([n] if isinstance(n, str) else n) if (x := sentence(one, f))), None)))
 
 
-__all__ = ["CLAIMS", "check", "compose", "facts", "num", "report", "sentence", "split"]
+__all__ = ["CLAIMS", "about", "check", "compose", "facts", "hours", "num", "report", "sentence", "split"]

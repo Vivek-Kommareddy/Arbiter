@@ -235,7 +235,7 @@ def recall_register(store, page: int = 1, page_size: int = 50, state: str | None
     cases = {c["case_id"]: c for c in store.select("cases", {"case_id": ("in", list(wanted))}, columns=["case_id", "cause"])} if wanted else {}
     qs = _questions(store, {r["turn_id"] for r in rows})
     out = [{**{k: r[k] for k in ("recall_id", "case_id", "impact_tier", "state", "wrong_value", "corrected_value", "reason", "signed_off_by", "notified_at", "acknowledged_at", "created_at")},
-            "sentence": outcome.recalled(r, True)[1],
+            "sentence": outcome.recalled(r, [{"claim": "visibility_full", "value": {}}])[1],
             "question": (qs.get(r["turn_id"]) or {}).get("question"), "team": privacy.safe_team(store, (qs.get(r["turn_id"]) or {}).get("team"), FLOOR),
             "answered_at": (qs.get(r["turn_id"]) or {}).get("time"), "cause": (cases.get(r["case_id"]) or {}).get("cause")} for r in rows]
     return {"recalls": out, "counts": dict(counts), "total": total, "page": page, "page_size": page_size, "pages": max(1, -(-total // page_size))}
@@ -365,16 +365,6 @@ def _some(ids, n: int = 500):
     return (ids[i:i + n] for i in range(0, len(ids), n))
 
 
-def _about(case: dict, entries: list[dict], at: str | None) -> str:
-    """Whose question a text was written about. A case is about one question at a time: the one that opened it, or the one
-    that opened it again. A text written before that is about somebody else's."""
-    turn = None
-    for a in entries:
-        if (a["time"] or "") <= (at or "") or turn is None:
-            turn = (a["detail"] or {}).get("turn_id") or turn
-    return turn if entries and turn else case["turn_id"]
-
-
 def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
     """What one person told Genie One and what became of it. It shows them their own words, the outcome and nothing about
     anybody else: a reply quotes the question it was written about, so it is given only to who asked that one."""
@@ -399,7 +389,7 @@ def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
         own, asked = [], False
         if c:
             own = [f for f in fixes[c["case_id"]] if (f["handed_off_at"] or f["created_at"] or "") >= (mine[tid]["time"] or "")] + [f for f in fixes.get(earlier.get(c["case_id"]), []) if f["type"] not in approvals.TELLING]
-            mine_too = [f for f in fixes[c["case_id"]] if f["type"] in ("reply", "explanation", "follow_up") and f["state"] in approvals.DONE and _about(c, log[c["case_id"], False], f["created_at"]) == tid]
+            mine_too = [f for f in fixes[c["case_id"]] if f["type"] in ("reply", "explanation", "follow_up") and f["state"] in approvals.DONE and truth.about(c, log[c["case_id"], False], f["created_at"]) == tid]
             told = [f for f in mine_too if f["type"] != "follow_up"]
             said = [a for a in log[c["case_id"], True] if (a["detail"] or {}).get("turn_id") == tid]
             last = said[-1] if said else None
@@ -421,7 +411,7 @@ def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
             sees.setdefault(f["case_id"], []).append(f)
     recalls = []
     for r in back:
-        value, sentence = outcome.recalled(r, truth.sees_all({"findings": sees.get(r["case_id"], [])}))
+        value, sentence = outcome.recalled(r, sees.get(r["case_id"], []))
         recalls.append({**{k: r[k] for k in ("recall_id", "turn_id", "state", "reason", "wrong_value", "notified_at")}, "question": (asked_then.get(r["turn_id"]) or {}).get("question"),
                         "corrected_value": value, "sentence": sentence})
     return {"feedback": sorted(out, key=lambda r: (r["time"] or "", r["turn_id"]), reverse=True), "recalls": recalls, "about": list(ABOUT)}
@@ -430,10 +420,19 @@ def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
 ABOUT = ("period", "filter", "source", "definition", "figure", "unanswered")
 
 
+MOST = 1e15          # nobody expects a larger figure, and up to here every whole number is kept exactly
+
+
+class NoFigure(ValueError):
+    """What was given as a figure is none."""
+
+
 def still_wrong(store, person_hash: str, turn_id: str, about: str, direction: str | None, expected: float | None) -> dict | None:
     """Somebody says an outcome does not settle it. A closed case opens again, once for each time it was closed; an open one
     keeps what they said for whoever reads it. None when the question is not theirs."""
     from board import cases
+    if expected is not None and not abs(expected) <= MOST:       # not a number, or endless: the log would keep it for good, and no page that shows the entry could be read again
+        raise NoFigure("Give the figure you expected as a plain number.")
     now = next(iter(my_feedback(store, person_hash, turn_id)["feedback"]), None)
     if now is None:
         return None

@@ -254,7 +254,7 @@ def _prove(store, cfg, platform, case) -> bool:
     if all(f["state"] in approvals.DONE for f in primaries):
         for r in replies:
             if r["state"] == "drafted":
-                approvals.submit(store, cfg, platform, r["fix_id"])   # the reply waits until the fix has shipped
+                approvals.submit(store, cfg, platform, steward.refresh(store, r)["fix_id"])   # the reply waits until the fix has shipped, and says what was really sent
         replies = [store.get("fixes", r["fix_id"]) for r in replies]
         if all(r["state"] in approvals.TERMINAL for r in replies):
             set_state(store, case["case_id"], "close", ACTOR, was=case["state"])

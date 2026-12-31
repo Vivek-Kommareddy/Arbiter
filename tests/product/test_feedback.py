@@ -57,10 +57,53 @@ def test_every_state_verdict_and_fix_has_one_plain_status():
 
 @pytest.mark.parametrize("value,why,everyone", list(itertools.product((None, 0.0, 1234.5), ("corrected", "source_was_stale", "unknown", None), (True, False))))
 def test_a_recall_always_has_a_sentence_and_never_a_blank_figure(value, why, everyone):
-    shown, said = outcome.recalled({"corrected_value": value, "reason": why}, everyone)
+    """It says "wrong" only where a check gave another figure: taken back because the data was not right is not the same."""
+    f = {"recall": {"corrected_value": value, "reason": why}, "findings": [{"claim": "visibility_full" if everyone else "visibility_unknown", "value": {}}]}
+    shown, said = outcome.recalled(f["recall"], f["findings"])
     assert said and "None" not in said and shown == (value if everyone else None)
-    assert ("out of date" in said) == (why == "source_was_stale")
+    assert ("out of date" in said) == (why == "source_was_stale") and ("This answer was wrong." in said) == (value is not None)
+    assert ("data that was not right" in said) == (value is None and why != "source_was_stale") and ("is not known" in said) == (value is None)
     assert (truth.num(value) in said if shown is not None else "is not" in said)
+    assert all(r["claim"] and r["true"] is not False for r in truth.report(said, f)), said          # from the closed table, like everything else that is said
+
+
+def test_an_answer_that_was_right_is_not_called_wrong_because_its_table_was_not(make_world):
+    """A failed quality check takes back every answer read from the table. Nobody found that the figures were wrong, and one of them was right."""
+    from core import recalls
+    w = make_world(investigate=True)
+    s = w.store
+    c = next(c for c, e, v in w.labelled() if v and v["verdict"] == "data_wrong")
+    s.delete("recalls", {"case_id": c["case_id"]})
+    for f in s.select("findings", {"case_id": c["case_id"], "claim": "source_unhealthy"}):
+        s.update("findings", {"finding_id": f["finding_id"]}, {"value": {"asset": f["value"]["asset"], "check": "quality"}})
+    out = recalls.sweep(s, w.cfg, w.platform, s.get("cases", c["case_id"]))
+    assert out and all(r["reason"] == "unknown" and r["corrected_value"] is None for r in out)
+    s.update("recalls", {"case_id": c["case_id"]}, {"state": "notified", "notified_at": util.iso()})
+    for r in out:
+        said = views.my_feedback(s, r["person_hash"])["recalls"][0]["sentence"]
+        assert "wrong." not in said.replace("Whether the figure itself was wrong is not known.", "") and said.startswith("This answer was read from data that was not right.")
+
+
+@pytest.mark.parametrize("figure", ["1e400", "-1e400", "1e300", "-1000000000000001", "NaN", "Infinity"])
+def test_a_figure_nobody_could_mean_is_refused_before_anything_is_written(figure):
+    """The log is never erased from. An endless number in it would close the audit page, Operations, the case and one's own page for good."""
+    from control.people import Api
+    s = stores.empty()
+    api = Api(s)
+    try:
+        me = api("GET", "/me", "none", "someone@example.invalid").json()
+        from core import privacy
+        who_am_i = privacy.hash_person("someone@example.invalid", api.main.BASE)
+        _person(s, "1", who_am_i)
+        _case(s, 1, ["t1"], "t1")
+        before = (s.count("activity_log"), s.get("cases", "case_1"))
+        got = api("POST", "/my-feedback/t1/still-wrong", "none", "someone@example.invalid", content='{"about":"figure","expected_value":%s}' % figure, headers={"content-type": "application/json"})
+        assert me and got.status_code == 400 and "plain number" in got.json()["detail"] and s.select("activity_log", {"action": "feedback.still_wrong"}) == [] and s.get("cases", "case_1") == before[1], got.text
+        for path, role in (("/my-feedback", "none"), ("/cases/case_1", "reviewer"), ("/audit", "admin"), ("/ops", "admin")):
+            assert api("GET", path, role, "someone@example.invalid" if role == "none" else None).status_code == 200, path
+        assert api("POST", "/my-feedback/t1/still-wrong", "none", "someone@example.invalid", {"about": "figure", "expected_value": -12.5}).status_code == 200
+    finally:
+        api.close()
 
 
 def _person(s, n, who, question="What was net revenue?", thumb="down", time=AT):
