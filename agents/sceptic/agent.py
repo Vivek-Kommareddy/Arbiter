@@ -132,7 +132,9 @@ class Sceptic(Agent):
             return None
         tol = ctx.cfg.threshold("judge_tolerance", 0.02)
         moved, usual = abs(late - mid), abs(mid - early)
-        return None if moved <= tol * abs(mid) else moved > 2 * usual
+        if moved <= tol * abs(mid) or usual > 2 * moved:
+            return None                  # it is not this change that moved it, and the one before may well have
+        return moved > 2 * usual
 
     def _repeat_baseline(self, ctx, lead, r, bench):
         wrong = ctx.first("answer_incorrect") or {}

@@ -45,7 +45,7 @@ class Hunter(Agent):
         seen = {ctx.case["pattern_key"]: "fail"}
         size = len(self.KINDS)
         for start in range(0, len(ordered), size):
-            if controls.reruns_allowed(ctx.store, cfg):
+            if start and controls.reruns_allowed(ctx.store, cfg):      # before the first round it was asked just above
                 break
             rounds += 1
             before = (frozenset(kinds), len(failing))

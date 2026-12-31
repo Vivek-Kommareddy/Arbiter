@@ -2,7 +2,7 @@
 
 **Question it answers:** Were the tables behind the answer sound?
 
-**What it does:** Checks the tables the figure was read from, and up to three levels of tables that feed its columns, as they were at the time of the answer. A table is blamed only when the figure itself moved between two versions of it; where no second version can be read the finding says `material: unknown`.
+**What it does:** Checks the tables the figure was read from, and up to three levels of tables that feed its columns, as they were at the time of the answer. A table is blamed (`material: yes`) only when two figures were compared: the one it gives now, and the one from before anything changed in the last day, whatever was written after the damage. A suspicion that no figure could test says `material: unknown` and stays below the review threshold, so a person looks. `complete` is false when a table could not be read or when more than twelve tables feed the answer.
 
 **Reads:** The turn's SQL and cited assets, table health, change history and lineage.
 

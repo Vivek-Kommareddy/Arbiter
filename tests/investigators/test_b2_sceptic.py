@@ -74,6 +74,14 @@ def test_of_two_unhealthy_tables_the_one_that_was_shown_to_move_the_figure_leads
     assert Sceptic._lead(scene(store, cfg, None, RIGHT, [right(), *sick])) == ("data_wrong", T)
 
 
+def test_damage_from_the_load_before_is_not_what_usually_happens(store, cfg):
+    """The table was damaged by one load and the next one corrected a little of the past. The small step after the big one clears nothing."""
+    late = [{**r, "net": r["net"] * 2.1} for r in rows()]
+    sick = ("lineage", "source_unhealthy", {"asset": T, "check": "changed_just_before", "material": "yes"}, 0.8)
+    versions = {T: [(AT - timedelta(hours=1), "data_load", late), (AT - timedelta(hours=5), "data_load", [{**r, "net": r["net"] * 2} for r in rows()]), (AT - timedelta(hours=29), "data_load", rows()), (AT - timedelta(hours=53), "data_load", rows())]}
+    assert verdicts(ran(Sceptic(), scene(store, cfg, None, RIGHT, [right(), sick], versions=versions))) == [("data_wrong", "value_as_of", "could_not_test")]
+
+
 def test_a_missing_definition_that_is_there_breaks_the_explanation(store, cfg):
     assert verdicts(ran(Sceptic(), scene(store, cfg, None, RIGHT * 0.6, [wrong(RIGHT * 0.6), blames("missing_knowledge")]))) == [("missing_knowledge", "definition", "broke")]
     _again(store)

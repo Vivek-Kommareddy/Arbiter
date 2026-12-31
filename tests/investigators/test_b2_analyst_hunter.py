@@ -156,6 +156,16 @@ def test_the_cap_holds_on_a_dear_platform(store, again):
     assert 3 <= region(ran(Hunter(), ctx))["tested"] <= 5
 
 
+def test_the_switch_is_looked_at_once_a_round_and_stops_the_next_one(store, again, monkeypatch):
+    from core import controls
+    looks, allowed = [], controls.reruns_allowed
+    monkeypatch.setattr(controls, "reruns_allowed", lambda *a: looks.append(1) or allowed(*a))
+    assert region(ran(Hunter(), scene(store, again, None, 7.0, [wrong(7.0, 100.0)], context=context(2), checker=lambda q: 100.0)))["rounds"] == len(looks) == 2
+    _again(store)
+    stop = lambda q: controls.set_stop(store, True, "somebody") or 100.0  # noqa: E731
+    assert region(ran(Hunter(), scene(store, again, None, 7.0, [wrong(7.0, 100.0)], context=context(2), checker=stop)))["rounds"] == 1
+
+
 def test_no_difference_of_identity_is_claimed_when_the_question_itself_fails_again(store, again):
     base = ("diagnoser", "experiment", {"name": "baseline", "outcome": "supports", "runs": 3, "passed": 0}, 0.9)
     for board, claimed in (([wrong(7.0, 100.0)], True), ([wrong(7.0, 100.0), base], False)):
