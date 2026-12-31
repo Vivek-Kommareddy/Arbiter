@@ -14,6 +14,8 @@ What the route has to say, or a part stays `cannot_tell`:
   - `joins` names the tables the certified figure joins: a table name, or {"table": name, "keys": [its columns], "on": [the
     figure's columns], "kind": "left", "optional": True}. `optional` is a lookup that may be joined or left out: every row has
     one match in it on that key, so it changes nothing.
+  - `base` is the table under a certified metric view, and `on_base` the same figure written on it. A statement is compared
+    with the side it reads: on the view it needs neither the view's joins nor the conditions the view adds by itself.
   - `unique_keys` lists what identifies a row, for the source as well: that a count of orders is a count of order ids.
   - The certified figure is one number. When it is a breakdown, `unknown` names `grain`.
 
@@ -23,7 +25,7 @@ that lets in too much is not called wrong, and the condition is not called too m
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 
 from core import periods, sqlshape
@@ -98,12 +100,23 @@ def _agree(figures: list[list[Part]]) -> list[Part]:
     return out
 
 
+def _side(v: Value, route: CertifiedRoute) -> CertifiedRoute:
+    """The route as a statement has to meet it that reads the certified view, or the table under it. A statement on some third
+    table is most like one on the table under it: it cannot count on what the view adds."""
+    if not route.base or not v.tables or any(_table(t, route.source) for t in v.tables):
+        return replace(route, joins=[]) if route.base and v.tables else route
+    if not any(_table(t, route.base) for t in v.tables):
+        return replace(route.on_base, source=route.source) if route.on_base else route
+    return route.on_base or replace(route, source=route.base, time_column=None, unknown=[*route.unknown, "measure", "aggregate", "filters"])
+
+
 def _figure(alts: list[Value], shape: QueryShape, route: CertifiedRoute, repeats: dict) -> list[Part]:
     if len(alts) > 1:
         # An unqualified column belongs to one of several tables. The route says its measure is a column of its source, and a
         # statement that ran cannot have it in two of them, so then it is that table's.
-        wanted, near = _measure(route), [v for v in alts if len(v.tables) == 1 and _table(v.tables[0], route.source) is True]
-        if len(near) == 1 and wanted and wanted[1] == alts[0].measure:
+        near = [v for v in alts if len(v.tables) == 1 and _table(v.tables[0], _side(v, route).source) is True]
+        wanted = _measure(_side(near[0], route)) if len(near) == 1 else None
+        if wanted and wanted[1] == alts[0].measure:
             alts = near
     if len(alts) == 1:
         return _value(alts[0], shape, route, repeats)
@@ -111,6 +124,7 @@ def _figure(alts: list[Value], shape: QueryShape, route: CertifiedRoute, repeats
 
 
 def _value(v: Value, shape: QueryShape, route: CertifiedRoute, repeats: dict) -> list[Part]:
+    route = _side(v, route)
     source = _source(v, route)
     if not v.tables and not v.refs:      # the figure comes from something that was not read, so nothing else was either
         return [Part(name, why=next(iter(v.unknown.values()), "not_read")) for name in PARTS[:-1]]

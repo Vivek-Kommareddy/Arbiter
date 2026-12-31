@@ -81,6 +81,7 @@ class Source:
     time: str | None = None         # the column a period is read from
     dates: bool = False             # that column holds dates, so no time zone is involved
     metric_view: bool = False
+    keys: list = field(default_factory=list)        # the columns that identify one row
 
 
 @dataclass
@@ -122,7 +123,8 @@ def sources(cfg) -> dict[str, Source]:
     for name, spec in (listed.items() if isinstance(listed, dict) else [(n, {}) for n in listed] if isinstance(listed, list) else []):
         spec = {"time": spec} if isinstance(spec, str) else spec if isinstance(spec, dict) else {}
         if is_table(name) and (spec.get("time") is None or is_column(spec.get("time"))):
-            out[name.lower()] = Source(name, spec.get("time"), spec.get("dates") is True)
+            keys = spec.get("keys") if isinstance(spec.get("keys"), list) else []
+            out[name.lower()] = Source(name, spec.get("time"), spec.get("dates") is True, keys=keys if all(is_column(k) for k in keys) else [])
     views = cfg.get("endpoints.verifier_metric_views") or {}
     for m in metrics(cfg).values():
         spec = views.get(m.name)
@@ -338,6 +340,8 @@ class View:
     joins: list | None = None
     unique_keys: dict = field(default_factory=dict)
     words: set = field(default_factory=set)             # every word in it: a column not here cannot touch a figure
+    columns: dict = field(default_factory=dict)         # dimension -> the column of `source` it is, or None when it is anything else
+    foreign: bool = False                               # a measure or the filter reads a joined table
 
 
 def call(expr) -> tuple | None:
@@ -372,15 +376,24 @@ def view(text: str | None) -> View | None:
     if not isinstance(doc, dict) or not is_table(doc.get("source")) or not isinstance(doc.get("measures"), list):
         return None
     v = View(doc["source"], filters=equalities(doc.get("filter")), joins=[], words=set(re.findall(r"\w+", text.lower())))
+    listed = [j["name"] for j in doc.get("joins") or [] if isinstance(j, dict) and isinstance(j.get("name"), str)]
+    elsewhere = re.compile(rf"\b(?:{'|'.join(map(re.escape, listed))})\.", re.I) if listed else None
+    foreign = lambda text: bool(elsewhere and elsewhere.search(str(text or "")))  # noqa: E731
     for m in doc["measures"]:
         if isinstance(m, dict) and is_column(m.get("name")):
             v.measures[m["name"]] = call(m.get("expr"))
+            v.foreign = v.foreign or foreign(m.get("expr"))
+    v.foreign = v.foreign or foreign(doc.get("filter"))
+    for d in doc.get("dimensions") or []:
+        if isinstance(d, dict) and is_column(d.get("name")):
+            m = re.fullmatch(r"(?:source\.)?`?([A-Za-z_]\w*)`?", str(d.get("expr") or "").strip())
+            v.columns[d["name"].lower()] = m.group(1) if m else None
     for j in doc.get("joins") or []:
         using = j.get("using") if isinstance(j, dict) else None
         if not (isinstance(j, dict) and is_table(j.get("source")) and isinstance(using, list) and using and all(is_column(c) for c in using)):
             v.joins = None          # a join written another way: the joins as a whole are not known
             break
-        v.joins.append({"table": j["source"], "on": {c: c for c in using}})
+        v.joins.append({"table": j["source"], "keys": list(using), "on": list(using), "kind": "left"})      # a metric view keeps the rows without a match (U44)
         if isinstance(j.get("rely"), dict) and j["rely"].get("at_most_one_match") is True:
             v.unique_keys[j["source"]] = list(using)
     return v
@@ -412,6 +425,7 @@ def certified(structured: dict) -> list[dict]:
                     "owner": group(item.get("owner")), "is_default": _first(item, "is_default", "default") is True,
                     "agent": _first(item, "agent") if is_agent(_first(item, "agent")) else None,
                     "filters": {k: v for k, v in filters.items()} if isinstance(filters, dict) and all(is_column(k) and _plain(v) for k, v in filters.items()) else None,
+                    "time_column": _first(item, "time_column", "date_column") if is_column(_first(item, "time_column", "date_column")) else None,
                     "unique_keys": {t: k for t, k in keys.items() if is_table(t) and isinstance(k, list) and k and all(is_column(c) for c in k)} if isinstance(keys, dict) else {}}
         said = {"source": source, "measure": measure, "aggregate": _first(item, "aggregate", "aggregation"), "agent": _first(item, "agent"), "filters": filters}
         found["unread"] = [n for n, v in said.items() if v not in (None, "", [], {}) and found[n] is None]     # said, and not understood: not the same as not said
@@ -423,9 +437,28 @@ def definition(d: dict) -> Definition:
     return Definition(d["id"], d["source"], d["measure"], d["aggregate"], d["owner"], d["is_default"])
 
 
-def route(slots: Slots, window: Interval | None, named: list[dict], shape: View | None) -> CertifiedRoute | None:
+def _beneath(r: CertifiedRoute, shape: View, own: dict | None) -> CertifiedRoute:
+    """The same figure on the table under the view: what the view calls a measure or a dimension as the column it is. What
+    is not a plain column there is unknown, and a statement on the table is then neither cleared nor accused for it."""
+    how = None if shape.foreign else shape.measures.get(r.measure)
+    column = lambda name: shape.columns.get(name.lower(), None if shape.columns else name) if name else None  # noqa: E731
+    out = CertifiedRoute(shape.source, how and how[1], how and how[0], r.window, dict(own or {}), r.segment, r.agent, r.joins, r.unique_keys, r.provenance, time_column=column(r.time_column))
+    lost = own is None or shape.foreign or "filters" in r.unknown
+    for name, value in r.filters.items():
+        at = column(name)
+        lost = lost or at is None or out.filters.get(at, value) != value
+        if at is not None:
+            out.filters.setdefault(at, value)
+    out.unknown = [n for n in r.unknown if n not in ("source", "measure", "aggregate", "filters")] + ([] if how else ["measure", "aggregate"]) + (["filters"] if lost else [])
+    return out
+
+
+def route(slots: Slots, window: Interval | None, named: list[dict], shape: View | None, listed: dict[str, Source] | None = None) -> CertifiedRoute | None:
     """One route from the configured metric, the ontology's default definition and the metric view behind it. Where two of
-    them disagree, or one says something that cannot be read, the field is unknown; nothing is preferred by guess."""
+    them disagree, or one says something that cannot be read, the field is unknown; nothing is preferred by guess.
+
+    `filters` are the conditions a statement on `source` has to carry. What a metric view applies by itself is not among
+    them: it is in `on_base`, where a statement on the table underneath has to carry it."""
     m = slots.metric
     default = named[0] if len(named) == 1 else next((d for d in named if d["is_default"]), None) if sum(d["is_default"] for d in named) == 1 else None
     if m is None and default is None:
@@ -450,6 +483,14 @@ def route(slots: Slots, window: Interval | None, named: list[dict], shape: View 
         known = known and shape.filters is not None
         r.joins, joins_known = list(shape.joins or []), shape.joins is not None
         r.unique_keys = {**shape.unique_keys, **r.unique_keys}
+        own = {k.lower(): v for k, v in (shape.filters or {}).items()}
+        r.filters = {k: v for k, v in r.filters.items() if own.get(k) != v or slots.segment and k == slots.segment[0].lower()}
+    r.time_column = agree(m and m.time, d.get("time_column"))
+    for t in (r.source, shape and shape.source, *(j["table"] for j in r.joins)):
+        if t and (keys := (listed or {}).get(t.lower())) and keys.keys:
+            r.unique_keys.setdefault(t, list(keys.keys))
     r.unknown = [n for n, missing in (("source", not r.source), ("measure", not r.measure), ("aggregate", not r.aggregate), ("window", window is None),
                                       ("filters", not known or bool(clash) or slots.unclear or bool(slots.left)), ("joins", not joins_known), ("agent", not r.agent)) if missing or n in d.get("unread", ())]
+    if shape and shape.source and r.source:
+        r.base, r.on_base = shape.source, _beneath(r, shape, None if shape.filters is None or clash else {k.lower(): v for k, v in shape.filters.items()})
     return r
