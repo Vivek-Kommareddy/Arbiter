@@ -1,16 +1,23 @@
 """The stop switch, safe mode, quiet hours and the spend cap."""
 from __future__ import annotations
 
-from core import util
+from core import privacy, util
 from core.log import activity, set_setting, setting
 
 
+def _held(value) -> bool:
+    """A stop holds unless its value is exactly false (or was never set): a damaged value stops, it never releases."""
+    if value is None or value == {}:
+        return False
+    return not isinstance(value, dict) or value.get("on", False) is not False
+
+
 def stopped(store) -> bool:
-    return bool((setting(store, "stop_switch", {}) or {}).get("on"))
+    return _held(setting(store, "stop_switch"))
 
 
 def safe_mode(store) -> bool:
-    return bool((setting(store, "safe_mode", {}) or {}).get("on"))
+    return _held(setting(store, "safe_mode"))
 
 
 def halted(store) -> bool:
@@ -19,12 +26,22 @@ def halted(store) -> bool:
 
 
 def set_stop(store, on: bool, by: str, reason: str = "") -> None:
-    set_setting(store, "stop_switch", {"on": bool(on), "by": by, "at": util.iso(), "reason": reason}, by)
+    """Press or release the stop switch. Who may do which is decided before this (core/duties.py): anyone on staff
+    may press it; releasing it takes a second admin."""
+    _yes_or_no(on)
+    reason = privacy.staff_text(store, "stop_switch", by, reason)
+    set_setting(store, "stop_switch", {"on": on, "by": by, "at": util.iso(), "reason": reason}, by)
     activity(store, by, "stop_switch.on" if on else "stop_switch.off", "", {"reason": reason})
 
 
+def _yes_or_no(value) -> None:
+    if value is not True and value is not False:
+        raise ValueError("this switch takes true or false and nothing else")
+
+
 def set_safe_mode(store, on: bool, by: str, reason: str = "") -> None:
-    set_setting(store, "safe_mode", {"on": bool(on), "by": by, "at": util.iso(), "reason": reason}, by)
+    _yes_or_no(on)
+    set_setting(store, "safe_mode", {"on": on, "by": by, "at": util.iso(), "reason": reason}, by)
 
 
 def reruns_allowed(store, cfg) -> str | None:

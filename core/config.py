@@ -88,7 +88,8 @@ class Config:
         return self.get("deployment.cloud", "azure")
 
     def flag(self, name: str) -> bool:
-        return bool(self.get(f"features.{name}", False))
+        """A switch is on only when its value is exactly true. The text "true", 1 or "false" switches nothing on."""
+        return self.get(f"features.{name}", False) is True
 
     def threshold(self, name: str, default: float = 0.0) -> float:
         return self.get(f"thresholds.{name}", default)

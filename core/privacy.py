@@ -388,15 +388,218 @@ def safe_team(store, team: str | None, minimum: int) -> str | None:
     return team if team_sizes(store).get(team, 0) >= minimum else "a small team"
 
 
+NOTE = re.compile(r"\bnote_[0-9a-f]{12}\b")
+ERASED, NOT_KEPT = "[erased]", "[this text is no longer kept]"
+MAX_NOTE = 4000
+
+
 def staff_text(store, subject: str, author: str, text: str) -> str:
-    """Keep what a person on staff typed. NOT BUILT YET: returns the text itself, which is stored where it is today.
-    Later it returns the id of a row in `staff_notes`, and `project` puts the text back for those who may read it."""
-    return text
+    """Keep what a person on staff typed, redacted, in the restricted table `staff_notes`. Returns the id of the note:
+    every other table and the log hold that id and never the words. Text that is already a note's id is left as it is."""
+    from core import util
+    text = (text or "").strip()
+    if not text or NOTE.fullmatch(text):
+        return text
+    note, kept = util.new_id("note"), (redact(text) or "")[:MAX_NOTE]
+    store.insert("staff_notes", {"note_id": note, "subject": subject or "", "author": author, "text": kept,
+                                 "digest": hashlib.sha256(kept.encode()).hexdigest(), "erased": False, "created_at": util.iso()})
+    return note
 
 
-def project(row: dict, viewer: str | None, cohort: int | None = None) -> dict:
-    """The row as this viewer may see it. NOT BUILT YET: the whole row, as today."""
-    return row
+def note_texts(store, ids) -> dict[str, str]:
+    ids = list(dict.fromkeys(ids))
+    found = {n["note_id"]: ERASED if n["erased"] else n["text"] or "" for n in store.select("staff_notes", {"note_id": ("in", ids)}, columns=["note_id", "text", "erased"])} if ids else {}
+    return {i: found.get(i, NOT_KEPT) for i in ids}
+
+
+def with_notes(store, value):
+    """A copy of `value` in which the id of a note is replaced by what the note says. For people on staff only."""
+    ids: list[str] = []
+    _strings(value, lambda s: ids.extend(NOTE.findall(s)) if "note_" in s else None)
+    return _fill(value, note_texts(store, ids)) if ids else value
+
+
+def _strings(value, see) -> None:
+    if isinstance(value, str):
+        see(value)
+    elif isinstance(value, dict):
+        for v in value.values():
+            _strings(v, see)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            _strings(v, see)
+
+
+def _fill(value, texts: dict[str, str]):
+    if isinstance(value, str):
+        return NOTE.sub(lambda m: texts.get(m.group(0), m.group(0)), value) if "note_" in value else value
+    if isinstance(value, dict):
+        return {k: _fill(v, texts) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_fill(v, texts) for v in value]
+    return value
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The privacy gate: every answer the app gives a person on staff passes here (app/backend/guard.py).
+#
+# A verdict says something about the person who asked. "You were mistaken" says it plainly. So for anyone but the
+# reviewer who is working the case, nothing shown beside a case may narrow the person down to fewer than five:
+#   - which team, channel, conversation and minute a question came from are never shown beside a case;
+#   - where fewer than five people had asked about a subject when the case was opened, its verdict is not shown either,
+#     whatever the verdict is. Hiding only one kind of verdict would tell which kind it was.
+# ---------------------------------------------------------------------------------------------------------------------
+WHO = ("team", "channel", "conversation_id", "person_hash")                 # what narrows a question down to a person
+WHEN = ("answered_at",)                                                     # and the minute it was asked
+SAYS = ("cause", "sub_cause", "verdict", "confidence", "priority", "rule", "posterior", "top", "payload", "text", "title", "label", "draft", "target", "type",
+        "note", "policy", "proof", "auto_checks", "patch", "decision", "hold", "deep", "reviewed", "detail", "message", "corrected_value", "wrong_value", "trials", "entropy")
+SAYS_LISTS = ("verdicts", "fixes", "findings", "evidence", "timeline", "recalls", "precedents", "messages", "beliefs", "lead", "deep_dive", "guard", "notes", "reruns")
+SMALL = "small_group"
+
+
+def _case_like(value: str) -> bool:
+    return value.startswith("case_")
+
+
+class Gate:
+    """What one viewer may see of an answer. Built per request; the counts behind it are kept for ten minutes."""
+
+    def __init__(self, store, viewer: dict | None, floor: int = 5):
+        self.store, self.viewer, self.floor = store, viewer or {}, max(1, int(floor))
+        self.roles = set(self.viewer.get("roles") or ())
+        self._cases: dict[str, dict] = {}
+        self._fix_case: dict[str, str] = {}
+
+    # -- who had asked about what, and when ------------------------------------------------------------------------
+    def _reached(self) -> tuple[dict[str, str], str | None]:
+        """For each subject, the moment the fifth different person had asked about it; and the same for everyone together."""
+        from core import util
+        at = util.now().timestamp()
+        hit = getattr(self.store, "_reached_floor", None)
+        if hit and hit[0] == self.floor and abs(at - hit[1]) < 600 and hit[2] == self.store.count("turns_redacted"):
+            return hit[3]
+        first: dict[str, dict[str, str]] = {}
+        everyone: dict[str, str] = {}
+        for t in self.store.select("turns_redacted", columns=["domain", "person_hash", "time"]):
+            if t["person_hash"] and t["time"]:
+                for seen in (first.setdefault(t["domain"] or "unknown", {}), everyone):
+                    seen[t["person_hash"]] = min(seen.get(t["person_hash"], t["time"]), t["time"])
+        fifth = lambda seen: sorted(seen.values())[self.floor - 1] if len(seen) >= self.floor else None    # noqa: E731
+        out = ({d: f for d, seen in first.items() if (f := fifth(seen))}, fifth(everyone))
+        try:
+            self.store._reached_floor = (self.floor, at, self.store.count("turns_redacted"), out)
+        except AttributeError:
+            pass
+        return out
+
+    def _load(self, ids) -> None:
+        ids = [i for i in dict.fromkeys(ids) if i and i not in self._cases]
+        if not ids:
+            return
+        rows = {c["case_id"]: c for c in self.store.select("cases", {"case_id": ("in", ids)}, columns=["case_id", "turn_id", "state", "cause", "domain", "opened_at"])}
+        turns = {t["turn_id"]: t for t in self.store.select("turns_redacted", {"turn_id": ("in", [c["turn_id"] for c in rows.values() if c["turn_id"]])},
+                                                            columns=["turn_id", "domain", "person_hash", "time"])} if rows else {}
+        reached, all_reached = self._reached()
+        waiting = {f["case_id"] for f in self.store.select("fixes", {"case_id": ("in", list(rows)), "state": ("in", ["awaiting_approval", "approved", "failed", "check_at_target"])},
+                                                           columns=["case_id"])} if self.roles & {"approver", "admin"} and rows else set()
+        looks = set((self.store.get("settings", "audit.queue") or {}).get("value") or []) if "reviewer" in self.roles else set()
+        for i in ids:
+            c = rows.get(i)
+            if c is None:
+                self._cases[i] = {"small": False, "reviewing": False, "deciding": False, "belief": False}
+                continue
+            t = turns.get(c["turn_id"])
+            own = str(c["turn_id"] or "").startswith(("sentinel_", "planted_"))        # Arbiter's own checks: nobody asked
+            since = reached.get(t["domain"] or "unknown") if t else all_reached
+            when = max(x for x in (c["opened_at"], (t or {}).get("time"), "") if x is not None)
+            self._cases[i] = {"small": not own and (since is None or when < since), "belief": c["cause"] == "belief_wrong",
+                              "reviewing": "reviewer" in self.roles and (c["state"] == "review" or i in looks), "deciding": i in waiting}
+
+    def small(self, case_id: str) -> bool:
+        """Whether this case's verdict is kept from this viewer because too few people had asked about its subject."""
+        self._load([case_id])
+        c = self._cases[case_id]
+        return c["small"] and not c["reviewing"] and not c["deciding"]
+
+    def closed_cases(self, where: dict | None = None) -> dict[str, dict]:
+        """Every case matching `where` whose verdict this viewer may not see, for lists and counts made from verdicts."""
+        rows = {c["case_id"]: c for c in self.store.select("cases", where, columns=["case_id", "cause", "opened_at", "planted"])}
+        self._load(rows)
+        return {i: c for i, c in rows.items() if self.small(i)}
+
+    # -- one answer -------------------------------------------------------------------------------------------------
+    def apply(self, answer, notes: bool = True):
+        """The answer as this viewer may read it: notes put back, and nothing that narrows a verdict down to a few people.
+        A file that leaves the app is made with `notes=False`: it carries the notes' ids and not what staff typed."""
+        answer = with_notes(self.store, answer) if notes else answer
+        cases, fixes = set(), set()
+
+        def ids(v, key=""):
+            if isinstance(v, dict):
+                for k, x in v.items():
+                    ids(x, k)
+            elif isinstance(v, (list, tuple)):
+                for x in v:
+                    ids(x, key)
+            elif isinstance(v, str) and len(v) < 80:
+                v = v.removeprefix("/cases/")
+                if _case_like(v):
+                    cases.add(v)
+                elif v.startswith("fix_"):
+                    fixes.add(v)
+        ids(answer)
+        new = [f for f in fixes if f not in self._fix_case]
+        if new:
+            self._fix_case.update({f["fix_id"]: f["case_id"] for f in self.store.select("fixes", {"fix_id": ("in", new)}, columns=["fix_id", "case_id"]) if f["case_id"]})
+        self._load(cases | set(self._fix_case.values()))
+        return self._walk(answer, None)
+
+    def _case_of(self, d: dict) -> str | None:
+        case = d.get("case")
+        for v in (d.get("case_id"), case.get("case_id") if isinstance(case, dict) else None, d.get("subject"), d.get("fix_id"), d.get("id"), str(d.get("to") or "").removeprefix("/cases/")):
+            if isinstance(v, str):
+                if v in self._cases:
+                    return v
+                if v in self._fix_case:
+                    return self._fix_case[v]
+        return None
+
+    def _walk(self, v, inside: str | None):
+        if isinstance(v, list):
+            return [self._walk(x, inside) for x in v]
+        if not isinstance(v, dict):
+            return v
+        case_id = self._case_of(v) or inside
+        c = self._cases.get(case_id) if case_id else None
+        out = {k: self._walk(x, case_id) for k, x in v.items()}
+        if c is None:
+            return out
+        if not c["reviewing"]:
+            for k in WHO:
+                if k in out:
+                    out[k] = None
+            for k in WHEN + (("time",) if "turn_id" in out and "question" in out else ()):
+                if isinstance(out.get(k), str):
+                    out[k] = None if c["belief"] else out[k][:10]
+        if c["small"] and not c["reviewing"] and not c["deciding"]:
+            for k in SAYS:
+                if k in out:
+                    out[k] = None
+            for k in SAYS_LISTS:
+                if out.get(k):
+                    out[k] = {} if isinstance(out[k], dict) else []
+            if "sub" in out:
+                out["sub"] = "withheld"
+            out["withheld"] = SMALL
+        return out
+
+
+def project(row: dict, viewer, cohort: int | None = None, floor: int = 5) -> dict:
+    """One row as this viewer may see it. With `cohort`, the number of different people it could be about: below the
+    floor, whatever narrows it down to a person is left out. Without it the row is about nobody and is returned whole."""
+    if cohort is None or cohort >= floor:
+        return row
+    return {k: (None if k in WHO or k in WHEN else v) for k, v in row.items()}
 
 
 def apply_floor(groups: list[dict], people_field: str, minimum: int) -> tuple[list[dict], int]:

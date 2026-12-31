@@ -13,10 +13,11 @@ def check(store, cfg) -> dict:
     cfg = effective(cfg, store)
     sheet = cfg.compliance()
     over = (store.get("settings", "compliance") or {"value": {}})["value"] if store is not None else {}
-    phi = bool(sheet.get("handles_phi", True))
+    phi = sheet.get("handles_phi", True) is not False
     rows, blocked = [], []
     for name, dep in (sheet.get("dependencies") or {}).items():
         cleared = (over.get("dependencies") or {}).get(name, dep.get("cleared"))
+        cleared = cleared if cleared is True or cleared is False else None      # anything but a plain yes or no is no answer
         flag = dep.get("feature_flag")
         on = cfg.flag(flag) if flag else True
         fallback = dep.get("fallback") if dep.get("fallback") not in (None, "none") else None
@@ -32,7 +33,7 @@ def check(store, cfg) -> dict:
     others = []
     for name, done in (sheet.get("other_checks") or {}).items():
         done = (over.get("other_checks") or {}).get(name, done)
-        others.append({"check": name, "done": bool(done)})
+        others.append({"check": name, "done": done is True})
     return {"cloud": cfg.cloud, "region": cfg.get("deployment.region"), "handles_phi": phi, "dependencies": rows, "other_checks": others,
             "reviewed_by": over.get("reviewed_by") or sheet.get("reviewed_by") or None, "reviewed_on": over.get("reviewed_on") or sheet.get("reviewed_on") or None,
             "recorded_by": over.get("recorded_by"), "recorded_at": over.get("recorded_at"),
