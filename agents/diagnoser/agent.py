@@ -193,7 +193,7 @@ class _Work:
         if asked_first:         # which metric was meant is the open question: its measure is no second fault
             moved = [c for c in moved if c not in ("measure", "aggregate")]
         kin = figures.kin(self.ctx, r)
-        if "measure" in moved and "measure" not in parts and "aggregate" in parts:
+        if "measure" in moved and "aggregate" in parts and ("measure" not in parts or r.counted()):
             moved = [c for c in moved if c != "measure"]        # counting rows instead of adding a column up: one change, to how it is worked out
         if kin == "certified" and {"measure", "aggregate"} & set(moved):
             self.whole = False                                  # another certified definition: not a wrong one, and no cause of its own
@@ -203,6 +203,9 @@ class _Work:
                 self.causes.append(Cause("wrong_aggregation", self.target))
         elif "aggregate" in moved:
             self.causes.append(Cause("wrong_aggregation", self.target))
+            if kin == "neighbour" and r.counted():              # and the count of rows is a metric of its own: two names fit, and the statement cannot say which
+                self.causes.append(Cause("wrong_metric_definition", self.target, basis="coincidence", confidence=0.65))
+                self.whole = False
         elif elsewhere or "source" in moved:       # a column of another table proves nothing by its name: one known to be another metric's is a hint
             if kin == "neighbour":
                 self.causes.append(Cause("wrong_metric_definition", self.target, basis="coincidence", confidence=0.65))

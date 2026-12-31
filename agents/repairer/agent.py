@@ -53,7 +53,7 @@ class Repairer(Agent):
 
     def _repairs(self, r, bench, answer: float, target: float, tol: float, ev: list) -> list[Finding]:
         changed, proven = r.changed(), r.differ()
-        what = ("aggregate", "measure") if "aggregate" in proven and "measure" not in proven else ("measure", "aggregate")      # the column and how it is added up are put right together
+        what = ("aggregate", "measure") if "aggregate" in proven and ("measure" not in proven or r.counted()) else ("measure", "aggregate")      # the column and how it is added up are put right together
         parts = [tuple(c for c in what if c in changed), *((c,) for c in changed if c not in what)]
         parts = [p for p in parts if p]
         worth = lambda some: bench.value(bench.mix([c for p in parts if p in some for c in p]))  # noqa: E731

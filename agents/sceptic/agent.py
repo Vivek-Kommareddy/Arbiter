@@ -115,12 +115,12 @@ class Sceptic(Agent):
     def _value_as_of(self, ctx, lead, r, bench) -> bool | None:
         """Did the figure move more across the change than it does from one ordinary version to the next?"""
         asset, now = lead[1], util.parse_ts(ctx.turn["time"])
-        events = sorted((util.parse_ts(e.at) for e in ctx.platform.history(asset, ctx.turn["time"]) or []), reverse=True)
+        events = sorted((util.parse_ts(e.at) for e in ctx.platform.history(asset, ctx.turn["time"]) or [] if e.operation != "metadata"), reverse=True)
         window = r.used.get("window") or r.certified.get("window")
         if len(events) < 3 or window is None or not sqldiff._table(asset, r.certified.get("source")):
             return None
         before, earlier = (events[k] - timedelta(minutes=1) for k in (0, 1))
-        end = min(window.end, earlier.date())
+        end = min(window.end, events[2].date())          # the days that were over when the earliest of the three versions was written
         if window.start >= end:
             return None
         closed = bench.mix([c for c in r.changed() if c != "window"], window=type(window)(window.start, end))

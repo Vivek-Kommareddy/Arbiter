@@ -42,7 +42,7 @@ def test_the_hunter_maps_a_region_with_three_runs_per_variant(stage3):
 def test_the_diagnoser_proves_the_cause_by_removing_access(stage3):
     case = stage3.case_for("D4")
     cause = next(f["value"] for f in stage3.store.select("findings", {"case_id": case["case_id"], "claim": "context_cause"}))
-    assert cause == {"sub_cause": "wrong_agent", "asset": "agent:finance_genie", "experiment": "access_removed"}
+    assert cause == {"sub_cause": "wrong_agent", "asset": "agent:finance_genie", "experiment": "access_removed", "basis": "experiment", "derived_from": "none"}
 
 
 def test_service_identity_difference_is_recorded(stage3):

@@ -51,6 +51,10 @@ class Reading:
         figure of another table can be asked for here."""
         return [c for c in CLAUSES if c != "source" and self._otherwise(self.used.get(c), self.certified.get(c))]
 
+    def counted(self) -> bool:
+        """The statement counts rows. It names no column, so it cannot be said to have added up the wrong one."""
+        return bool(self.value) and self.value.aggregate == "count" and self.value.measure == sqlshape.NONE
+
     def elsewhere(self) -> bool:
         """The figure was read from another table than the certified one, or that cannot be ruled out."""
         a, b = self.used.get("source"), self.certified.get("source")

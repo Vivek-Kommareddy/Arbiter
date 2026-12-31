@@ -155,26 +155,28 @@ class Lineage(Agent):
         now = ctx.turn["time"]
         if s.check == "freshness":
             return self._missing(bench, r, window, certified, util.parse_ts(now), s.hours)
-        before = self._before(ctx, s)
+        before, written = self._before(ctx, s)
         if not certified or before is None:
             return "unknown"
-        a, b = (self._figure(bench, r, self._closed(window, util.parse_ts(before)), at) for at in (before, now))
+        a, b = (self._figure(bench, r, self._closed(window, written), at) for at in (before, now))
         tol = ctx.cfg.threshold("judge_tolerance", 0.02)
         return "unknown" if b is None or a is None else "no" if figures.same(a, b, tol) else "yes"
 
     @staticmethod
-    def _before(ctx: Ctx, s: Suspect) -> str | None:
-        """A moment just before the change, when an earlier version is on record."""
+    def _before(ctx: Ctx, s: Suspect) -> tuple[str | None, object]:
+        """(a moment just before the change, when the version that was current then was written). None when no earlier version is on record."""
         at = util.parse_ts(ctx.turn["time"])
-        events = [util.parse_ts(e.at) for e in ctx.platform.history(s.asset, ctx.turn["time"]) or []]
+        found = ctx.platform.history(s.asset, ctx.turn["time"]) or []
+        events = [util.parse_ts(e.at) for e in found]
         hit = [t for t in events if s.operation is None or s.operation == "data_load" or abs((at - t).total_seconds() / 3600 - (s.hours or 0)) <= 1.0]
         if not hit or len(events) < 2:
-            return None
-        return util.iso(max(hit) - timedelta(minutes=1))
+            return None, None
+        written = [t for e, t in zip(found, events) if t < max(hit) and e.operation != "metadata"]
+        return util.iso(max(hit) - timedelta(minutes=1)), max(written, default=max(hit))
 
     @staticmethod
     def _closed(window: Interval | None, version) -> Interval | None:
-        """The part of the period that was over when this version was the current one: later days may still have been filling up."""
+        """The part of the period that was over when this version was written: it cannot hold the days after that, and that is no fault."""
         if window is None:
             return None
         end = min(window.end, version.date())

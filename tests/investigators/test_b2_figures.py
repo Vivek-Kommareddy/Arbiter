@@ -102,6 +102,7 @@ class Company(Platform):
 
     def asset_health(self, asset, at=None):
         self._call("asset_health", asset)
+        assert at == util.iso(AT), "health is asked for as it was when the answer was given"
         return self.health.get(asset, Health(True, True, 8.0, True) if asset in (T, OLD, FEED, LANDING, MEMO, LINES) else Health())
 
     def history(self, asset, until=None):

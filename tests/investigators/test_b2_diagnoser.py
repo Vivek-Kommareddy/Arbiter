@@ -50,6 +50,19 @@ def test_each_proven_difference_is_named_or_shown_as_an_observation_until_an_adm
     assert values(after, "context_cause")[0]["derived_from"] == "sql_forensics"
 
 
+def test_counting_rows_is_a_wrong_total_and_a_person_looks_when_that_count_is_a_metric_too(store, cfg):
+    """The certified figure counts buyers; the statement counts rows and names no column."""
+    approve(store, *ALL)
+    sql, told = f"SELECT COUNT(*) AS v FROM {T} AS o WHERE {WHERE}", total(rows(), spec(measure="*", aggregate="count"))
+    route = lambda *what: CertifiedRoute(T, *what, JULY, {"status": "paid", "region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")  # noqa: E731
+    buyers, right = route("buyer_id", "count_distinct"), total(rows(), spec(measure="buyer_id", aggregate="count_distinct"))
+    found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told, right)], route=buyers))
+    assert causes(found) == {("wrong_aggregation", "experiment")} and confidence(found)["wrong_aggregation"] >= 0.85
+    _again(store)
+    found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told, right)], route=buyers, others={"What was gross sales last month for north?": route("order_id", "count")}))
+    assert causes(found) == {("wrong_aggregation", "experiment"), ("wrong_metric_definition", "coincidence")} and max(confidence(found).values()) < 0.7
+
+
 def test_every_cause_is_posted_not_one(store, cfg):
     approve(store, *ALL)
     sql = f"SELECT SUM(o.gross) AS v FROM {T} AS o WHERE {WHERE.replace('2025-07', '2025-06').replace('2025-08', '2025-07').replace('north', 'west')}"
@@ -67,6 +80,13 @@ def test_half_a_story_never_closes_a_case(store, cfg):
 def test_a_figure_the_statement_does_not_account_for_lowers_every_cause(store, cfg):
     sql = STATEMENTS["the month before"][0]
     assert confidence(ran(Diagnoser(), scene(store, cfg, sql, 5.0, [wrong(5.0)])))["wrong_time_window"] < 0.7
+
+
+def test_a_statement_read_only_in_part_proves_nothing(store, cfg):
+    """The period is another one, and one condition calls a function nobody here knows."""
+    sql = STATEMENTS["the month before"][0] + " AND in_scope(o.region)"
+    found = ran(Diagnoser(), scene(store, cfg, sql, 5.0, [wrong(5.0)]))
+    assert not [v for v in values(found, "context_cause") if v["basis"] == "experiment"] and seen(found) == ["unclear_sql"]
 
 
 def test_a_difference_that_moves_nothing_is_no_cause(store, cfg):
@@ -254,6 +274,14 @@ def test_a_flaky_answer_is_blamed_on_a_table_at_most_one_time_in_twenty(suspects
         r = random.Random(f"{suspects}/{tenth}")
         blamed = sum(rates.compare(coin(r, tenth / 10, None, 0, [0]), names).named is not None for _ in range(RUNS))
         assert blamed <= 0.05 * RUNS + 3 * (0.05 * 0.95 * RUNS) ** 0.5 and blamed <= 0.05 * RUNS, (suspects, tenth, blamed / RUNS)
+
+
+def test_the_more_tables_are_looked_at_the_more_it_takes_to_blame_one():
+    """Four right answers in six without the table against none in six with it: enough for one suspect, not for five."""
+    def told(names):
+        runs = {None: iter([(0, 3)] * 3), "t0": iter([(3, 3), (2, 3), (2, 3)])}
+        return rates.compare(lambda s: next(runs[s]) if s in runs else (0, 3), names).named
+    assert told(["t0"]) == "t0" and told([f"t{k}" for k in range(5)]) is None
 
 
 def test_a_table_that_is_to_blame_is_found():

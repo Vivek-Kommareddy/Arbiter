@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 
 from agents.lineage.agent import Lineage
-from core.platform import Edge, Health, Unavailable
+from core.platform import CertifiedRoute, Edge, Health, Interval, Unavailable
 from test_b2_figures import AT, FEED, LANDING, MEMO, T, WHERE, ran, right, rows, scene, values
 
 GRAPHS = 2000 if os.environ.get("ARBITER_DEEP") else 150
@@ -55,6 +55,17 @@ def test_a_table_is_blamed_only_when_it_moved_the_figure(store, cfg, name):
 
 CHAIN = [Edge(FEED, T, ["net", "gross", "sold_on", "status"]), Edge(LANDING, FEED, None), Edge(MEMO, T, ["remark"])]
 STALE = Health(True, False, 24.0 * 25)
+
+
+def test_the_daily_load_of_a_month_still_running_is_no_change_of_it(store, cfg):
+    """This month so far: every load adds the day before. The days that were over by the load before are the same in both."""
+    until = lambda d: [r for r in rows() if r["sold_on"] < d]  # noqa: E731
+    day = AT.date()
+    route = CertifiedRoute(T, "net", "sum", Interval(day.replace(day=1), day), {"status": "paid", "region": "north"}, "north", None, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+    sql = f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE.replace('2025-08-01', day.isoformat()).replace('2025-07-01', day.replace(day=1).isoformat())}"
+    versions = loads((3, "data_load", until(day)), (27, "data_load", until(day - timedelta(days=1))), (51, "data_load", until(day - timedelta(days=2))))
+    found = ran(Lineage(), scene(store, cfg, sql, 5.0, [], route=route, versions=versions, health={T: Health(True, True, 3.0, True, 3.0)}))
+    assert not values(found, "source_unhealthy") and values(found, "source_healthy")
 
 
 def test_a_table_that_was_cited_and_fed_nothing_is_no_source(store, cfg):
