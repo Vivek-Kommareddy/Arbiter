@@ -365,16 +365,17 @@ def hash_person(person: str | None, cfg) -> str | None:
 
 def team_sizes(store, ttl: float = 600.0) -> dict[str, int]:
     """How many different people each team has, kept for ten minutes: it is read on every list of cases."""
-    import time
+    from core import util
+    at = util.now().timestamp()                        # the app's own clock, so a simulated history ages the cache too
     hit = getattr(store, "_team_sizes", None)          # kept on the store itself, so one store never sees another's
-    if hit and time.time() - hit[0] < ttl:
+    if hit and abs(at - hit[0]) < ttl:
         return hit[1]
     people: dict[str, set] = {}
     for t in store.select("turns_redacted", columns=["team", "person_hash"]):
         people.setdefault(t["team"] or "unknown", set()).add(t["person_hash"])
     out = {k: len(v) for k, v in people.items()}
     try:
-        store._team_sizes = (time.time(), out)
+        store._team_sizes = (at, out)
     except AttributeError:
         pass
     return out

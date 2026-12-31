@@ -2,7 +2,7 @@ import { AgentBoard, Friday, Learning } from "./pages/Agents";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, devRole, setDevRole, useApi } from "./api";
-import { Banner, Button, Chip, Icon, Loading, Problem, Toasts } from "./ui";
+import { Aurora, Banner, Button, Chip, Icon, Loading, Problem, Toasts } from "./ui";
 import { Overview } from "./pages/Overview";
 import { Cases } from "./pages/Cases";
 import { CaseDetail } from "./pages/CaseDetail";
@@ -14,6 +14,9 @@ import { Inbox, MyFeedback } from "./pages/People";
 import { Ops } from "./pages/Ops";
 import { Admin } from "./pages/Admin";
 import { Health, Quality } from "./pages/Scale";
+import { IncidentDetail, Incidents } from "./pages/Incidents";
+import { Audit } from "./pages/Audit";
+import { CommandPalette } from "./pages/Search";
 
 export const MeCtx = createContext<any>(null);
 export const useMe = () => useContext(MeCtx);
@@ -25,7 +28,7 @@ const NAV = [
   { group: "Insight", items: [{ to: "/ledger", label: "Trust ledger", icon: "ledger" }, { to: "/regions", label: "Failure regions", icon: "region" }, { to: "/beliefs", label: "Belief gaps", icon: "belief" }, { to: "/contested", label: "Contested definitions", icon: "scale" }] },
   { group: "Agents", items: [{ to: "/board", label: "Agent board", icon: "board" }, { to: "/friday", label: "FRIDAY", icon: "friday" }, { to: "/learning", label: "Learning", icon: "learn", count: "proposals_waiting" }] },
   { group: "People", items: [{ to: "/inbox", label: "Owner inbox", icon: "inbox" }, { to: "/my-feedback", label: "My feedback", icon: "me" }] },
-  { group: "System", items: [{ to: "/health", label: "System health", icon: "gauge" }, { to: "/quality", label: "Quality", icon: "quality" }, { to: "/ops", label: "Operations", icon: "ops" }, { to: "/admin", label: "Admin", icon: "admin" }] },
+  { group: "System", items: [{ to: "/health", label: "System health", icon: "gauge" }, { to: "/quality", label: "Quality", icon: "quality" }, { to: "/incidents", label: "Incidents", icon: "warn" }, { to: "/ops", label: "Operations", icon: "ops" }, { to: "/audit", label: "Audit trail", icon: "db" },{ to: "/admin", label: "Admin", icon: "admin" }] },
 ];
 
 // Someone with no role in Arbiter gave feedback and nothing more: they see their own feedback only.
@@ -34,39 +37,44 @@ const MINE = [{ group: "People", items: [{ to: "/my-feedback", label: "My feedba
 function Sidebar({ me, counts }: { me: any; counts: any }) {
   const nav = useRef<HTMLElement>(null);
   const loc = useLocation();
-  const [blob, setBlob] = useState<{ top: number; on: boolean; moving: boolean }>({ top: 0, on: false, moving: false });
+  // The active item is marked by a drop of liquid. It is moved with a transform (no layout runs); the tail blob
+  // follows late and the gooey filter in index.html fuses the two while they travel.
+  const [blob, setBlob] = useState<{ top: number; on: boolean }>({ top: 0, on: false });
   useLayoutEffect(() => {
     const el = nav.current?.querySelector<HTMLElement>("a.active");
     if (!el) return setBlob((b) => ({ ...b, on: false }));
-    setBlob({ top: el.offsetTop, on: true, moving: true });
-    const t = setTimeout(() => setBlob((b) => ({ ...b, moving: false })), 640);
-    return () => clearTimeout(t);
-  }, [loc.pathname]);
+    setBlob({ top: el.offsetTop, on: true });
+    el.scrollIntoView?.({ block: "nearest" });
+  }, [loc.pathname, me.roles.length]);
+  const at = { transform: `translate3d(0, ${blob.top}px, 0)`, opacity: blob.on ? 1 : 0 };
   return (
     <aside className="glass side">
       <div className="brand">
-        <div className="brand-mark"><svg viewBox="0 0 38 38"><path d="M19 9l8.5 20h-4l-1.7-4.2h-5.6L14.5 29h-4z M17.6 21.4h2.8L19 17.6z" fill="#fff" fillRule="evenodd" /></svg></div>
+        <div className="brand-mark"><svg viewBox="0 0 38 38" aria-hidden="true"><path d="M19 9l8.5 20h-4l-1.7-4.2h-5.6L14.5 29h-4z M17.6 21.4h2.8L19 17.6z" fill="#fff" fillRule="evenodd" /></svg></div>
         <div><div className="brand-name">Arbiter</div><div className="brand-sub">Feedback system for Genie One</div></div>
       </div>
       <nav className="nav" ref={nav} aria-label="Main">
-        <span className={`nav-blob ${blob.moving ? "moving" : ""}`} style={{ top: blob.top, opacity: blob.on ? 1 : 0 }} />
-        {(me.roles.length ? NAV : MINE).map((g) => (
-          <div key={g.group}>
-            <div className="nav-group">{g.group}</div>
-            {g.items.map((i: any) => (
-              <NavLink key={i.to} to={i.to} end={i.to === "/"}>
-                <Icon name={i.icon} />{i.label}
-                {i.count && counts?.[i.count] ? <span className="count num">{counts[i.count]}</span> : null}
-              </NavLink>
-            ))}
-          </div>
-        ))}
+        <div className="nav-inner">
+          <div className="nav-goo" aria-hidden="true"><i className="nav-blob" style={at} /><i className="nav-blob tail" style={at} /></div>
+          <i className="nav-shine" aria-hidden="true" style={at} />
+          {(me.roles.length ? NAV : MINE).map((g) => (
+            <div key={g.group}>
+              <div className="nav-group">{g.group}</div>
+              {g.items.map((i: any) => (
+                <NavLink key={i.to} to={i.to} end={i.to === "/"}>
+                  <Icon name={i.icon} />{i.label}
+                  {i.count && counts?.[i.count] ? <span className="count num">{counts[i.count]}</span> : null}
+                </NavLink>
+              ))}
+            </div>
+          ))}
+        </div>
       </nav>
       <div className="side-foot">
         <div className="who">
           <div className="avatar">{(me.name || "?").slice(0, 2).toUpperCase()}</div>
-          <div className="grow"><div style={{ fontWeight: 560, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis" }}>{me.name}</div>
-            <div className="faint" style={{ fontSize: 11 }}>{me.roles.length ? me.roles.join(" · ") : "feedback giver"}</div></div>
+          <div className="grow"><div style={{ fontWeight: 600, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis" }}>{me.name}</div>
+            <div className="roles" aria-label="Roles">{(me.roles.length ? me.roles : ["feedback giver"]).map((r: string) => <span key={r}>{r}</span>)}</div></div>
         </div>
       </div>
     </aside>
@@ -85,14 +93,16 @@ export function App() {
 
   return (
     <Toasts>
+      <Aurora />
       {me.error && !me.data ? <div className="shell" style={{ gridTemplateColumns: "1fr" }}><Problem error={me.error} retry={me.reload} /></div> : !me.data ? <div className="shell" style={{ gridTemplateColumns: "1fr" }}><Loading /></div> : (
         <MeCtx.Provider value={me.data}>
           <div className="shell">
             <Sidebar me={me.data} counts={overview.data?.kpis} />
             <div className="main">
               <header className="topbar">
-                <div className="crumbs">{crumb ? `${crumb.group} / ${crumb.label}` : "Arbiter"}</div>
+                <div className="crumbs">{crumb ? <>{crumb.group}<i>/</i><b>{crumb.label}</b></> : "Arbiter"}</div>
                 <div className="grow" />
+                <CommandPalette />
                 {me.data.sim && (
                   <>
                     <Chip tone="accent" icon="info">Invented data · simulated workspace</Chip>
@@ -103,7 +113,8 @@ export function App() {
                     </select>
                   </>
                 )}
-                <Chip>{me.data.cloud === "azure" ? "Azure Databricks" : "AWS Databricks"} · {me.data.region}</Chip>
+                <span className="chip env" title="Workspace environment"><i className="live-dot" aria-hidden="true" />{me.data.cloud === "azure" ? "Azure Databricks" : "AWS Databricks"} · {me.data.region}</span>
+                {!me.data.sim && <Chip icon="user">{me.data.roles.length ? me.data.roles.join(" · ") : "feedback giver"}</Chip>}
                 {me.data.stopped && <Chip tone="critical" icon="stop">Stop switch on</Chip>}
                 {me.data.safe_mode && <Chip tone="warning" icon="warn">Safe mode</Chip>}
                 <Button size="sm" icon={theme === "dark" ? "sun" : "moon"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")} title={theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme"} />
@@ -129,6 +140,9 @@ export function App() {
                   <Route path="/learning" element={<Learning />} />
                   <Route path="/health" element={<Health />} />
                   <Route path="/quality" element={<Quality />} />
+                  <Route path="/incidents" element={<Incidents />} />
+                  <Route path="/incidents/:id" element={<IncidentDetail />} />
+                  <Route path="/audit" element={<Audit />} />
                   <Route path="/ops" element={<Ops />} />
                   <Route path="/admin" element={<Admin />} />
                   <Route path="*" element={<div className="empty">Nothing here.</div>} />

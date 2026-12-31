@@ -8,6 +8,7 @@ sys.path.insert(0, str(ROOT))
 os.environ["ARBITER_MODE"] = "sim"
 os.environ["ARBITER_DB"] = ":memory:"
 os.environ["ARBITER_NO_SEED"] = "1"
+os.environ["ARBITER_DEMO_DAYS"] = "0"      # the small labelled set; the played history has its own test
 
 import pytest  # noqa: E402
 

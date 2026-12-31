@@ -59,7 +59,7 @@ def test_auto_mode_passes_a_proven_fix_and_logs_it_like_a_person(make_world):
     w.investigate()
     case, fix = auto_fixed(w)
     assert fix["mode"] == "auto" and fix["approver"] == "policy" and fix["state"] == "watching"
-    assert all(c["ok"] for c in fix["auto_checks"]) and [c["name"] for c in fix["auto_checks"]] == ["policy", "proof_passed", "confidence_met", "undo_exists", "logged_like_a_person"]
+    assert all(c["ok"] for c in fix["auto_checks"]) and [c["name"] for c in fix["auto_checks"]] == ["policy", "proof_passed", "confidence_met", "undo_exists", "first_attempt", "logged_like_a_person"]
     record = w.store.select("approvals", {"fix_id": fix["fix_id"]})[0]
     assert record["mode"] == "auto" and record["policy"]["thresholds"]["min_confidence"] == 0.85 and record["shown"]["proof"]["status"] == "passed"
     # The reply is a different fix type and is still manual: it waits for a person.

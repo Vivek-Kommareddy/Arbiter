@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from app.backend import agents_view, views  # noqa: E402
+from app.backend import enterprise  # noqa: E402  (incidents, the audit trail and search)
 from app.backend.auth import current_user, need  # noqa: E402
 from core import approvals, controls, gate, living, pipeline, recalls, util  # noqa: E402
 from core.config import Config, effective  # noqa: E402
@@ -27,6 +28,7 @@ approvals.LEAVE_SENDING_TO_WORKERS = os.environ.get("ARBITER_MODE", "databricks"
 from rules import engine, precedents  # noqa: E402
 
 app = FastAPI(title="Arbiter", docs_url=None, redoc_url=None)
+app.include_router(enterprise.router)       # before the interface's catch-all route at the end of this file
 BASE = Config.load()
 views.FLOOR = int(BASE.get("privacy.min_group_size", 5) or 5)
 STORE = open_store(BASE)
@@ -53,7 +55,20 @@ def startup() -> None:
 
 
 def demo_seed() -> None:
-    """Local demo on invented data: reruns on, outbound and auto mode off, as shipped."""
+    """Local demo on invented data.
+
+    By default it plays a history (fixtures/history.py): an invented company's first weeks with Arbiter, in which
+    an admin turned outbound on in the third week, so the demo shows fixes that were sent, watched and rolled
+    back. Auto mode stays off. ARBITER_DEMO_DAYS=0 gives the small labelled set instead, exactly as shipped:
+    reruns on, outbound and auto mode off.
+    """
+    days = int(os.environ.get("ARBITER_DEMO_DAYS") or 60)
+    if days > 0:
+        from fixtures import history
+        import logging
+        history.play(STORE, BASE, days=days, log=logging.getLogger("arbiter.demo").warning)
+        _loadtest_record()
+        return
     from fixtures.generate import seed
     seed(STORE, BASE)
     set_setting(STORE, "features", {"reruns": True, "hosted_models": True}, "demo")
@@ -70,6 +85,10 @@ def demo_seed() -> None:
     learning.sweep(STORE, cfg())
     from core import evals
     evals.nightly(STORE, cfg())
+    _loadtest_record()
+
+
+def _loadtest_record() -> None:
     recorded = ROOT / "docs" / "loadtest-result.json"      # the last load test recorded in this repository, shown on System health
     if recorded.exists():
         import json
@@ -239,9 +258,9 @@ def regions(user=Depends(current_user)):
 
 
 @app.get("/api/recalls")
-def recall_register(user=Depends(current_user)):
+def recall_register(page: int = 1, page_size: int = 50, state: str | None = None, user=Depends(current_user)):
     need(user, *STAFF)
-    return views.recall_register(STORE)
+    return views.recall_register(STORE, max(1, page), max(1, min(200, page_size)), state)
 
 
 @app.get("/api/beliefs")

@@ -18,8 +18,8 @@ CLAIMS: dict[str, dict[str, str]] = {
     "stated_expectation": {"direction": "enum:higher|lower|different|none", "expected_value": "num"},
     "no_expectation": {},
     # Verifier
-    "answer_correct": {"verified_value": "num", "answer_value": "num", "route": "enum:genie_code|metric_view|second_agent|sim"},
-    "answer_incorrect": {"verified_value": "num", "answer_value": "num", "route": "enum:genie_code|metric_view|second_agent|sim"},
+    "answer_correct": {"verified_value": "num", "answer_value": "num", "route": "enum:genie_code|metric_view|second_agent|sim", "difference": "num", "tolerance": "num"},
+    "answer_incorrect": {"verified_value": "num", "answer_value": "num", "route": "enum:genie_code|metric_view|second_agent|sim", "difference": "num", "tolerance": "num"},
     "answer_unverifiable": {"reason": "enum:no_route|no_number|route_failed|not_cleared"},
     # Diagnoser
     "context_cause": {"sub_cause": "enum:" + "|".join(SUB_CAUSES), "asset": "id", "experiment": "enum:access_removed|window_match|metric_match|ambiguity|status|ontology_lookup|sql_forensics|deep_dive"},
@@ -28,6 +28,10 @@ CLAIMS: dict[str, dict[str, str]] = {
     "source_healthy": {"assets": "ids"},
     "dual_definition": {"metric": "id", "definitions": "int"},
     "identity_differs": {"identity": "id"},
+    # One row per experiment the Diagnoser ran, whatever it showed: the trail a reviewer reads. The rules do not read it.
+    "experiment": {"name": "enum:source_health|status|ambiguity|baseline|access_removed|sql_forensics|window_match|metric_match|ontology_lookup",
+                   "outcome": "enum:supports|refutes|inconclusive", "points_to": "id", "subject": "id", "runs": "int", "passed": "int",
+                   "value": "num", "compared_with": "num"},
     # Hunter
     "failure_region": {"tested": "int", "failed": "int", "failing_keys": "ids", "passing_keys": "ids",
                        "failing_kinds": "ids", "assets": "ids", "rounds": "int"},
@@ -36,7 +40,11 @@ CLAIMS: dict[str, dict[str, str]] = {
                "artifact": "bool", "notified": "bool", "similar_turns": "int"},
     "rating_split": {"teams_up": "ids", "teams_down": "ids", "ratings": "int", "follows_team_lines": "bool"},
     # Forensic: what the SQL Genie One ran actually did, against the certified definition
-    "sql_diff": {"kind": "enum:source|measure|window|segment|agent|none", "expected": "id", "found": "id", "tables": "ids", "joins": "int"},
+    "sql_diff": {"kind": "enum:source|measure|window|segment|agent|none", "expected": "id", "found": "id", "tables": "ids", "joins": "int",
+                 # the whole comparison, one pair per dimension, so a reviewer sees what matched as well as what did not
+                 "expected_source": "id", "found_source": "id", "expected_measure": "id", "found_measure": "id", "expected_window": "id",
+                 "found_window": "id", "expected_segment": "id", "found_segment": "id", "expected_agent": "id", "found_agent": "id",
+                 "aggregates": "ids", "filters": "int"},
     "sql_unavailable": {"reason": "enum:no_sql|no_definition|unparsed"},
     # Analyst: a hypothesis proposed by a hosted model and then tested on the platform
     "deep_dive": {"hypothesis": "id", "probe": "enum:recompute|compare_window|compare_neighbor|lineage_freshness|definition_lookup|rating_review|none",

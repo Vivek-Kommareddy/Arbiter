@@ -5,14 +5,32 @@ from collections import Counter, defaultdict
 
 from agents.friday import agent as friday
 from board import messages
-from core import llm, reasoning
+from core import dossier, llm, reasoning
 from core.log import setting
 
 AGENT_ORDER = ["friday", "reader", "forensic", "verifier", "diagnoser", "analyst", "hunter", "tracer"]
 
 
-def _msg(m: dict) -> dict:
-    return {**m, "text": messages.render(m)}
+def _msg(m: dict, found: dict | None = None) -> dict:
+    """A message as a person reads it. A report says what was found, in figures, from the agent's typed findings."""
+    out = {**m, "text": messages.render(m)}
+    if m["kind"] == "report" and found is not None:
+        claims = set((m.get("payload") or {}).get("claims") or [])
+        mine = [f for f in found.get((m["case_id"], m["sender"]), []) if f["claim"] in claims]
+        lines = [dossier.describe(f) for f in mine if f["claim"] != "experiment"]
+        trials = [dossier.trial(f["value"] or {}) for f in mine if f["claim"] == "experiment"]
+        if lines or trials:
+            out["text"] = " ".join(lines) or f"{len(trials)} experiment(s) run."
+            out["trials"] = trials
+    return out
+
+
+def _found(store, case_ids) -> dict:
+    out: dict = {}
+    ids = [c for c in case_ids if c]
+    for f in store.select("findings", {"case_id": ("in", ids)}, order="created_at asc") if ids else []:
+        out.setdefault((f["case_id"], f["agent"]), []).append(f)
+    return out
 
 
 def board(store, case_id: str | None = None, limit: int = 150) -> dict:
@@ -31,7 +49,8 @@ def board(store, case_id: str | None = None, limit: int = 150) -> dict:
     for r in store.select("messages", {"kind": "handoff"}, order="time desc", limit=80):
         latest.setdefault(r["case_id"], r)
     deep = {r["case_id"] for r in store.select("messages", {"kind": "dispatch", "recipient": "analyst"}, columns=["case_id"])}
-    return {"messages": [_msg(r) for r in rows], "cases": cases, "kinds": messages.KINDS,
+    found = _found(store, {r["case_id"] for r in rows if r["kind"] == "report"})
+    return {"messages": [_msg(r, found) for r in rows], "cases": cases, "kinds": messages.KINDS,
             "threads": [{"case_id": cid, "messages": threads[cid], "time": h["time"], "steps": h["payload"].get("steps"), "cost": h["payload"].get("cost"),
                          "hold": h["payload"].get("hold") or [], "deep": cid in deep, **(cases.get(cid) or _case(store, cid))} for cid, h in latest.items()],
             "totals": {"messages": sum(threads.values()), "investigations": len(threads)}}
@@ -47,7 +66,8 @@ def investigation(store, case_id: str, restricted_store=None) -> dict:
     beliefs = store.select("beliefs", {"case_id": case_id}, order="step asc")
     final = beliefs[-1]["posterior"] if beliefs else {}
     lead = [h for h, _ in sorted(final.items(), key=lambda kv: -kv[1])[:4]]
-    out = {"messages": [_msg(m) for m in store.select("messages", {"case_id": case_id}, order="seq asc")],
+    found = _found(store, [case_id])
+    out = {"messages": [_msg(m, found) for m in store.select("messages", {"case_id": case_id}, order="seq asc")],
            "beliefs": [{"step": b["step"], "after": b["after"], "entropy": b["entropy"], "top": b["top"], "posterior": b["posterior"]} for b in beliefs],
            "lead": lead, "hypotheses": reasoning.HYPOTHESES,
            "deep_dive": [f["value"] for f in store.select("findings", {"case_id": case_id, "claim": "deep_dive"}, order="created_at asc")],
@@ -95,7 +115,7 @@ def console(store, cfg) -> dict:
             "stats": {"investigations": len(handoffs), "held": sum(1 for m in handoffs if m["payload"].get("hold")), "avg_steps": round(sum(m["payload"].get("steps", 0) for m in handoffs) / n, 1),
                       "avg_cost": round(sum(m["payload"].get("cost", 0) for m in handoffs) / n, 2), "avg_bits_removed": round(sum(drops) / (len(drops) or 1), 2),
                       "consensus": store.count("messages", {"kind": "consensus"}), "dissent": store.count("messages", {"kind": "dissent"}),
-                      "challenges": store.count("messages", {"kind": "challenge"}), "model_calls": len(calls), "model_rejected": sum(1 for c in calls if c["screened"]),
+                      "challenges": store.count("messages", {"kind": "challenge"}), "objections": store.count("messages", {"kind": "objection"}), "model_calls": len(calls), "model_rejected": sum(1 for c in calls if c["screened"]),
                       "certainty": sorted(round(v, 3) for v in finals.values())},
             "holds": [{"reason": k, "count": v} for k, v in holds.most_common()], "skips": [{"reason": k, "count": v} for k, v in skips.most_common()],
             "gain": [{"agent": a, "bits": round(sum(v) / len(v), 3), "runs": len(v), "cost": reasoning.EXPERIMENTS[a]["cost"]} for a, v in gains.items() if a in reasoning.EXPERIMENTS],
@@ -129,6 +149,14 @@ def learning(store, cfg) -> dict:
                              "bins": [{"confidence": float(k), "n": v[1], "hit_rate": round(v[0] / v[1], 3)} for k, v in sorted(m["value"]["bins"].items()) if v[1]]} for m in mem["calibration"]],
             "proposals": store.select("proposals", order="created_at desc"),
             "recent": [_msg(m) for m in store.select("messages", {"kind": "learn"}, order="time desc", limit=20)],
+            # What the nightly evaluation measured over time, and every event that changed what the system knows or how it decides.
+            "trend": [{"time": r["time"], "n": r["metrics"].get("n"), "accuracy": r["metrics"].get("accuracy"), "review_rate": r["metrics"].get("review_rate"),
+                       "escaped": r["metrics"].get("escaped"), "passed": r["passed"]}
+                      for r in store.select("eval_runs", {"subject": "current"}, order="time asc") if (r["metrics"] or {}).get("n")][-40:],
+            "changes": [{"time": a["time"], "actor": a["actor"], "action": a["action"], "subject": a["subject"],
+                         "detail": {k: v for k, v in (a["detail"] or {}).items() if k in ("from", "to", "kind", "target", "reason", "agent", "rule", "action")}}
+                        for a in store.select("activity_log", {"action": ("in", ["proposal.made", "proposal.approved", "proposal.rejected", "verdict.overturned",
+                                                                                 "agent.reinstated", "agent.suspended", "approval_mode.changed"])}, order="time desc", limit=30)],
             "thresholds": {"review_confidence": cfg.threshold("review_confidence", 0.7)}}
 
 

@@ -21,6 +21,8 @@ KINDS = {
     "report": "an agent reports its typed findings",
     "belief": "FRIDAY updates its belief over the candidate causes",
     "skip": "FRIDAY decides an experiment is not worth its cost",
+    "objection": "an agent questions a colleague's finding",
+    "answer": "the colleague answers from the evidence on the board",
     "challenge": "FRIDAY argues against its own leading explanation",
     "rebuttal": "the evidence that answers a challenge",
     "escalate": "the case goes deeper, or to a person",
@@ -124,13 +126,18 @@ def render(m: dict) -> str:
                "precedent": "a binding precedent", "known_pattern": "a fix that already shipped for this pattern"}.get(p.get("reason"), "expected information gain")
         return f"Plan: {', '.join(_w(s) for s in p.get('steps', []))}. Ordered by {why}. Leading prior: {_w(p.get('top'))} at {_pct(p.get('p'))}."
     if k == "dispatch":
-        return f"{_w(m['recipient']).capitalize()}, run your experiment. Expected gain {p.get('gain', 0):.2f} bits for about {p.get('cost', 0):.2f} cost units."
+        if (p.get("gain") or 0) < 0.005:
+            return f"{_w(m['recipient']).capitalize()}, run for the record: it will not change the leading cause, but the case file needs what you find." + (f" About {p.get('cost', 0):.2f} cost units." if p.get("cost") else "")
+        return f"{_w(m['recipient']).capitalize()}, run your experiment. Expected gain {p.get('gain', 0):.2f} bits" + (f" for about {p.get('cost', 0):.2f} cost units." if p.get("cost") else ", at no cost.")
     if k == "report":
         return f"Found: {', '.join(_w(c) for c in p.get('claims', [])) or 'nothing'}" + (f" ({_w(p['detail'])})." if p.get("detail") else ".")
     if k == "belief":
         return f"Belief now: {_w(p.get('top'))} {_pct(p.get('p'))}, then {_w(p.get('runner_up'))} {_pct(p.get('p2'))}. Uncertainty {p.get('entropy', 0):.2f} bits ({p.get('moved', 0):+.2f})."
     if k == "skip":
         return f"Skipping {_w(p.get('agent'))}: {_w(p.get('reason'))}."
+    if k in ("objection", "answer"):
+        from agents.friday import crossexam
+        return crossexam.objection(p) if k == "objection" else crossexam.answer(p)
     if k == "challenge":
         return f"Challenge: if this were {_w(p.get('alternative'))} and not {_w(p.get('against'))}, the board would show {_w(p.get('would_show'))}. Does it?"
     if k == "rebuttal":
@@ -147,7 +154,7 @@ def render(m: dict) -> str:
     if k == "learn":
         if p.get("what") == "proposal":
             return f"Proposed a change to {_w(p.get('scope'))}, replayed on {p.get('n', 0)} past verdicts. An admin decides."
-        return f"Learned from a {_w(p.get('what'))} in {_w(p.get('scope'))}: the cause was {_w(p.get('truth'))}. {p.get('n', 0)} confirmed cases in memory."
+        return f"Learned from {'an' if _w(p.get('what'))[:1] in 'aeiou' else 'a'} {_w(p.get('what'))} in {_w(p.get('scope'))}: the cause was {_w(p.get('truth'))}. {p.get('n', 0)} confirmed cases in memory."
     if k == "handoff":
         return f"Investigation closed after {p.get('steps', 0)} steps, {p.get('cost', 0):.2f} cost units. Next: {_w(p.get('next'))}."
     return k

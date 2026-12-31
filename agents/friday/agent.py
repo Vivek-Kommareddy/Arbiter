@@ -15,10 +15,13 @@ For one case FRIDAY does this, and every step lands on the agent board:
 3. **Dig deeper when it is worth it.** If the cause is still open after the
    standard experiments, send the Analyst, which may call a hosted model and
    the Genie Code task. If the cause is settled, skip it and say so.
-4. **Challenge.** Take the two strongest alternatives to the leading
+4. **Cross-examine.** An agent whose finding sits badly with a colleague's
+   objects, and the colleague answers from the board (`crossexam.py`). Points
+   nothing settles are listed as gaps in the case file.
+5. **Challenge.** Take the two strongest alternatives to the leading
    explanation and ask what on the board rules each one out. An alternative
    nothing rules out sends the case to a person.
-5. **Compare with the rules.** The fixed rules decide the verdict. If FRIDAY's
+6. **Compare with the rules.** The fixed rules decide the verdict. If FRIDAY's
    belief strongly favours a different cause, a person decides.
 
 Guardrails, checked on every agent run:
@@ -52,6 +55,7 @@ from agents.hunter.agent import Hunter
 from agents.reader.agent import Reader
 from agents.tracer.agent import Tracer
 from agents.verifier.agent import Verifier
+from agents.friday import crossexam
 from board import messages
 from board.schema import TABLES
 from core import approvals, controls, learning, llm, reasoning, util
@@ -178,6 +182,8 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     from core.pipeline import covering_case
     known = None if case["planted"] else covering_case(store, case)
     settled = "precedent" if binding else "known_pattern" if known else None
+    if not settled:      # a case investigated again starts from an empty board: old findings are not evidence about the new failure
+        store.delete("findings", {"case_id": case_id})
 
     belief = reasoning.Belief(learning.load(store), case.get("domain"))
     belief.update(reasoning.observe([], turn))
@@ -242,6 +248,7 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
         strike(store, case_id, NAME, "contradiction", "held_for_a_person", {"between": [a, b]}, severity="note")
         hold.append("contradiction")
 
+    crossexam.post(store, case_id, findings)
     if not settled:
         hold += _challenge(store, case_id, belief)
     hold += _compare(store, cfg, case, belief, findings, settled)

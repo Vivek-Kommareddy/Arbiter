@@ -12,8 +12,27 @@ _NOW_OVERRIDE: datetime | None = None
 def now() -> datetime:
     if _NOW_OVERRIDE is not None:
         return _NOW_OVERRIDE
+    if _CLOCK_OFFSET is not None:
+        return datetime.now(timezone.utc) + _CLOCK_OFFSET
     env = os.environ.get("ARBITER_NOW")
     return parse_ts(env) if env else datetime.now(timezone.utc)
+
+
+_CLOCK_OFFSET = None
+_CLOCK_PACE = 0.25        # the history runs cases one by one; a workspace runs four workers side by side
+
+
+def set_clock(start: datetime | None) -> None:
+    """The simulator's demo history only: a clock that starts at `start` and then runs. None returns to real time."""
+    global _CLOCK_OFFSET
+    _CLOCK_OFFSET = None if start is None else min(timedelta(0), start - datetime.now(timezone.utc))
+
+
+def advance(seconds: float) -> None:
+    """Let simulated work take simulated time. Does nothing unless the demo history's clock is running."""
+    global _CLOCK_OFFSET
+    if _CLOCK_OFFSET is not None and seconds > 0:
+        _CLOCK_OFFSET = min(timedelta(0), _CLOCK_OFFSET + timedelta(seconds=seconds * _CLOCK_PACE))       # never past the present
 
 
 def set_now(value: datetime | None) -> None:
@@ -53,11 +72,17 @@ def new_id(prefix: str) -> str:
 _STOP = set(
     "a an the what whats is are was were be been do does did show me us our my i we you tell give "
     "please can could would how much many of for in on at to by and or with from this that it "
-    "total number count overall current get find list display see need want know there".split()
+    "total number figure count overall current get find list display see need want know there".split()
 )
 
 
+# What people wrap around a question: greetings, thanks, and a short lead-in such as "Quick one:" or "For my report:".
+_OPENER = re.compile(r"^\s*(?:(?:hi|hello|hey|good (?:morning|afternoon))(?: (?:there|all|team))?\s*[,!.:-]\s*|(?:quick (?:one|question)|i need this (?:today|now|asap)|for my (?:report|deck|meeting))\s*[:,-]\s*)+", re.I)
+_CLOSER = re.compile(r"[\s,.!?-]+(?:many )?(?:thanks|thank you|thx|cheers)(?: (?:in advance|a lot|so much))?[\s.!]*$", re.I)
+
+
 def tokens(text: str) -> list[str]:
+    text = _CLOSER.sub("", _OPENER.sub("", text or ""))
     words = re.findall(r"[a-z][a-z0-9_]+", re.sub(r"\[[A-Z]+\]", " ", text or "").lower())      # a redaction label is not a word
     return [w[:-1] if w.endswith("s") and len(w) > 4 and not w.endswith("ss") else w for w in words if w not in _STOP]
 

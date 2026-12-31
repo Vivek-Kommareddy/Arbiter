@@ -1,0 +1,76 @@
+/* The evidence dossier on a case. Uses the variables of styles.css; adds no colours of its own. */
+.ev { display: flex; flex-direction: column; gap: 22px; }
+.ev .lab { font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink3); margin-bottom: 6px; }
+
+.ev-verdictline { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; padding: 14px 16px; border-radius: var(--r-md);
+  background: var(--g-thin); border: 1px solid var(--line); font-size: 13px; }
+@media (max-width: 1100px) { .ev-verdictline { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.ev-section > header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.ev-section h3 { font-size: 15px; font-weight: 620; letter-spacing: -0.005em; }
+.ev-n { font-family: var(--mono); font-size: 11px; color: var(--accent); letter-spacing: 0.08em; }
+.ev-aside { margin-left: auto; font-size: 12px; color: var(--ink3); }
+
+.ev-recompute { display: grid; grid-template-columns: 1fr 1fr minmax(170px, 0.7fr); gap: 18px; align-items: end; }
+@media (max-width: 900px) { .ev-recompute { grid-template-columns: 1fr; } }
+.ev-num { display: flex; flex-direction: column; gap: 4px; }
+.ev-num .val { font-size: 30px; font-weight: 640; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.ev-num .val.bad { color: var(--critical-ink); }
+.ev-bar { display: block; height: 6px; border-radius: 99px; background: var(--g-well, var(--line)); overflow: hidden; margin-top: 4px; }
+.ev-bar i { display: block; height: 100%; border-radius: 99px; transition: width 0.7s var(--ease, ease); }
+.ev-delta { display: flex; flex-direction: column; gap: 2px; font-size: 12px; padding-left: 16px; border-left: 1px solid var(--line); }
+.ev-delta .big { font-size: 24px; font-weight: 640; font-variant-numeric: tabular-nums; }
+.ev-delta .big.bad { color: var(--critical-ink); } .ev-delta .big.ok { color: var(--good-ink); }
+
+.ev-compare tr.miss td { background: color-mix(in srgb, var(--critical) 9%, transparent); }
+.ev-compare tr.miss td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
+.ev-sql { margin: 0; max-height: 240px; overflow: auto; }
+.ev-sql mark { background: color-mix(in srgb, var(--critical) 30%, transparent); color: inherit; padding: 1px 3px; border-radius: 4px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--critical) 55%, transparent); }
+.ev-bad { color: var(--critical-ink); font-weight: 600; }
+
+.ev-trials { list-style: none; margin: 0; padding: 0 0 0 22px; position: relative; display: flex; flex-direction: column; gap: 14px; }
+.ev-trials::before { content: ""; position: absolute; left: 6px; top: 6px; bottom: 6px; width: 1px; background: var(--line-strong, var(--line)); }
+.ev-trials li { position: relative; }
+.ev-trials .dot { position: absolute; left: -21px; top: 5px; width: 11px; height: 11px; border-radius: 50%; background: var(--ink3); box-shadow: 0 0 0 3px var(--surface, transparent); }
+.ev-trials li.supports .dot { background: var(--critical); } .ev-trials li.refutes .dot { background: var(--good); } .ev-trials li.inconclusive .dot { background: var(--warning); }
+.ev-trials .name { font-weight: 600; font-size: 13.5px; }
+.ev-trials .asks { font-size: 12px; color: var(--ink3); margin: 1px 0 3px; }
+.ev-trials .says { font-size: 13px; color: var(--ink2); line-height: 1.45; }
+
+.ev-sources { display: flex; flex-direction: column; gap: 8px; }
+.ev-source { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--g-thin); font-size: 13px; }
+.ev-source.bad { border-color: color-mix(in srgb, var(--critical) 45%, transparent); } .ev-source.bad svg { color: var(--critical-ink); } .ev-source.ok svg { color: var(--good-ink); }
+
+.ev-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.ev-kind { padding: 10px 12px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--g-thin); }
+.ev-kind .dots { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+.ev-kind .dots i { width: 12px; height: 12px; border-radius: 4px; background: var(--good); opacity: 0.75; }
+.ev-kind .dots i.bad { background: var(--critical); opacity: 1; }
+.ev-more { align-self: flex-start; background: none; border: 0; color: var(--accent) !important; font: inherit; font-size: 12.5px; cursor: pointer; padding: 2px 0; }
+.ev-more:hover { text-decoration: underline; }
+
+.ev-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; font-size: 13px; }
+
+.ev-belief { display: flex; flex-direction: column; gap: 7px; font-size: 13px; }
+.ev-belief .h { width: 230px; flex-shrink: 0; text-transform: capitalize; } .ev-belief .num { width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+.ev-belief .track { flex: 1; height: 8px; border-radius: 99px; background: var(--g-well, var(--line)); overflow: hidden; }
+.ev-belief .track i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--accent-2, var(--accent))); }
+
+.ev-statements { display: flex; flex-direction: column; }
+.ev-st { display: grid; grid-template-columns: 92px 1fr 48px; gap: 12px; align-items: baseline; padding: 8px 10px 8px 12px; border-bottom: 1px solid var(--line); font-size: 13px; box-shadow: inset 3px 0 0 transparent; }
+.ev-st:last-child { border-bottom: 0; }
+.ev-st.for { box-shadow: inset 3px 0 0 var(--good); } .ev-st.against { box-shadow: inset 3px 0 0 var(--warning); }
+.ev-st .ev-who { text-transform: capitalize; font-weight: 600; } .ev-st .what { color: var(--ink2); line-height: 1.45; } .ev-st .conf { text-align: right; color: var(--ink3); font-size: 12px; }
+
+.ev-gaps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--ink2); }
+
+/* Agent reports on the board: the trials behind a report */
+.msg-trials { margin: 6px 0 0; padding-left: 16px; font-size: 12.5px; color: var(--ink2); display: flex; flex-direction: column; gap: 3px; }
+
+/* Agents questioning each other: the outcome colours the edge, the words carry the meaning. */
+.ev-debate { display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 1.5; }
+.ev-debate > div { padding: 10px 14px; border-radius: var(--r-sm); background: var(--g-thin); border: 1px solid var(--line); border-left: 3px solid var(--good); }
+.ev-debate > .conceded { border-left-color: var(--accent); } .ev-debate > .open { border-left-color: var(--warning); }
+.ev-debate p { margin: 0; } .ev-debate b { text-transform: capitalize; } .ev-debate .reply { margin-top: 6px; padding-left: 16px; color: var(--ink2); }
+.msg.k-objection .bubble { --bc: color-mix(in srgb, var(--warning) 55%, transparent); }
+.msg.k-answer { margin-left: 28px; } .msg.k-answer.o-open .bubble { --bc: color-mix(in srgb, var(--warning) 55%, transparent); }

@@ -152,6 +152,45 @@ decision needs evidence only a workspace can give:
    for someone to open the app (`docs/runbook.md`).
 5. The compliance gate, which only the compliance owner can clear.
 
+## 9. The fifth pass: depth
+
+The owner looked at the screens and the diagram and said the product still
+read as a class project: thin evidence, a static demo, a flat interface and
+missing enterprise features. They asked for all four to be addressed.
+
+| Asked for | What was built | Where |
+|---|---|---|
+| Evidence on each case | The case page opens on an evidence dossier: the answer against the recomputed figure, the SQL compared part by part with the certified route, every experiment the Diagnoser ran and what it showed (including what it ruled out), each related question asked again with its result, source health, who relied on the answer, what else it could have been, and what the evidence does not show. Agent reports on the board state figures. | `core/dossier.py`, `agents/diagnoser`, `agents/forensic`, `agents/verifier`, `app/frontend/src/pages/Evidence.tsx` |
+| A demo that lives | Sixty days of an invented company, played through the product's own code with a simulated clock: staff approve, reject, review and roll back; an outage, a drill, an agent suspension and a model update happen on their days. | `fixtures/history.py` |
+| Operations and enterprise features | Incidents with a timeline, a likely cause and one-click remedies that call the existing guarded functions; an audit trail with filters and export; search across cases, fixes and incidents with a command palette. | `core/incidents.py`, `app/backend/enterprise.py`, `docs/runbook.md` |
+| Agents that really differ | Agents cross-examine each other. When one finding sits badly with another (the figure is right but its source was stale; a cause is named but no related question fails), the agent objects and its colleague answers from the board: upheld, conceded or open. Open points are listed as gaps. None of this can change a verdict. | `agents/friday/crossexam.py` |
+| Learning you can inspect | The nightly evaluation as a trend, and a log of every event that changed what the system knows or how it decides, with who did it and why. | `app/backend/agents_view.py`, Learning page |
+| Heavy glass and liquid | The whole interface restyled: a moving colour field, layered glass with specular edges, liquid gauges and bars, a morphing navigation indicator. | `app/frontend/src/styles.css`, `ui.tsx`, `charts.tsx` |
+
+Sixty days of played history found defects in the product that the short
+labelled set never showed. All are fixed and tested (`tests/test_depth.py`):
+
+- **A fix that stopped working was closed silently.** The case reopened, the
+  old fix still counted as live, so nothing new was drafted and the case closed
+  again (one case went round 48 times). It now gets a new draft that says what
+  was tried before, and auto mode refuses to repeat a fix that did not hold.
+  This is a sixth auto-mode condition.
+- **A reopened case kept its old findings,** so agents started from stale
+  evidence. A new investigation now starts from an empty board.
+- **One wrong answer could be recalled by several cases,** so a person could be
+  told twice. It is now recalled once, and a sweep no longer pays again for
+  checks it has made.
+- **Greetings split one problem into several cases** ("Hi, ...", "... Thanks").
+- A case whose draft was rejected stayed parked.
+- A complaint joining a case in review raised a false "stuck work" alert.
+- A case reopened by a nightly check lost its question on screen.
+- A growing team stayed "a small team" for as long as the clock was simulated.
+
+What is still simulated is unchanged: every platform call, every model, and
+the staff in the demo. The evidence shown is what the simulator returns; on a
+workspace the same screens fill from the real trace table, Genie One reruns
+and the Verifier job, none of which has run (`docs/untested.md`).
+
 ## Where the build differs from the document
 
 - **All stages in one run**, at the owner's request, instead of one stage per run.

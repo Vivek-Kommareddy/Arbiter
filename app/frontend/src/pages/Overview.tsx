@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, num, pct, VERDICTS, VERDICT_ORDER, words } from "../api";
 import { LiquidGauge, TrendLine, TrustMap, VerdictBars } from "../charts";
 import { Banner, Button, Chip, Empty, Glass, Loading, Problem, Stat } from "../ui";
@@ -17,7 +17,7 @@ function KnownIssue() {
     try { setRes(await api(`/known-issues/lookup?q=${encodeURIComponent(q)}`)); } catch (err: any) { setRes({ error: err.message }); } finally { setBusy(false); }
   };
   return (
-    <Glass>
+    <Glass style={{ alignSelf: "start" }}>
       <h2>Known-issue lookup</h2>
       <p className="muted" style={{ fontSize: 13, margin: "4px 0 12px" }}>Before trusting an answer, check whether questions like it are already under investigation.</p>
       <form className="row" onSubmit={ask}>
@@ -43,7 +43,13 @@ export function Overview({ data }: { data: any }) {
       <PageHead title="How much can Genie One be trusted today?">Every thumbs-down and every silent failure becomes a case. Each case ends in one of five verdicts, a proven fix, and a person's decision.</PageHead>
       {d.controls.stopped && <Banner tone="critical" icon="stop"><b>The stop switch is on.</b> Nothing leaves Arbiter and no fix is handed off until an admin turns it off.</Banner>}
       {d.controls.safe_mode && <Banner tone="warning"><b>Safe mode.</b> A critical dependency failed its health check, so reruns and outbound actions are paused.</Banner>}
-      {d.alerts.filter((a: any) => !a.seen).map((a: any, i: number) => <Banner key={i} tone="warning"><b>{words(a.kind)}.</b> {a.message}</Banner>)}
+      {(() => {
+        const open = d.alerts.filter((a: any) => !a.seen);
+        if (!open.length) return null;
+        const kinds: Record<string, number> = {};
+        open.forEach((a: any) => { kinds[a.kind] = (kinds[a.kind] || 0) + 1; });
+        return <Banner tone="warning"><b>{open.length}{open.length >= 8 ? " or more" : ""} alert{open.length === 1 ? "" : "s"} not seen yet:</b> {Object.entries(kinds).map(([k, n]) => `${words(k)}${n > 1 ? ` ×${n}` : ""}`).join(", ")}. Latest: {open[0].message} <Link to="/incidents">Open incidents</Link></Banner>;
+      })()}
 
       <div className="grid cols-4">
         <Stat label="Satisfaction estimate" value={pct(k.satisfaction)} sub={`${num(k.turns)} turns · ${k.thumbs_up} up · ${k.thumbs_down} down`} color="var(--s1)" icon="pulse"><LiquidGauge value={k.satisfaction} size={74} label="Satisfaction" /></Stat>

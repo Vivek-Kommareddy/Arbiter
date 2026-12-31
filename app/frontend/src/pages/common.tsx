@@ -71,7 +71,7 @@ export function Proof({ proof }: { proof: any }) {
   );
 }
 
-export const CHECK_NAME: Record<string, string> = { policy: "Admin policy allows auto", proof_passed: "Proof passed", confidence_met: "Confidence threshold met", undo_exists: "Undo exists and was rehearsed", logged_like_a_person: "Logged like a person's approval" };
+export const CHECK_NAME: Record<string, string> = { policy: "Admin policy allows auto", proof_passed: "Proof passed", confidence_met: "Confidence threshold met", undo_exists: "Undo exists and was rehearsed", first_attempt: "No earlier fix for this case failed", logged_like_a_person: "Logged like a person's approval" };
 export function AutoChecks({ checks }: { checks: any[] }) {
   return (
     <div className="stack" style={{ gap: 6 }}>

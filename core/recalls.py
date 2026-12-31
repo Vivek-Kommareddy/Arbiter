@@ -1,11 +1,17 @@
 """Recalls: wrong answers that nobody complained about and that already shaped work."""
 from __future__ import annotations
 
+import hashlib
 from datetime import timedelta
 
 from agents.steward import agent as steward
 from core import approvals, util
 from core.log import activity
+
+
+def _mark(key: str) -> str:
+    """A short fingerprint of a question's key: enough to remember that it was checked, without the words."""
+    return hashlib.sha256(key.encode()).hexdigest()[:12]
 
 
 def sweep(store, cfg, platform, case: dict) -> list[dict]:
@@ -15,7 +21,7 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
     members = set(case["turn_ids"] or [])
     already = {r["turn_id"] for r in store.select("recalls", {"case_id": case["case_id"]})}
     candidates: list[tuple[dict, float | None, float | None]] = []
-    cost = 0.0
+    cost, checked = 0.0, []
     noticed = {(f.get("undo") or {}).get("recall_id") for f in store.select("fixes", {"case_id": case["case_id"], "type": "recall_notice"})}
     for r in store.select("recalls", {"case_id": case["case_id"], "state": "awaiting_signoff"}):
         if r["recall_id"] not in noticed:       # an earlier attempt died between the recall and its notice
@@ -25,9 +31,17 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
     if case["cause"] == "ai_wrong":
         keys = set((board.get("failure_region") or {}).get("failing_keys") or []) | {case["pattern_key"]}
         tol = cfg.threshold("judge_tolerance", 0.02)
+        # What an earlier sweep of this case already rechecked is not paid for again: only questions new to the
+        # region, and answers given since. An answer another case recalled with a corrected figure is settled too.
+        earlier = store.select("activity_log", {"action": "recall.sweep", "subject": case["case_id"]}, order="time desc", limit=1)
+        done, upto = set((earlier[0]["detail"] or {}).get("checked") or []) if earlier else set(), util.iso(util.parse_ts(earlier[0]["time"]) - timedelta(hours=6)) if earlier else ""
+        settled = {r["turn_id"] for r in store.select("recalls", columns=["turn_id", "corrected_value"]) if r["corrected_value"] is not None}
+        checked = sorted(done | {_mark(k) for k in keys})
         for key in sorted(keys):
             for turn in store.select("turns", {"pattern_key": key}):
-                if turn["turn_id"] in members or turn["turn_id"] in already:
+                if turn["turn_id"] in members or turn["turn_id"] in already or turn["turn_id"] in settled or str(turn["turn_id"]).startswith("sentinel_"):
+                    continue
+                if _mark(key) in done and turn["time"] < upto:
                     continue
                 answer = util.extract_number(turn["answer"])
                 if answer is None:
@@ -49,8 +63,15 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
                     candidates.append((turn, util.extract_number(turn["answer"]), None))
 
     signals = {s["turn_id"]: s for s in store.select("signals", {"turn_id": ("in", [c[0]["turn_id"] for c in candidates])})}
+    # One wrong answer gets one recall, whichever case finds it first: nobody is told twice. A later case adds a
+    # second only when it brings a corrected figure that the earlier recall did not have.
+    told: dict[str, list] = {}
+    for r in store.select("recalls", {"turn_id": ("in", [c[0]["turn_id"] for c in candidates])}, columns=["turn_id", "corrected_value"]) if candidates else []:
+        told.setdefault(r["turn_id"], []).append(r["corrected_value"])
     out = []
     for turn, wrong, corrected in candidates:
+        if turn["turn_id"] in told and (corrected is None or any(util.same_number(x, corrected, cfg.threshold("judge_tolerance", 0.02)) for x in told[turn["turn_id"]] if x is not None)):
+            continue
         sig = signals.get(turn["turn_id"]) or {}
         if sig.get("thumb") == "down":
             continue   # that person already told us
@@ -64,7 +85,7 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
             _notice(store, cfg, platform, case, recall, turn["question"])
         out.append(recall)
     activity(store, "tracer", "recall.sweep", case["case_id"],
-             {"found": len(out), "to_notify": sum(r["state"] == "awaiting_signoff" for r in out)}, cost)
+             {"found": len(out), "to_notify": sum(r["state"] == "awaiting_signoff" for r in out), "checked": checked}, cost)
     return out
 
 

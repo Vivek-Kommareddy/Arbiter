@@ -21,9 +21,17 @@ pip install -r requirements-dev.txt
 ARBITER_MODE=sim python -m uvicorn app.backend.main:app --port 8000
 ```
 
-Open http://localhost:8000. The first start builds an invented company (about
-900 turns, 47 cases) and runs every job once. Use "View as" in the top bar to
-see the app as an admin, approver, reviewer, governance member or feedback giver.
+Open http://localhost:8000. The first start takes one to two minutes: it plays 60
+days of an invented company using Arbiter (`fixtures/history.py`), through the
+same intake, worker and approval code a workspace would run. You get about 160
+problems spread over two months, fixes that were approved, sent, watched and
+rolled back, a stop-switch drill, a day of failed sends, and problems that came
+back after an invented Genie One update. In this demo an invented admin turned
+outbound on in the third week; auto mode stays off. `ARBITER_DEMO_DAYS=0` gives
+the small labelled set instead, with every switch as shipped.
+
+Use "View as" in the top bar to see the app as an admin, approver, reviewer,
+governance member or feedback giver. Press Ctrl+K to search.
 
 ```bash
 python -m pytest -q        # 222 tests, invented data only
@@ -65,9 +73,10 @@ python -m jobs.loadtest --rate 500 --hours 3 --workers 4 --statement-ms 25 --cal
   and its proof and approves or rejects with a written reason.
 - **Auto (off until an admin turns it on).** An admin sets a fix type to auto in
   Admin, Approval modes, and turns on the master switch. A fix then passes
-  without a person only when five conditions hold: the admin's policy allows it,
+  without a person only when six conditions hold: the admin's policy allows it,
   the proof passed, the verdict's confidence meets the admin's threshold, an undo
-  exists and was rehearsed, and the approval is logged like a person's. One
+  exists and was rehearsed, no earlier fix for the case failed to hold, and the
+  approval is logged like a person's. One
   regression or one overturned verdict returns that fix type to manual.
 
 Reruns, outbound actions and auto mode all ship switched off.

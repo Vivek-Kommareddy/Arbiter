@@ -85,7 +85,7 @@ function Modes() {
     <div className="grid">
       <Glass className="deep">
         <div className="row between wrap">
-          <div style={{ maxWidth: "62ch" }}><h2>Auto mode, master switch</h2><p className="muted" style={{ fontSize: 13, marginTop: 4 }}>Off: a named person approves every fix with a written reason. On: a fix type set to auto below is approved without a person, but only when all five conditions hold. Each auto approval is logged exactly like a person's.</p></div>
+          <div style={{ maxWidth: "62ch" }}><h2>Auto mode, master switch</h2><p className="muted" style={{ fontSize: 13, marginTop: 4 }}>Off: a named person approves every fix with a written reason. On: a fix type set to auto below is approved without a person, but only when all six conditions hold. Each auto approval is logged exactly like a person's.</p></div>
           <div className="row"><Chip tone={data.master ? "accent" : ""} icon={data.master ? "auto" : "user"}>{data.master ? "Auto mode on" : "Manual only"}</Chip><Switch on={data.master} onChange={master} label="Auto mode master switch" disabled={!data.can_edit} /></div>
         </div>
         <div className="row wrap" style={{ marginTop: 14 }}>{Object.values(CHECK_NAME).map((c, i) => <Chip key={c}><b className="num">{i + 1}</b> {c}</Chip>)}</div>

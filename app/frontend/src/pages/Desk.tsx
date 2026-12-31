@@ -104,7 +104,7 @@ export function Desk() {
   const list = all.filter((f) => !type || f.type === type);
   return (
     <div className="page">
-      <PageHead title="Approval desk">Nothing leaves Arbiter without a decision. In manual mode a named person approves with a written reason. In auto mode the same five conditions are checked and logged the same way.</PageHead>
+      <PageHead title="Approval desk">Nothing leaves Arbiter without a decision. In manual mode a named person approves with a written reason. In auto mode the same six conditions are checked and logged the same way.</PageHead>
       {data.halted && <Banner tone="critical" icon="stop"><b>Halted.</b> The stop switch or safe mode is on, so approved fixes are held and nothing is handed off.</Banner>}
       {!data.outbound && <Banner icon="lock"><b>Outbound actions are switched off.</b> You can approve fixes now; they wait under “Held” and are handed off when an admin switches outbound on.</Banner>}
       <div className="grid cols-4">

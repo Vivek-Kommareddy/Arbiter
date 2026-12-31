@@ -183,8 +183,8 @@ def review(store, cfg, platform, case_id: str, reviewer: str, outcome: str, reas
     for fix in store.select("fixes", {"case_id": case_id}):     # an unanswered follow-up question is withdrawn
         if fix["type"] == "follow_up" and fix["state"] in ("drafted", "awaiting_approval"):
             store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "rejected", "reason": "withdrawn: the case was reviewed"})
-    if outcome == "closed_no_action" or any(f["state"] == "rejected" and f["type"] not in ("follow_up",) and not str(f["reason"] or "").startswith("withdrawn:")
-                                            for f in store.select("fixes", {"case_id": case_id})):
+    if outcome == "closed_no_action" or any(f["state"] == "rejected" and not str(f["reason"] or "").startswith("withdrawn:")
+                                            for f in current_fixes(store, case_id)):
         set_state(store, case_id, "close", reviewer, note="closed by a reviewer without further action")
     else:
         set_state(store, case_id, "act", reviewer)
@@ -209,9 +209,18 @@ def second_look(store, cfg, case_id: str, reviewer: str, agrees: bool, reason: s
     learning.propose(store, cfg)
 
 
+def current_fixes(store, case_id: str) -> list[dict]:
+    """The fixes this case is working with now. A case reopens because what was sent before did not hold, so
+    everything drafted before the last reopening is history: it neither blocks a new draft nor closes the case."""
+    back = store.select("activity_log", {"action": "case.reopened", "subject": case_id}, order="time desc", limit=1)
+    since = back[0]["time"] if back else ""
+    return [f for f in store.select("fixes", {"case_id": case_id}, order="created_at asc")
+            if f["type"] not in ("follow_up", "recall_notice") and f["created_at"] >= since]
+
+
 def _act(store, cfg, platform, case) -> bool:
     ctx = Ctx(store, cfg, platform, case)
-    fixes = [f for f in store.select("fixes", {"case_id": case["case_id"]}) if f["type"] not in ("follow_up", "recall_notice")]
+    fixes = current_fixes(store, case["case_id"])
     live = [f for f in fixes if f["state"] not in ("rejected", "reverted")]
     rolled_back = any(f["state"] == "reverted" for f in fixes) and not [f for f in live if f["type"] not in steward.REPLY_TYPES]
     if rolled_back:
@@ -222,7 +231,15 @@ def _act(store, cfg, platform, case) -> bool:
                 store.update("fixes", {"fix_id": f["fix_id"], "state": f["state"]}, {"state": "rejected", "reason": "withdrawn: the fix it announced was rolled back"})
         live = []
     if not live:
-        steward.draft(ctx, approvals.current_verdict(store, case["case_id"]), reply_only=(case["note"] or "").startswith("known pattern"))
+        drafted = steward.draft(ctx, approvals.current_verdict(store, case["case_id"]), reply_only=(case["note"] or "").startswith("known pattern"))
+        before = approvals.did_not_hold(store, case["case_id"])
+        if before:      # the approver must see that this has been tried
+            sent = before[-1]["handed_off_at"][:10]
+            for f in drafted:
+                if f["type"] not in steward.REPLY_TYPES:
+                    store.update("fixes", {"fix_id": f["fix_id"]}, {"draft": f["draft"] + f"\n\nTried before: {len(before)} earlier fix{'' if len(before) == 1 else 'es'} for this case, the last sent on {sent}, "
+                                                                    "did not hold. The same question failed again afterwards. Check that the earlier change is still in place before approving this one."})
+            activity(store, ACTOR, "fix.did_not_hold", case["case_id"], {"fixes": [f["fix_id"] for f in before], "last_sent": sent})
     set_state(store, case["case_id"], "prove", ACTOR)
     return True
 
@@ -231,7 +248,7 @@ def _prove(store, cfg, platform, case) -> bool:
     """Prove each behaviour-changing fix, then let the drafts wait at the approval desk."""
     ctx = Ctx(store, cfg, platform, case)
     verdict = approvals.current_verdict(store, case["case_id"])
-    all_fixes = [f for f in store.select("fixes", {"case_id": case["case_id"]}, order="created_at asc") if f["type"] not in ("follow_up", "recall_notice") and f["state"] != "reverted"]
+    all_fixes = [f for f in current_fixes(store, case["case_id"]) if f["state"] != "reverted"]
     primaries = [f for f in all_fixes if f["type"] not in steward.REPLY_TYPES or f["type"] == "explanation"]
     replies = [f for f in all_fixes if f["type"] == "reply"]
     for fix in primaries:

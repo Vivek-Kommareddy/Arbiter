@@ -24,6 +24,7 @@ class Verifier(Agent):
         v = ctx.platform.verify(ctx.turn["question"], ctx.turn["time"])   # the question only: never the original SQL
         if v.value is None:
             return [Finding(self.name, "answer_unverifiable", {"reason": v.reason or "route_failed"}, ev, 0.9, v.cost)]
-        same = abs(v.value - answer) / max(abs(v.value), abs(answer), 1e-9) <= ctx.cfg.threshold("judge_tolerance", 0.02)
-        return [Finding(self.name, "answer_correct" if same else "answer_incorrect",
-                        {"verified_value": v.value, "answer_value": answer, "route": v.route}, ev, 0.9, v.cost)]
+        tol = ctx.cfg.threshold("judge_tolerance", 0.02)
+        gap = abs(v.value - answer) / max(abs(v.value), abs(answer), 1e-9)
+        return [Finding(self.name, "answer_correct" if gap <= tol else "answer_incorrect",
+                        {"verified_value": v.value, "answer_value": answer, "route": v.route, "difference": round(gap, 4), "tolerance": tol}, ev, 0.9, v.cost)]

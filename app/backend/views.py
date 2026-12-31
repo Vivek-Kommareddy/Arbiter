@@ -25,6 +25,11 @@ def _questions(store, turn_ids) -> dict[str, dict]:
     ids, out = list(turn_ids), {}
     for i in range(0, len(ids), 500):
         out.update({t["turn_id"]: t for t in store.select("turns_redacted", {"turn_id": ("in", ids[i:i + 500])})})
+    # Arbiter's own nightly checks are not people's questions, so intake never stored them: redact on the way out.
+    own = [i for i in ids if i not in out and str(i).startswith("sentinel_")]
+    for t in store.select("turns", {"turn_id": ("in", own)}) if own else []:
+        out[t["turn_id"]] = {"turn_id": t["turn_id"], "time": t["time"], "channel": t["channel"], "team": None, "person_hash": None, "question": privacy.redact(t["question"]),
+                             "answer": privacy.redact(t["answer"]), "agent": t["agent"], "status": t["status"], "cited_assets": t["cited_assets"] or []}
     return out
 
 
@@ -128,6 +133,9 @@ def case_detail(store, cfg, case_id: str, restricted_store=None, can_see_finding
                        for r in store.select("recalls", {"case_id": case_id})],
            "precedents": [p for p in store.select("precedents", {"pattern_key": case["pattern_key"]})] if case["pattern_key"] else [],
            "restricted": None}
+    if can_see_findings:
+        from core import dossier
+        out["evidence"] = dossier.build(store, cfg, case, findings, verdicts)
     if restricted_store is not None:
         raw = restricted_store.get("turns", case["turn_id"])
         if raw:
@@ -188,14 +196,19 @@ def regions(store) -> list[dict]:
     return sorted(out, key=lambda r: -r["failed"])
 
 
-def recall_register(store) -> dict:
-    cases = {c["case_id"]: c for c in case_rows(store, store.select("cases"))}
-    rows = store.select("recalls", order="created_at desc")
+def recall_register(store, page: int = 1, page_size: int = 50, state: str | None = None) -> dict:
+    """One page of the register, newest first, notices ahead of quiet corrections. The counts cover everything."""
+    counts = Counter(r["state"] for r in store.select("recalls", columns=["state"]))
+    where = {"state": state} if state else {}
+    total = store.count("recalls", where)
+    rows = store.select("recalls", where, order="impact_tier desc, created_at desc", limit=page_size, offset=(page - 1) * page_size)
+    wanted = {r["case_id"] for r in rows}
+    cases = {c["case_id"]: c for c in store.select("cases", {"case_id": ("in", list(wanted))}, columns=["case_id", "cause"])} if wanted else {}
     qs = _questions(store, {r["turn_id"] for r in rows})
     out = [{**{k: r[k] for k in ("recall_id", "case_id", "impact_tier", "state", "wrong_value", "corrected_value", "signed_off_by", "notified_at", "acknowledged_at", "created_at")},
             "question": (qs.get(r["turn_id"]) or {}).get("question"), "team": privacy.safe_team(store, (qs.get(r["turn_id"]) or {}).get("team"), FLOOR),
             "answered_at": (qs.get(r["turn_id"]) or {}).get("time"), "cause": (cases.get(r["case_id"]) or {}).get("cause")} for r in rows]
-    return {"recalls": out, "counts": dict(Counter(r["state"] for r in rows))}
+    return {"recalls": out, "counts": dict(counts), "total": total, "page": page, "page_size": page_size, "pages": max(1, -(-total // page_size))}
 
 
 def _team_sizes(store) -> dict[str, int]:

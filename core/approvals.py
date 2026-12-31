@@ -5,7 +5,7 @@ Two modes, chosen by an admin for each fix type:
   manual  a named person reads the draft and its proof, then approves or
           rejects with a written reason. The default for every fix type.
   auto    the fix passes by itself when it meets the admin's thresholds.
-          Five conditions hold, and one regression or one overturned verdict
+          Six conditions hold, and one regression or one overturned verdict
           returns that fix type to manual.
 """
 from __future__ import annotations
@@ -38,8 +38,17 @@ def current_verdict(store, case_id: str) -> dict | None:
     return rows[0] if rows else None
 
 
+def did_not_hold(store, case_id: str) -> list[dict]:
+    """Fixes for the cause (not replies) that were sent for this case before it last reopened."""
+    back = store.select("activity_log", {"action": "case.reopened", "subject": case_id}, order="time desc", limit=1)
+    if not back:
+        return []
+    return [f for f in store.select("fixes", {"case_id": case_id, "state": ("in", list(DONE))}, order="handed_off_at asc")
+            if f["type"] not in ("follow_up", "recall_notice", "reply", "explanation") and f["handed_off_at"] and f["handed_off_at"] < back[0]["time"]]
+
+
 def auto_checks(store, cfg, fix: dict) -> list[dict]:
-    """The five conditions of auto mode, each with what was measured."""
+    """The six conditions of auto mode, each with what was measured."""
     policy = type_policy(cfg, fix["type"])
     verdict = current_verdict(store, fix["case_id"]) or {}
     proof = fix.get("proof") or {}
@@ -83,6 +92,9 @@ def auto_checks(store, cfg, fix: dict) -> list[dict]:
         checks.append({"name": "undo_exists", "ok": unlocked, "detail": "cannot be unsent; an admin unlocked it separately" if policy.get("unlock") and unlocked
                        else "cannot be unsent and is not unlocked" if not unlocked else "it informs and changes nothing, so there is nothing to roll back"})
 
+    failed_before = did_not_hold(store, fix["case_id"])
+    checks.append({"name": "first_attempt", "ok": not failed_before, "detail": f"{len(failed_before)} earlier fix(es) for this case did not hold, so a person decides" if failed_before
+                   else "no earlier fix for this case failed"})
     checks.append({"name": "logged_like_a_person", "ok": True, "detail": "the policy, thresholds and evidence are written to the approvals table and the activity log"})
     return checks
 
@@ -126,6 +138,7 @@ def decide(store, cfg, platform, fix_id: str, approver: str, decision: str, reas
     activity(store, approver, f"fix.{decision}", fix_id, {"type": fix["type"], "reason": reason.strip()})
     if decision == "approved":
         return handoff(store, cfg, platform, fix_id)
+    nudge(store, fix["case_id"])        # a rejection moves its case too: to a reviewer, or on to closing
     return store.get("fixes", fix_id)
 
 

@@ -12,7 +12,7 @@ agents:
   reader:    {claims: [stated_expectation, no_expectation, skipped], max_cost: 0.05, reruns: false, model: true, identity: app, role: "What did the person expect?"}
   forensic:  {claims: [sql_diff, sql_unavailable, skipped], max_cost: 0.0, reruns: false, model: false, identity: app, role: "What did the SQL actually do?"}
   verifier:  {claims: [answer_correct, answer_incorrect, answer_unverifiable, skipped], max_cost: 0.5, reruns: false, model: false, identity: verifier, role: "Is the answer right?"}
-  diagnoser: {claims: [context_cause, no_context_cause, source_unhealthy, source_healthy, dual_definition, identity_differs, skipped], max_cost: 3.0, reruns: true, model: false, identity: hunter, role: "What caused it?"}
+  diagnoser: {claims: [context_cause, no_context_cause, source_unhealthy, source_healthy, dual_definition, identity_differs, experiment, skipped], max_cost: 3.0, reruns: true, model: false, identity: hunter, role: "What caused it?"}
   analyst:   {claims: [deep_dive, context_cause, skipped], max_cost: 2.0, reruns: false, model: true, identity: verifier, role: "What has everyone else missed?"}
   hunter:    {claims: [failure_region, identity_differs, skipped], max_cost: 6.0, reruns: true, model: false, identity: hunter, role: "How far does it reach?"}
   tracer:    {claims: [impact, rating_split, skipped], max_cost: 0.0, reruns: false, model: false, identity: app, role: "Who relied on it?"}

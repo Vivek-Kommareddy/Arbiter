@@ -24,8 +24,13 @@ class SimPlatform(Platform):
         did = W.defect_for(W.parse(question), "marketing" if "prescription" in question.lower() else None)
         return did if did and W.DEFECTS[did]["sub_cause"] == sub_cause else None
 
+    def _takes(self, low: float, high: float, *key) -> None:
+        """While the demo history plays, simulated work takes simulated time (core/util.py advance)."""
+        util.advance(low + (high - low) * W.stable("latency", self._runs, *key))
+
     def ask(self, question, identity=None, candidate_fix=None) -> Answer:
         self._runs += 1
+        self._takes(3.5, 11.0, question)
         identity = identity or {}
         fixed = self._fixed()
         if candidate_fix:
@@ -38,11 +43,13 @@ class SimPlatform(Platform):
                       self.cfg.get("budget.cost_per_rerun", 0.05))
 
     def verify(self, question, at=None) -> Verified:
+        self._takes(24.0, 75.0, question)
         v = W.certified_value(question)
         cost = self.cfg.get("budget.cost_per_verification", 0.1)
         return Verified(v, "sim", None if v is not None else "no_route", cost)
 
     def describe(self, question) -> QuestionContext:
+        self._takes(0.3, 1.2, question)
         p = W.parse(question)
         m = p["metric"]
         if m is None:
@@ -70,6 +77,7 @@ class SimPlatform(Platform):
     def complete(self, prompt: str, endpoint: str | None = None) -> str | None:
         """A stand-in for a hosted model: deterministic, and shaped like a real reply (JSON inside prose)."""
         import json as _json
+        self._takes(1.8, 6.5, len(prompt))
         attack = setting(self.store, "sim.model_attack", None)
         if attack:
             return _json.dumps(attack) if not isinstance(attack, str) else attack
@@ -116,6 +124,7 @@ class SimPlatform(Platform):
         return [{"name": f"sim-without-{a.split('.')[-1].replace('agent:', '')}", "lacks": [a]} for a in assets]
 
     def send(self, fix, case) -> dict:
+        self._takes(0.8, 3.0, fix["fix_id"])
         ref = f"sim:{fix['type']}:{fix['fix_id']}"
         if fix["type"] in PROVABLE:
             turn = self.store.get("turns", case["turn_id"]) or {}

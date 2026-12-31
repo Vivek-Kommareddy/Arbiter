@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import "../depth.css";
 import { useNavigate } from "react-router-dom";
 import { api, clock, pct, useApi, when, words } from "../api";
 import { can, useMe } from "../App";
-import { BeliefChart, Calibration, GainBars, hypName } from "../charts";
+import { BeliefChart, Calibration, GainBars, hypName, SlotLines } from "../charts";
 import { Banner, Button, Chip, Empty, Glass, Icon, Loading, Modal, Pips, Problem, ReasonBox, Segmented, Stat, StateChip, useToast, VerdictChip } from "../ui";
 import { PageHead } from "./common";
 
 const KIND: Record<string, { label: string; icon: string }> = {
   plan: { label: "Plan", icon: "target" }, dispatch: { label: "Dispatch", icon: "send" }, report: { label: "Report", icon: "check" }, belief: { label: "Belief", icon: "pulse" },
-  skip: { label: "Skip", icon: "skip" }, challenge: { label: "Challenge", icon: "scale" }, rebuttal: { label: "Rebuttal", icon: "undo" }, escalate: { label: "Escalate", icon: "up" },
+  skip: { label: "Skip", icon: "skip" }, objection: { label: "Objection", icon: "scale" }, answer: { label: "Answer", icon: "undo" }, challenge: { label: "Challenge", icon: "scale" }, rebuttal: { label: "Rebuttal", icon: "undo" }, escalate: { label: "Escalate", icon: "up" },
   consensus: { label: "Consensus", icon: "check" }, dissent: { label: "Dissent", icon: "warn" }, guard: { label: "Guardrail", icon: "friday" }, learn: { label: "Learned", icon: "learn" }, handoff: { label: "Hand-off", icon: "arrow" },
 };
 const HOLD: Record<string, string> = {
@@ -27,7 +28,7 @@ function Message({ m, showCase }: { m: any; showCase?: boolean }) {
   const fromFriday = m.sender === "friday";
   const k = KIND[m.kind] || { label: m.kind, icon: "info" };
   return (
-    <div className={`msg ${fromFriday ? "friday" : "from-agent"} k-${m.kind}`}>
+    <div className={`msg ${fromFriday ? "friday" : "from-agent"} k-${m.kind} ${m.payload?.outcome ? "o-" + m.payload.outcome : ""}`}>
       <div className="who" aria-hidden="true">{initials(m.sender)}</div>
       <div className="bubble">
         <div className="head">
@@ -40,6 +41,7 @@ function Message({ m, showCase }: { m: any; showCase?: boolean }) {
           <span>{clock(m.time)}</span>
         </div>
         <div className="text">{m.text}</div>
+        {m.trials?.length ? <ul className="msg-trials">{m.trials.map((t: string, i: number) => <li key={i}>{t}</li>)}</ul> : null}
       </div>
     </div>
   );
@@ -59,6 +61,8 @@ export function Investigation({ caseId, compact }: { caseId: string; compact?: b
     setShown(1);
     timer.current = window.setInterval(() => setShown((n) => { if (n == null || n >= data.messages.length) { clearInterval(timer.current); return null; } return n + 1; }), 650);
   };
+  // A case investigated again has a note per run; the latest of each kind is the one that describes this board.
+  const notes: any[] = Object.values(Object.fromEntries((data.notes || []).filter((n: any) => n.narrative).map((n: any) => [n.agent + n.purpose, n])));
   const visible = shown == null ? data.messages : data.messages.slice(0, shown);
   const beliefSteps = shown == null ? undefined : 1 + visible.filter((m: any) => m.kind === "belief").length;
   return (
@@ -80,11 +84,11 @@ export function Investigation({ caseId, compact }: { caseId: string; compact?: b
           <p className="faint" style={{ fontSize: 12, marginTop: 8 }}>A hosted model may propose a hypothesis. Only the outcome of a fixed, read-only probe counts as evidence.</p>
         </div>
       ) : null}
-      {data.notes?.filter((n: any) => n.narrative).length ? (
+      {notes.length ? (
         <div>
           <h3 style={{ marginBottom: 8 }}>Model-written notes</h3>
           <Banner icon="lock">Written by a Databricks-hosted model for reviewers. No agent reads this text and it is not evidence.</Banner>
-          <div className="list" style={{ marginTop: 8 }}>{data.notes.filter((n: any) => n.narrative).map((n: any, i: number) => (
+          <div className="list" style={{ marginTop: 8 }}>{notes.map((n: any, i: number) => (
             <div key={i} className="item" style={{ cursor: "default" }}><div className="meta"><b style={{ textTransform: "capitalize", color: "var(--ink2)" }}>{n.agent === "friday" ? "FRIDAY" : n.agent}</b><span>·</span><span>{words(n.purpose)}</span><span>·</span><span className="mono">{n.model}</span></div><div style={{ fontSize: 13.5 }}>{n.narrative}</div></div>
           ))}</div>
         </div>
@@ -120,7 +124,7 @@ export function AgentBoard() {
       <PageHead title="Agent board" actions={<>
         <Segmented label="View" value={view} onChange={setView} options={[{ value: "threads", label: "By investigation" }, { value: "stream", label: "All traffic" }]} />
         <Button size="sm" icon={live ? "stop" : "play"} onClick={() => setLive(!live)}>{live ? "Pause" : "Go live"}</Button></>}>
-        Every message the agents exchange, as it happens. FRIDAY plans, dispatches, challenges and guards; the agents report typed findings. Messages are structured data rendered as sentences: no agent can pass free text to another.
+        Every message the agents exchange, as it happens. FRIDAY plans, dispatches, challenges and guards; the agents report typed findings and question each other's. Messages are structured data rendered as sentences: no agent can pass free text to another.
       </PageHead>
       <div className="row wrap">
         <span className="row" style={{ gap: 8 }}>{live && <i className="live-dot" />}<span className="faint" style={{ fontSize: 12.5 }}>{live ? "Live: refreshes every few seconds" : "Paused"}</span></span>
@@ -168,7 +172,7 @@ export function Friday() {
       <PageHead title="FRIDAY">The supervisor. FRIDAY plans every investigation, sends each agent in when its experiment is worth the cost, argues against its own leading explanation, and holds every agent to a written charter. It posts no findings and issues no verdicts: fixed rules decide, and a person decides whenever FRIDAY and the rules disagree.</PageHead>
       <div className="grid cols-4">
         <Stat label="Investigations supervised" value={s.investigations} sub={`${s.avg_steps} experiments each on average`} icon="friday" color="var(--accent)" />
-        <Stat label="Held for a person" value={s.held} sub={`${s.dissent} disagreement${s.dissent === 1 ? "" : "s"} with the rules · ${s.challenges} challenges raised`} icon="warn" color="var(--warning)" />
+        <Stat label="Held for a person" value={s.held} sub={`${s.dissent} disagreement${s.dissent === 1 ? "" : "s"} with the rules · ${s.objections} objections between agents · ${s.challenges} challenges by FRIDAY`} icon="warn" color="var(--warning)" />
         <Stat label="Uncertainty removed" value={<>{s.avg_bits_removed}<span style={{ fontSize: 16, marginLeft: 6 }}>bits</span></>} sub={`per case, for ${s.avg_cost} cost units on average`} icon="pulse" color="var(--s3)" />
         <Stat label="Model calls" value={s.model_calls} sub={data.models.on ? `${s.model_rejected} replies rejected by screening` : "hosted models are switched off"} icon="bolt" color="var(--s1)" />
       </div>
@@ -248,6 +252,27 @@ export function Learning() {
         <Stat label="Playbooks" value={c.playbooks} sub={`${c.lessons} lesson${c.lessons === 1 ? "" : "s"} from overturned verdicts`} icon="cases" color="var(--s1)" />
         <Stat label="Proposals waiting" value={c.proposals_waiting} sub="changes only an admin can approve" icon="desk" color="var(--warning)" />
       </div>
+      {data.trend?.length > 1 && (
+        <div className="grid cols-2">
+          <Glass>
+            <h2 style={{ marginBottom: 4 }}>Has learning made the verdicts better?</h2>
+            <p className="faint" style={{ fontSize: 12.5, marginBottom: 10 }}>Each night the current rules are replayed on every case a person has labelled. The set grows as people review, and overturned verdicts enter it as failures, so the line is the honest one.</p>
+            <SlotLines label="Nightly evaluation" unit="share" format={(v) => pct(v)} slots={data.trend.map((t: any) => clock(t.time).split(",")[0])}
+              series={[{ name: "Verdicts decided correctly", color: "var(--s1)", values: data.trend.map((t: any) => t.accuracy) }, { name: "Sent to a person for review", color: "var(--s3)", values: data.trend.map((t: any) => t.review_rate) }]} />
+            <p className="faint" style={{ fontSize: 12, marginTop: 8 }}>Latest: {pct(data.trend[data.trend.length - 1].accuracy, 1)} of {data.trend[data.trend.length - 1].n} labelled cases, {data.trend[data.trend.length - 1].escaped} wrong verdict{data.trend[data.trend.length - 1].escaped === 1 ? "" : "s"} that skipped review.</p>
+          </Glass>
+          <Glass>
+            <h2 style={{ marginBottom: 12 }}>What changed, and who changed it</h2>
+            {data.changes?.length ? <div className="list" style={{ maxHeight: 330, overflowY: "auto" }}>{data.changes.map((c: any, i: number) => (
+              <div key={i} className="item" style={{ cursor: "default", gap: 4 }}>
+                <div className="row between"><span style={{ fontWeight: 560 }}>{words(c.action.replace(".", " · "))}{c.detail?.from ? <span className="faint"> {words(c.detail.from)} → {words(c.detail.to)}</span> : null}{c.detail?.agent ? <span className="faint"> {c.detail.agent}</span> : null}</span>
+                  <span className="faint" style={{ fontSize: 12, flexShrink: 0 }}>{clock(c.time)}</span></div>
+                <div className="faint" style={{ fontSize: 12.5 }}>{c.actor.split("@")[0]}{c.detail?.reason ? ` · ${c.detail.reason}` : ""}</div>
+              </div>
+            ))}</div> : <Empty>Nothing has changed how Arbiter decides yet.</Empty>}
+          </Glass>
+        </div>
+      )}
       <Glass>
         <h2 style={{ marginBottom: 12 }}>Proposed changes</h2>
         {data.proposals.length ? <div className="list">{data.proposals.map((p: any) => (

@@ -44,7 +44,11 @@ export function Ops() {
         The system's own health: its pulse, what it spends, how often people overturn it, and everything it has done.</PageHead>
       {p.stopped && <Banner tone="critical" icon="stop"><b>Stopped.</b> Nothing leaves Arbiter until the stop switch is released.</Banner>}
       {p.safe_mode && <Banner tone="warning"><b>Safe mode.</b> A critical check failed. Reruns and outbound actions are paused until it passes again.</Banner>}
-      {data.alerts.filter((x: any) => !x.seen).map((x: any) => <Banner key={x.id} tone="warning"><b>{words(x.kind)}.</b> {x.message} <span className="faint">{when(x.time)}</span></Banner>)}
+      {data.alerts.some((x: any) => !x.seen) && (
+        <Glass><h2 style={{ marginBottom: 10 }}>Alerts not seen yet <span className="faint num" style={{ fontWeight: 400 }}>· {data.alerts.filter((x: any) => !x.seen).length}</span></h2>
+          <div style={{ maxHeight: 220, overflowY: "auto" }}><table className="t"><tbody>
+            {data.alerts.filter((x: any) => !x.seen).map((x: any) => <tr key={x.id}><td style={{ whiteSpace: "nowrap", fontWeight: 560 }}>{words(x.kind)}</td><td>{x.message}</td><td className="faint r" style={{ whiteSpace: "nowrap" }}>{when(x.time)}</td></tr>)}
+          </tbody></table></div></Glass>)}
       {can(me, "admin") && data.alerts.some((x: any) => !x.seen) && <div><Button size="sm" onClick={async () => { await api("/ops/alerts/seen", { method: "POST" }); reload(); }}>Mark alerts as seen</Button></div>}
 
       <div className="grid cols-4">

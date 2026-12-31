@@ -147,12 +147,12 @@ def test_a_reworded_complaint_joins_its_case_but_a_different_measure_does_not(wo
         world.store.insert("turns", turn)
         return open_case(world.store, turn, "thumbs_down", cfg=world.cfg)
     # In production the filler words of a workspace are learned from its traffic. Teach a little of it here.
-    cluster.learn_words(world.store, [("hi please give figure for", d) for d in ("finance", "claims", "members", "pharmacy", "clinical", "marketing")] * 6)
+    cluster.learn_words(world.store, [("kindly share figure for", d) for d in ("finance", "claims", "members", "pharmacy", "clinical", "marketing")] * 6)
     q = base["question"].rstrip("?")
     assert "net revenue" in q and "last quarter" in q
-    assert complain(1, f"Hi, give me the figure please: {q}") == (case["case_id"], "joined")
-    assert complain(2, f"Hi, give me the figure please: {q.replace('net revenue', 'gross revenue')}")[0] != case["case_id"]
-    assert complain(3, f"Hi, give me the figure please: {q.replace('last quarter', 'last month')}")[0] != case["case_id"]
+    assert complain(1, f"Kindly share the figure: {q}") == (case["case_id"], "joined")
+    assert complain(2, f"Kindly share the figure: {q.replace('net revenue', 'gross revenue')}")[0] != case["case_id"]
+    assert complain(3, f"Kindly share the figure: {q.replace('last quarter', 'last month')}")[0] != case["case_id"]
     joined = [a for a in world.store.select("activity_log", {"action": "case.joined", "subject": case["case_id"]}) if a["detail"].get("by") == "similarity"]
     assert joined and joined[0]["detail"]["similarity"] >= world.cfg.threshold("cluster_similarity")
 

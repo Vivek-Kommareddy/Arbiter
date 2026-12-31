@@ -165,11 +165,11 @@ export function Quality() {
       <div className="grid cols-21">
         <Glass>
           <h2 style={{ marginBottom: 12 }}>Run history</h2>
-          {data.history.length ? <table className="t"><thead><tr><th>When</th><th>What was scored</th><th className="r">Cases</th><th className="r">Accuracy</th><th className="r">Escaped</th><th className="r">To a person</th><th>Result</th></tr></thead><tbody>
-            {data.history.map((r: any) => <tr key={r.run_id}><td className="num" style={{ whiteSpace: "nowrap" }}>{clock(r.time)}</td><td style={{ minWidth: 230 }}>{r.label}<div className="faint" style={{ fontSize: 11.5 }}>{r.reasons.join("; ")}</div></td>
+          {data.history.length ? <div style={{ overflow: "auto", maxHeight: 560 }}><table className="t"><thead><tr><th>When</th><th>What was scored</th><th className="r">Cases</th><th className="r">Accuracy</th><th className="r">Escaped</th><th className="r">To a person</th><th>Result</th></tr></thead><tbody>
+            {data.history.map((r: any) => <tr key={r.run_id}><td className="num" style={{ whiteSpace: "nowrap" }}>{clock(r.time)}</td><td style={{ minWidth: 190 }}>{r.label}<div className="faint" style={{ fontSize: 11.5 }}>{r.reasons.join("; ")}</div></td>
               <td className="r num">{r.n}</td><td className="r num">{pct(r.accuracy, 1)}</td><td className="r num">{r.escaped}</td><td className="r num">{pct(r.review_rate, 1)}</td>
               <td>{r.passed ? <Chip tone="good" icon="check">{r.kind === "current" ? "accepted" : "may ship"}</Chip> : <Chip tone="critical" icon="x">{r.kind === "current" ? "regression" : "blocked"}</Chip>}</td></tr>)}
-          </tbody></table> : <Empty>No run yet. The nightly job scores the current rules; an admin can also run it from here.</Empty>}
+          </tbody></table></div> : <Empty>No run yet. The nightly job scores the current rules; an admin can also run it from here.</Empty>}
         </Glass>
         <Glass>
           <h2 style={{ marginBottom: 12 }}>What is in the set</h2>

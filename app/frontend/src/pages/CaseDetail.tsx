@@ -1,4 +1,5 @@
 import { Investigation } from "./Agents";
+import { EvidenceDossier } from "./Evidence";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, clock, FIX_LABEL, pct, useApi, VERDICTS, VERDICT_ORDER, words } from "../api";
@@ -48,7 +49,7 @@ export function CaseDetail() {
   const me = useMe();
   const { data, error, reload } = useApi(`/cases/${id}`);
   const [review, setReview] = useState(false);
-  const [tab, setTab] = useState("evidence");
+  const [tab, setTab] = useState("dossier");
   if (error && !data) return <Problem error={error} retry={reload} />;
   if (!data) return <Loading rows={4} />;
   const c = data.case, verdict = data.verdicts.find((v: any) => !v.superseded) || data.verdicts[0], r = data.restricted, first = data.turns[0];
@@ -73,9 +74,10 @@ export function CaseDetail() {
       <div className="grid cols-21">
         <div className="grid">
           <Glass>
-            <div className="row between" style={{ marginBottom: 12 }}><h2>Replay</h2>
-              <Segmented label="Evidence view" value={tab} onChange={setTab} options={[{ value: "evidence", label: "The answer" }, { value: "findings", label: `Findings (${data.findings.length})` }, { value: "turns", label: `Reports (${data.turns.length})` }, ...(me.roles.length ? [{ value: "investigation", label: "Investigation" }] : [])]} /></div>
+            <div className="row between" style={{ marginBottom: 12 }}><h2>The case file</h2>
+              <Segmented label="Evidence view" value={tab} onChange={setTab} options={[{ value: "dossier", label: "Evidence" }, { value: "evidence", label: "The answer" }, { value: "findings", label: `Findings (${data.findings.length})` }, { value: "turns", label: `Reports (${data.turns.length})` }, ...(me.roles.length ? [{ value: "investigation", label: "Investigation" }] : [])]} /></div>
             {tab === "investigation" && <Investigation caseId={c.case_id} />}
+            {tab === "dossier" && <EvidenceDossier ev={data.evidence} statement={r?.sql} />}
             {tab === "evidence" && (
               <div className="stack" style={{ gap: 12 }}>
                 {r ? <Banner><b>Restricted evidence.</b> Shown with your reviewer rights; this view is written to the activity log.</Banner> : <Banner icon="lock">You are seeing the redacted record. The original question, answer and SQL are for reviewers only.</Banner>}

@@ -63,7 +63,8 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
     parked = store.select("cases", {"state": ("in", ["review", "prove"])}, columns=["case_id", "state", "updated_at"])
     seen = {w["subject"]: w for w in store.select("work", {"subject": ("in", [c["case_id"] for c in parked])}, columns=["subject", "state", "seen"])} if parked else {}
     waiting += [c["updated_at"] for c in parked if c["updated_at"] and (seen.get(c["case_id"]) is None or seen[c["case_id"]]["state"] in ("queued", "leased") or
-                (seen[c["case_id"]]["state"] == "done" and seen[c["case_id"]]["seen"] != f"{c['state']}@{c['updated_at']}"))]
+                # Only a person moves a case on from review, so another complaint joining it there leaves nothing to pick up.
+                (c["state"] == "prove" and seen[c["case_id"]]["state"] == "done" and seen[c["case_id"]]["seen"] != f"{c['state']}@{c['updated_at']}"))]
     # A case at the proof step with nothing left for anyone to decide or send, and still not closed, is stuck.
     proving = [c for c in parked if c["state"] == "prove"]
     pending = {f["case_id"] for f in store.select("fixes", {"case_id": ("in", [c["case_id"] for c in proving]), "state": ("in", ["drafted", "proving", "awaiting_approval", "approved", "sending", "failed"])}, columns=["case_id"])} if proving else set()

@@ -209,6 +209,82 @@ challenger is replayed over reviewed cases. Promote it (copy it over
 `rules/rules.yaml` with a new version) only if it agrees with reviewers more
 often than the champion.
 
+## Incidents, the audit trail and search
+
+### Incidents (System, Incidents)
+
+An incident is not a record anybody writes. It is worked out on every read
+(`core/incidents.py`) from the alerts, the activity log, the queue, the fixes,
+the agents and the settings, over the last 30 days (90 at most). It opens when
+the problem appears and resolves by itself when the problem is gone. Nobody
+closes one by hand, and there is no incident table: acknowledging, changing
+the owner, notes and remedies are entries in the activity log
+(`incident.acknowledged`, `incident.assigned`, `incident.note`,
+`incident.remedy`). If the same problem comes back after it resolved, it is a
+new episode under the same id and has to be acknowledged again.
+
+Severity:
+
+- **Critical.** Arbiter as a whole is stopped or blind: the stop switch or
+  safe mode is on, intake is not reading, or five or more cases or fixes are
+  stuck for the same reason at once or failed within one hour of each other
+  (an outage, not one bad case).
+- **Major.** Specific work failed and will not recover by itself: a case set
+  aside, a fix that failed or was interrupted while sending, a suspended
+  agent, a worse nightly evaluation, a missed service target, a missed planted
+  check or a high overturn rate.
+- **Minor.** Degraded, nothing lost: auto mode returned to manual, a send
+  waiting for the next worker run, traffic above the design rate, a trust
+  drop or another unread alert.
+
+What you can do is listed on each incident. Every button carries out an action
+that already exists, with that action's own role check and guards, and is
+logged. None of them goes around the stop switch, approvals or roles: a send
+retried while the stop switch is on is held, not sent.
+
+| Button | Who | Reason | What it carries out |
+|---|---|---|---|
+| Retry | admin | optional | `core.queue.retry` for the set-aside cases |
+| Send again | approver, admin | required for an interrupted send | `core.approvals.retry_handoff` |
+| Send what is waiting | admin | optional | `core.approvals.release_held` |
+| Reinstate | admin | required | `agents.friday.agent.reinstate` |
+| Release the stop switch | admin | required | `core.controls.set_stop` off, then `release_held` |
+| Check the dependencies again | admin | optional | the `pulse` job (this is what lifts safe mode) |
+| Run intake now | admin | optional | the `intake` job |
+| Work the queue now | admin | optional | the `investigate` job |
+| Score again | admin | optional | `core.evals` freeze and run |
+| Mark all alerts as seen | admin | optional | `core.approvals.alerts_seen` (every unread alert, not only this incident's) |
+
+Any staff role can read incidents. Acknowledging, assigning and notes are for
+admins. A required reason is at least 10 characters.
+
+### Audit trail (System, Audit trail)
+
+The activity log as a table, for governance and admins only. Filter by who,
+by the start of the action name (`fix.`, `incident.`), by subject or case id,
+by time range and by text in the detail. The address bar holds the filters, so
+a filtered view can be sent to a colleague.
+
+Export as CSV or JSON lines carries the same filters, newest first, and stops
+at 50,000 rows; narrow the time range and export again for the rest. Every
+export is itself logged (`audit.exported`) with who, the filters, how many
+entries matched and how many were written.
+
+The log's detail holds ids, counts, values from closed lists, error type
+names, settings values and the reasons staff wrote. It does not hold raw
+questions, answers or SQL. As a second guard the audit screens replace free
+text stored under keys such as `question`, `answer`, `sql` or `draft`, and
+anything under a credential key, with `[withheld]`, and say which fields were
+withheld. People are shown as they are stored: staff emails, hashed ids for
+everyone else.
+
+### Search (Ctrl or Cmd + K, or `/`)
+
+Searches cases (question, id, pattern), fixes (title, id), incidents and
+agents; governance and admins also get audit actions. Someone with no role in
+Arbiter gets matches from their own feedback only. Recent searches are kept in
+the page's memory and are gone on reload.
+
 ## Privacy
 
 - Raw questions, answers and SQL live in the restricted schema (`turns`). Only
