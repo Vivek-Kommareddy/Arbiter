@@ -388,6 +388,17 @@ def safe_team(store, team: str | None, minimum: int) -> str | None:
     return team if team_sizes(store).get(team, 0) >= minimum else "a small team"
 
 
+def staff_text(store, subject: str, author: str, text: str) -> str:
+    """Keep what a person on staff typed. NOT BUILT YET: returns the text itself, which is stored where it is today.
+    Later it returns the id of a row in `staff_notes`, and `project` puts the text back for those who may read it."""
+    return text
+
+
+def project(row: dict, viewer: str | None, cohort: int | None = None) -> dict:
+    """The row as this viewer may see it. NOT BUILT YET: the whole row, as today."""
+    return row
+
+
 def apply_floor(groups: list[dict], people_field: str, minimum: int) -> tuple[list[dict], int]:
     """Drop groups with fewer distinct people than the floor. Returns (kept, hidden count)."""
     kept = [g for g in groups if g.get(people_field, 0) >= minimum]

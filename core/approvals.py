@@ -10,6 +10,8 @@ Two modes, chosen by an admin for each fix type:
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 
 from datetime import timedelta
@@ -27,6 +29,15 @@ MIN_REASON = 10
 
 class ApprovalError(ValueError):
     pass
+
+
+DIGESTED = ("fix_id", "type", "title", "target", "draft", "patch", "proof")
+
+
+def digest(fix: dict) -> str:
+    """A fingerprint of everything a person approves. Any later change to one of these fields gives another."""
+    body = json.dumps({k: fix.get(k) for k in DIGESTED}, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    return hashlib.sha256(body.encode()).hexdigest()
 
 
 def type_policy(cfg, ftype: str) -> dict:
@@ -149,7 +160,7 @@ def _record(store, fix, decision, mode, approver, reason, policy) -> None:
         "mode": mode, "approver": approver, "reason": reason, "policy": policy,
         "shown": {"title": fix["title"], "type": fix["type"], "target": fix["target"], "draft_chars": len(fix["draft"] or ""),
                   "proof": fix.get("proof"), "verdict": verdict.get("verdict"), "confidence": verdict.get("confidence")},
-        "time": util.iso()})
+        "time": util.iso(), "digest": digest(fix), "opened": None})
 
 
 def handoff(store, cfg, platform, fix_id: str) -> dict:

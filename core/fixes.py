@@ -31,20 +31,21 @@ def prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
 
 def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
     store, cfg = ctx.store, ctx.cfg
-    candidate = {"type": fix["type"], "sub_cause": verdict.get("sub_cause"), "question": ctx.turn.get("question"), "draft": fix["draft"]}
+    candidate = {"type": fix["type"], "sub_cause": verdict.get("sub_cause"), "question": ctx.asked().question, "draft": fix["draft"]}
     asks = verdict.get("sub_cause") == "should_have_asked"
 
     hunted = {}
     for r in store.select("reruns", {"case_id": ctx.case["case_id"], "purpose": "hunt", "judge": "fail"}):
         hunted.setdefault(r["pattern_key"], r["question"])
-    questions = [ctx.turn["question"]] + [q for k, q in hunted.items() if k != ctx.case["pattern_key"]][:7]
+    own = ctx.asked().question
+    questions = [own] + [q for k, q in hunted.items() if k != ctx.case["pattern_key"]][:7]
 
     cost, rows = 0.0, []
     def both(question, purpose):
         nonlocal cost
         expected = None
         if not ctx.failed_turn():
-            v = ctx.platform.verify(question, None)
+            v = ctx.platform.verify(question, None, ctx.asked() if question == own else None)
             expected, cost = v.value, cost + v.cost
         before = rerun(ctx, question, expected, purpose, phase="before", fix_id=fix["fix_id"], accept_clarification=asks)
         after = rerun(ctx, question, expected, purpose, candidate_fix=candidate, phase="after", fix_id=fix["fix_id"], accept_clarification=asks)
@@ -56,8 +57,7 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
         b, a = both(q, "prove")
         failing["before_pass"] += b == "pass"
         failing["after_pass"] += a == "pass"
-        own = q == ctx.turn["question"]
-        rows.append({"key": ctx.case["pattern_key"] if own else ("zq" + privacy._tag(q, "REMOVED")) if cfg.flag("redaction_model") else privacy.key(q),
+        rows.append({"key": ctx.case["pattern_key"] if q == own else ("zq" + privacy._tag(q, "REMOVED")) if cfg.flag("redaction_model") else privacy.key(q),
                      "set": "failing", "before": b, "after": a})
 
     bench = {"total": 0, "before_pass": 0, "after_pass": 0, "regressions": 0}

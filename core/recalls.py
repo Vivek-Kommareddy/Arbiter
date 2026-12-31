@@ -7,6 +7,7 @@ from datetime import timedelta
 from agents.steward import agent as steward
 from core import approvals, util
 from core.log import activity
+from core.platform import asked
 
 
 def _mark(key: str) -> str:
@@ -47,7 +48,8 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
                 if answer is None:
                     continue
                 # Recheck: a past answer may have been right when it was given.
-                v = platform.verify(turn["question"], turn["time"])
+                question = asked(store, platform, turn)
+                v = platform.verify(question.question, turn["time"], question)
                 cost += v.cost
                 if v.value is not None and not util.same_number(v.value, answer, tol):
                     candidates.append((turn, answer, v.value))

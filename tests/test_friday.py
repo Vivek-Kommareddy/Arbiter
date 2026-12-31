@@ -233,7 +233,7 @@ def test_a_threshold_changes_only_when_an_admin_approves_the_proposal(make_world
     w = make_world(reruns=True, investigate=True)
     done = [c for c in w.store.select("cases") if c["state"] == "prove" and (c["confidence"] or 0) >= 0.7][:2]
     for c in done:
-        pipeline.second_look(w.store, w.base, c["case_id"], "rev@example.invalid", False, "On a second look this verdict is wrong.")
+        pipeline.second_look(w.store, w.base, c["case_id"], "rev@example.invalid", False, "On a second look this verdict is wrong.", verdict="data_wrong")
     waiting = w.store.select("proposals", {"state": "proposed"})
     assert len(waiting) == 1 and waiting[0]["kind"] == "threshold" and waiting[0]["replay"]["overturns_caught"] == 2
     assert w.cfg.threshold("review_confidence") == 0.7, "a proposal changes nothing by itself"

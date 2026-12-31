@@ -7,19 +7,16 @@ go and returns where it stopped; it stops wherever a person is needed.
 from __future__ import annotations
 
 from agents.base import Ctx
-from agents.diagnoser.agent import Diagnoser
-from agents.hunter.agent import Hunter
-from agents.reader.agent import Reader
 from agents.steward import agent as steward
-from agents.tracer.agent import Tracer
-from agents.verifier.agent import Verifier
 from board.cases import clear_written, last_written, priority, set_state
-from core import approvals, controls, fixes as fixlib, learning, recalls, util
+from board.schema import active_sub_causes
+from core import approvals, controls, fixes as fixlib, recalls, util
 from core.config import effective
 from core.log import activity, setting
+from core.platform import asked
+from core.review import review, second_look  # noqa: F401  (a person's part of the lifecycle; called as pipeline.review)
 from rules import engine, precedents
 
-CASE_AGENTS = [Reader(), Verifier(), Diagnoser(), Hunter(), Tracer()]   # the original five; FRIDAY's roster adds Forensic and Analyst
 ACTOR = "pipeline"
 
 
@@ -58,7 +55,7 @@ def _open(store, cfg, platform, case) -> bool:
 def _enrich(store, cfg, platform, case) -> bool:
     """Attach the earlier similar cases and, where the platform can say, the domain and owner."""
     turn = store.get("turns", case["turn_id"]) or {}
-    context = platform.describe(turn.get("question") or "")
+    context = platform.describe(asked(store, platform, turn).question)
     related = [c["case_id"] for c in store.select("cases", {"pattern_key": case["pattern_key"]}) if c["case_id"] != case["case_id"]][:5]
     more = {"related_cases": related}
     if context.domain:
@@ -99,21 +96,23 @@ def _investigate(store, cfg, platform, case) -> bool:
 def _verdict(store, cfg, platform, case) -> bool:
     ctx = Ctx(store, cfg, platform, case)
     findings = ctx.findings()
-    v = engine.decide(findings, precedents=precedents.for_case(store, case), review_threshold=cfg.threshold("review_confidence", 0.7))
+    v = engine.decide(findings, engine.active_rules(store), precedents=precedents.for_case(store, case), review_threshold=cfg.threshold("review_confidence", 0.7))
     if (case["note"] or "").startswith("known pattern") and case["related_cases"]:
         # The same failure was already ruled on and fixed. This answer was given before the fix shipped.
         earlier = approvals.current_verdict(store, case["related_cases"][0])
         if earlier:
             v = {"verdict": earlier["verdict"], "sub_cause": earlier["sub_cause"], "confidence": min(earlier["confidence"], 0.9),
                  "rule": "known_pattern", "rules_version": v["rules_version"], "precedents": v["precedents"],
-                 "support": {"for": ["shipped_fix"], "against": []}, "needs_review": False}
+                 "support": {"for": ["shipped_fix"], "against": []}, "needs_review": False, "review_reasons": []}
     from agents.friday import agent as friday
     held = friday.must_review(store, case["case_id"])
     if held and v["rule"] != "known_pattern":
-        v = {**v, "needs_review": True, "support": {**(v.get("support") or {}), "held_by": held}}
+        v = {**v, "needs_review": True, "support": {**(v.get("support") or {}), "held_by": held}, "review_reasons": held + v["review_reasons"]}
     extra = [r for r in (setting(store, "rules.always_review", []) or []) if r == v["rule"]]
     if extra:                                    # an approved proposal put this rule under standing review
-        v = {**v, "needs_review": True}
+        v = {**v, "needs_review": True, "review_reasons": v["review_reasons"] + ["always_review"]}
+    if v["sub_cause"] and v["sub_cause"] not in active_sub_causes(store):      # a cause no admin has approved yet is never acted on alone
+        v = {**v, "needs_review": True, "review_reasons": v["review_reasons"] + ["sub_cause_not_approved"]}
     _write_verdict(store, case, v)
     board = {f["claim"]: f["value"] for f in findings}
     region, impact = board.get("failure_region") or {}, board.get("impact") or {}
@@ -148,65 +147,10 @@ def _write_verdict(store, case, v, reviewer=None, outcome=None, reason=None) -> 
                               "confidence": v["confidence"], "rule": v["rule"], "rules_version": v.get("rules_version"),
                               "precedents": v.get("precedents") or [], "support": v.get("support") or {}, "reviewer": reviewer,
                               "review_outcome": outcome, "review_reason": reason, "superseded": False, "created_at": util.iso(),
-                              "reviewed_at": util.iso() if reviewer else None})
+                              "reviewed_at": util.iso() if reviewer else None, "contributing": v.get("contributing") or [], "basis": v.get("basis"),
+                              "skipped_review": v.get("needs_review") is False, "review_reasons": v.get("review_reasons") or []})
     activity(store, reviewer or "rules", "verdict.issued", case["case_id"], {"verdict": v["verdict"], "sub_cause": v.get("sub_cause"), "confidence": v["confidence"], "rule": v["rule"]})
     return vid
-
-
-def review(store, cfg, platform, case_id: str, reviewer: str, outcome: str, reason: str,
-           verdict: str | None = None, sub_cause: str | None = None) -> str:
-    """A person confirms or overturns a verdict, with a reason."""
-    cfg = effective(cfg, store)
-    case = store.get("cases", case_id)
-    if case is None or case["state"] != "review":
-        raise ValueError("this case is not waiting for review")
-    if outcome not in ("confirmed", "overturned", "closed_no_action"):
-        raise ValueError("outcome must be confirmed, overturned or closed_no_action")
-    if len((reason or "").strip()) < 10:
-        raise ValueError("a written reason of at least 10 characters is required")
-    current = approvals.current_verdict(store, case_id)
-    if outcome == "overturned":
-        from board.schema import SUB_CAUSES, VERDICTS
-        if verdict not in VERDICTS or (verdict == "ai_wrong" and sub_cause not in SUB_CAUSES):
-            raise ValueError("an overturned verdict needs the reviewer's verdict (and a sub-cause when the AI is wrong)")
-        store.update("verdicts", {"verdict_id": current["verdict_id"]}, {"reviewer": reviewer, "review_outcome": "overturned", "review_reason": reason, "reviewed_at": util.iso()})
-        _write_verdict(store, case, {"verdict": verdict, "sub_cause": sub_cause if verdict == "ai_wrong" else None, "confidence": 0.99,
-                                     "rule": "human_review", "rules_version": current.get("rules_version"), "precedents": current.get("precedents")},
-                       reviewer, "confirmed", reason)
-        store.update("cases", {"case_id": case_id}, {"cause": verdict, "sub_cause": sub_cause if verdict == "ai_wrong" else None, "confidence": 0.99})
-        hit = approvals.suspend_for_case(store, cfg, case_id, "a verdict was overturned by a reviewer")
-        activity(store, reviewer, "verdict.overturned", case_id, {"from": current["verdict"], "to": verdict, "reason": reason, "auto_suspended": hit})
-    else:
-        store.update("verdicts", {"verdict_id": current["verdict_id"]}, {"reviewer": reviewer, "review_outcome": "confirmed", "review_reason": reason, "reviewed_at": util.iso()})
-        activity(store, reviewer, "verdict.confirmed", case_id, {"verdict": current["verdict"], "reason": reason})
-    learning.absorb(store, cfg, case_id)         # a person's ruling is what the system learns from
-    for fix in store.select("fixes", {"case_id": case_id}):     # an unanswered follow-up question is withdrawn
-        if fix["type"] == "follow_up" and fix["state"] in ("drafted", "awaiting_approval"):
-            store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "rejected", "reason": "withdrawn: the case was reviewed"})
-    if outcome == "closed_no_action" or any(f["state"] == "rejected" and not str(f["reason"] or "").startswith("withdrawn:")
-                                            for f in current_fixes(store, case_id)):
-        set_state(store, case_id, "close", reviewer, note="closed by a reviewer without further action")
-    else:
-        set_state(store, case_id, "act", reviewer)
-    return carry_on(store, cfg, platform, case_id)
-
-
-def second_look(store, cfg, case_id: str, reviewer: str, agrees: bool, reason: str) -> None:
-    """The Auditor's sampled second human look at a closed case."""
-    cfg = effective(cfg, store)
-    current = approvals.current_verdict(store, case_id)
-    if not current:
-        raise ValueError("no verdict to review")
-    if len((reason or "").strip()) < 10:
-        raise ValueError("a written reason of at least 10 characters is required")
-    store.update("verdicts", {"verdict_id": current["verdict_id"]}, {"reviewer": reviewer, "review_outcome": "confirmed" if agrees else "overturned",
-                                                                    "review_reason": reason, "reviewed_at": util.iso()})
-    activity(store, reviewer, "verdict.second_look", case_id, {"agrees": agrees, "reason": reason})
-    if not agrees:
-        approvals.suspend_for_case(store, cfg, case_id, "a verdict was overturned on a second look")
-    else:
-        learning.absorb(store, cfg, case_id)
-    learning.propose(store, cfg)
 
 
 def current_fixes(store, case_id: str) -> list[dict]:
@@ -301,7 +245,7 @@ def _learn(store, cfg, platform, case) -> None:
             from core import benchmark
             turn = store.get("turns", case["turn_id"])
             if turn:
-                benchmark.add(store, turn["question"], f["value"]["verified_value"], "correction", case["assets"])
+                benchmark.add(store, asked(store, platform, turn).question, f["value"]["verified_value"], "correction", case["assets"])
     activity(store, "librarian", "case.learned", case["case_id"], {"verdict": verdict["verdict"], "decision": decision})
 
 

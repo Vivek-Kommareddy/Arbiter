@@ -15,6 +15,7 @@ from pydantic import BaseModel  # noqa: E402
 
 from app.backend import agents_view, views  # noqa: E402
 from app.backend import enterprise  # noqa: E402  (incidents, the audit trail and search)
+from app.backend import product  # noqa: E402  (names and lists the screens read)
 from app.backend.auth import current_user, need  # noqa: E402
 from core import approvals, controls, gate, living, pipeline, recalls, util  # noqa: E402
 from core.config import Config, effective  # noqa: E402
@@ -28,6 +29,7 @@ approvals.LEAVE_SENDING_TO_WORKERS = os.environ.get("ARBITER_MODE", "databricks"
 from rules import engine, precedents  # noqa: E402
 
 app = FastAPI(title="Arbiter", docs_url=None, redoc_url=None)
+app.include_router(product.router)
 app.include_router(enterprise.router)       # before the interface's catch-all route at the end of this file
 BASE = Config.load()
 views.FLOOR = int(BASE.get("privacy.min_group_size", 5) or 5)
@@ -81,7 +83,7 @@ def demo_seed() -> None:
         pipeline.review(STORE, cfg(), platform, c["case_id"], "sim-reviewer", "confirmed", "Simulated review on invented data: the evidence supports this verdict.")
     close = sorted((c for c in STORE.select("cases", {"state": "prove"}) if c["sub_cause"] == "missing_knowledge"), key=lambda c: c["confidence"] or 0)[:2]
     for c in close:
-        pipeline.second_look(STORE, cfg(), c["case_id"], "sim-reviewer", False, "Simulated second look on invented data: the definition page exists under another name.")
+        pipeline.second_look(STORE, cfg(), c["case_id"], "sim-reviewer", False, "Simulated second look on invented data: the definition page exists under another name.", "ai_wrong", "wrong_metric_definition")
     learning.sweep(STORE, cfg())
     from core import evals
     evals.nightly(STORE, cfg())
@@ -120,6 +122,8 @@ class Review(BaseModel):
 class SecondLook(BaseModel):
     agrees: bool
     reason: str
+    verdict: str | None = None          # required when the person disagrees
+    sub_cause: str | None = None
 
 
 class Reason(BaseModel):
@@ -292,9 +296,8 @@ def review(case_id: str, body: Review, user=Depends(current_user)):
 @app.post("/api/cases/{case_id}/second-look")
 def second_look(case_id: str, body: SecondLook, user=Depends(current_user)):
     need(user, "reviewer", "admin")
-    pipeline.second_look(STORE, BASE, case_id, user["email"], body.agrees, body.reason)
-    queue = [c for c in (setting(STORE, "audit.queue", []) or []) if c != case_id]
-    STORE.upsert("settings", {"key": "audit.queue", "value": queue, "updated_by": user["email"], "updated_at": util.iso()})
+    pipeline.second_look(STORE, BASE, case_id, user["email"], body.agrees, body.reason, body.verdict, body.sub_cause)
+    STORE.update_setting("audit.queue", lambda queue: [c for c in queue or [] if c != case_id], user["email"])
     return {"ok": True}
 
 

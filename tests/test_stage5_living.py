@@ -99,7 +99,7 @@ def test_one_overturned_verdict_returns_the_fix_type_to_manual(make_world):
     _auto(w, "ontology_page")
     w.investigate()
     case, _ = auto_fixed(w)
-    pipeline.second_look(w.store, w.base, case["case_id"], "rev@example.invalid", False, "The certified view was itself wrong that week.")
+    pipeline.second_look(w.store, w.base, case["case_id"], "rev@example.invalid", False, "The certified view was itself wrong that week.", verdict="data_wrong")
     policy = approvals.type_policy(w.cfg, "ontology_page")
     assert policy["mode"] == "manual" and policy["suspended"]["reason"]
     assert any(a["kind"] == "auto_suspended" for a in approvals.alerts(w.store))

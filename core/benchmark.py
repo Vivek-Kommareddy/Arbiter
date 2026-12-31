@@ -8,6 +8,7 @@ import re
 
 from core import controls, util
 from core.log import activity
+from core.platform import asked
 
 RELATIVE = re.compile(r"\b(last|this|current|previous|past|year to date|ytd|today|yesterday|recent)\b", re.I)
 
@@ -48,10 +49,11 @@ def harvest(store, cfg, platform, limit: int = 150) -> dict:
             continue
         stats["considered"] += 1
         have.add(turn["pattern_key"])
-        v = platform.verify(turn["question"], turn["time"])
+        question = asked(store, platform, turn)         # a follow-up is stored as the full question it stood for
+        v = platform.verify(question.question, turn["time"], question)
         cost += v.cost
-        if util.same_number(v.value, answer, tol):
-            add(store, turn["question"], v.value, "thumbs_up", turn["cited_assets"])
+        if util.same_number(v.value, answer, tol) and not privacy_risk(question.question):
+            add(store, question.question, v.value, "thumbs_up", turn["cited_assets"])
             stats["added"] += 1
         elif v.value is not None:
             stats["disagreed"] += 1
