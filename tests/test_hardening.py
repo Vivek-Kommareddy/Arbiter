@@ -480,7 +480,9 @@ def test_a_candidate_is_judged_against_the_current_rules_on_the_same_cases(world
     strict = evals.run(world.store, world.cfg, "review more", subject="proposal-3", threshold=0.99, save=False)
     assert strict["passed"] and strict["metrics"]["review_rate"] >= same["metrics"]["review_rate"]
     assert loose["metrics"]["review_rate"] <= same["metrics"]["review_rate"]
-    assert loose["passed"] == (loose["metrics"]["escaped_rate"] <= same["metrics"]["escaped_rate"])
+    # Fewer reviews with no new escape is not enough: this few labels cannot show that new escapes would be rare.
+    assert not loose["passed"] and loose["metrics"]["n"] < 59
+    assert loose["metrics"]["escaped_rate"] > same["metrics"]["escaped_rate"] or "more labels" in loose["reasons"][0]
 
 
 def test_a_rule_under_review_is_scored_the_way_the_pipeline_applies_it(world):
@@ -505,7 +507,7 @@ def test_a_fix_that_was_never_measured_is_not_a_label(world):
     world.store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "confirmed", "type": "ontology_page", "watch_result": {"helped": None}})
     assert learning.truth_for(world.store, case) is None
     world.store.update("fixes", {"fix_id": fix["fix_id"]}, {"watch_result": {"helped": True}})
-    assert learning.truth_for(world.store, case)[1] == "fix_confirmed"
+    assert learning.truth_for(world.store, case) is None            # it confirms the fix; only a person confirms the cause
 
 
 # ---- second review ----------------------------------------------------------------------------------------------

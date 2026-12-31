@@ -194,6 +194,8 @@ def test_a_failed_evaluation_is_an_incident_until_a_run_passes(world):
     inc = of(world, "eval_regression")
     assert inc["status"] == "open" and inc["severity"] == "major" and "escaped errors rise" in inc["cause"]
     time.sleep(0.01)
+    world.investigate()
+    evals.freeze(world.store, world.cfg)            # a run over no labelled case judges nothing, so it closes nothing either
     assert evals.run(world.store, world.cfg, "Run from the app", "current", by=ADMIN)["passed"]
     after = of(world, "eval_regression")
     assert after["status"] == "resolved" and after["resolved_at"]

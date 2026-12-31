@@ -17,7 +17,7 @@ NAME, VERSION = "librarian", "1"
 def run(store, cfg, platform=None) -> dict:
     cfg = effective(cfg, store)
     retired = precedents.retire_stale(store)
-    active = store.select("precedents", {"state": "active"})
+    active = [p for p in store.select("precedents", {"state": "active"}) if p["scope"] != "metric"]      # a ruling on a metric is no question signature
 
     # Merge similar settled cases into patterns: same domain, verdict and sub-cause.
     groups: dict[tuple, dict] = {}

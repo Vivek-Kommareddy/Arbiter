@@ -112,11 +112,16 @@ def test_a_fix_that_did_not_help_reopens_the_case_and_suspends_auto(make_world):
     w.investigate()
     case, fix = auto_fixed(w)
     w.store.update("fixes", {"fix_id": fix["fix_id"]}, {"watch_until": util.ago(hours=1), "handed_off_at": util.ago(days=20)})
-    shipped = w.store.get("fixes", fix["fix_id"])["handed_off_at"]
-    keys = next(f["value"]["failing_keys"] for f in w.store.select("findings", {"case_id": case["case_id"], "claim": "failure_region"}))
-    for key in keys:                                           # satisfaction in the region did not recover after the fix
-        for t in w.store.select("turns_redacted", {"pattern_key": key}):
-            w.store.update("scores", {"turn_id": t["turn_id"]}, {"satisfaction": 0.05 if t["time"] >= shipped else 0.6})
+    key = next(f["value"]["failing_keys"] for f in w.store.select("findings", {"case_id": case["case_id"], "claim": "failure_region"}))[-1]
+    w.store.update("turns_redacted", {"turn_id": case["turn_id"]}, {"time": util.ago(days=40)})
+    turns, scores = [], []
+    for i in range(200):            # what people reacted to: half in the region, half elsewhere, each half before and half after the fix
+        late, other = i % 2 == 0, i % 4 > 1
+        bad = i % 5 == 0 or (late and not other)        # one answer in five fails throughout, and in the region all of them after the fix
+        turns.append({"turn_id": f"w{i}", "time": util.ago(days=10 if late else 30), "pattern_key": "untouched" if other else key, "domain": case["domain"], "status": "ok", "cited_assets": []})
+        scores.append({"turn_id": f"w{i}", "satisfaction": 0.1 if bad else 0.9, "basis": ["thumb_down" if bad else "thumb_up"]})
+    w.store.insert("turns_redacted", turns)
+    w.store.insert("scores", scores)
     out = fixlib.watch(w.store, w.cfg, w.platform)
     assert out and out[0]["helped"] is False
     assert w.store.get("cases", case["case_id"])["reopened"] == 1
@@ -200,15 +205,11 @@ def test_known_issue_lookup(stage3):
 
 
 def test_statistical_layer_separates_a_wrong_answer_from_a_team_that_disagrees():
-    from rules.statistical import team_level
-    ratings = []
-    for i in range(12):                                       # good answers: everyone approves except one team
-        ratings += [(f"good{i}", "a", True), (f"good{i}", "b", True), (f"good{i}", "c", False)]
-    for i in range(4):                                        # bad answers: a and b object
-        ratings += [(f"bad{i}", "a", False), (f"bad{i}", "b", False), (f"bad{i}", "c", False)]
-    out = team_level(ratings)
-    assert out["items"]["good0"] > 0.8 and out["items"]["bad0"] < 0.2
-    assert out["teams"]["c"]["agrees_when_right"] < 0.3 < out["teams"]["a"]["agrees_when_right"]
+    from core.stats import split_test                        # took the place of rules/statistical.py, which nothing called
+    good = [(t, 1 if t != "c" else -1) for t in "abc" for _ in range(6)]         # a good answer: everyone approves except one team
+    bad = [(t, -1 if i else 1) for t in "abc" for i in range(6)]                 # a bad answer: every team mostly objects
+    assert split_test(good)["verdict"] == "split" and split_test(good)["down"] == ["c"]
+    assert split_test(bad)["verdict"] != "split"
 
 
 def test_a_known_pattern_is_closed_in_one_step_once_its_fix_has_shipped(make_world):
