@@ -93,4 +93,5 @@ def test_failure_forecast_and_value_accounting(stage3):
     risks = living.forecast(stage3.store, stage3.cfg, stage3.platform)
     assert risks and risks == sorted(risks, key=lambda r: -r["risk"]) and {r["level"] for r in risks} <= {"low", "medium", "high"}
     v = living.value(stage3.store, stage3.cfg)
-    assert v["trusted_answers"] > 0 and v["cost_per_trusted_answer"] is not None and v["settled_without_analyst"] > 0
+    assert v["trusted_answers"] > 0 and v["cost_per_trusted_answer"] is not None
+    assert v["settled_without_analyst"] == 0 == stage3.store.count("cases", {"state": ("in", ["close", "learn"]), "planted": False})      # every draft still waits: nothing is settled

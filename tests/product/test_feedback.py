@@ -92,6 +92,16 @@ def test_a_reply_goes_only_to_who_asked_the_question_it_quotes():
         assert row["sentence"] and row["question"] == f"Question of {p}?" and not {"p_1", "p_2", "p_3"} - {p} & set(str(row).replace("?", " ").replace(".", " ").split())
 
 
+def test_a_fix_sent_before_the_question_is_not_credited_with_it():
+    """Somebody asks again after the correction went out, and gets it wrong: what was sent before says nothing about their answer."""
+    s = stores.empty()
+    _person(s, "1", "p_1")
+    _person(s, "2", "p_2", time="2026-11-25T10:00:00.000Z")
+    _case(s, 1, ["t1", "t2"], "t1")
+    s.insert("fixes", {"fix_id": "f1", "case_id": "case_1", "type": "ontology_page", "state": "confirmed", "watch_result": {"helped": True}, "created_at": AT, "handed_off_at": "2026-11-21T10:00:00.000Z"})
+    assert [views.my_feedback(s, p)["feedback"][0]["status"] for p in ("p_1", "p_2")] == ["fixed", "no_action"]
+
+
 def test_still_wrong_opens_the_case_once_about_that_persons_question():
     s = stores.empty()
     _person(s, "1", "p_1")

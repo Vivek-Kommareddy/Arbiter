@@ -65,7 +65,7 @@ def fill(s, cases: int, rng: random.Random, turns_per_case: int = 2, days: int =
         if verdict in ("ai_wrong", "data_wrong") and rng.random() < 0.3:
             rstate = rng.choice(["awaiting_signoff", "notified", "acknowledged", "corrected", "withdrawn"])
             out["recalls"].append({"recall_id": f"rcl_{i:06d}", "case_id": cid, "turn_id": tids[0], "person_hash": "p_1", "impact_tier": 2, "state": rstate, "wrong_value": 1.0, "corrected_value": rng.choice([None, 2.0]),
-                                   "signed_off_by": None, "notified_at": at(days) if rstate in ("notified", "acknowledged") else None, "acknowledged_at": None, "created_at": opened, "reason": rng.choice(["corrected", "source_was_stale", "unknown"])})
+                                   "signed_off_by": None, "notified_at": at(days) if rstate in ("notified", "acknowledged", "withdrawn") else None, "acknowledged_at": None, "created_at": opened, "reason": rng.choice(["corrected", "source_was_stale", "unknown"])})
         if rng.random() < 0.5:
             out["activity_log"].append({"activity_id": f"act_{i:06d}", "time": at(days), "actor": "verifier", "action": "agent.run", "subject": cid, "detail": {}, "cost": round(rng.random(), 3)})
         if verdict == "org_disagrees":

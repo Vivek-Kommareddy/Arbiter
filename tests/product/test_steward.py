@@ -31,7 +31,7 @@ def test_one_draft_for_each_cause_and_one_text_for_the_person(stage2):
 
 def test_every_pair_of_causes_gets_a_draft_each(make_world):
     """All 13 causes and a wrong table, two at a time, on one real case: a draft for each, a patch only where the right value is known."""
-    w, n = make_world(investigate=True), 0
+    w, n, unknown = make_world(investigate=True), 0, 0
     s = w.store
     case = next(c for c, e, v in w.labelled() if v and v["sub_cause"] == "wrong_source")
     ctx, base = Ctx(s, w.cfg, w.platform, case), w.verdict(case["case_id"])
@@ -45,12 +45,26 @@ def test_every_pair_of_causes_gets_a_draft_each(make_world):
         assert [r["cause"] for r in rows] == [a, b, None] and rows[-1]["type"] == "reply" and len({r["draft"] for r in rows}) == 3
         for r in rows[:-1]:
             assert (r["patch"] or {}).get("part") in (PARTS.get(r["cause"]), None) and "None" not in r["draft"]
+            assert ("No exact change is attached" in r["draft"]) == (r["patch"] is None and r["cause"] in PARTS), r["cause"]
+            unknown += r["patch"] is None and r["cause"] in PARTS
         s.update("verdicts", {"verdict_id": base["verdict_id"]}, {k: verdict[k] for k in ("verdict", "sub_cause", "contributing")})
         s.update("fixes", {"case_id": case["case_id"], "type": ("!=", "reply")}, {"state": "handed_off", "handed_off_at": AT})
         reply = s.get("fixes", rows[-1]["fix_id"])
         assert not by_hand.lies(reply["draft"], by_hand.of(s, reply)) and truth.check(reply["draft"], truth.facts(s, reply)) is True, (a, b, reply["draft"])
         n += 1
-    print(f"\n{n} pairs")
+    assert unknown
+    print(f"\n{n} pairs, {unknown} drafts that say no exact change is attached")
+
+
+def test_no_metric_no_patch():
+    """A change for a figure nobody can name could not be tested, and would be made to the wrong one."""
+    class Route:
+        asked = type("A", (), {"window": "last month"})
+        get = staticmethod(lambda name: "main.a.b")
+        def __init__(self, metric): self.context = type("C", (), {"metric": metric, "window": None})
+    for cause in SUB_CAUSES:
+        assert steward.patch_for(cause, Route(None)) is None
+        assert (steward.patch_for(cause, Route("net_revenue")) or {}).get("part") == PARTS.get(cause)
 
 
 def test_a_patch_is_typed_and_a_guess_is_never_one(stage3):
