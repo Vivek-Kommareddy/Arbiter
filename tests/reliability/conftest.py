@@ -4,7 +4,8 @@ import logging
 import pytest
 
 from conftest import World
-from core import benchmark, breaker
+from core import benchmark, breaker, util
+from tests.reliability import harness as H
 
 
 @pytest.fixture(scope="session")
@@ -15,6 +16,7 @@ def board(tmp_path_factory):
     benchmark.harvest(w.store, w.cfg, w.platform)
     w.store._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     w.store._db.close()
+    H.START[:] = [util.now()]
     return path, w.data["expected"]
 
 

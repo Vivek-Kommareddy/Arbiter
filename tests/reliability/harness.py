@@ -69,10 +69,15 @@ def copy_of(path) -> Faulty:
     return s
 
 
+START = []          # when the played month was made. Every trial starts then, or the last of a long sweep would see other days than the first
+
+
 @contextmanager
 def clock():
     """Simulated time, put back afterwards. Waiting for the store costs none."""
     before, pause, advance = util._CLOCK_OFFSET, queue._pause, util.advance
+    if START:
+        util._CLOCK_OFFSET = (before or timedelta()) + (START[0] - util.now())
     queue._pause = util.advance = lambda s: None        # simulated work takes no time of its own here, and is never "past the present"
     try:
         yield
@@ -129,13 +134,17 @@ def one_case(store, expected: dict, scenario: str) -> str:
 
 
 def people(store, platform, tries: list) -> None:
-    """A reviewer and an approver who do whatever waits for them, and try again next time if it did not go through."""
+    """A reviewer and an approver who do whatever waits for them. A click that ends in an error is made again at once:
+    whoever reviewed the case before the fix was approved would withdraw it, and that is another story, not a fault."""
     def attempt(call, *a, **k):
-        try:
-            call(*a, **k)
-        except Exception as exc:
-            tries.append(type(exc).__name__)
-        store.down = False
+        for _ in range(2):
+            try:
+                call(*a, **k)
+                break
+            except Exception as exc:
+                tries.append(type(exc).__name__)
+            finally:
+                store.down = False
     for f in store.select("fixes", {"state": "awaiting_approval"}):
         if (f["reason"] or "").startswith("A backup was put back") and f["fix_id"] in platform.delivered:       # they read the warning, look, and find it there
             attempt(approvals.decide, store, BASE, platform, f["fix_id"], "approver@example.invalid", "rejected", "Already at the target, sent before the restore.")

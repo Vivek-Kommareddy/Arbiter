@@ -38,7 +38,7 @@ class Month:
         set_setting(self.store, "budget", {"rerun_spend_cap_per_day": 5000}, "test")
         self.left = {k: sorted(self.data[k], key=lambda r, c=c: r[c]) for k, c in TIME_OF.items()}
         self.start = util.parse_ts(self.left["traces"][0]["request_time"]) - timedelta(hours=1)
-        self.real = util.now()
+        self.real = util.now() - (util._CLOCK_OFFSET or timedelta())
         self.platform = H.platform_for(self.store)
         self.sent: list[tuple] = []             # (when, fix id, case id, type), what the targets really received
         send = self.platform._platform.send
