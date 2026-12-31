@@ -2,7 +2,12 @@
 
 **Question it answers:** What did the person expect?
 
-**What it does:** Reads the follow-up messages in the same conversation for a stated expectation ("it should be higher", "I expected 4.2%").
+**What it does:** Reads what the same person said after the answer, up to the next answer they got, for a stated expectation ("it should be higher", "I expected 4.2%").
+
+- The last word counts. An expectation that was taken back ("never mind, that is right") is none.
+- A "not" is read: "it should not be 5%" states no figure. A question states nothing.
+- `about` says what the remark is about: `value`, or a wish for a breakdown, a period, a source or a format. Only `value` is a claim that the figure is wrong.
+- A figure that could be one of several is left out, not guessed.
 
 **Reads:** The redacted turn and its conversation signals (board tables `turns_redacted`, `signals`).
 

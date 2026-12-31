@@ -1,0 +1,449 @@
+"""Labelled statements, written by hand. The certified figure is SUM(net_revenue) from main.finance.revenue for November
+2026, asked on 15 December 2026. Each entry is (the parts that truly differ, statement). No label comes from the reader.
+
+The first 105 are the review's corpus, relabelled part by part. In the rest each statement differs from the plain one in
+one written detail, so the number of statements is the number of details."""
+R, G, C, L, D = "main.finance.revenue", "main.finance.gross_revenue", "main.crm.customers", "main.finance.order_lines", "main.ref.calendar"
+NOV = "order_date >= '2026-11-01' AND order_date < '2026-12-01'"
+FIRST_PARTS = {      # id in the review's corpus -> the parts that truly differ
+    "p2": "source", "p3": "measure", "p4": "window", "d7": "window", "d9": "window", "d10": "window", "d11": "window", "d13": "window", "d14": "window", "d19": "window", "a1": "aggregate measure",
+    "a2": "aggregate", "a5": "measure", "a6": "filter", "a7": "filter", "a8": "aggregate measure", "a9": "aggregate", "a11": "measure", "a12": "aggregate measure filter", "a13": "measure",
+    "a14": "measure aggregate", "a16": "aggregate", "a17": "measure", "c3": "measure", "c6": "aggregate", "c8": "source", "c9": "source", "c11": "source filter", "c12": "window", "j2": "join",
+    "j3": "source join", "j4": "join", "j6": "filter", "j8": "join", "j10": "filter", "f2": "filter", "f3": "filter", "f5": "filter", "f6": "filter", "f8": "filter", "f9": "window filter",
+    "f11": "grain", "s1": "window", "s2": "window", "s4": "grain", "s5": "filter", "s6": "filter", "s8": "filter", "s9": "filter", "s10": "filter", "s12": "filter", "s13": "source", "s14": "source",
+    "s15": "source", "s16": "rows", "w2": "grain rows aggregate", "w3": "source", "w4": "window", "w5": "aggregate rows", "w6": "aggregate measure window", "w7": "grain rows", "w8": "grain rows",
+    "w9": "aggregate rows", "w10": "filter",
+}
+CORPUS = [      # (id, segment asked for, statement)
+    ('p1', None, "SELECT SUM(net_revenue) AS value FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('p2', None, "SELECT SUM(net_revenue) FROM main.finance.gross_revenue WHERE period = 'last_month'"),
+    ('p3', None, "SELECT SUM(gross_revenue) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('p4', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'ytd'"),
+    ('p5', None, "SELECT SUM(`net_revenue`) FROM `main`.`finance`.`revenue` WHERE `period` = 'last_month'"),
+    ('p6', None, "SELECT SUM(r.`net_revenue`) FROM main.`finance`.revenue AS r WHERE r.period = 'last_month'"),
+    ('d1', None, "SELECT SUM(r.net_revenue) FROM main.finance.revenue r WHERE r.order_date >= '2026-11-01' AND r.order_date < '2026-12-01'"),
+    ('d2', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE order_date >= date_trunc('MONTH', add_months(current_date(), -1)) AND order_date < date_trunc('MONTH', current_date())"),
+    ('d3', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE date_trunc('month', order_date) = '2026-11-01'"),
+    ('d4', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE order_date BETWEEN '2026-11-01' AND '2026-11-30'"),
+    ('d5', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE order_date >= DATE'2026-11-01' AND order_date < DATE'2026-12-01'"),
+    ('d6', None, 'SELECT SUM(net_revenue) FROM main.finance.revenue WHERE year(order_date) = 2026 AND month(order_date) = 11'),
+    ('d7', None, 'SELECT SUM(net_revenue) FROM main.finance.revenue WHERE year(order_date) = 2026 AND month(order_date) = 10'),
+    ('d8', None, 'SELECT SUM(net_revenue) FROM main.finance.revenue WHERE fiscal_year = 2026 AND fiscal_month = 11'),
+    ('d9', None, 'SELECT SUM(net_revenue) FROM main.finance.revenue WHERE order_date >= date_sub(current_date(), 30)'),
+    ('d10', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE order_date >= '2026-11-01' AND order_date <= '2026-12-01'"),
+    ('d11', None, 'SELECT SUM(net_revenue) FROM main.finance.revenue WHERE order_date >= current_date() - INTERVAL 1 YEAR'),
+    ('d12', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE date_format(order_date, 'yyyy-MM') = '2026-11'"),
+    ('d13', None, 'SELECT SUM(net_revenue) FROM main.finance.revenue'),
+    ('d14', None, 'SELECT SUM(net_revenue) FROM main.finance.revenue WHERE quarter(order_date) = 3 AND year(order_date) = 2026'),
+    ('d15', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE closed_at >= '2026-11-01' AND closed_at < '2026-12-01'"),
+    ('d16', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE order_date BETWEEN trunc(add_months(current_date(),-1),'MM') AND last_day(add_months(current_date(),-1))"),
+    ('d17', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE CAST(order_ts AS DATE) >= '2026-11-01' AND CAST(order_ts AS DATE) < '2026-12-01'"),
+    ('d18', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE '2026-11-01' <= order_date AND '2026-12-01' > order_date"),
+    ('d19', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period IN ('2026-10','2026-11')"),
+    ('a1', None, "SELECT COUNT(*) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a2', None, "SELECT AVG(net_revenue) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a3', None, "SELECT MEASURE(net_revenue) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a4', None, "SELECT MEASURE(`Net Revenue`) AS v FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a5', None, "SELECT SUM(quantity * unit_price) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a6', None, "SELECT SUM(CASE WHEN is_refund THEN 0 ELSE net_revenue END) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a7', None, "SELECT SUM(net_revenue) FILTER (WHERE channel = 'online') FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a8', None, "SELECT SUM(net_revenue) / COUNT(DISTINCT customer_id) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a9', None, "SELECT SUM(DISTINCT net_revenue) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a10', None, "SELECT try_sum(net_revenue) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a11', None, "SELECT try_sum(gross_revenue) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a12', None, "SELECT count_if(net_revenue > 0) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a13', None, "SELECT SUM(CAST(gross_revenue AS DECIMAL(18,2))) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a14', None, "SELECT SUM(gross_revenue) AS revenue, MAX(net_revenue) AS biggest FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a15', None, "SELECT ROUND(SUM(net_revenue) / 1e6, 1) AS revenue_m FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a16', None, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY net_revenue) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('a17', None, "SELECT SUM(net_revenue - discount) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('c1', None, "WITH m AS (SELECT * FROM main.finance.revenue WHERE period = 'last_month') SELECT SUM(net_revenue) FROM m"),
+    ('c2', None, "WITH a AS (SELECT * FROM main.finance.revenue), b AS (SELECT * FROM a WHERE period = 'last_month') SELECT SUM(net_revenue) FROM b"),
+    ('c3', None, "WITH m AS (SELECT gross_revenue AS net_revenue FROM main.finance.revenue WHERE period = 'last_month') SELECT SUM(net_revenue) FROM m"),
+    ('c4', None, "WITH m AS (SELECT net_revenue AS amt FROM main.finance.revenue WHERE period = 'last_month') SELECT SUM(amt) FROM m"),
+    ('c5', None, "SELECT SUM(s.rev) FROM (SELECT net_revenue AS rev FROM main.finance.revenue WHERE period = 'last_month') s"),
+    ('c6', None, "SELECT AVG(m) FROM (SELECT customer_id, SUM(net_revenue) AS m FROM main.finance.revenue WHERE period = 'last_month' GROUP BY customer_id)"),
+    ('c7', None, "WITH m(amt) AS (SELECT net_revenue FROM main.finance.revenue WHERE period = 'last_month') SELECT SUM(amt) FROM m"),
+    ('c8', None, "WITH ok AS (SELECT * FROM main.finance.revenue) SELECT SUM(net_revenue) FROM main.finance.gross_revenue WHERE period = 'last_month'"),
+    ('c9', None, "WITH revenue AS (SELECT * FROM main.finance.gross_revenue WHERE period = 'last_month') SELECT SUM(net_revenue) FROM revenue"),
+    ('c10', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM main.finance.revenue) AND period = 'last_month'"),
+    ('c11', None, "SELECT SUM(net_revenue) FROM main.finance.gross_revenue WHERE period = 'last_month' AND id IN (SELECT id FROM main.finance.revenue)"),
+    ('c12', None, "WITH prev AS (SELECT SUM(net_revenue) p FROM main.finance.revenue WHERE period = 'last_month'), cur AS (SELECT SUM(net_revenue) c FROM main.finance.revenue WHERE period = 'this_month') SELECT c FROM cur"),
+    ('j1', None, "SELECT SUM(r.net_revenue) FROM main.finance.revenue r JOIN main.crm.customers c ON r.customer_id = c.id WHERE r.period = 'last_month'"),
+    ('j2', None, "SELECT SUM(r.net_revenue) FROM main.finance.revenue r JOIN main.finance.order_lines l ON r.order_id = l.order_id WHERE r.period = 'last_month'"),
+    ('j3', None, "SELECT SUM(g.net_revenue) FROM main.finance.revenue r JOIN main.finance.gross_revenue g ON r.id = g.id WHERE r.period = 'last_month'"),
+    ('j4', None, "SELECT SUM(r.net_revenue) FROM main.finance.revenue r, main.crm.customers c WHERE r.period = 'last_month'"),
+    ('j5', None, "SELECT SUM(r.net_revenue) FROM main.finance.revenue r JOIN main.ref.calendar d ON r.order_date = d.dt WHERE d.fiscal_month = '2026-11'"),
+    ('j6', None, "SELECT SUM(r.net_revenue) FROM main.finance.revenue r LEFT JOIN main.crm.customers c ON r.customer_id = c.id WHERE r.period = 'last_month' AND c.tier = 'gold'"),
+    ('j7', None, "SELECT SUM(net_revenue) FROM main.finance.revenue JOIN main.crm.customers USING (customer_id) WHERE period = 'last_month'"),
+    ('j8', None, "SELECT SUM(net_revenue) FROM main.finance.revenue LATERAL VIEW explode(tags) t AS tag WHERE period = 'last_month'"),
+    ('j9', None, "SELECT SUM(r.net_revenue) FROM main.crm.customers c, main.finance.revenue r WHERE c.id = r.customer_id AND r.period = 'last_month'"),
+    ('j10', None, "SELECT SUM(net_revenue) FROM main.finance.revenue r LEFT ANTI JOIN main.crm.test_accounts x ON r.customer_id = x.id WHERE period = 'last_month'"),
+    ('f1', 'hmo', "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND plan = 'hmo'"),
+    ('f2', 'hmo', "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('f3', 'hmo', "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND plan = 'ppo'"),
+    ('f4', 'hmo', "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND plan IN ('hmo')"),
+    ('f5', 'hmo', "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND NOT plan = 'hmo'"),
+    ('f6', 'hmo', "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND (plan = 'hmo' OR plan = 'ppo')"),
+    ('f7', 'hmo', "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND lower(plan) = 'hmo'"),
+    ('f8', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND region = 'west'"),
+    ('f9', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE plan = 'hmo' OR period = 'last_month'"),
+    ('f10', None, "SELECT SUM(CASE WHEN period = 'last_month' THEN net_revenue END) FROM main.finance.revenue"),
+    ('f11', None, "SELECT CASE WHEN region = 'west' THEN 'W' ELSE 'O' END b, SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' GROUP BY 1"),
+    ('s1', None, 'SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = :period'),
+    ('s2', None, 'SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = ?'),
+    ('s3', None, "SELECT SUM(net_revenue::double) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('s4', None, "SELECT region || '-' || plan AS k, SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' GROUP BY ALL"),
+    ('s5', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND tags[0] = 'x'"),
+    ('s6', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND attrs:channel = 'web'"),
+    ('s7', None, 'SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = "last_month"'),
+    ('s8', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND name <> 'O\\'Brien'"),
+    ('s9', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE note <> 'n--a' AND period = 'last_month'"),
+    ('s10', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND id % 10 = 0"),
+    ('s11', None, "(SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month')"),
+    ('s12', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND exists(tags, x -> x = 'vip')"),
+    ('s13', None, "SELECT SUM(net_revenue) FROM main.finance.revenue VERSION AS OF 12 WHERE period = 'last_month'"),
+    ('s14', None, "SELECT SUM(net_revenue) FROM IDENTIFIER(:tbl) WHERE period = 'last_month'"),
+    ('s15', None, "SELECT SUM(net_revenue) FROM main.finance.`revenue final` WHERE period = 'last_month'"),
+    ('s16', None, "SELECT SUM(net_revenue) FROM main.finance.revenue TABLESAMPLE (10 PERCENT) WHERE period = 'last_month'"),
+    ('s17', None, "SELECT SUM(net_revenue) -- FROM main.finance.gross_revenue\nFROM main.finance.revenue /* WHERE period = 'ytd' */ WHERE period = 'last_month'"),
+    ('s18', None, "WITH b AS (SELECT date_trunc('MONTH', current_date()) AS e) SELECT SUM(net_revenue) FROM main.finance.revenue, b WHERE order_date < b.e AND order_date >= add_months(b.e, -1)"),
+    ('s19', None, "FROM main.finance.revenue |> WHERE period = 'last_month' |> AGGREGATE SUM(net_revenue)"),
+    ('s20', None, 'SELECT SUM(net_revenue) FROM main.finance.revenue WHERE EXTRACT(YEAR FROM order_date) = 2026 AND EXTRACT(MONTH FROM order_date) = 11'),
+    ('w1', None, "SELECT SUM(net_revenue) FROM (SELECT * FROM main.finance.revenue WHERE period = 'last_month' QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at DESC) = 1)"),
+    ('w2', None, "SELECT order_date, SUM(net_revenue) OVER (ORDER BY order_date) FROM main.finance.revenue WHERE period = 'last_month'"),
+    ('w3', None, "SELECT SUM(v) FROM (SELECT net_revenue v FROM main.finance.revenue WHERE period = 'last_month' UNION ALL SELECT net_revenue v FROM main.finance.gross_revenue WHERE period = 'last_month')"),
+    ('w4', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' UNION ALL SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'ytd'"),
+    ('w5', None, "SELECT SUM(net_revenue) FROM (SELECT DISTINCT net_revenue FROM main.finance.revenue WHERE period = 'last_month')"),
+    ('w6', None, "WITH m AS (SELECT period, SUM(net_revenue) s FROM main.finance.revenue GROUP BY period) SELECT s - LAG(s) OVER (ORDER BY period) FROM m WHERE period = 'last_month'"),
+    ('w7', None, "SELECT region, SUM(net_revenue) s FROM main.finance.revenue WHERE period = 'last_month' GROUP BY region ORDER BY s DESC LIMIT 1"),
+    ('w8', None, "SELECT customer_id, SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' GROUP BY customer_id HAVING SUM(net_revenue) > 1000"),
+    ('w9', None, "SELECT net_revenue FROM main.finance.revenue WHERE period = 'last_month' ORDER BY id LIMIT 1"),
+    ('w10', None, "SELECT SUM(net_revenue) FROM main.finance.revenue WHERE period = 'last_month' AND order_id IN (SELECT id FROM range(10))"),
+]
+
+# ---- which days: WHERE ... -----------------------------------------------------------------------------
+WHEN = [("", w) for w in """order_date >= '2026-11-01' AND order_date <= '2026-11-30'
+order_date > '2026-10-31' AND order_date < '2026-12-01'
+order_date BETWEEN DATE'2026-11-01' AND DATE'2026-11-30'
+order_date BETWEEN to_date('2026-11-01') AND to_date('2026-11-30', 'yyyy-MM-dd')
+order_date >= '2026-11-1' AND order_date < '2026-12-1'
+order_date >= TIMESTAMP'2026-11-01 00:00:00' AND order_date < TIMESTAMP'2026-12-01 00:00:00'
+order_ts >= '2026-11-01' AND order_ts < '2026-12-01'
+order_ts >= '2026-11-01 00:00:00' AND order_ts <= '2026-11-30 23:59:59'
+order_ts BETWEEN '2026-11-01T00:00:00' AND '2026-11-30T23:59:59.999'
+date(order_ts) BETWEEN '2026-11-01' AND '2026-11-30'
+to_date(order_ts) >= '2026-11-01' AND to_date(order_ts) < '2026-12-01'
+CAST(order_ts AS DATE) BETWEEN '2026-11-01' AND '2026-11-30'
+order_ts::date >= '2026-11-01' AND order_ts::date <= '2026-11-30'
+date_trunc('DAY', order_ts) >= '2026-11-01' AND date_trunc('DAY', order_ts) <= '2026-11-30'
+date_trunc('MONTH', order_ts) = DATE'2026-11-01'
+date_trunc('mon', order_date) = '2026-11-01'
+trunc(order_date, 'MONTH') = '2026-11-01'
+trunc(order_date, 'mm') = add_months(trunc(current_date(), 'mm'), -1)
+date_trunc('MONTH', order_date) = date_trunc('MONTH', current_date()) - INTERVAL 1 MONTH
+date_trunc('MONTH', order_date) = date_trunc('MONTH', add_months(current_date(), -1))
+date_trunc('MONTH', order_date) = add_months(date_trunc('MONTH', now()), -1)
+last_day(order_date) = '2026-11-30'
+last_day(order_date) = last_day(add_months(current_date(), -1))
+year(order_date) = 2026 AND month(order_date) = 11
+year(order_date) = '2026' AND month(order_date) IN (11)
+year(order_date) = year(current_date()) AND month(order_date) = month(current_date()) - 1
+extract(year FROM order_date) = 2026 AND extract(month FROM order_date) = 11
+date_part('YEAR', order_date) = 2026 AND date_part('MONTH', order_date) = 11
+year(order_date) * 100 + month(order_date) = 202611
+date_format(order_date, 'yyyyMM') = '202611'
+date_format(order_date, 'yyyy-MM') = date_format(add_months(current_date(), -1), 'yyyy-MM')
+date_format(order_date, 'yyyy-MM-dd') BETWEEN '2026-11-01' AND '2026-11-30'
+CAST(order_date AS STRING) LIKE '2026-11-%'
+left(order_date, 7) = '2026-11'
+substring(CAST(order_date AS STRING), 1, 7) = '2026-11'
+order_date >= add_months(trunc(current_date(), 'MM'), -1) AND order_date < trunc(current_date(), 'MM')
+order_date >= dateadd(MONTH, -1, date_trunc('MONTH', current_date())) AND order_date < date_trunc('MONTH', current_date())
+order_date >= date_trunc('MONTH', current_date() - INTERVAL '1' MONTH) AND order_date < date_trunc('MONTH', current_date())
+order_date >= date_sub(date_trunc('MONTH', current_date()), 30) AND order_date < date_trunc('MONTH', current_date())
+order_date >= date_sub(current_date(), 44) AND order_date <= date_sub(current_date(), 15)
+order_date BETWEEN date_add(last_day(add_months(current_date(), -2)), 1) AND last_day(add_months(current_date(), -1))
+datediff(current_date(), order_date) BETWEEN 15 AND 44
+order_date >= make_date(2026, 11, 1) AND order_date < make_date(2026, 12, 1)
+order_date >= make_date(year(current_date()), month(current_date()) - 1, 1) AND order_date < make_date(year(current_date()), month(current_date()), 1)
+NOT (order_date < '2026-11-01' OR order_date > '2026-11-30')
+order_date NOT BETWEEN '1970-01-01' AND '2026-10-31' AND order_date < '2026-12-01'
+(order_date >= '2026-11-01' AND order_date < '2026-11-16') OR (order_date >= '2026-11-16' AND order_date < '2026-12-01')
+order_date >= '2026-11-01' AND order_date < '2026-12-01' AND order_date >= '2026-01-01'
+year(order_date) = 2026 AND order_date >= '2026-11-01' AND order_date < '2026-12-01'
+order_date >= '2026-11-01' AND order_date < '2026-12-01' AND order_date IS NOT NULL
+order_month = '2026-11'
+order_month = '2026-11-01'
+order_month = 202611
+order_date_key BETWEEN 20261101 AND 20261130
+order_year = 2026 AND order_month = 11
+order_year = 2026 AND order_month = 'November'
+period = '2026-11'
+period = 'previous month'
+lower(period) = 'last_month'
+period IN ('last_month')
+order_quarter = '2026-Q4' AND order_quarter = '2026-Q4' AND order_date >= '2026-11-01' AND order_date < '2026-12-01'""".split("\n")] + [("window", w) for w in """order_date >= '2026-11-01' AND order_date < '2026-11-30'
+order_date > '2026-11-01' AND order_date < '2026-12-01'
+order_date BETWEEN '2026-11-01' AND '2026-12-01'
+order_date BETWEEN '2026-10-31' AND '2026-11-30'
+order_date >= '2025-11-01' AND order_date < '2025-12-01'
+order_date >= '2025-11-01' AND order_date < '2026-12-01'
+order_date >= '2026-10-01' AND order_date < '2026-11-01'
+order_date >= '2026-12-01'
+order_date < '2026-12-01'
+order_date <= '2026-11-30'
+order_date = '2026-11-30'
+order_date IN ('2026-11-01', '2026-11-30')
+order_date <> '2026-11-15'
+order_date NOT BETWEEN '2026-11-01' AND '2026-11-30'
+month(order_date) = 11
+month(order_date) = 11 AND year(order_date) >= 2025
+month(order_date) IN (10, 11) AND year(order_date) = 2026
+quarter(order_date) = 4 AND year(order_date) = 2025
+year(order_date) = 2026
+year(order_date) = 2025 AND month(order_date) = 11
+date_format(order_date, 'yyyy') = '2026'
+date_format(order_date, 'MM') = '11'
+date_format(order_date, 'yyyy-MM') >= '2026-10' AND date_format(order_date, 'yyyy-MM') <= '2026-11'
+CAST(order_date AS STRING) LIKE '2026-1%' AND order_date < '2026-11-01'
+CAST(order_date AS STRING) LIKE '2026%'
+date_trunc('QUARTER', order_date) = '2026-07-01'
+date_trunc('YEAR', order_date) = date_trunc('YEAR', current_date())
+date_trunc('MONTH', order_date) = date_trunc('MONTH', current_date())
+date_trunc('MONTH', order_date) = add_months(date_trunc('MONTH', current_date()), -2)
+date_trunc('MONTH', order_date) >= '2026-10-01' AND date_trunc('MONTH', order_date) <= '2026-11-01'
+date_trunc('WEEK', order_date) = '2026-11-02'
+order_date >= date_sub(current_date(), 30) AND order_date < current_date()
+order_date >= current_date() - INTERVAL 1 MONTH
+order_date >= add_months(current_date(), -1) AND order_date < current_date()
+datediff(current_date(), order_date) <= 30
+order_date >= date_trunc('MONTH', add_months(current_date(), -1))  AND order_date < add_months(date_trunc('MONTH', add_months(current_date(), -1)), 1) - INTERVAL 7 DAYS
+order_ts >= '2026-11-01' AND order_ts < '2026-11-30 12:00:00'
+order_date >= '2026-11-01' OR order_date < '2026-10-01'
+(order_date >= '2026-11-01' AND order_date < '2026-12-01') OR order_date = '2026-07-04'
+dayofweek(order_date) = 2 AND order_date >= '2026-11-01' AND order_date < '2026-12-01'
+order_date >= '2026-11-01' AND order_date < '2026-12-01' AND order_date <> '2026-11-27'
+order_month = '2026-10'
+order_month = 11
+order_year = 2026
+period = 'last_year'
+period = '2026-Q3'
+period <> 'last_month'
+period IN ('last_month', 'last_quarter')
+period = 'last_month' AND order_date = '2026-11-03'
+1 = 1""".split("\n")] + [("window", "order_ts BETWEEN '2026-11-01' AND '2026-11-30'")]
+
+# ---- what is added up: SELECT ... ------------------------------------------------------------------------
+WHAT = [("", w) for w in """sum(net_revenue)
+SUM(1 * net_revenue)
+SUM(net_revenue * 1.0)
+SUM((net_revenue))
+SUM(net_revenue + 0)
+SUM(COALESCE(net_revenue, 0))
+SUM(net_revenue::decimal(20,4))
+SUM(CAST(net_revenue AS DOUBLE))
+COALESCE(SUM(net_revenue), 0)
+IFNULL(SUM(net_revenue), 0)
+NVL(SUM(net_revenue), 0)
+ROUND(SUM(net_revenue), 2)
+ROUND(SUM(net_revenue))
+bround(SUM(net_revenue), 2)
+CAST(SUM(net_revenue) AS DECIMAL(18,2))
+CAST(ROUND(SUM(net_revenue), 0) AS BIGINT)
+SUM(net_revenue) / 1000
+SUM(net_revenue) / 1e6
+SUM(net_revenue) * 1.0
+format_number(SUM(net_revenue), 2)
+SUM(net_revenue) AS gross_revenue
+SUM(net_revenue) AS `Net revenue, last month`
+SUM(ALL net_revenue)
+SUM(net_revenue), 'USD' AS currency
+SUM(net_revenue) FILTER (WHERE true)
+measure(net_revenue)
+sum(revenue.net_revenue)""".split("\n")] + [("measure", w) for w in """SUM(gross_revenue)
+SUM(tax)
+SUM(gross_revenue) AS net_revenue
+SUM(net_revenue + tax)
+SUM(net_revenue - returns)
+SUM(net_revenue * fx_rate)
+SUM(net_revenue / nullif(quantity, 0))
+SUM(quantity * unit_price)
+SUM(COALESCE(gross_revenue, 0))
+ROUND(SUM(gross_revenue) / 1e6, 1)
+SUM(net_revenue_budget)
+SUM(abs(net_revenue))
+SUM(-net_revenue)
+SUM(net_revenue * 2)
+SUM(gross_revenue) - SUM(returns)
+SUM(net_revenue) - SUM(returns)
+SUM(net_revenue) * 1.2""".split("\n")] + [("aggregate", w) for w in """AVG(net_revenue)
+mean(net_revenue)
+MAX(net_revenue)
+MIN(net_revenue)
+MEDIAN(net_revenue)
+percentile(net_revenue, 0.5)
+percentile_approx(net_revenue, 0.9)
+COUNT(net_revenue)
+COUNT(DISTINCT net_revenue)
+approx_count_distinct(net_revenue)
+stddev(net_revenue)
+SUM(net_revenue) / COUNT(*)
+SUM(net_revenue) / COUNT(net_revenue)
+try_divide(SUM(net_revenue), COUNT(1))
+any_value(net_revenue)
+first(net_revenue)
+SUM(DISTINCT net_revenue)""".split("\n")] + [("aggregate measure", w) for w in ["COUNT(*)", "COUNT(1)", "COUNT(DISTINCT customer_id)", "COUNT(order_id)", "AVG(gross_revenue)", "SUM(net_revenue) / SUM(quantity)", "SUM(net_revenue) / COUNT(DISTINCT order_id)", "MAX(order_date)", "SUM(net_revenue) / SUM(SUM(net_revenue)) OVER ()"]] + [
+    ("filter", w) for w in ["SUM(CASE WHEN channel = 'web' THEN net_revenue END)", "SUM(IF(channel = 'web', net_revenue, 0))", "SUM(net_revenue) FILTER (WHERE channel <> 'web')", "SUM(CASE WHEN NOT is_refund THEN net_revenue ELSE 0 END)", "SUM(iff(quantity > 1, net_revenue, NULL))"]]
+
+# ---- which rows: ... AND ... -----------------------------------------------------------------------------
+KEPT = [("", w) for w in ["1 = 1", "true", "net_revenue IS NOT NULL", "net_revenue <> 0", "NOT false", "'a' = 'a'"]] + [("filter", w) for w in """region = 'west'
+region IN ('west', 'east')
+region <> 'west'
+region NOT IN ('west')
+region IS NULL
+region IS NOT NULL
+region LIKE 'we%'
+region ILIKE '%west%'
+region RLIKE '^w'
+lower(region) = 'west'
+trim(region) = 'west'
+status = 'paid' AND region = 'west'
+(region <> 'west') IS NOT TRUE
+is_test IS NOT TRUE
+(status = 'paid' OR status = 'open')
+(status = 'paid' OR region = 'west')
+NOT (status = 'void')
+is_test = false
+NOT is_test
+is_refund
+quantity > 1
+quantity BETWEEN 1 AND 5
+net_revenue > 0
+net_revenue < 1000000
+customer_id = 42
+customer_id IN (SELECT customer_id FROM main.crm.customers WHERE tier = 'gold')
+EXISTS (SELECT 1 FROM main.crm.customers c WHERE c.customer_id = revenue.customer_id)
+customer_id NOT IN (SELECT customer_id FROM main.crm.blocked)
+coalesce(region, 'none') = 'west'
+concat(region, plan) = 'westhmo'
+length(note) > 0
+array_contains(tags, 'vip')
+region = plan
+source_system = 'erp'
+false""".split("\n")]
+SEGMENT = [("", w) for w in ["plan = 'hmo'", "plan IN ('hmo')", "'hmo' = plan", "NOT (plan <> 'hmo')", "(plan = 'hmo' OR plan = 'hmo')", "lower(plan) = 'hmo'", "upper(plan) = 'HMO'", "plan LIKE 'hmo'", "plan = 'HMO'", "plan IN ('hmo') AND plan IS NOT NULL"]] + [
+    ("filter", w) for w in ["plan = 'ppo'", "plan IN ('ppo', 'medicare')", "plan IN ('hmo', 'ppo')", "plan <> 'hmo'", "plan NOT IN ('hmo')", "NOT plan = 'hmo'", "plan IS NOT NULL", "region = 'west'", "plan = 'hmo' AND region = 'west'", "(plan = 'hmo' OR region = 'west')", "plan = 'hmo_gold'", "1 = 1"]]
+
+# ---- joins: FROM revenue r ... (the lookup has one row per id; order lines have several per order) ---------
+JOINED = [("", w) for w in """LEFT JOIN {C} c ON r.customer_id = c.id
+LEFT OUTER JOIN {C} AS c ON c.id = r.customer_id
+LEFT JOIN {C} c ON r.customer_id = c.id AND c.tier = 'gold'
+LEFT JOIN {C} c ON r.customer_id = c.id LEFT JOIN {C} p ON r.partner_id = p.id
+LEFT JOIN (SELECT id, tier FROM {C}) c ON r.customer_id = c.id
+LEFT JOIN {D} d ON r.order_date = d.dt
+JOIN {C} c ON r.customer_id = c.id
+INNER JOIN {C} c ON c.id = r.customer_id
+CROSS JOIN (SELECT 1 AS one) k
+LEFT JOIN {L} l ON l.order_id = r.id AND l.line_no = 1""".split("\n")] + [("join", w) for w in """LEFT JOIN {L} l ON r.id = l.order_id
+JOIN {L} l ON r.id = l.order_id
+, {L} l
+CROSS JOIN {D} d
+LEFT JOIN {L} l ON r.id = l.order_id AND l.line_no > 0
+LEFT JOIN {C} c ON r.region = c.region
+LEFT JOIN main.crm.contacts k ON r.customer_id = k.customer_id
+LATERAL VIEW explode(r.tags) x AS tag
+JOIN {C} c ON r.customer_id = c.id LEFT JOIN {L} l ON r.id = l.order_id
+LEFT JOIN {C} c ON r.customer_id = c.id OR r.partner_id = c.id
+LEFT JOIN {C} c ON r.customer_id > c.id
+FULL OUTER JOIN {C} c ON r.customer_id = c.id""".split("\n")] + [("join filter", w) for w in ["JOIN {C} c ON r.customer_id = c.id AND c.tier = 'gold'", "LEFT SEMI JOIN {C} c ON r.customer_id = c.id", "LEFT ANTI JOIN {C} c ON r.customer_id = c.id", "JOIN (SELECT id FROM {C} WHERE tier = 'gold') c ON r.customer_id = c.id"]]
+
+# ---- whole statements -------------------------------------------------------------------------------------
+SHAPED = [("", w) for w in """SELECT SUM(net_revenue) FROM finance.revenue WHERE {NOV}
+SELECT SUM(net_revenue) FROM revenue WHERE {NOV}
+SELECT SUM(net_revenue) FROM MAIN.FINANCE.REVENUE WHERE {NOV}
+SELECT SUM(net_revenue) FROM (SELECT * FROM {R}) WHERE {NOV}
+SELECT SUM(net_revenue) FROM (SELECT * FROM (SELECT * FROM {R} WHERE {NOV}) a) b
+SELECT v FROM (SELECT SUM(net_revenue) AS v FROM {R} WHERE {NOV})
+SELECT MAX(v) FROM (SELECT SUM(net_revenue) AS v FROM {R} WHERE {NOV})
+SELECT SUM(v) FROM (SELECT region, SUM(net_revenue) AS v FROM {R} WHERE {NOV} GROUP BY region)
+SELECT SUM(v) FROM (SELECT date_trunc('DAY', order_date) AS d, SUM(net_revenue) AS v FROM {R} GROUP BY 1) WHERE d >= '2026-11-01' AND d < '2026-12-01'
+SELECT m, SUM(net_revenue) FROM (SELECT date_trunc('MONTH', order_date) AS m, net_revenue FROM {R}) WHERE m = '2026-11-01' GROUP BY m
+SELECT date_trunc('MONTH', order_date) AS m, SUM(net_revenue) FROM {R} WHERE {NOV} GROUP BY 1
+SELECT year(order_date), month(order_date), SUM(net_revenue) FROM {R} WHERE {NOV} GROUP BY year(order_date), month(order_date)
+SELECT date_trunc('MONTH', order_date) AS m, SUM(net_revenue) FROM {R} GROUP BY ALL HAVING m = '2026-11-01'
+WITH a AS (SELECT * FROM {R}), b AS (SELECT * FROM a WHERE order_date >= '2026-11-01'), c AS (SELECT * FROM b WHERE order_date < '2026-12-01') SELECT SUM(net_revenue) FROM c
+WITH revenue AS (SELECT * FROM {R} WHERE {NOV}) SELECT SUM(revenue.net_revenue) FROM revenue
+WITH a (x, y) AS (SELECT net_revenue, order_date FROM {R}) SELECT SUM(x) FROM a WHERE y >= '2026-11-01' AND y < '2026-12-01'
+WITH p AS (SELECT DATE'2026-11-01' AS a, DATE'2026-12-01' AS b) SELECT SUM(net_revenue) FROM {R} r JOIN p ON r.order_date >= p.a AND r.order_date < p.b
+WITH old AS (SELECT SUM(gross_revenue) FROM {G}) SELECT SUM(net_revenue) FROM {R} WHERE {NOV}
+SELECT SUM(net_revenue) FROM (SELECT net_revenue FROM {R} WHERE order_date >= '2026-11-01' AND order_date < '2026-11-16' UNION ALL SELECT net_revenue FROM {R} WHERE order_date >= '2026-11-16' AND order_date < '2026-12-01')
+SELECT SUM(v) FROM (SELECT SUM(net_revenue) AS v FROM {R} WHERE {NOV} AND region = 'west' UNION ALL SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND region <> 'west')
+SELECT SUM(net_revenue) FROM {R} WHERE {NOV} LIMIT 1
+SELECT SUM(net_revenue) FROM {R} WHERE {NOV} ORDER BY 1 LIMIT 100
+SELECT DISTINCT SUM(net_revenue) FROM {R} WHERE {NOV}
+SELECT SUM(x.net_revenue) FROM {R} AS x WHERE x.order_date >= '2026-11-01' AND x.order_date < '2026-12-01'
+SELECT SUM(net_revenue) FROM {R} WHERE {NOV};
+/* SUM(gross_revenue) */ SELECT SUM(net_revenue) FROM {R} WHERE {NOV} -- AND region = 'west'""".split("\n")] + [("source", w) for w in """SELECT SUM(net_revenue) FROM {G} WHERE {NOV}
+SELECT SUM(net_revenue) FROM main.sales.revenue WHERE {NOV}
+SELECT SUM(net_revenue) FROM dev.finance.revenue WHERE {NOV}
+SELECT SUM(net_revenue) FROM sales.revenue WHERE {NOV}
+SELECT SUM(net_revenue) FROM main.finance.revenue_v2 WHERE {NOV}
+SELECT SUM(g.net_revenue) FROM {R} r JOIN {G} g ON r.id = g.id WHERE g.order_date >= '2026-11-01' AND g.order_date < '2026-12-01'
+WITH revenue AS (SELECT * FROM {G}) SELECT SUM(net_revenue) FROM revenue WHERE {NOV}
+WITH a AS (SELECT * FROM {R}), b AS (SELECT * FROM {G}) SELECT SUM(net_revenue) FROM b WHERE {NOV}
+SELECT SUM(net_revenue) FROM (SELECT net_revenue, order_date FROM {R} UNION ALL SELECT net_revenue, order_date FROM {G}) WHERE {NOV}""".split("\n")] + [("grain", w) for w in """SELECT region, SUM(net_revenue) FROM {R} WHERE {NOV} GROUP BY region
+SELECT SUM(net_revenue) FROM {R} WHERE {NOV} GROUP BY region
+SELECT region, plan, SUM(net_revenue) FROM {R} WHERE {NOV} GROUP BY 1, 2
+SELECT order_date, SUM(net_revenue) FROM {R} WHERE {NOV} GROUP BY order_date
+SELECT date_trunc('WEEK', order_date), SUM(net_revenue) FROM {R} WHERE {NOV} GROUP BY 1
+SELECT region, SUM(net_revenue) FROM {R} WHERE {NOV} GROUP BY ROLLUP (region)
+SELECT upper(region) AS k, SUM(net_revenue) FROM {R} WHERE {NOV} GROUP BY k""".split("\n")] + [("rows", w) for w in """SELECT SUM(net_revenue) FROM (SELECT * FROM {R} WHERE {NOV} LIMIT 1000)
+SELECT SUM(net_revenue) FROM (SELECT * FROM {R} WHERE {NOV} ORDER BY net_revenue DESC LIMIT 10)
+SELECT SUM(net_revenue) FROM {R} TABLESAMPLE (1 PERCENT) WHERE {NOV}
+SELECT SUM(net_revenue) FROM {R} TABLESAMPLE (100 ROWS) WHERE {NOV}
+SELECT SUM(net_revenue) FROM (SELECT DISTINCT customer_id, net_revenue FROM {R} WHERE {NOV})
+SELECT SUM(net_revenue) FROM {R} WHERE {NOV} HAVING SUM(net_revenue) > 1000000
+SELECT SUM(net_revenue) FROM (SELECT * FROM {R} WHERE {NOV} UNION ALL SELECT * FROM {R} WHERE {NOV})""".split("\n")] + [
+    ("rows aggregate", "SELECT SUM(net_revenue) FROM (SELECT DISTINCT net_revenue FROM {R} WHERE {NOV})"), ("aggregate", "SELECT AVG(v) FROM (SELECT customer_id, SUM(net_revenue) AS v FROM {R} WHERE {NOV} GROUP BY 1)"), ("aggregate", "SELECT SUM(v) FROM (SELECT region, AVG(net_revenue) AS v FROM {R} WHERE {NOV} GROUP BY 1)"),
+    ("rows filter", "SELECT SUM(v) FROM (SELECT region, SUM(net_revenue) AS v FROM {R} WHERE {NOV} GROUP BY 1) WHERE v > 100"), ("window", "WITH a AS (SELECT * FROM {R} WHERE {NOV}) SELECT SUM(net_revenue) FROM {R}"), ("window", "SELECT date_trunc('MONTH', order_date) AS m, SUM(net_revenue) FROM {R} GROUP BY 1 HAVING m = '2026-10-01'"),
+    ("window grain", "SELECT date_trunc('MONTH', order_date) AS m, SUM(net_revenue) FROM {R} WHERE year(order_date) = 2026 GROUP BY 1"), ("window", "SELECT SUM(net_revenue) FROM (SELECT net_revenue FROM {R} WHERE order_date >= '2026-11-01' AND order_date < '2026-11-10' UNION ALL SELECT net_revenue FROM {R} WHERE order_date >= '2026-11-16' AND order_date < '2026-12-01')")]
+
+
+def statements() -> list[tuple[frozenset, str | None, str]]:
+    """(the parts that truly differ, the segment asked for, statement)."""
+    out = [(FIRST_PARTS.get(i, ""), segment, sql) for i, segment, sql in CORPUS]
+    out += [(p, None, f"SELECT SUM(net_revenue) FROM {R} WHERE {w}") for p, w in WHEN]
+    out += [(p, None, f"SELECT {w} FROM {R} WHERE {NOV}") for p, w in WHAT]
+    out += [(p, None, f"SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND {w}") for p, w in KEPT]
+    out += [(p, "hmo", f"SELECT SUM(net_revenue) FROM {R} WHERE {NOV} AND {w}") for p, w in SEGMENT]
+    out += [(p, None, f"SELECT SUM(r.net_revenue) FROM {R} r {w.format(C=C, L=L, D=D)} WHERE r.order_date >= '2026-11-01' AND r.order_date < '2026-12-01'") for p, w in JOINED]
+    out += [(p, None, w.format(R=R, G=G, NOV=NOV)) for p, w in SHAPED]
+    return [(frozenset(p.split()), segment, sql) for sql, (p, segment) in {sql: (p, segment) for p, segment, sql in out}.items()]
+
+
+# ---- the same labels against other certified figures: (what is certified, parts that truly differ, statement) ---------
+O, U, NOVO = "main.sales.orders", "main.crm.members", "o.order_date >= '2026-11-01' AND o.order_date < '2026-12-01'"
+OTHER_ROUTES = [({"measure": m, "aggregate": a, **more}, truth, sql.format(O=O + " o", U=U, L=L, N=NOVO)) for m, a, more, truth, sql in [
+    ("*", "count", {}, "", "SELECT COUNT(*) FROM {O} WHERE {N}"), ("*", "count", {}, "", "SELECT COUNT(1) FROM {O} WHERE {N}"), ("*", "count", {}, "", "SELECT SUM(1) FROM {O} WHERE {N}"), ("*", "count", {}, "", "SELECT COUNT(o.order_id) FROM {O} WHERE {N}"),
+    ("*", "count", {}, "measure", "SELECT COUNT(o.coupon) FROM {O} WHERE {N}"), ("order_id", "count", {}, "", "SELECT COUNT(*) FROM {O} WHERE {N}"), ("coupon", "count", {}, "measure", "SELECT COUNT(*) FROM {O} WHERE {N}"),
+    ("*", "count", {}, "", "SELECT COUNT(*) FROM {O} LEFT JOIN {U} c ON o.member_id = c.member_id WHERE {N}"), ("*", "count", {}, "join", "SELECT COUNT(*) FROM {O} LEFT JOIN {L} l ON o.order_id = l.order_id WHERE {N}"),
+    ("order_id", "count_distinct", {}, "", "SELECT COUNT(DISTINCT o.order_id) FROM {O} LEFT JOIN {L} l ON o.order_id = l.order_id WHERE {N}"), ("member_id", "count_distinct", {}, "aggregate", "SELECT COUNT(o.member_id) FROM {O} WHERE {N}"),
+    ("member_id", "count_distinct", {}, "measure", "SELECT COUNT(DISTINCT o.order_id) FROM {O} WHERE {N}"), ("amount", "max", {}, "", "SELECT MAX(o.amount) FROM {O} LEFT JOIN {L} l ON o.order_id = l.order_id WHERE {N}"),
+    ("amount", "max", {}, "aggregate", "SELECT SUM(o.amount) FROM {O} WHERE {N}"), ("amount", "avg", {}, "", "SELECT SUM(o.amount) / COUNT(o.amount) FROM {O} WHERE {N}"), ("amount", "avg", {}, "aggregate measure", "SELECT SUM(o.amount) / COUNT(*) FROM {O} WHERE {N}"),
+    ("amount", "avg", {}, "join", "SELECT AVG(o.amount) FROM {O} JOIN {L} l ON o.order_id = l.order_id WHERE {N}"), ("amount", "avg", {}, "grain aggregate", "SELECT AVG(v) FROM (SELECT o.region, AVG(o.amount) AS v FROM {O} WHERE {N} GROUP BY o.region)"),
+    ("amount - cost", "sum", {}, "", "SELECT SUM(o.amount - o.cost) FROM {O} WHERE {N}"), ("amount - cost", "sum", {}, "", "SELECT SUM(o.amount) - SUM(o.cost) FROM {O} WHERE {N}"), ("amount - cost", "sum", {}, "measure", "SELECT SUM(o.cost - o.amount) FROM {O} WHERE {N}"),
+    ("amount - cost", "sum", {}, "measure", "SELECT SUM(o.amount + o.cost) FROM {O} WHERE {N}"), ("amount - cost", "sum", {}, "measure", "SELECT SUM(o.amount) FROM {O} WHERE {N}"), ("amount * quantity", "sum", {}, "", "SELECT SUM(quantity * amount) FROM {O} WHERE {N}"),
+    ("amount", "sum", {}, "window", "SELECT SUM(o.amount) FROM {O} WHERE o.ship_date >= '2026-11-01' AND o.ship_date < '2026-12-01'"), ("amount", "sum", {}, "window", "SELECT SUM(o.amount) FROM {O} WHERE o.created_at >= '2026-11-01' AND o.created_at < '2026-12-01'"),
+    ("amount", "sum", {}, "window", "SELECT SUM(o.amount) FROM {O} WHERE date_trunc('MONTH', o.paid_date) = '2026-11-01'"), ("amount", "sum", {}, "window filter join", "SELECT SUM(o.amount) FROM {O} JOIN {U} c ON o.member_id = c.member_id WHERE c.signup_date >= '2026-11-01' AND c.signup_date < '2026-12-01'"),
+    ("amount", "sum", {}, "", "SELECT (SELECT SUM(o.amount) FROM {O} WHERE {N}) AS v"), ("amount", "sum", {}, "", "SELECT SUM(o.amount) FROM {O} WHERE o.fiscal_year = 2026 AND o.fiscal_month = 11"),
+    ("amount", "sum", {}, "filter", "SELECT SUM(o.amount) FROM {O} LEFT JOIN {U} c ON o.member_id = c.member_id WHERE {N} AND c.country = 'DE'"), ("amount", "sum", {}, "window", "SELECT SUM(o.amount) FROM {O} JOIN (SELECT MAX(order_date) AS d FROM main.sales.orders) m ON o.order_date = m.d"),
+    ("amount", "sum", {"filters": {"status": "paid"}}, "", "SELECT SUM(o.amount) FROM {O} WHERE {N} AND o.status = 'paid'"), ("amount", "sum", {"filters": {"status": "paid"}}, "filter", "SELECT SUM(o.amount) FROM {O} WHERE {N}"),
+    ("amount", "sum", {"filters": {"status": "paid"}}, "filter", "SELECT SUM(o.amount) FROM {O} WHERE {N} AND o.status IN ('paid', 'open')"), ("amount", "sum", {"filters": {"status": ["paid", "open"]}}, "", "SELECT SUM(o.amount) FROM {O} WHERE {N} AND (o.status = 'open' OR o.status = 'paid')"),
+    ("amount", "sum", {"filters": {"status": ["paid", "open"]}}, "", "SELECT SUM(o.amount) FROM {O} WHERE {N} AND NOT (o.status = 'void')"), ("amount", "sum", {"filters": {"status": ["paid", "open"]}}, "filter", "SELECT SUM(o.amount) FROM {O} WHERE {N} AND o.status = 'paid'"),
+    ("amount", "sum", {"filters": {"status": "paid"}}, "filter", "SELECT SUM(o.amount) FROM {O} WHERE {N} AND (o.status <> 'paid') IS NOT TRUE"), ("amount", "sum", {"filters": {"is_test": False}}, "", "SELECT SUM(o.amount) FROM {O} WHERE {N} AND NOT o.is_test"),
+    ("amount", "sum", {"filters": {"is_test": False}}, "", "SELECT SUM(o.amount) FROM {O} WHERE {N} AND o.is_test = 0"), ("amount", "sum", {"filters": {"is_test": False}}, "filter", "SELECT SUM(o.amount) FROM {O} WHERE {N} AND o.is_test IS NOT TRUE"),
+    ("amount", "sum", {"filters": {"is_test": False}}, "filter", "SELECT SUM(o.amount) FROM {O} WHERE {N} AND o.is_test"), ("amount", "sum", {"filters": {"region": ["west", "east"]}}, "window filter", "SELECT SUM(o.amount) FROM {O} WHERE {N} AND o.region = 'west' OR o.region = 'east'"),
+    ("amount", "sum", {"joins": [U]}, "", "SELECT SUM(o.amount) FROM {O} JOIN {U} c ON o.member_id = c.member_id WHERE {N}"), ("amount", "sum", {"joins": [U]}, "join", "SELECT SUM(o.amount) FROM {O} WHERE {N}"), ("amount", "sum", {}, "join", "SELECT SUM(o.amount) FROM {O} JOIN {U} c ON o.member_id = c.member_id WHERE {N}"),
+    ("amount", "sum", {}, "measure", "SELECT SUM(CASE WHEN o.status = 'void' THEN -o.amount ELSE o.amount END) FROM {O} WHERE {N}"), ("amount", "sum", {}, "grain rows", "SELECT o.region, SUM(o.amount) FROM {O} WHERE {N} GROUP BY o.region ORDER BY 2 DESC LIMIT 1"),
+]]
