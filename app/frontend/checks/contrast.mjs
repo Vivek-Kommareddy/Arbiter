@@ -1,6 +1,6 @@
 /* The contrast of every piece of text against what is really painted behind it, glass and colour field included.
 
-   A checker that reads the style sheet cannot do this: the background is a blur of a moving picture. So the page is
+   A checker that reads the style sheet cannot do this: the background is a blur of a painted picture. So the page is
    painted twice, with its text and without it, and each text colour is compared with the pixels behind the words. The
    colour field stands still while this runs. The value kept for each text is its 10th percentile over the pixels
    behind it, so a one-pixel edge does not decide and a bright patch under a word does. */
