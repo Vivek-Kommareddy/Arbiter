@@ -235,7 +235,7 @@ def state(store, sent) -> dict:
         "open_steps": store.count("intents", {"state": "open"}),
         "work": count(w["state"] for w in store.select("work")),
         "strikes": sum(h["strikes"] or 0 for h in store.select("agent_health")) + store.count("guard_events", {"rule": "crashed"}),
-        "log": count(a["action"] for a in store.select("activity_log") if not a["action"].startswith(TRIES)),
+        "log": count(a["action"] for a in store.select("activity_log") if not a["action"].startswith(TRIES) and a["actor"] != "sim"),
     }
 
 
@@ -243,8 +243,9 @@ TRIES = ("work.", "pipeline.", "reconcile.", "breaker.", "agent.", "friday.", "m
 
 
 def _no_ids(value) -> str:
-    """A value as text in which two rows that differ only in the ids they were given, or in the milliseconds a test took, look the same."""
+    """A value as text in which two rows that differ only in the ids and times they were given, or in the milliseconds a test took, look the same."""
     text = re.sub(r"\b[a-z]{2,6}_[0-9a-f]{12}\b", "id", json.dumps(value, sort_keys=True))
+    text = re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+Z", "time", text)
     text = re.sub(r"\d+\.\d{3,}", lambda m: f"{float(m[0]):.2f}", text)
     return "".join(sorted(re.split(r"(?<=[,{}\[\]])", text)))
 

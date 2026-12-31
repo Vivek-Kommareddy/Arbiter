@@ -461,6 +461,9 @@ def test_two_who_reopen_a_case_reopen_it_once(one):
     for who in ("intake", "watch"):
         cases.reopen(store, done, "why", who)
     assert store.get("cases", case)["reopened"] == 1 and [a["actor"] for a in store.select("activity_log", {"action": "case.reopened"})] == ["intake"]
+    cases.set_state(store, case, "review", "admin@example.invalid")
+    cases.reopen(store, {**done, "reopened": 1}, "why", "watch")        # it had read the case before the admin moved it
+    assert store.get("cases", case)["state"] == "review" and store.count("activity_log", {"action": "case.reopened"}) == 1
 
 
 def test_two_changes_in_one_instant_are_two_versions(one, monkeypatch):

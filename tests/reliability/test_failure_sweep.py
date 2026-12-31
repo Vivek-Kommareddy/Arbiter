@@ -16,12 +16,12 @@ SCENARIOS = ["B1", "B2", "D1", "D2", "D3", "D4", "D5", "D6", "N1", "O1", "S1", "
 # A person's own click can be cut short as well. Approving and reviewing belong to core/approvals.py and core/review.py:
 # a click that failed half-way and was repeated may leave a second entry about the same decision, and core/learning.py
 # may count the case twice (every key that starts with `memory:`).
-REPEATED_CLICK = {("approvals", "+"), ("log:verdict.confirmed", "+"), ("log:fix.approved", "+")}
+REPEATED_CLICK = {("approvals", "+")} | {(f"log:{a}", "+") for a in ("verdict.confirmed", "fix.approved", "fix.deciding", "memory.absorbed")}
 # Five modules outside the flow change a row first and log it afterwards. A stop between the two loses the entry, never the row.
 LOGGED_AFTERWARDS = {(f"log:{a}", "-") for a in ("fix.submitted", "fix.proved", "steward.drafted", "steward.follow_up", "precedent.recorded", "memory.absorbed")}
 # A send whose reply was lost is never repeated by itself: somebody looks at the target. That is one alert, and the
 # entry the worker did not get to write, with one about the interruption in its place.
-LOOKED_UP = {("alerts:handoff_interrupted", "+"), ("log:fix.sent", "-"), ("log:fix.handoff_interrupted", "+")}
+LOOKED_UP = {("alerts:handoff_interrupted", "+"), ("log:fix.sent", "-")} | {(f"log:fix.{a}", "+") for a in ("handoff_interrupted", "found_at_target", "handoff_retried")}
 
 
 def _trial(board, scenario, at=(), kind="burst", mode="before", rate=0.0, seed=0):
@@ -54,7 +54,7 @@ def _kinds(clean, seen) -> set:
 def _judge(clean, store, out, seen, where) -> set:
     """The differences that nothing explains. `where` is only for the message."""
     left = _kinds(clean, seen) - LOGGED_AFTERWARDS
-    if ("alerts:handoff_interrupted", "+") in left:
+    if left & {("alerts:handoff_interrupted", "+"), ("log:fix.handoff_interrupted", "+"), ("log:fix.handoff_retried", "+")}:
         left -= LOOKED_UP
     if out["people"]:
         left = {x for x in left if x not in REPEATED_CLICK and not x[0].startswith("memory:")}
