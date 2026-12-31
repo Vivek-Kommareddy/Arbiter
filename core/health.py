@@ -10,11 +10,10 @@ from __future__ import annotations
 from collections import Counter
 from datetime import timedelta
 
-from core import approvals, queue, util
-
-MOVING = ("open", "enrich", "investigate", "verdict", "act", "close")     # states a worker moves on without a person
+from core import approvals, breaker, queue, reconcile, util
 from core.log import setting
 
+MOVING = ("open", "enrich", "investigate", "verdict", "act", "close")     # states a worker moves on without a person
 
 def _pct(values: list[float], q: float) -> float | None:
     if not values:
@@ -43,33 +42,38 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
             series[hour(c["opened_at"])]["cases"] += 1
 
     # Every attempt is one row in work_runs; the queue itself is one row per case.
-    runs = store.select("work_runs", {"finished_at": (">=", since)}, columns=["result", "duration_ms", "statements", "finished_at"])
-    done = [r for r in runs if r["result"] != "failed"]
+    runs = store.select("work_runs", {"finished_at": (">=", since)}, columns=["subject", "result", "duration_ms", "statements", "finished_at"])
+    done = [r for r in runs if r["result"] not in ("failed", "postponed")]
+    postponed = sum(1 for r in runs if r["result"] == "postponed")
     for r in done:
         if hour(r["finished_at"]) in series:
             series[hour(r["finished_at"])]["worked"] += 1
     moved = [r for r in done if (r["statements"] or 0) > 0]
     states = queue.depth(store)
-    queued = store.select("work", {"state": "queued"}, columns=["not_before"])
+    queued = store.select("work", {"state": "queued"}, columns=["work_id", "subject", "not_before", "waiting_on", "created_at"])
+    away = breaker.status(store)
+    held_up = {w["subject"]: w for w in queued if w["waiting_on"]}          # waiting for something outside Arbiter, by name
     dead = store.select("work", {"state": "dead"}, order="updated_at desc", limit=50)
 
     # The oldest case that should be moving and is not. Measured on the cases, not on the queue, so cases that
     # were never queued (the workers are not running) and cases held by a dead worker both count.
     moving = store.select("cases", {"state": ("in", list(MOVING))}, columns=["case_id", "updated_at", "planted"])
-    rows = {w["subject"]: w["state"] for w in store.select("work", {"subject": ("in", [c["case_id"] for c in moving])}, columns=["subject", "state"])} if moving else {}
+    rows = {w["subject"]: "waits" if w["subject"] in held_up else w["state"] for w in store.select("work", {"subject": ("in", [c["case_id"] for c in moving])}, columns=["subject", "state"])} if moving else {}
     waiting = [c["updated_at"] for c in moving if rows.get(c["case_id"]) in (None, "queued", "leased") and c["updated_at"]]
     # A case parked for a person that has changed since it was parked (a fix was sent, a review landed) and has
     # not been picked up again is waiting too.
     parked = store.select("cases", {"state": ("in", ["review", "prove"])}, columns=["case_id", "state", "updated_at"])
     seen = {w["subject"]: w for w in store.select("work", {"subject": ("in", [c["case_id"] for c in parked])}, columns=["subject", "state", "seen"])} if parked else {}
-    waiting += [c["updated_at"] for c in parked if c["updated_at"] and (seen.get(c["case_id"]) is None or seen[c["case_id"]]["state"] in ("queued", "leased") or
+    waiting += [c["updated_at"] for c in parked if c["updated_at"] and c["case_id"] not in held_up and (seen.get(c["case_id"]) is None or seen[c["case_id"]]["state"] in ("queued", "leased") or
                 # Only a person moves a case on from review, so another complaint joining it there leaves nothing to pick up.
                 (c["state"] == "prove" and seen[c["case_id"]]["state"] == "done" and seen[c["case_id"]]["seen"] != f"{c['state']}@{c['updated_at']}"))]
     # A case at the proof step with nothing left for anyone to decide or send, and still not closed, is stuck.
     proving = [c for c in parked if c["state"] == "prove"]
-    pending = {f["case_id"] for f in store.select("fixes", {"case_id": ("in", [c["case_id"] for c in proving]), "state": ("in", ["drafted", "proving", "awaiting_approval", "approved", "sending", "failed"])}, columns=["case_id"])} if proving else set()
+    pending = {f["case_id"] for f in store.select("fixes", {"case_id": ("in", [c["case_id"] for c in proving]), "state": ("in", ["drafted", "proving", "awaiting_approval", "approved", "sending", "failed", "check_at_target"])}, columns=["case_id"])} if proving else set()
     waiting += [c["updated_at"] for c in proving if c["case_id"] not in pending and c["updated_at"] and c["updated_at"] < util.ago(minutes=30)]
     oldest = min(waiting, default=None)
+    longest = min((w["created_at"] for w in held_up.values() if w["created_at"]), default=None)
+    last = setting(store, "reconcile.last", {}) or {}
     last_intake = next((a["time"] for a in store.select("activity_log", {"action": "intake.run"}, columns=["time", "detail"], order="time desc", limit=5)
                         if not (a["detail"] or {}).get("skipped")), None)
 
@@ -78,7 +82,10 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
         first.setdefault(v["case_id"], v["created_at"])
     earlier = {v["case_id"] for v in store.select("verdicts", {"case_id": ("in", list(first)), "created_at": ("<", since)}, columns=["case_id"])} if first else set()
     opened = {c["case_id"]: c["opened_at"] for c in store.select("cases", {"case_id": ("in", list(first))}, columns=["case_id", "opened_at"])} if first else {}
-    to_verdict = [_minutes(opened[cid], at) for cid, at in first.items() if cid not in earlier and opened.get(cid)]
+    took = {cid: _minutes(opened[cid], at) for cid, at in first.items() if cid not in earlier and opened.get(cid)}
+    to_verdict = list(took.values())
+    # An outage has its own alert. The cases it delayed count in the figure, but do not miss the target a second time.
+    delayed = {r["subject"] for r in runs if r["result"] == "postponed"}
 
     handoffs = store.select("messages", {"kind": "handoff", "time": (">=", since)}, columns=["payload"])
     held = sum(1 for m in handoffs if m["payload"].get("hold"))
@@ -94,16 +101,21 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
                    "minutes_since_last_run": round(_minutes(last_intake, util.iso()), 1) if last_intake else None, "ever_ran": bool(last_intake)},
         "queue": {"queued": states.get("queued", 0), "leased": states.get("leased", 0), "set_aside": states.get("dead", 0), "done": len(done), "waiting_cases": len(waiting),
                   "oldest_queued_minutes": round(_minutes(oldest, util.iso()), 1) if oldest else 0.0,
-                  "retries": len(runs) - len(done),
+                  "retries": len(runs) - len(done) - postponed, "postponed": postponed, "waiting_on_a_dependency": len(held_up),
+                  "longest_on_a_dependency_hours": round(_minutes(longest, util.iso()) / 60, 1) if longest else 0.0,
                   "waiting_to_retry": sum(1 for w in queued if w["not_before"] and w["not_before"] > util.iso())},
         "latency": {"time_to_verdict_p50_minutes": _pct(to_verdict, 0.5), "time_to_verdict_p95_minutes": _pct(to_verdict, 0.95),
+                    "held_up_by_an_outage": len(delayed & set(took)), "time_to_verdict_p95_minutes_not_held_up": _pct([m for cid, m in took.items() if cid not in delayed], 0.95),
                     "work_p50_ms": _pct([w["duration_ms"] or 0 for w in moved if (w["statements"] or 0) > 50], 0.5),
                     "work_p95_ms": _pct([w["duration_ms"] or 0 for w in moved if (w["statements"] or 0) > 50], 0.95)},
         "cost": {"investigations": len(handoffs), "per_investigation": round(sum(costs) / len(costs), 2) if costs else None, "total": round(sum(costs), 2),
                  "statements_p50": _pct([w["statements"] for w in moved if w["statements"] > 50], 0.5), "statements_p95": _pct([w["statements"] for w in moved if w["statements"] > 50], 0.95),
                  "held_for_person_share": round(held / len(handoffs), 3) if handoffs else None},
         "series": list(series.values()),
-        "set_aside": [{"work_id": w["work_id"], "case_id": w["subject"], "attempts": w["attempts"], "error": w["error"], "since": w["updated_at"]} for w in dead],
+        "set_aside": [{"work_id": w["work_id"], "case_id": w["subject"], "attempts": w["attempts"], "error": w["error"], "error_ref": w["error_ref"], "since": w["updated_at"]} for w in dead],
+        "dependencies": [{"name": d, "label": breaker.DEPENDENCIES.get(d, d), **b, "cases_waiting": sum(1 for w in held_up.values() if w["waiting_on"] == d)} for d, b in away.items()],
+        "reconciler": {"last_run": last.get("at"), "repaired": last.get("repaired") or {}, "broken": last.get("broken") or {}, "overdue": reconcile.overdue(store)},
+        "check_at_target": store.count("fixes", {"state": "check_at_target"}),
         "loadtest": setting(store, "loadtest.last", None),
     }
     out["targets"] = targets(cfg, out)
@@ -116,8 +128,10 @@ def targets(cfg, snap: dict) -> list[dict]:
     age = snap["intake"]["minutes_since_last_run"] if snap["intake"]["ever_ran"] else 10 ** 6
     rows = [
         ("Minutes since intake last read the sources", "minutes", None if cfg.sim else slo.get("intake_age_minutes"), age, "max"),
-        ("Time to a verdict, 95th percentile", "minutes", slo.get("time_to_verdict_p95_minutes"), snap["latency"]["time_to_verdict_p95_minutes"], "max"),
+        ("Time to a verdict, 95th percentile", "minutes", slo.get("time_to_verdict_p95_minutes"), snap["latency"]["time_to_verdict_p95_minutes_not_held_up"], "max"),
         ("Oldest case waiting to be worked", "minutes", slo.get("oldest_queued_minutes"), snap["queue"]["oldest_queued_minutes"], "max"),
+        ("Longest a case has waited for something outside Arbiter", "hours", cfg.get("queue.max_wait_hours"), snap["queue"]["longest_on_a_dependency_hours"], "max"),
+        ("Records that do not agree and could not be repaired", "rules", 0, len(snap["reconciler"]["broken"]), "max"),
         ("Cases set aside after every retry failed", "cases", slo.get("set_aside_max"), snap["queue"]["set_aside"], "max"),
         ("Share of investigations held for a person", "share", slo.get("held_for_person_share_max"), snap["cost"]["held_for_person_share"], "max"),
         ("Peak responses in one hour, against the design rate", "per hour", slo.get("design_rate_per_hour"), snap["intake"]["per_hour_peak"], "max"),
@@ -137,4 +151,7 @@ def check(store, cfg) -> dict:
             told[t["name"]] = today
     if breached:
         store.update_setting("health.alerted", lambda _: told, "health")
+    at = util.iso()
+    numbers = {f"{part}.{k}": v for part in ("intake", "queue", "latency", "cost") for k, v in snap[part].items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    store.insert("metrics", [{"metric_id": util.new_id("met"), "name": k, "value": float(v), "at": at} for k, v in numbers.items()])
     return {"breached": [t["name"] for t in breached], "queue": snap["queue"], "latency": snap["latency"]}

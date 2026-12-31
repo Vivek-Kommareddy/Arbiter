@@ -6,6 +6,7 @@ each source has a checkpoint, re-read with an overlap so late rows are not lost.
 """
 from __future__ import annotations
 
+import hashlib
 from datetime import timedelta
 
 from board.cases import domain_of, open_case
@@ -162,20 +163,19 @@ def run(store, cfg) -> dict:
                 new_shares.setdefault(str(e["conversation_id"]), []).append(util.iso(e["time"]))
         touched.update(new_shares)
         stats["shares"] = sum(len(v) for v in new_shares.values())
-    all_shares = setting(store, "intake.shares", {}) or {}
-    for conv, times in new_shares.items():
-        all_shares[conv] = sorted(set(all_shares.get(conv, []) + times))
-    if new_shares:
-        store.update_setting("intake.shares", lambda _: all_shares, ACTOR)
+    store.insert_absent("intake_shares", [share_row(conv, at) for conv, times in new_shares.items() for at in sorted(set(times))])
 
     # -- signals and scores for every conversation touched --------------------------
     opened = []
     signal_rows, score_rows = [], []          # written once at the end: two tables, a handful of statements, any volume
     convs = sorted(touched)
     by_conv: dict[str, list[dict]] = {}
+    all_shares: dict[str, list[str]] = {}
     for i in range(0, len(convs), 400):                 # every touched conversation in a few reads, not two reads each
         for t in store.select("turns", {"conversation_id": ("in", convs[i:i + 400])}, order="time asc"):
             by_conv.setdefault(t["conversation_id"], []).append(t)
+        for r in store.select("intake_shares", {"turn_id": ("in", convs[i:i + 400])}, order="at asc"):
+            all_shares.setdefault(r["turn_id"], []).append(r["at"])
     all_ids = [t["turn_id"] for ts in by_conv.values() for t in ts]
     old: dict[str, dict] = {}
     for i in range(0, len(all_ids), 400):
@@ -215,9 +215,14 @@ def run(store, cfg) -> dict:
 
     for kind, newest in (("traces", newest_trace), ("annotations", newest_ann), ("audit", newest_audit)):
         if newest:
-            store.update_setting(f"intake.watermark.{kind}", lambda _: newest, ACTOR)
+            store.update_setting(f"intake.watermark.{kind}", lambda old: max(old, newest) if old else newest, ACTOR)     # never back, when two runs overlap
     activity(store, ACTOR, "intake.run", "", stats)
     return stats
+
+
+def share_row(conversation_id: str, at: str) -> dict:
+    """One time a conversation was shared. The table's `turn_id` holds the conversation's id: the audit log names no turn."""
+    return {"share_id": "shr_" + hashlib.sha256(f"{conversation_id}|{at}".encode()).hexdigest()[:20], "turn_id": conversation_id, "kind": "share", "at": at}
 
 
 def _read_all(store, cfg, kind):
@@ -244,8 +249,10 @@ def retention(store, cfg) -> dict:
         removed[table] = store.count(table, {col: ("<", cutoff)})
         if removed[table]:
             store.delete(table, {col: ("<", cutoff)})
-    # Operational history that only grows: attempts, read alerts, the spend ledger and finished agent threads.
-    for table, col, where in (("work_runs", "finished_at", {}), ("alerts", "time", {"seen": True}), ("spend", "time", {}), ("messages", "time", {})):
+    # Operational history that only grows: attempts, read alerts, the spend ledger, finished agent threads, steps that
+    # were carried out, measurements and the shares behind old signals.
+    for table, col, where in (("work_runs", "finished_at", {}), ("alerts", "time", {"seen": True}), ("spend", "time", {}), ("messages", "time", {}),
+                              ("intents", "updated_at", {"state": "done"}), ("metrics", "at", {}), ("intake_shares", "at", {})):
         cond = {col: ("<", cutoff), **where}
         removed[table] = store.count(table, cond)
         if removed[table]:
@@ -255,5 +262,7 @@ def retention(store, cfg) -> dict:
     if old:                                     # a closed case keeps its verdict and its record, not the question text
         store.update("cases", {"case_id": ("in", old)}, {"search": None})
     removed["case_text"] = len(old)
+    from core import backup
+    removed["copies"] = backup.clear(store, cfg)        # they hold the same text, and backups may have stopped
     activity(store, ACTOR, "retention.run", "", {"cutoff": cutoff, "removed": removed})
     return removed

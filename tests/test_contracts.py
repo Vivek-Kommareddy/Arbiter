@@ -527,7 +527,8 @@ def test_stream_c_the_statistics_are_not_built():
     assert effect.fix_effect((50, 100), (0, 100))["verdict"] == "inconclusive"
 
 
-def test_stream_d_the_breakers_are_not_built(store):
+def test_one_failure_does_not_open_a_breaker(store):
+    breaker.use(store)
     assert breaker.allow("warehouse") is True and breaker.record("warehouse", False) is None and breaker.allow("warehouse") is True and breaker.status(store) == {}
 
 
@@ -545,12 +546,13 @@ def test_the_answer_reader_and_the_number_helper_give_one_figure_or_none():
         assert frame.value == util.extract_number(text) and not frame.ambiguous and frame.kind == ("none" if frame.value is None else "number")
 
 
-def test_a_span_and_a_failure_reference_change_nothing_and_give_nothing_away(store):
+def test_a_span_and_a_failure_reference_give_nothing_away(store):
     with pytest.raises(KeyError):
         with obs.span(store, "investigate", case_id="c1"):
             raise KeyError("dana@example.invalid")
     ref = obs.failure(KeyError("dana@example.invalid"))
-    assert re.fullmatch(r"[a-z0-9_]+", ref) and "dana" not in ref and store.count("spans") == 0
+    assert re.fullmatch(r"[a-z0-9_]+", ref) and "dana" not in ref
+    assert store.count("spans") == 1 and "dana" not in str(store.select("spans"))
 
 
 def test_an_intent_runs_its_effects_once_and_in_order(store, monkeypatch):

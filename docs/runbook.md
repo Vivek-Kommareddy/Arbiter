@@ -55,12 +55,16 @@ re-enables itself.
 | Job | Schedule | Tasks, in order |
 |---|---|---|
 | setup | by hand, after each deploy | setup (creates tables, adds new columns, records the schema version), gate |
-| intake | every 15 minutes | intake, then `worker_1`, `worker_2`, `worker_3` side by side |
-| hourly | hourly | pulse, sentinel, watch, health |
-| nightly | 02:20 UTC | benchmark, ledger, then two branches: learning, evals; and librarian, auditor, retention |
+| intake | every 15 minutes | intake |
+| workers | every 10 minutes | `worker_1`, `worker_2`, `worker_3` side by side; each takes no new case after 8 minutes |
+| hourly | hourly, at :07 | pulse, sentinel, watch, reconcile, health |
+| nightly | 02:20 UTC | benchmark, ledger, then two branches: learning, evals; and librarian, auditor, retention, backup |
+| seal | hourly, at :45 | seal, verify_audit. Runs under its own identity (`seal_sp`) with its own secret scope |
+| restore | by hand only, with a `backup_id` | restore |
 
-Workers run even when intake failed, health runs even when the pulse failed,
-and retention runs even when the tasks before it failed (`run_if: ALL_DONE`).
+The workers are a job of their own, so a long queue never holds up intake. In
+the hourly job, watch, reconcile and health run even when the task before them
+failed; in the nightly job, so do retention and backup (`run_if: ALL_DONE`).
 
 Every schedule ships paused. `python -m jobs.run <name>` runs one job by hand.
 Intake is safe to run twice and safe to run again after it failed half-way.
@@ -68,7 +72,10 @@ Intake is safe to run twice and safe to run again after it failed half-way.
 A job that finishes but needs a person **shows red on purpose**, so its failure
 mail goes out: the gate is not passed, a service target is missed, the nightly
 evaluation is worse than its reference, a case was set aside, or the directory
-table could not be read. Until notices are wired to a channel, this mail (bundle
+table could not be read, the store did not come back within a worker's time,
+or the reconciler found something it cannot repair. An outage of Genie One, the
+verifier or another service does **not** turn a worker red: the cases wait, and
+the alert says so. Until notices are wired to a channel, this mail (bundle
 variable `notify`) is the only thing that reaches you without opening the app.
 
 ## What you are told, and what you are not
@@ -76,6 +83,8 @@ variable `notify`) is the only thing that reaches you without opening the app.
 | Event | In the app | Pushed to you |
 |---|---|---|
 | A job crashed | Jobs screen | failure mail |
+| Something Arbiter depends on is down | alert, once per outage; System health; Incidents | **nothing**, unless a case waits longer than `queue.max_wait_hours` (12): then failure mail from the hourly job |
+| The records do not agree and could not be repaired | alert, once a day per rule; Incidents | failure mail from the hourly job |
 | A case was set aside after every retry | System health, Set aside; alert | failure mail from the worker task |
 | A service target was missed | System health; alert, once a day per target | failure mail from the hourly job |
 | The nightly evaluation got worse | Quality; alert | failure mail from the nightly job |
@@ -89,12 +98,16 @@ was left open on purpose and is the first thing to settle before production.
 ## A case was set aside
 
 System health, Set aside. A case lands here after four failed attempts, or
-after its worker died four times while holding it. The row shows the kind of
-error only (its text is in the job's log, because it can quote a question).
+after its worker died four times while holding it. An outage does not bring a
+case here: an attempt that failed because something did not answer is not
+counted. The row shows the kind of error and its reference (`err_...`). The
+text of an error is kept nowhere, because it can quote a question.
 
-1. Open the worker task's log in the Jobs screen and search for the case id.
-2. If the cause was outside Arbiter (warehouse down, Genie throttling), press
-   **Retry**. The case starts again with a clean count.
+1. Open the worker task's log in the Jobs screen and search for the reference.
+   The line holds the case, the step, the kind of error and the files and lines
+   it went through.
+2. If that was put right since, press **Retry**. The case starts again with a
+   clean count.
 3. If the same case fails again, leave it set aside and open it: a person can
    still review and close it by hand. Report the error; it is a bug.
 
@@ -104,9 +117,11 @@ Nothing is lost while a case is set aside. It is simply not being worked.
 
 | Target | Usual cause | What to do |
 |---|---|---|
-| Oldest case waiting to be worked | The intake job is paused or failing; or more distinct problems than three workers can clear | Check the intake job's last runs. If it is healthy and the queue keeps growing, add `worker_4`, `worker_5` in `databricks.yml` and deploy. |
-| Time to a verdict | Slow reruns or a slow warehouse | System health, "Working time of one investigation". If one investigation takes minutes, see `docs/scale.md`, "If the warehouse is too slow". |
+| Oldest case waiting to be worked | The workers job is paused or failing; or more distinct problems than three workers can clear | Check the workers job's last runs. If it is healthy and the queue keeps growing, add `worker_4`, `worker_5` in `databricks.yml` and deploy. |
+| Time to a verdict (cases an outage held up are shown but not counted: the outage has its own alert) | Slow reruns or a slow warehouse | System health, "Working time of one investigation". If one investigation takes minutes, see `docs/scale.md`, "If the warehouse is too slow". |
 | Cases set aside | See above | |
+| Longest a case has waited for something outside Arbiter | An outage of more than 12 hours, or one case whose own request always times out | System health names the service. If it answers others, open the case and review it by hand. |
+| Records that do not agree and could not be repaired | See "The records do not agree" | |
 | Share held for a person | Evidence is missing (reruns off, an agent suspended) or the review threshold is high | FRIDAY page for suspensions; Admin, Feature switches for reruns. |
 | Peak responses in one hour | Real volume passed the design rate | Nothing breaks at once. Re-run the load test at the new rate before trusting the targets. |
 
@@ -136,18 +151,95 @@ leave the fix as it is and review the case by hand. (When Arbiter knows the
 send was delivered and only its own record failed, it finishes the record by
 itself and you see none of this.)
 
-## The warehouse is down or restarting
+## Something Arbiter depends on is down
 
-Reads are tried once more on a new connection. Writes are not repeated, because
-the first try may have been applied; the work item fails and the queue retries
-it later with a growing wait. An outage of Genie One or of a model endpoint is
-treated the same way: the case waits and is retried. No agent is struck and no
-verdict is reached on half the evidence. A long outage ends with cases set
-aside; retry them when the platform is back.
+Genie One, the verifier, the ontology, the Genie Code job, table health and the
+model endpoints each have a breaker (`core/breaker.py`). After
+`breaker.failures` failures in a row (5), or three in a row that reach over a
+quarter of an hour, the breaker opens and nothing calls that service until a
+pause is over. The count is kept in the `breakers` table, so it goes on from
+one worker run to the next. Then one case tries. If it gets an answer, every
+waiting case is released; if not, the pause doubles, up to 15 minutes.
+
+- One alert is raised per outage. A service that fails again within two hours of
+  recovering comes and goes: that is the same outage, and only the log says so.
+- An outage that fewer calls than that ran into raises no alert. The cases it
+  met were tried again and went on.
+- A case that ran into the outage goes back to the queue with its attempts
+  untouched. No agent is struck and no verdict is reached on half the evidence.
+- Work goes on by itself. **There is nothing to retry.** System health shows
+  which service is out and how many cases wait for it.
+
+**The warehouse.** It holds Arbiter's own tables, so while it is away nothing
+can be written, not even an alert. Every statement is tried three times within
+a second, so a short break is not noticed. After that a worker waits, within
+its 8 minutes, and goes on when the warehouse is back; otherwise its run ends
+red with `store_away`. The next run takes over. A worker that could not hand
+back its case leaves it until the lease runs out (30 minutes), and that costs
+the case one attempt, because it looks the same as a worker that died.
+
+## The records do not agree
+
+There are no transactions across statements on Delta, so each step is written
+down before it is taken (`intents`) and the next run finishes one that was cut
+short. Every hour the **reconcile** task checks ten rules about the tables
+(`core/reconcile.py`). What follows from the record it repairs, and logs as
+`reconcile.repaired`. What does not, it reports and leaves alone:
+
+| Rule | What a breach means | What to do |
+|---|---|---|
+| `no_send_is_left_undecided` | A fix has been `sending` for over an hour | Look at the target, then settle it on the approval desk |
+| `cases_move_on` | A case should be moving and nothing moves it | Open the case; review it by hand if it does not move at the next run |
+| any other | The repair itself failed | Search the job's log for the reference on the alert, and report it |
+
+A repair now and then is normal after an outage. The same rule every hour is a bug.
+
+## Put a backup back
+
+The nightly job copies every table beside itself (`<table>__copy_<id>`) and
+keeps seven copies. Copies are for a bad release, a bad change or a bad
+deletion. **They do not protect against losing the schema or the catalog**, and
+they hold question text for up to seven days longer than the retention period.
+Only if backups stop altogether is the newest copy kept longer, until it is as
+old as the retention period itself. A copy that was cut short is never offered,
+and the next backup or retention run removes it.
+**None of this has been tried in a workspace: rehearse it on dev first.**
+
+1. Pause every schedule.
+2. Find the copy: run the **restore** job without a `backup_id`. It lists the
+   copies that can be put back, changes nothing, and shows red to say so. This
+   reads the copies themselves, so it works when the log is gone.
+3. Run the **restore** job with that `backup_id`. It refuses an unknown id and
+   changes nothing. If it stops half-way, run it again with the same id.
+4. Arbiter is now in recovery mode. The **stop switch is on**, and an incident
+   lists what needs a person:
+   - fixes the log knows were sent are marked as sent;
+   - fixes the log knows were rolled back since stay rolled back, and their
+     cases wait for a reviewer;
+   - fixes that may have been sent show `check_at_target`. Look at each target,
+     then settle the fix on the approval desk;
+   - if the log since the copy was lost as well, or has a gap, every draft
+     waiting for approval says that it may have been sent. Look before you
+     approve. A rollback the log lost cannot be known: ask the approvers;
+   - what people have set since the copy stays: roles, delegations, thresholds,
+     approval modes, a legal hold, suspended agents. A feature switch is on only
+     if it was on both in the copy and just before the restore, and auto mode is
+     off. The incident names what was switched off: switch it on again if it is
+     still wanted. Settings that were gone come from the copy; if that includes
+     the roles, check who holds one before you go on.
+5. Unpause intake. It reads again everything since the copy, so every complaint
+   gets its case back. Decisions people made since the copy are gone from the
+   tables and are made again; the log still shows them.
+6. When every `check_at_target` is settled, release the stop switch with a
+   reason and unpause the rest.
+7. If someone's data was erased after the copy was made, erase it again. The
+   incident says how many erasures the log holds since then.
+
+To take a copy before a risky change, run `python -m jobs.run backup`.
 
 ## Rolling back a deploy
 
-1. Pause the three schedules.
+1. Pause every schedule.
 2. `git checkout <previous tag> && databricks bundle deploy -t <target>`.
 3. Unpause.
 
@@ -159,8 +251,13 @@ cannot be undone by redeploying is a new column, and it is harmless.
 ## Upgrading
 
 Deploy, run the **setup** job, then let the schedules continue. Setup creates
-new tables, adds new columns and reports what it added. It never rewrites
-verdicts, findings or the log.
+new tables, adds new columns, runs the numbered migrations in `migrations/`
+that have not run yet, and reports both. It never rewrites verdicts, findings
+or the log.
+
+A migration that was applied is recorded with a checksum. If its file has been
+edited since, setup stops and names it: put the file back and write a new
+migration instead. A setup that was cut short is finished by running it again.
 
 When a version changes what Arbiter counts, setup also rebuilds what it has
 learned from the confirmed cases it still holds, and reports how many
@@ -182,8 +279,8 @@ learned from the confirmed cases it still holds, and reports how many
 
 - The retention job deletes raw and redacted turns, findings, reruns and model
   notes older than `privacy.retention_days`, blanks the question text on closed
-  cases of that age, and trims the attempt log, read alerts, the spend ledger
-  and old agent threads. Kept: verdicts, fixes and their drafts, recalls,
+  cases of that age, trims the attempt log, read alerts, the spend ledger and
+  old agent threads, and removes backup copies that are too old. Kept: verdicts, fixes and their drafts, recalls,
   precedents, the labelled set, the benchmark and the activity log
   (`docs/security.md`).
 - The nightly evaluation fails for two different reasons, and the alert says
