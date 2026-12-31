@@ -452,3 +452,13 @@ def test_a_reviewers_cause_that_the_sql_contradicts_is_not_told_as_a_fact():
         f = {**FACTS, "findings": FACTS["findings"] + rows}
         text = steward._reply(f["verdict"], f)
         assert ("not the certified one" in text) == said and "The answer was wrong." in text and truth.check(text, f) is True
+
+
+def test_a_recall_is_held_against_the_rating_of_the_person_it_goes_to():
+    """The person whose case it is rated the answer down. This one did not, or did when the other had not."""
+    s = SqliteStore(":memory:")
+    s.ensure_schema()
+    for n, (theirs, origins) in enumerate(((None, "down"), ("up", "down"), ("down", None), ("down", "up"))):
+        f = _recalled(s, n, "freshness", 30.0)
+        s.insert("signals", [{"turn_id": f"o{n}", "thumb": origins}, {"turn_id": f"r{n}", "thumb": theirs}])
+        assert truth.check("Thank you for flagging an answer.", truth.facts(s, f)) is (theirs == "down")

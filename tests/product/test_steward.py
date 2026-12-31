@@ -205,6 +205,7 @@ def test_a_definition_page_never_calls_the_certified_table_the_wrong_one(make_wo
             known = kind not in ("none", "the certified one") or any(x["asset"] == "main.x.second" for x in others)
             wrong = [t for t in cited if t in (BAD, "main.x.one", "main.x.two")]
             assert ("The answer read `" in text) == known and ("The answer cites" in text) == (not known and bool(wrong)), (kind, cited, text)
+            assert not wrong or known or f"The answer cites {' and '.join(f'`{t}`' for t in wrong)}, which {'is' if len(wrong) == 1 else 'are'} not certified for this metric." in text, (kind, cited, text)
             contradicted = not known and not wrong and (bool([t for t in cited if t != AGENT]) or kind == "the certified one")
             assert (patch is None) == contradicted == ("No exact change is attached" in text) == ("already" in text) and (patch is None or patch["to"] == GOOD), (kind, cited, text)
             n += 1
