@@ -8,12 +8,12 @@ import { agent, cause, say, says, words } from "../words";
 import { PageHead, Table } from "./common";
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const title = (p: any) => { const c = p.change || {}; return p.kind === "threshold" ? `${c.to > c.from ? "Raise" : "Lower"} the bar for a review from ${pct(c.from)} to ${pct(c.to)}` : p.kind === "rule_review" ? `Send every verdict of the rule “${words(p.target)}” to a person` : p.kind === "rule_set" ? (c.back ? `Go back to rule set ${c.to}` : `Use rule set ${c.to} instead of ${c.from}`) : p.kind === "metric_ruling" ? `Settle the definition of ${words(p.target)}` : say("proposal", p.kind); };
+const title = (p: any) => { const c = p.change || {}; return p.kind === "threshold" ? `${c.to > c.from ? "Raise" : "Lower"} the bar for a review from ${pct(c.from)} to ${pct(c.to)}` : p.kind === "rule_review" ? `Send every verdict of the rule “${say("rule", p.target)}” to a person` : p.kind === "rule_set" ? (c.back ? `Go back to rule set ${c.to}` : `Use rule set ${c.to} instead of ${c.from}`) : p.kind === "metric_ruling" ? `Settle the definition of ${words(p.target)}` : say("proposal", p.kind); };
 
 /* What replaying the past showed. Each kind of proposal has its own evidence, and what is not known is said to be. */
 function Shown({ p }: { p: any }) {
   const e = p.evidence || {}, r = p.replay || {}, c = p.change || {};
-  const row = (label: string, v: any) => (v == null || v === "" ? null : <div key={label}><dt>{label}</dt><dd className="small">{v}</dd></div>);
+  const row = (label: string, v: any) => (v == null || v === "" ? null : <div key={label}><dt>{label}</dt><dd className={typeof v === "string" && v.length > 34 ? "small" : ""}>{v}</dd></div>);
   const facts = p.kind === "threshold" ? [
     row("Tried on", r.cases != null && count(r.cases, "past verdict")),
     row(r.extra_reviews < 0 ? "Fewer reviews" : "More reviews", r.extra_reviews != null && num(Math.abs(r.extra_reviews))),
@@ -24,7 +24,7 @@ function Shown({ p }: { p: any }) {
     : p.kind === "rule_review" ? [row("Corrected by a person", `${num(e.overturned)} of ${num(e.reviewed)}`), row("More reviews", r.extra_reviews != null && num(r.extra_reviews))]
     : p.kind === "rule_set" ? [
       row("Accuracy on the labelled set", e.now && e.then && `${pct(e.now.accuracy)} now, ${pct(e.then.accuracy)} with it`), row("Wrong and not read", e.now && e.then && `${num(e.now.escaped)} now, ${num(e.then.escaped)} with it`), row("Read by a person", e.now && e.then && `${pct(e.now.review_rate)} now, ${pct(e.then.review_rate)} with it`),
-      row("Rules that differ", c.rules?.length && c.rules.map(words).join(", ")), row("Causes that differ", c.sub_causes?.length && c.sub_causes.map((x: string) => cause(x)).join(", "))]
+      row("Rules that differ", c.rules?.length && c.rules.map((x: string) => say("rule", x)).join(", ")), row("New causes it may name", c.sub_causes?.length && c.sub_causes.map((x: string) => cause(x)).join(", "))]
     : [row("For", c.domain ? words(c.domain) : "Every subject area"), row("Holds from", c.effective_from ? day(c.effective_from) : "The approval"), row("Holds until", c.expires_at ? day(c.expires_at) : "It is replaced")];
   return <>
     {facts.some(Boolean) && <dl className="sums">{facts}</dl>}
