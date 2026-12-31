@@ -5,13 +5,15 @@ A store fault is one of:
   blip     one statement fails once. Arbiter's store tries again and nobody should notice.
   burst    one call fails for good: every try of it.
   outage   nothing answers from that statement until the job that was running has given up.
-Each with the statement not applied (`before`) or applied with its reply lost (`after`)."""
+Each with the statement not applied (`before`) or applied with its reply lost (`after`). A write that was not applied is
+reported in turn as surely not sent (the connection was refused) and as unknown (the reply never came)."""
 from __future__ import annotations
 
 import collections
 import json
 import os
 import random
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import timedelta
@@ -57,7 +59,7 @@ class Faulty(SqliteStore):
             landed = write and first and (self.mode == "after" if not self.rate else self.rng.random() < 0.5)
             if landed:
                 super()._run(sql, params)
-            raise StoreUnavailable("injected", maybe_applied=write)
+            raise StoreUnavailable("injected", maybe_applied=write and (landed or self.writes % 2 == 0))
         return super()._run(sql, params)
 
 
@@ -210,8 +212,8 @@ def drive(store, platform, rounds=16, minutes=16, reconciling=True) -> dict:
 
 
 def state(store, sent) -> dict:
-    """Everything that matters at the end, without ids and times. Rows that only say a step was tried again are left
-    out: attempts, retries, spans, the messages and findings of an attempt that was cut short, and what was spent on it."""
+    """Everything that matters at the end, without ids and times. Left out is only what counts tries: attempts, retries,
+    spans, agent runs, reruns, messages, and what was spent on them."""
     count = lambda xs: dict(sorted(collections.Counter(xs).items()))  # noqa: E731
     fixes = {f["fix_id"]: f for f in store.select("fixes")}
     return {
@@ -222,17 +224,29 @@ def state(store, sent) -> dict:
         "approvals": count(f"{fixes[a['fix_id']]['type'] if a['fix_id'] in fixes else 'gone'}|{a['decision']}" for a in store.select("approvals")),
         "recalls": count(f"{state}|{tier}" for _, state, tier in {(r["turn_id"], r["state"], r["impact_tier"]) for r in store.select("recalls")}),      # per answer: two cases may both find it
         "clusters": count(str(c["open"]) for c in store.select("clusters")),
-        "precedents": count(f"{p['verdict']}|{p['state']}" for p in store.select("precedents")),
-        "benchmark": store.count("benchmark"), "memory": store.count("memory"),
+        "precedents": count(f"{p['verdict']}|{p['state']}|{p['case_count']}|{p['binding']}|{p['decision']}" for p in store.select("precedents")),
+        "benchmark": count(f"{b['question']}|{b['verified_value']}|{b['source']}|{b['state']}" for b in store.select("benchmark")),
+        "memory": count(f"{m['kind']}|{m['weight']}|{_no_ids(m['value'])}" for m in store.select("memory")),
+        "findings": count(f"{f['agent']}|{f['claim']}|{_no_ids(f['value'])}" for f in store.select("findings")),
+        "drafts": count(f"{f['type']}|{f['target']}|{f['draft']}" for f in fixes.values()),
+        "notes": count(str(c["note"]) for c in store.select("cases")),
+        "labels": store.count("eval_set"),
         "alerts": count(a["kind"] for a in store.select("alerts")),
         "open_steps": store.count("intents", {"state": "open"}),
         "work": count(w["state"] for w in store.select("work")),
         "strikes": sum(h["strikes"] or 0 for h in store.select("agent_health")) + store.count("guard_events", {"rule": "crashed"}),
-        "log": count(a["action"] for a in store.select("activity_log") if a["action"] in LOGGED),
+        "log": count(a["action"] for a in store.select("activity_log") if not a["action"].startswith(TRIES)),
     }
 
 
-LOGGED = {"case.opened", "case.state", "verdict.issued", "fix.approved", "fix.handed_off", "fix.sent", "case.learned", "verdict.confirmed", "case.reopened", "case.joined"}
+TRIES = ("work.", "pipeline.", "reconcile.", "breaker.", "agent.", "friday.", "model.", "investigation.", "recall.sweep")      # one entry for each try
+
+
+def _no_ids(value) -> str:
+    """A value as text in which two rows that differ only in the ids they were given, or in the milliseconds a test took, look the same."""
+    text = re.sub(r"\b[a-z]{2,6}_[0-9a-f]{12}\b", "id", json.dumps(value, sort_keys=True))
+    text = re.sub(r"\d+\.\d{3,}", lambda m: f"{float(m[0]):.2f}", text)
+    return "".join(sorted(re.split(r"(?<=[,{}\[\]])", text)))
 
 
 def differences(clean: dict, seen: dict) -> dict:
