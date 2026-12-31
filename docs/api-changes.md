@@ -17,13 +17,14 @@ The body is `{"detail": "a sentence to show"}`, except for 422.
 | 429 | Too many requests. `Retry-After` is in seconds. |
 | 503 | The workspace did not say who is signed in. Try again. |
 
-Reasons need 10 characters and may have 4,000.
+Reasons need 10 characters and may have 4,000. The id of a note (`note_…`) is not a reason.
 
 ## Deciding on a draft
 
 `GET /api/desk`: each fix has `digest`. New beside the lists: `sent_back_reasons`,
-and `check_at_target` with `counts.check_at_target`. `digest` is null where the
-fix is `withheld`.
+and `check_at_target` with `counts.check_at_target`. A small group's fix is not in any
+of the lists or counts for somebody who may not see its verdict; `some_withheld` says
+that this happened. An approver sees it while it waits, and not after it is decided.
 
 `POST /api/fixes/{id}/decide`
 
@@ -44,7 +45,12 @@ fix is `withheld`.
 `POST /api/fixes/{id}/at-target` for a fix in state `check_at_target`: a send ended
 without an answer and a person looked.
 `{"found": true, "reason": "..."}` finishes it as sent; `false` sends it again.
-Reply as above. `retry-handoff` answers 409 for such a fix.
+Reply as above. `retry-handoff` answers 409 for such a fix. Every error status of the
+target now ends here, not in `failed`: only a target that was not there is `failed`.
+
+A fix may be `rejected` with a `reason` that starts with `withdrawn: ` and no person
+behind it: the verdict was corrected or its fix was rolled back before it was sent. A
+recall notice that goes this way puts its row in `/api/recalls` in state `withdrawn`.
 
 ## Reviewing
 
@@ -111,13 +117,18 @@ governance lifts one.
 
 - `team`, `channel` and `conversation_id` beside a case are null for everyone but
   the reviewer working it. `answered_at` and the time of a turn are a date or null.
-- `"withheld": "small_group"` on a case, a fix or a log entry: too few people had
-  asked about the subject. Its verdict, draft, type, priority and lists are null or
-  empty. Show "Withheld: a small group", never "no verdict".
+- `"withheld": "small_group"` on a case: too few people had asked about the subject.
+  `state` is `settled` once it has a verdict; everything else that follows from the
+  verdict is null or empty, `reach`, `impact`, `priority`, `reopened`, `updated_at` and
+  `closed_at` included. Show "Withheld: a small group", never "no verdict". `settled` is
+  not a value of the `state` filter.
+- Fixes, recalls, messages and log entries of such a case are left out of every list.
+  `/api/audit` says so with `some_withheld`, the export with the header
+  `X-Arbiter-Export-Withheld`, and `/api/audit/entry/{id}` answers 404.
 - `/api/beliefs`: `count`, `confirmed` and `people` are rounded down to a multiple of
   `rounded_down_to`. `hidden_small_groups` is null.
-- `patterns` is no longer in the digest of `/api/inbox`, and an owner's `top` there may be
-  empty while `open` is not. A pattern in `/api/ops` may lack `last_seen`.
+- `patterns` is no longer in the digest of `/api/inbox`. `awaiting_approval` there may be
+  null, and so may an owner's `open` and `closed`, with `top` empty. A pattern in `/api/ops` may lack `last_seen`.
 - `people` in the demand figures (`/api/overview`, `/api/ledger`) is "at least": it is
   never more than five.
 - `/api/learning`: `truth` of a playbook, and `counts` of a prior, may be null.

@@ -14,7 +14,8 @@ outside party or in a real workspace.
 | A yes is `true` and nothing else, in a request, in a stored setting and in the compliance file. An unknown field is refused. | `app/backend/guard.py`, `core/config.py` | `control/test_wrong_values.py` |
 | A change is started by the app's own pages, as JSON, in at most 64 KB. Every answer carries a content policy and may not be framed. | `app/backend/guard.py` | `control/test_http.py` |
 | A refusal is logged, in summary: the 1st, 10th, 100th of an hour. One alert is raised when a person opens the raw questions of more than 40 cases in a day. | `core/log.py`, `main.py` | `control/test_findings.py` |
-| What staff type is redacted and kept in one restricted table. The log and the export hold its id. | `core/privacy.py` | `control/test_canaries.py` |
+| What staff type is redacted and kept in one restricted table. The log and the export hold its id. Another note's id is not accepted as a reason. | `core/privacy.py` | `control/test_canaries.py`, `control/test_second_attack.py` |
+| Nothing leaves under a verdict that was corrected, after its fix was rolled back, or without an approval in the log. | `core/approvals.py` | `control/test_second_attack.py` |
 | Raw questions, answers and SQL are returned only to a reviewer, read with the reviewer's own token, and the view is logged after it succeeds. | `main.py` `case` | `test_app_api.py` |
 | A source table location is a plain or back-quoted name. Comments, spaces and extra parts are refused. The same check guards asset names taken from trace data. | `core/store.py` `check_location` | `test_hardening.py`, `test_guardrails.py` |
 | Board SQL is built from schema column names and bound parameters only. | `core/store.py` | `test_guardrails.py` |
@@ -57,15 +58,28 @@ logged as `duties.one_person` and shown as an open incident.
 - A decision, a review, an approval of a change and a decision on a proposal are
   each one conditional write. Of two people who decide at once one succeeds, and
   the other is told who did.
+- The log hears of a decision before it is taken (`fix.deciding`) and again
+  afterwards, with a fingerprint of the row in `approvals`. If that first write
+  fails, nothing is decided. A fix whose approval is not in the log is not sent: a
+  row in `approvals` alone is something anybody who can write the tables can make.
+- An approval is for one text under one verdict. When a review corrects the verdict,
+  or the fix a reply announces is rolled back, what was approved and not yet sent is
+  withdrawn (`fix.withdrawn`). A notice that takes an answer back stays while the
+  answer is still held to be wrong; if its cause was corrected it goes back to the
+  desk to be read again. What `core/truth.py` calls untrue does not leave either.
 - The approver's browser sends the digest of the text it showed. Another text is
   not approved. The digest is checked again before the fix is claimed for sending
   and once more after. A text that changed goes back to the desk with an alert,
   and auto mode never passes it a second time.
-- A send that ended without an answer is not started again by the worker. The fix
-  waits as `check_at_target` until a person has looked. **This does not hold inside
-  one send yet:** the HTTP call of the Databricks connector
-  (`core/databricks_platform.py` `_send`) tries again by itself after a timeout, so
-  one hand-off can reach the target more than once until that is changed.
+- A send that may have arrived is not started again by the worker: after a timeout, a
+  dropped connection, or any error status of the target, 409 and 503 included, the
+  fix waits as `check_at_target` until a person has looked. Only an address that is
+  not set or that nobody listens on is tried again. **This does not hold inside one
+  send yet:** the HTTP call of the Databricks connector (`core/databricks_platform.py`
+  `_send`) tries a second time by itself after a timeout, so one hand-off can reach
+  the target twice until that is changed.
+- A verdict that is corrected in the moment between the last check and the send
+  itself does not stop that send.
 - Tested by running every order in which two approvers and a worker, or an
   approver, a worker and somebody who edits a field, can reach the database
   (`tests/control/test_interleavings.py`). That is on the local store. How a
@@ -77,15 +91,28 @@ logged as `duties.one_person` and shown as an open incident.
 of digests signed with a key meant for the seal identity only
 (`ARBITER_SEAL_KEY`). `verify_audit` recomputes everything, and names the rows that
 were changed, removed, added or moved. It also holds the approvals table against
-the log. **Neither is a scheduled job yet: until both are in `jobs/run.py` and the
-bundle, nothing is sealed.**
+the log, both ways: a decision that is in one and not in the other, a word changed in
+either, and anything sent that nobody approved. **Neither is a scheduled job yet: until
+both are in `jobs/run.py` and the bundle, nothing is sealed.**
+
+Set `ARBITER_SEAL_HEADS` to a folder that only the seal identity can write, such as a
+volume. Each run leaves the newest head there. When one of them is no longer in the
+chain, seals were removed: `verify_audit` says so and `seal` refuses to go on. After a
+restore from a backup that is older than the newest head, the same happens. Look into
+it, then move the files of the lost heads away by hand.
 
 What it does not show:
 
 - A change made before the row was sealed. A row is sealed about an hour after it
   is written. Rows older than the first seal are sealed as they stood then.
-- The newest seals and their rows cut off together. Keep the `head` that each run
-  prints, and give it back as `expect_head`.
+- **Without that folder:** that the newest seals, or all of them, were removed by
+  somebody who may write the table `seals`. What is left is a whole, shorter chain,
+  and a row changed before the next run would be sealed as it is now. The result
+  says `head_kept_outside: false`. An earlier head from a job's output can be given
+  as `expect_head`.
+- A decision that somebody writes into the log and into `approvals` together, before
+  the row is sealed. It carries the name they chose. Reading the log finds it, no
+  digest does.
 - Anything, to somebody who holds the key and can write the tables. Keep the two
   apart.
 
@@ -99,7 +126,13 @@ JSON answer and the audit export pass there, for every route.
   the conversation or the hour a question came from.
 - When fewer than five people had asked about a subject at the time a case was
   opened, its verdict is withheld, **whatever it is**: hiding only one kind would
-  tell which kind it was. Totals and searches leave such a case out.
+  tell which kind it was. So is everything that follows from a verdict. Its drafts are
+  not on the desk, its notices not in the register, and what became of it is not in the
+  audit trail, the export, any total or any search: that a case has one draft and not two
+  tells as much as the word does. The case itself is listed as `settled`.
+- Beside such a case only the fields on one list are shown (`SHOWN`). A field that is
+  added later is withheld until somebody puts it there.
+- It stays withheld when the question is gone, by retention or by an erasure.
 - The counts on the beliefs screen are rounded down to a multiple of five.
 
 Tested by building each invented organisation twice, the same in all but who
@@ -111,8 +144,14 @@ asked or what the verdict was, and comparing every answer
   asked.
 - **Question text is shown after redaction.** Somebody who recognises a colleague's
   way of asking knows who asked.
-- **How many** drafts a case had, and when, can be read from the audit trail, and
-  so can the kind of a decision that only one kind of verdict leads to.
+- **The audit screen and its export do not list everything.** They say so
+  (`some_withheld`), and the table holds the rest. An auditor who has to follow a
+  small group's case reads the table itself, or is given the role of reviewer.
+- **It is the app that withholds.** Whoever may read the analytics schema in the
+  workspace reads every verdict there. Grant it accordingly.
+- An approver who has decided on a small group's fix does not find it on the desk any
+  more. Rolling it back needs its id, or a reviewer.
+- That a case went to a reviewer is shown. It says that the rules were not sure.
 - The demand figures say whether at least five people asked about an area in the last
   thirty days. To somebody who knows exactly when each colleague asked, one more
   person crossing that line is news.
@@ -134,6 +173,15 @@ legal hold stops it, for one person or for everyone; governance or an admin plac
 a hold, and only governance lifts one. In a workspace the app may not remove raw
 questions, so `run` in `core/erasure.py` does it, as a job. **That job is not
 scheduled yet either: until it is, an approved erasure waits.**
+
+A question is deleted when its retention ends and its case stays. So that the case is
+still found, `staff_notes` keeps for each question a case takes in: the case, the
+question's id, the person's hash and a keyed fingerprint of the grouping key. This
+link has no end date: it goes when the person is erased. The answer of an erasure
+counts the cases that have neither question nor link (`cases_nobody_can_place`): one
+of them may be this person's. A benchmark question that was taken from a turn that
+never became a case has no link either, and is not found once the turn is past
+retention.
 
 The activity log, approvals and seals stay whole. They hold ids, digests and
 closed-list values. What staff typed is redacted, kept in the restricted table
