@@ -19,7 +19,9 @@ KEYS = {g.CUSTOMERS: ["customer_id"], g.LINES: ["order_id", "line_no"], g.ORDERS
 
 def route(p: g.Plan) -> CertifiedRoute:
     measure = "*" if p.agg == "COUNT" else "customer_id" if p.agg == "COUNT_DISTINCT" else g.MEASURES[p.measure].format(o="")
-    return CertifiedRoute(p.table, measure, p.agg.lower(), Interval(p.start, p.end), {c: v if len(v) > 1 else v[0] for c, v in p.keep.items()}, unique_keys=KEYS)
+    r = CertifiedRoute(p.table, measure, p.agg.lower(), Interval(p.start, p.end), {c: v if len(v) > 1 else v[0] for c, v in p.keep.items()}, unique_keys=KEYS)
+    r.time_column = "order_date"
+    return r
 
 
 def judged(sql: str, r: CertifiedRoute):

@@ -447,3 +447,89 @@ OTHER_ROUTES = [({"measure": m, "aggregate": a, **more}, truth, sql.format(O=O +
     ("amount", "sum", {"joins": [U]}, "", "SELECT SUM(o.amount) FROM {O} JOIN {U} c ON o.member_id = c.member_id WHERE {N}"), ("amount", "sum", {"joins": [U]}, "join", "SELECT SUM(o.amount) FROM {O} WHERE {N}"), ("amount", "sum", {}, "join", "SELECT SUM(o.amount) FROM {O} JOIN {U} c ON o.member_id = c.member_id WHERE {N}"),
     ("amount", "sum", {}, "measure", "SELECT SUM(CASE WHEN o.status = 'void' THEN -o.amount ELSE o.amount END) FROM {O} WHERE {N}"), ("amount", "sum", {}, "grain rows", "SELECT o.region, SUM(o.amount) FROM {O} WHERE {N} GROUP BY o.region ORDER BY 2 DESC LIMIT 1"),
 ]]
+
+
+# ---- what an independent reviewer broke, and what lies beside it: {route facts: [(parts that truly differ, statement)]} -------------
+RN, W0 = NOV.replace("order_date", "r.order_date"), "SELECT SUM(net_revenue) FROM {R} WHERE "
+J0 = "SELECT SUM(r.net_revenue) FROM {R} r "
+SAID_ANOTHER_WAY = """months_ago = 1
+month_offset = -1
+relative_month = -1
+is_last_month
+is_last_month = true
+last_month_flag = 1
+flag_lm = 'Y'
+reporting_cycle = '2026-11'
+reporting_cycle = 'last_month'
+cal_mth_nm = 'Nov-2026'
+cal_month_name = 'November 2026'
+order_dt_sk >= 20261101 AND order_dt_sk < 20261201
+fiscal_prd = 'P11' AND fiscal_year = 2026
+year = 2026 AND bucket = 'prior'
+order_year = 2026 AND mnth_nbr_cd = 'M11'
+order_date < '2026-12-01' AND rolling_1m = 1
+batch = 37
+slice IN ('a', 'b')
+as_of_label = 'closed period'
+(is_last_month = true OR is_last_month_adjusted = true)
+{NOV} AND is_last_month = true
+{NOV} AND year = 2026
+{NOV} AND cal_year_name = 'CY2026'
+{NOV} AND order_dt_label = '2026-11'
+{NOV} AND date(order_date) IS NOT NULL
+{NOV} AND (region = 'a' OR region <> 'a' OR region IS NULL)
+{NOV} AND (region IS NULL OR region IS NOT NULL)
+{NOV} AND coalesce(net_revenue, 0) <> 0""".split("\n")
+REVIEWED = [({}, [("", W0 + w) for w in SAID_ANOTHER_WAY] + [
+    ("", J0 + "JOIN {D} d ON r.order_date = d.dt WHERE d.is_last_month"), ("", J0 + "JOIN {D} d ON r.order_date = d.dt WHERE d.month_offset = -1"), ("", J0 + "JOIN main.ref.last_month_days d ON r.order_date = d.dt"),
+    ("", J0 + "JOIN main.ref.reporting_scope s ON r.batch_id = s.batch_id"), ("", J0 + "JOIN {D} d ON to_date(r.order_ts) = d.dt WHERE d.period = 'last_month'"), ("", J0 + "JOIN {D} d ON r.order_date = d.dt WHERE d.year = 2026 AND d.month = 11"),
+    ("", "SELECT SUM(net_revenue / 100) * 100 FROM {R} WHERE {NOV}"), ("", "SELECT SUM(net_revenue) * 0.001 FROM {R} WHERE {NOV}"), ("", "SELECT SUM(CAST(net_revenue AS DECIMAL(18,4))) FROM {R} WHERE {NOV}"),
+    # not every row has the other date
+    ("filter", W0 + "{NOV} AND refund_date IS NOT NULL"), ("filter", W0 + "{NOV} AND ship_date IS NOT NULL"), ("filter", W0 + "{NOV} AND deleted_at IS NOT NULL"), ("filter", W0 + "{NOV} AND NOT (paid_date IS NULL)"), ("filter", W0 + "{NOV} AND nullif(net_revenue, 5) IS NOT NULL"),
+    ("filter", "SELECT SUM(CASE WHEN refund_date IS NOT NULL THEN net_revenue END) FROM {R} WHERE {NOV}"), ("window filter", W0 + "refund_date IS NOT NULL"), ("filter", W0 + "{NOV} AND cancelled_at IS NULL"), ("filter", W0 + "{NOV} AND coalesce(region, 'west') = 'west'"),
+    # joined on another key, or on one condition too many
+    *[("join", J0 + f"JOIN {{C}} c ON {on} WHERE {{RN}}") for on in ("r.id = c.id", "r.order_id = c.id", "r.parent_customer_id = c.id", "r.customer_id = c.id AND r.region = c.region", "r.region = c.region", "upper(r.customer_id) = c.id", "r.customer_id + 1 = c.id")],
+    ("join", "SELECT SUM(r.net_revenue) FROM {C} c LEFT JOIN {R} r ON r.id = c.id AND {RN}"), ("join", J0 + "JOIN {R} b ON r.id = b.id WHERE {RN}"), ("join", J0 + "JOIN {R} b ON r.prev_id = b.id WHERE {RN}"), ("join", J0 + "JOIN {D} d ON r.ship_date = d.dt WHERE {RN}"),
+    ("join", "SELECT SUM(v) FROM (SELECT r.net_revenue AS v FROM {R} r JOIN {C} c ON r.customer_id = c.id WHERE r.order_date >= '2026-11-01' AND r.order_date < '2026-11-16' UNION ALL SELECT r.net_revenue FROM {R} r JOIN {C} c ON r.id = c.id WHERE r.order_date >= '2026-11-16' AND r.order_date < '2026-12-01')"),
+    # the period of something else
+    *[("window", W0 + f"{c} >= '2026-11-01' AND {c} < '2026-12-01'") for c in ("ship_date", "invoice_date", "posting_date", "discharge_date", "booking_date", "submission_date", "event_date", "purchase_order_date", "end_date", "start_ts", "prior_order_date", "mbr_brth_dt")],
+    ("window", W0 + "ship_month = '2026-11'"), ("window", W0 + "invoice_year = 2026 AND invoice_month = 11"), ("window", W0 + "paid_period = '2026-11'"), ("window", W0 + "date_trunc('MONTH', posting_date) = '2026-11-01'"),
+    *[("window", J0 + f"JOIN {{D}} d ON {on} WHERE {w}") for on, w in (("r.ship_date = d.dt", "d.period = 'last_month'"), ("r.created_date = d.dt", "d.dt >= '2026-11-01' AND d.dt < '2026-12-01'"), ("r.paid_date = d.dt", "d.year = 2026 AND d.month = 11"), ("add_months(r.order_date, 1) = d.dt", "d.period = 'last_month'"),
+                                                                     ("date_sub(r.order_date, 7) = d.dt", "d.month = '2026-11'"), ("r.order_date = d.prior_year_date", "d.month = '2026-11'"), ("r.order_date = d.dt", "d.prior_year_date >= '2026-11-01' AND d.prior_year_date < '2026-12-01'"),
+                                                                     ("last_day(r.order_date) = d.dt", "d.dt = '2026-11-15'"))],
+    ("window join", J0 + "JOIN {D} d ON r.order_date = d.dt AND r.region = d.region WHERE d.period = 'last_month'"), ("window join", J0 + "JOIN {D} d ON r.order_date = d.dt AND r.ship_date = d.dt WHERE d.period = 'last_month'"),
+    ("window", "SELECT SUM(v) FROM (SELECT net_revenue AS v FROM {R} WHERE order_date >= '2026-11-01' AND order_date < '2026-11-16' UNION ALL SELECT net_revenue FROM {R} WHERE ship_date >= '2026-11-16' AND ship_date < '2026-12-01')"),
+    ("window", W0 + "order_date >= '2026-10-01' AND order_date < '2026-11-01'"), ("window", W0 + "order_year = 2025 AND bucket = 'prior'"),
+    # shown a hundred times too large, or rounded away
+    *[("measure", f"SELECT {x} FROM {{R}} WHERE {{NOV}}") for x in ("SUM(net_revenue) * 100", "SUM(net_revenue) / 100", "SUM(net_revenue) * 1000", "100 * SUM(net_revenue)", "SUM(net_revenue * 100)", "SUM(net_revenue) / 10", "SUM(net_revenue) * 100 / 1000", "SUM(net_revenue) / 0.001", "ROUND(SUM(net_revenue) / 1e9)", "ROUND(SUM(net_revenue) / 1e6) * 1e6",
+                                                                 "ROUND(SUM(net_revenue), -5)", "SUM(CAST(net_revenue AS DECIMAL(4,2)))", "-SUM(net_revenue)", "SUM(net_revenue) + 0.05", "SUM(net_revenue) / 12", "SUM(net_revenue) / 7", "SUM(net_revenue) / 60")],
+    ("measure", "SELECT SUM(v) FROM (SELECT region, SUM(net_revenue) * 100 AS v FROM {R} WHERE {NOV} GROUP BY 1)"), ("measure", "SELECT SUM(v) FROM (SELECT region, ROUND(SUM(net_revenue) / 1e6) AS v FROM {R} WHERE {NOV} GROUP BY 1)"),
+    ("measure", "SELECT SUM(v) FROM (SELECT net_revenue / 100 AS v FROM {R} WHERE order_date >= '2026-11-01' AND order_date < '2026-11-16' UNION ALL SELECT net_revenue FROM {R} WHERE order_date >= '2026-11-16' AND order_date < '2026-12-01')"),
+    # rules that no test held in place
+    ("filter", W0 + "{NOV} AND (region = 'north' OR region IS NULL)"), ("filter", W0 + "{NOV} AND (region = 'north' OR channel = 'web')"), ("filter", W0 + "{NOV} AND (region = 'north' OR is_last_month)"),
+    ("window", W0 + "loaded_date >= '2026-11-01' AND loaded_date < '2026-12-01'"), ("window join", J0 + "JOIN {C} c ON r.customer_id = c.id WHERE c.visit_date >= '2026-11-01' AND c.visit_date < '2026-12-01'"), ("filter", W0 + "{NOV} AND region IN ('west', NULL)"),
+    ("filter", W0 + "{NOV} AND region NOT IN ('west', NULL)"), ("rows", "SELECT SUM(net_revenue) FROM {R} TABLESAMPLE (10 PERCENT) WHERE {NOV}"), ("", J0 + "JOIN {C} c ON r.customer_id = c.id AND c.is_current = true WHERE {RN}"), ("source", "SELECT SUM(net_revenue) FROM csv.`/Volumes/main/up/net.csv` WHERE {NOV}"),
+]), ({"window": "ytd"}, [("", W0 + "order_date >= '2026-01-01'"), ("", W0 + "year(order_date) = 2026"), ("window", W0 + "order_date >= '2026-02-01'")]),
+    ({"unknown": ["filters"]}, [("", W0 + "{NOV}"), ("window filter", W0 + "region = 'west'")]),
+    ({"joins": [{"table": C, "keys": ["id"], "optional": True}]}, [("", J0 + "JOIN {C} c ON r.customer_id = c.id WHERE {RN}"), ("join", J0 + "JOIN {C} c ON r.id = c.id WHERE {RN}"), ("join", J0 + "JOIN {C} c ON r.customer_id = c.region_id WHERE {RN}")]),
+    ({"joins": [{"table": C, "keys": ["id"], "on": ["buyer"]}]}, [("", J0 + "JOIN {C} c ON r.buyer = c.id WHERE {RN}"), ("join", J0 + "JOIN {C} c ON r.customer_id = c.id WHERE {RN}"), ("join", J0 + "LEFT JOIN {C} c ON r.buyer = c.id WHERE {RN}"), ("join", W0 + "{NOV}")]),
+    ({"joins": [{"table": C, "on": "customer_id", "kind": "many_to_one"}]}, [("", J0 + "JOIN {C} c ON r.customer_id = c.customer_id WHERE {RN}"), ("join", J0 + "JOIN {C} c ON r.customer_id = c.id WHERE {RN}")]),
+    ({"measure": "SUM(amount_cents) / 100", "aggregate": None}, [("", "SELECT SUM(amount_cents) / 100 FROM {R} WHERE {NOV}"), ("", "SELECT SUM(amount_cents / 100) FROM {R} WHERE {NOV}"), ("measure", "SELECT SUM(amount_cents) FROM {R} WHERE {NOV}")]),
+    ({"aggregate": "avg"}, [("", "SELECT SUM(net_revenue) / COUNT(net_revenue) FROM {R} WHERE {NOV}"), ("measure", "SELECT SUM(net_revenue) * 100 / COUNT(net_revenue) FROM {R} WHERE {NOV}")]),
+    ({"measure": "*", "aggregate": "count"}, [("", "SELECT COUNT(DISTINCT id) FROM {R} WHERE {NOV}"), ("", "SELECT COUNT(id) FROM {R} WHERE {NOV}"), ("", "SELECT COUNT(*) FROM (SELECT DISTINCT id FROM {R} WHERE {NOV})"), ("measure aggregate", "SELECT COUNT(DISTINCT customer_id) FROM {R} WHERE {NOV}"),
+                                              ("join", "SELECT COUNT(*) FROM {R} r JOIN {L} l ON r.id = l.order_id WHERE {RN}")]),
+    ({"measure": "id", "aggregate": "count_distinct"}, [("", "SELECT COUNT(*) FROM {R} WHERE {NOV}"), ("", "SELECT COUNT(id) FROM {R} WHERE {NOV}"), ("", "SELECT COUNT(1) FROM {R} WHERE {NOV}"), ("measure", "SELECT COUNT(DISTINCT customer_id) FROM {R} WHERE {NOV}"), ("join", "SELECT COUNT(r.id) FROM {R} r JOIN {L} l ON r.id = l.order_id WHERE {RN}")]),
+    ({"measure": "customer_id", "aggregate": "count_distinct"}, [("", "SELECT COUNT(*) FROM (SELECT DISTINCT customer_id FROM {R} WHERE {NOV} AND customer_id IS NOT NULL)"), ("", "SELECT COUNT(*) FROM (SELECT customer_id FROM {R} WHERE {NOV} GROUP BY customer_id)"), ("aggregate measure rows", "SELECT COUNT(*) FROM (SELECT DISTINCT customer_id FROM {R} WHERE {NOV})"),
+                                                                 ("aggregate measure", "SELECT COUNT(*) FROM {R} WHERE {NOV}"), ("aggregate measure", "SELECT COUNT(id) FROM {R} WHERE {NOV}")]),
+    ({"measure": "customer_id", "aggregate": "count_distinct", "unique_keys": {}}, [("", "SELECT COUNT(DISTINCT customer_id) FROM {R} WHERE {NOV}"), ("", "SELECT COUNT(*) FROM {R} WHERE {NOV}")]),
+    *[({"segment": seg}, [(truth, W0 + "{NOV} AND " + w)]) for seg, truth, w in [      # the route names no column for the segment
+        ("United States", "", "country = 'US'"), ("United Kingdom", "", "country_code = 'GB'"), ("Germany", "", "country = 'DEU'"), ("Texas", "", "state = 'TX'"), ("preferred provider organization", "", "plan_type = 'PPO'"), ("blue cross blue shield", "", "payer = 'BCBS'"), ("small business", "", "segment IN ('smb')"),
+        ("Americas - North", "", "region = 'North America'"), ("cancelled", "", "status = 'Canceled'"), ("north", "", "1 = 1 AND region = trim(' north ')"), ("ppo", "", "is_ppo = true"), ("ppo", "", "plan_id = 7"), ("007", "", "plan = '7'"), ("north", "", "region LIKE 'north%'"), ("north", "", "region = 'NORTH'"),
+        ("west", "filter", "referred_by = 'west'"), ("us west", "filter", "ship_country = 'us west'"), ("ppo", "filter", "plan = 'hmo'"), ("north", "filter", "region = 'south'"), ("north", "filter", "region <> 'north'"), ("north", "filter", "region IN ('north', 'south')"), ("north", "filter", "1 = 1")]],
+    ({"segment": "north"}, [("filter window", W0 + "reporting_cycle = 'last_month'"), ("window", W0 + "region = 'north'"), ("filter", J0 + "JOIN main.ref.northern_accounts n ON r.account_id = n.account_id WHERE {RN}")]),
+    ({"filters": {"country": "United States"}}, [("", W0 + "{NOV} AND country = 'US'"), ("filter", W0 + "{NOV} AND country = 'Canada'"), ("filter", W0 + "{NOV}")]), ({"filters": {"status": ["paid", "open"]}}, [("filter", W0 + "{NOV} AND status IN ('paid')")]),
+]
+
+
+def reviewed() -> list[tuple[dict, frozenset, str]]:
+    return [(facts, frozenset(truth.split()), sql.format(R=R, C=C, D=D, L=L, NOV=NOV, RN=RN)) for facts, group in REVIEWED for truth, sql in ((t, q.replace("{NOV}", NOV).replace("{RN}", RN)) for t, q in group)]

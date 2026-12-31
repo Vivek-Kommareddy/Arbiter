@@ -5,11 +5,13 @@ the table, the measure, how it is added up, the dates, the conditions, the joins
 It runs no SQL and costs nothing, so it can name a difference even while reruns are switched off.
 
 Each part is the same, different, or cannot be told. The headline names a difference only when the whole statement was
-read; anything less is `unclear`, and the parts say what is known. No value written in the SQL enters a finding: dates
-are shown as dates, a segment only when it is the certified one, anything else as `other_value`.
+read; anything less is `unclear`, and the parts say what is known. No value written in the SQL enters a finding: a period
+is shown as dates only when its column dates something the business did, a segment only when it is the certified one, a
+name only when it is written like a name. Anything else is `other_value`, and a file read by its path has no name at all.
 """
 from __future__ import annotations
 
+import copy
 import re
 
 from agents.base import Agent, Ctx
@@ -30,6 +32,13 @@ def _name(v) -> str | None:
     """A table, column or agent name as a finding may carry it. Spaces become underscores."""
     v = "_".join(str(v or "").split())
     return v if v and len(v) <= 160 and _NAME.fullmatch(v) else "other_value" if v else None
+
+
+def _seen(v, shape, certified=None) -> str | None:
+    """A name taken from the statement. One written with spaces or signs is text somebody typed: it is shown only when it is the certified name."""
+    if v and certified and sqldiff._name(v) == sqldiff._name(certified):
+        return _name(certified)
+    return "other_value" if v and ("_".join(str(v).split()).lower() in shape.odd or any("_".join(p.split()).lower() in shape.odd for p in str(v).split("."))) else _name(v)
 
 
 def _dates(w) -> str:
@@ -55,7 +64,7 @@ class Forensic(Agent):
             why = shape.reasons[0] if shape.reasons else ""
             return [Finding(self.name, "sql_unavailable", {"reason": UNREAD.get(why, "unparsed" if why == "switched_off" else "unknown_syntax")}, ev, 0.9)]
         parts = sqldiff.compare(shape, route, turn.get("agent"), self._repeats(ctx, shape, route))
-        return [self._summary(shape, route, parts, turn, asked, ev), *(self._part(p, ev) for p in parts if p.why not in ("not_stated", "not_read"))]
+        return [self._summary(shape, route, parts, turn, asked, ev), *(self._part(p, shape, ev) for p in parts if p.why not in ("not_stated", "not_read"))]
 
     @staticmethod
     def _route(ctx: Ctx, tz: str, fiscal: int) -> tuple[CertifiedRoute | None, str | None]:
@@ -68,7 +77,8 @@ class Forensic(Agent):
             route = CertifiedRoute(known.source, known.measure, None, periods.window(known.window, ctx.turn.get("time"), fiscal, tz), segment=known.segment, agent=known.agent,
                                    provenance="ontology", unknown=["aggregate", "filters"])
         if asked.grain or answer.read(ctx.turn.get("answer")).kind in ("list", "table"):      # a breakdown was asked for, or given: groups are no fault
-            route = CertifiedRoute(**{**route.__dict__, "unknown": [*route.unknown, "grain"]})
+            route = copy.copy(route)
+            route.unknown = [*route.unknown, "grain"]
         return route, known.window
 
     @staticmethod
@@ -77,7 +87,7 @@ class Forensic(Agent):
         out = {}
         for v in (x for alts in shape.values for x in alts):
             for ref, table in v.refs.items():
-                keys = tuple(sorted({s[1] for edge in v.edges for s in edge if s[0] == ref and s[2]}))
+                keys = tuple(sorted({s[1] for edge in v.edges for s in edge if s[0] == ref and s[2] is True}))
                 if table and ref != v.owner and keys and (table, keys) not in out and not any(sqldiff._table(table, t) for t in route.unique_keys or {}):
                     rows = ctx.platform.join_max_rows(table, list(keys))
                     if rows is not None:
@@ -101,13 +111,13 @@ class Forensic(Agent):
         if lead and kind == "window":
             sides = {"expected": _word(asked) or _dates(route.window), "found": period or "missing"}
         elif lead and lead.part == "filter":
-            sides = {"expected": _word(route.segment) if kind == "segment" else lead.expected or "", "found": lead.found or "missing"}
+            sides = {"expected": _word(route.segment) if kind == "segment" else lead.expected or "", "found": _seen(lead.found, shape, lead.expected) or "missing"}
         elif lead:
-            sides = {"expected": _word(lead.expected), "found": _word(lead.found)}
-        value = {"kind": kind, **sides, "tables": [_word(t) for t in shape.tables[:6]], "joins": len(shape.joins), "quality": shape.quality,
+            sides = {"expected": _word(lead.expected), "found": _word(lead.found) if lead.part in ("agent", "aggregate") else _seen(lead.found, shape, lead.expected) or ""}
+        value = {"kind": kind, **sides, "tables": [_seen(t, shape, route.source) or "other_value" for t in shape.tables[:6]], "joins": len(shape.joins), "quality": shape.quality,
                  "differences": sum(p.outcome == "different" for p in parts),
-                 "expected_source": _word(route.source), "found_source": _word(by["source"].found) if "source" in by else "",
-                 "expected_measure": _word(route.measure), "found_measure": _word(by["measure"].found) if "measure" in by else "",
+                 "expected_source": _word(route.source), "found_source": _seen(by["source"].found, shape, route.source) or "" if "source" in by else "",
+                 "expected_measure": _word(route.measure), "found_measure": _seen(by["measure"].found, shape, route.measure) or "" if "measure" in by else "",
                  "expected_window": _word(asked) or _dates(route.window), "found_window": period,
                  "expected_segment": _word(route.segment), "found_segment": _word(segment) or ("missing" if route.segment else ""),
                  "expected_agent": _word(route.agent), "found_agent": _word(turn.get("agent")),
@@ -117,10 +127,13 @@ class Forensic(Agent):
                 value |= {f"{side}_start": w.start.isoformat(), f"{side}_end": w.end.isoformat()}
         return Finding(self.name, "sql_diff", value, ev, 0.5 if kind == "unclear" else 0.8 if kind == "none" else 0.88)
 
-    def _part(self, p: sqldiff.Part, ev) -> Finding:
+    def _part(self, p: sqldiff.Part, shape, ev) -> Finding:
         value = {"part": p.part, "outcome": p.outcome, "relation": p.relation}
-        for side in ("expected", "found"):
-            if name := _name(getattr(p, side)):
+        found = _name(p.found) if p.part == "agent" else _seen(p.found, shape, p.expected)
+        if found and p.shown_as:
+            found = _name(f"{found}_{p.shown_as}")      # net_revenue_times_100: the total was not shown as it was added up
+        for side, name in (("expected", _name(p.expected)), ("found", found)):
+            if name:
                 value[side] = name
             if w := getattr(p, f"{side}_window"):
                 value |= {f"{side}_start": w.start.isoformat(), f"{side}_end": w.end.isoformat()}

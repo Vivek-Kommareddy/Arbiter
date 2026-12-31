@@ -34,6 +34,10 @@ STYLES = {
     "filter": lambda agg, m, t, w, a, b, seg: f"SELECT {agg}(t.{m}) FILTER (WHERE t.period = '{w}') AS value FROM {t} t WHERE true{seg()}",
     "parameter": lambda agg, m, t, w, a, b, seg: f"SELECT {agg}(t.{m}) AS value FROM {t} t WHERE t.order_date >= :start AND t.order_date < :end{seg()}",
     "unknown_function": lambda agg, m, t, w, a, b, seg: f"SELECT {agg}(t.{m}) AS value FROM {t} t WHERE in_period(t.order_date, '{w}'){seg()}",
+    "flag": lambda agg, m, t, w, a, b, seg: f"SELECT {agg}(t.{m}) AS value FROM {t} t WHERE t.is_{w} = true{seg()}",
+    "cycle": lambda agg, m, t, w, a, b, seg: f"SELECT {agg}(t.{m}) AS value FROM {t} t WHERE t.reporting_cycle = '{w}'{seg()}",
+    "calendar_flag": lambda agg, m, t, w, a, b, seg: f"SELECT {agg}(t.{m}) AS value FROM {t} t JOIN main.ref.calendar d ON t.order_date = d.dt WHERE d.is_{w}{seg()}",
+    "offset": lambda agg, m, t, w, a, b, seg: f"SELECT {agg}(t.{m}) AS value FROM {t} t WHERE t.{w.split('_')[-1]}_offset = -1{seg()}",
     "statement_lost": lambda **kw: None,
 }
 WORDS = {
@@ -68,7 +72,7 @@ def unchanged(before: dict, after: dict) -> tuple[int, int]:
     return same, held
 
 
-@pytest.mark.parametrize("name", STYLES if DEEP else ["dates", "alias", "short_name", "parameter"])
+@pytest.mark.parametrize("name", STYLES if DEEP else ["dates", "alias", "short_name", "parameter", "flag", "calendar_flag"])
 def test_a_statement_written_another_way_changes_no_verdict(plain, monkeypatch, name):
     reruns, before = plain
     monkeypatch.setattr(W, "sql_for", style(STYLES[name]))

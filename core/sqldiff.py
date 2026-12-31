@@ -3,19 +3,28 @@
 Every part is `same`, `different` or `cannot_tell`. `different` is said only when both sides are known and cannot mean the
 same; everything short of that is `cannot_tell`, with the reason in `why`. Every difference is returned, not just the first.
 
-What the route has to say:
-  - `source`, `measure`, `aggregate` and `window` left None are not known, so that part cannot be told.
+What the route has to say, or a part stays `cannot_tell`:
+  - `source`, `measure`, `aggregate` and `window` left None are not known.
   - `measure` is a column of `source`, or an expression over its columns. A business name that is not a column belongs in `unknown`.
   - Empty `filters` and no `segment` mean the certified figure has no other condition, unless `unknown` names `filters` or `segment`.
-  - `joins` names the tables the certified figure joins: a table name, or {"table": name, "keys": [columns], "optional": True}.
-    `optional` is a lookup that may be joined or left out: every row has a match in it, so it changes nothing.
-  - `time_column`, when the route has it, is the column the certified period is on. Without it a period on a column that dates
-    another event (shipping, payment, creation) cannot be told, and any other date column is taken to be the right one.
+  - `segment` is a value without a column. A statement is right about it only when `filters` also names the column that holds it:
+    shipping to the west is not being billed in the west.
+  - `time_column` is the column the certified period is on. Without it, a period on a column named for an event (`order_date` as
+    much as `ship_date`) cannot be told. A column named for nothing but time (`period`, `fiscal_month`, `date`) needs no such word.
+  - `joins` names the tables the certified figure joins: a table name, or {"table": name, "keys": [its columns], "on": [the
+    figure's columns], "kind": "left", "optional": True}. `optional` is a lookup that may be joined or left out: every row has
+    one match in it on that key, so it changes nothing.
+  - `unique_keys` lists what identifies a row, for the source as well: that a count of orders is a count of order ids.
   - The certified figure is one number. When it is a breakdown, `unknown` names `grain`.
+
+A condition nobody can place (`is_last_month = true`) may be the period or may be something else. While there is one, a period
+that lets in too much is not called wrong, and the condition is not called too many.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 from core import periods, sqlshape
 from core.platform import CertifiedRoute, Interval
@@ -39,6 +48,7 @@ class Part:
     found: str | None = None
     expected_window: Interval | None = None
     found_window: Interval | None = None
+    shown_as: str | None = None    # measure: the total is shown divided or multiplied: per_1000, times_100
     why: str | None = None         # why it cannot be told. `not_stated`: the route does not say, and does not say it matters
 
 
@@ -104,8 +114,42 @@ def _value(v: Value, shape: QueryShape, route: CertifiedRoute, repeats: dict) ->
     source = _source(v, route)
     if not v.tables and not v.refs:      # the figure comes from something that was not read, so nothing else was either
         return [Part(name, why=next(iter(v.unknown.values()), "not_read")) for name in PARTS[:-1]]
-    return [source, _measured(v, shape, route, source), _aggregate(v, route), _window(v, shape, route), *_filters(v, route), _join(v, route, repeats),
-            _grain(v, route), _rows(v)]
+    filters, spare = _filters(v, route)
+    window = _window(v, shape, route)
+    if window.outcome == "different" and _may_be_elsewhere(v, route, spare):
+        window.outcome, window.relation, window.why = "cannot_tell", "none", "may_be_in_a_condition"
+        filters = [Part("filter", expected=p.expected, found=p.found, why="may_be_the_period") if p.outcome == "different" and p.relation in ("extra", "missing", "other") else p for p in filters]
+    return [source, _measured(v, shape, route, source), _aggregate(v, route), window, *filters, _join(v, route, repeats), _grain(v, route), _rows(v)]
+
+
+def _may_be_elsewhere(v: Value, route: CertifiedRoute, spare: list) -> bool:
+    """Could the period be held by something that was read as an ordinary condition, or not read at all? Only when what was
+    found keeps every certified day: one more condition can take days away, never add them."""
+    if any(_timely(f, v) for f in [*spare, *(v.loose if v.mixed else [])]) or spare and v.dated_on and not periods.shown(v.dated_on, _time_column(route)):
+        return True
+    if any(periods.common(periods.of(route.window), periods.outside(got)) for got in v.period):
+        return False
+    if v.mixed:
+        return False
+    drops = any(r not in v.optional and r != v.dated_by and not _stated(v.refs[r], route) for r in v.refs if r != v.owner)
+    return bool(spare or "filter" in v.unknown or drops or {"limit", "qualify", "having"} & set(v.rows))
+
+
+def _timely(f: Filter, v: Value) -> bool:
+    """May this condition be about time? One made of several (`region = 'a' OR is_last_month`) is asked about each of them."""
+    if f.op == "other" and v.loose:
+        return periods.timely(f.column) or any(g.op != "other" and periods.timely(g.column, g.values) for g in v.loose)
+    return periods.timely(f.column, f.values)
+
+
+def _time_column(route: CertifiedRoute) -> str | None:
+    return getattr(route, "time_column", None)
+
+
+def _stated(table: str | None, route: CertifiedRoute) -> dict | None:
+    """What the route says of a joined table."""
+    joins = [j if isinstance(j, dict) else {"table": j} for j in route.joins or []]
+    return next((j for j in joins if _table(table, j.get("table"))), None)
 
 
 def _name(s) -> str:
@@ -140,10 +184,10 @@ def _source(v: Value, route: CertifiedRoute) -> Part:
 
 
 def _measure(route: CertifiedRoute) -> tuple | None:
-    """(aggregate the measure names itself or None, expression). A bare `*` or nothing beside a count is every row."""
+    """(aggregate the measure names itself or None, expression, what it is divided by). A bare `*` or nothing beside a count is every row."""
     if route.measure and "measure" not in route.unknown:
-        return (None, sqlshape.NONE) if route.measure.strip() == "*" else sqlshape.expression(route.measure)
-    return (None, sqlshape.NONE) if _func(route) == "count" and "measure" not in route.unknown else None
+        return (None, sqlshape.NONE, 1) if route.measure.strip() == "*" else sqlshape.expression(route.measure)
+    return (None, sqlshape.NONE, 1) if _func(route) == "count" and "measure" not in route.unknown else None
 
 
 def _func(route: CertifiedRoute) -> str | None:
@@ -157,6 +201,28 @@ def _cols(e: tuple) -> set:
     return {x[1] for x in sqlshape._walk(e) if x and x[0] == "col"}
 
 
+def _same_count(v: Value, route: CertifiedRoute) -> bool | None:
+    """Rows, filled values of a key and distinct values of a key are one count when the key identifies the row of the
+    source. None when the route does not say what identifies a row."""
+    wanted, kinds = _measure(route), ("count", "count_distinct")
+    if wanted is None or v.aggregate not in kinds or _func(route) not in kinds:
+        return False
+    ways = [(e, _cols(e)) for e, f in ((v.measure, v.aggregate), (wanted[1], _func(route))) if e != sqlshape.NONE or f != "count"]
+    if any(not c or e[0] not in ("col", "fn") or e[0] == "fn" and e[1] != "row" for e, c in ways):
+        return False
+    unique = [_rows_per_key(route.source, {_name(c) for c in cols}, route.unique_keys or {}, {}) for _, cols in ways]
+    return True if all(u == 1 for u in unique) else False if any(_table(route.source, t) for t in route.unique_keys or {}) else None
+
+
+def _shown_as(v: Value, wanted: tuple) -> tuple[str | None, bool]:
+    """(how the total is shown beside the certified one, whether that is a usual way to show it): in thousands, millions,
+    billions or trillions. A hundred times too much may be a rate as a percentage, or money in cents: that cannot be told."""
+    by = v.divisor / wanted[2]
+    if by == 1:
+        return None, True
+    return (f"per_{by}" if by > 1 else f"times_{1 / by}"), by in (10**3, 10**6, 10**9, 10**12)
+
+
 def _measured(v: Value, shape: QueryShape, route: CertifiedRoute, source: Part) -> Part:
     wanted = _measure(route)
     one = lambda e: next(iter(_cols(e))) if len(_cols(e)) == 1 else "all_rows" if e == sqlshape.NONE else "expression"  # noqa: E731
@@ -168,13 +234,12 @@ def _measured(v: Value, shape: QueryShape, route: CertifiedRoute, source: Part) 
     elif source.outcome != "same":
         p.why = "other_source"        # a column of another table: its name proves nothing either way
     elif v.measure == wanted[1]:
-        p.outcome = "same"
-    elif v.aggregate == _func(route) == "count" and sqlshape.NONE in (v.measure, wanted[1]) and len(cols := _cols(v.measure) | _cols(wanted[1])) == 1:
-        # Counting a column skips its empty rows, and a column that identifies the row has none.
-        if _rows_per_key(route.source, {_name(c) for c in cols}, route.unique_keys or {}, {}) == 1:
-            p.outcome = "same"
-        else:
-            p.why = "may_skip_empty_rows"
+        p.shown_as, usual = _shown_as(v, wanted)
+        p.outcome, p.why = ("same", None) if usual else ("cannot_tell", "scaled")
+    elif (counted := _same_count(v, route)) is not False:
+        p.outcome, p.why = ("same", None) if counted else ("cannot_tell", "key_not_known")
+    elif v.aggregate == _func(route) == "count" and sqlshape.NONE in (v.measure, wanted[1]) and len(_cols(v.measure) | _cols(wanted[1])) == 1:
+        p.why = "may_skip_empty_rows"      # counting a column skips its empty rows
     elif _cols(v.measure) == _cols(wanted[1]):
         p.why = "same_columns"
     elif any(_name(n) == _name(route.measure) and sqlshape.plain(sqlshape.core(e)[0]) != wanted[1] for n, e in shape.renames):
@@ -193,9 +258,9 @@ def _aggregate(v: Value, route: CertifiedRoute) -> Part:
         p.why = "not_known"
     elif "aggregate" in v.unknown or not v.aggregate:
         p.why = v.unknown.get("aggregate", "no_aggregate")
-    elif v.aggregate == wanted:
+    elif v.aggregate == wanted or (counted := _same_count(v, route)):
         p.outcome = "same"
-    elif wanted == "measure" or {v.aggregate, wanted} in ({"count_distinct", "approx_count_distinct"}, {"any_value", "first"}, {"any_value", "last"}, {"first", "last"}, {"median", "percentile"}) \
+    elif counted is None or wanted == "measure" or {v.aggregate, wanted} in ({"count_distinct", "approx_count_distinct"}, {"any_value", "first"}, {"any_value", "last"}, {"first", "last"}, {"median", "percentile"}) \
             or "other" in (v.aggregate, wanted):
         p.why = "near_aggregate"
     else:
@@ -209,7 +274,8 @@ def _window(v: Value, shape: QueryShape, route: CertifiedRoute) -> Part:
     if "window" in v.unknown:
         p.why = v.unknown["window"]
         return p
-    p.found_window = periods.as_interval(v.period[0]) if len(v.period) == 1 and not v.mixed else None
+    stated = _time_column(route)
+    p.found_window = periods.as_interval(v.period[0]) if len(v.period) == 1 and not v.mixed and periods.shown(v.dated_on, stated) else None      # the date of an unknown column may be a person's
     if route.window is None or "window" in route.unknown:
         p.why = "not_stated" if "window" not in route.unknown and v.period == (periods.ALL,) else "not_known"
         return p
@@ -221,9 +287,8 @@ def _window(v: Value, shape: QueryShape, route: CertifiedRoute) -> Part:
             p.outcome, p.relation, p.why = ("same", "none", None) if p.relation == "same" else ("cannot_tell", "none", p.relation)
         else:
             p.outcome = "different"
-        stated = getattr(route, "time_column", None)
-        if p.outcome == "same" and v.dated_on and (_name(stated) != v.dated_on if stated and v.dated_by == v.owner else periods.other_event(v.dated_on)):
-            p.outcome, p.why = "cannot_tell", "other_date_column"
+        if p.outcome == "same" and periods.event(v.dated_on) and periods.event(v.dated_on) != periods.event(stated):
+            p.outcome, p.why = "cannot_tell", "other_date_column" if stated else "date_column_not_stated"
     elif told & {"same", "future", "part_of_a_day", "mixed"}:
         p.why = "date_or_timestamp"
     else:
@@ -260,7 +325,8 @@ def _relation(got: tuple, want: tuple, today, mixed: bool) -> str:
 
 # ---- conditions, joins, groups -------------------------------------------------------------------------
 def _same(a, b) -> bool | None:
-    """Two values of a condition. None when they may be one value spelled two ways: another case, a code, a yes or no."""
+    """Two values of a condition. None when they may be one value spelled two ways: another case, a code or a short form, a yes
+    or no. Two whole words that have nothing in common are taken to be two values; that they are synonyms cannot be seen here."""
     number = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
     if (type(a) is type(b) or number(a) and number(b)) and a == b:
         return True
@@ -269,7 +335,19 @@ def _same(a, b) -> bool | None:
     if not isinstance(a, str):
         return False
     x, y = ("".join(ch for ch in v.lower() if ch.isalnum()) for v in (a, b))
-    return None if x.startswith(y) or y.startswith(x) else False
+    if x.isdigit() and y.isdigit():
+        return None if int(x) == int(y) else False
+    if not x or not y or x.startswith(y) or y.startswith(x):
+        return None
+    code, other = sorted((x, y), key=len)
+    if len(code) <= 2 or len(code) == 3 != len(other):
+        return None                    # US, GB or DEU beside a name, or beside a code of another list
+    letters = iter(other)
+    if len(code) <= 5 and all(ch in letters for ch in code):
+        return None                    # BCBS holds the letters of "blue cross blue shield" in their order
+    if {w for w in re.findall(r"[a-z0-9]+", a.lower()) if len(w) > 2} & {w for w in re.findall(r"[a-z0-9]+", b.lower()) if len(w) > 2}:
+        return None                    # "North America" and "Americas - North"
+    return None if SequenceMatcher(None, x, y).ratio() >= 0.8 else False      # "canceled" and "cancelled"
 
 
 def _held(f: Filter, wanted: list) -> tuple[str, str]:
@@ -287,47 +365,55 @@ def _held(f: Filter, wanted: list) -> tuple[str, str]:
     return "different", "narrower" if any(True in h for h in hits) else "other"
 
 
-def _filters(v: Value, route: CertifiedRoute) -> list[Part]:
-    if "filter" in v.unknown or v.mixed:
-        return [Part("filter", expected=_label(route), why=v.unknown.get("filter", "mixed_conditions"))]
+def _filters(v: Value, route: CertifiedRoute) -> tuple[list[Part], list[Filter]]:
+    """(the compared conditions, the conditions nothing in the route accounts for and that could stand for something else)."""
     left, out = [f for f in v.filters if not _harmless(f, v)], []
+    if "filter" in v.unknown or v.mixed:
+        return [Part("filter", expected=_label(route), why=v.unknown.get("filter", "mixed_conditions"))], []
+    segment = route.segment if "segment" not in route.unknown else None
     for column, value in (route.filters or {}).items():
         wanted = list(value) if isinstance(value, (list, tuple, set, frozenset)) else [value]
+        is_segment = "segment" if segment and any(_same(segment, x) for x in wanted) else None
         mine = [f for f in left if _name(f.column) == _name(column)]
         if not mine and (coded := [f for f in left if any(_same(a, b) is not False for a in f.values for b in wanted)]):      # the same condition on another column?
             left = [f for f in left if f not in coded]
             out.append(Part("filter", expected=column, found=coded[0].column, why="other_column"))
         elif not mine:
-            out.append(Part("filter", "different", "missing", column))
+            out.append(Part("filter", "different", "missing", column, why=is_segment))
         for f in mine:
             left.remove(f)
             outcome, relation = _held(f, wanted)
-            out.append(Part("filter", outcome, relation, column, column, why="value" if outcome == "different" else None if outcome == "same" else "may_change_nothing" if f.op == "not in" else "spelling"))
-    if route.segment and "segment" not in route.unknown and not any(_same(route.segment, x) for x in (route.filters or {}).values()):
-        tried = [(f, *_held(f, [route.segment])) for f in left if f.op in ("in", "not in")]
-        tried.sort(key=lambda t: t[2] != "wider" or not any(_same(x, route.segment) for x in t[0].values))
-        if tried and tried[0][2] == "wider" and any(_same(x, route.segment) for x in tried[0][0].values):
+            out.append(Part("filter", outcome, relation, column, column, why=is_segment or "value" if outcome == "different" else None if outcome == "same" else "may_change_nothing" if f.op == "not in" else "spelling"))
+    if segment and not any(_same(segment, x) for value in (route.filters or {}).values() for x in (value if isinstance(value, (list, tuple, set, frozenset)) else [value])):
+        tried = [(f, *_held(f, [segment])) for f in left if f.op in ("in", "not in")]
+        tried.sort(key=lambda t: t[2] != "wider" or not any(_same(x, segment) for x in t[0].values))
+        if tried and tried[0][2] == "wider" and any(_same(x, segment) for x in tried[0][0].values):
             tried[0] = (tried[0][0], "different", "wider")
         best = next((t for want in (("same",), ("different", "negated"), ("cannot_tell",)) for t in tried if t[1:1 + len(want)] == want), None)
-        texts = [t for t in tried if t[0].op == "in" and all(isinstance(x, str) for x in t[0].values)]
+        texts = [t for t in tried if t[0].op == "in" and all(isinstance(x, str) for x in t[0].values) and not periods.timely(t[0].column, t[0].values)]
         if best is None and len(texts) == 1:      # one other value where the segment should be
             best = texts[0]
-        if best:
+        if best and best[1] == "same":            # the right value, on a column the route does not name
+            left.remove(best[0])
+            out.append(Part("filter", found=best[0].column, why="segment_column_not_stated"))
+        elif best:
             left.remove(best[0])
             out.append(Part("filter", best[1], best[2], None, best[0].column, why="segment"))
-        elif any(f.op in ("other", "notother", "like", "notlike", "semi", "anti") for f in left):
-            out.append(Part("filter", why="condition_not_compared"))      # the segment may be hidden in it
+        elif any(f.op in ("other", "notother", "like", "notlike", "semi", "anti") for f in left) or any(r not in v.optional and not _stated(v.refs[r], route) for r in v.refs if r != v.owner):
+            out.append(Part("filter", why="condition_not_compared"))      # the segment may be hidden in it, or in the rows of the other table
         else:
             out.append(Part("filter", "different", "missing", why="segment"))
     silent = {"filters", "segment"} & set(route.unknown)
     for f in left:
         if silent or f.op in ("notnull", "semi", "like") or _version(f, v):
             out.append(Part("filter", found=f.column or None, why="not_known" if silent else "may_change_nothing"))
+        elif f.op != "null" and _timely(f, v):
+            out.append(Part("filter", found=f.column, why="may_be_the_period"))
         else:
             out.append(Part("filter", "different", "extra", None, f.column or None))
     if silent and not out:
         out.append(Part("filter", why="not_known"))
-    return out or [Part("filter", "same")]
+    return out or [Part("filter", "same")], [f for f in left if f.op not in ("null", "notnull")]
 
 
 def _label(route: CertifiedRoute) -> str | None:
@@ -335,10 +421,12 @@ def _label(route: CertifiedRoute) -> str | None:
 
 
 def _harmless(f: Filter, v: Value) -> bool:
-    """An aggregate over a column skips its empty rows anyway, and a sum does not notice a zero."""
-    if v.measure != ("col", f.column.lower()) or f.ref != v.owner:
+    """An aggregate over a column skips its empty rows anyway, a sum does not notice a zero, and a day inside a period is not empty."""
+    if f.ref != v.owner:
         return False
-    return f.op == "notnull" or (v.aggregate == "sum" and f.op == "not in" and f.values == {0})
+    if f.op == "notnull" and not f.values and f.column.lower() == v.dated_on and v.dated_by == v.owner and v.period and v.period != (periods.ALL,) and not v.mixed:
+        return True
+    return v.measure == ("col", f.column.lower()) and (f.op == "notnull" and not f.values or v.aggregate == "sum" and f.op == "not in" and f.values == {0})
 
 
 def _version(f: Filter, v: Value) -> bool:
@@ -351,7 +439,6 @@ def _join(v: Value, route: CertifiedRoute, repeats: dict) -> Part:
     if "join" in v.unknown:
         return Part("join", relation="fan_out_possible" if others else "none", found=next((t for t in v.tables if t), None), why=v.unknown["join"])
     joins = [j if isinstance(j, dict) else {"table": j} for j in route.joins or []]
-    stated = lambda t: next((j for j in joins if _table(t, j.get("table"))), None)  # noqa: E731
     left_out = next((j["table"] for j in joins if not j.get("optional") and not any(_table(v.refs[r], j["table"]) for r in others)), None)
     if left_out:
         return Part("join", expected=left_out, why="certified_join_left_out")
@@ -360,24 +447,55 @@ def _join(v: Value, route: CertifiedRoute, repeats: dict) -> Part:
         ready = [r for r in waiting if any({a[0], b[0]} & seen and r in (a[0], b[0]) for a, b in v.edges)] or waiting[:1]
         r = ready[0]
         waiting.remove(r)
-        table = v.refs[r]
-        keys = {side[1] for a, b in v.edges for side, other in ((a, b), (b, a)) if side[0] == r and other[0] in seen and side[2]} | {c for x, c in v.pinned if x == r}
+        table, known = v.refs[r], _stated(v.refs[r], route)
+        links = [(side, other) for a, b in v.edges for side, other in ((a, b), (b, a)) if side[0] == r and other[0] in seen]
+        keys = {side[1] for side, _ in links if side[2] is True} | {c for x, c in v.pinned if x == r}
         seen.add(r)
-        known = stated(table)
-        if known and known.get("keys") and {_name(c) for c in known["keys"]} <= keys:
-            continue
-        rows = _rows_per_key(table, keys, route.unique_keys or {}, repeats)
+        its = _columns(known, "keys", "on")
+        rows = 1 if its and its <= keys else _rows_per_key(table, keys, route.unique_keys or {}, repeats)
         picked = any(f.ref == r and _version(f, v) for f in v.filters)
         if v.aggregate in SAME_ROWS:
             rows = 1
+        outer = r in v.optional and r != v.dated_by
         if rows is True and not picked:
             return Part("join", "different", "fan_out", found=table)
         if rows != 1:
             doubt = doubt or Part("join", relation="fan_out_possible", found=table, why="key_not_known")
-        elif not known and r not in v.optional and r != v.dated_by and not any(f.ref == r for f in v.filters):
-            # One row at most, but a row with no match is dropped. Nothing on this table was asked for, so nothing shows it matters.
-            doubt = doubt or Part("join", relation="extra", found=table, why="may_drop_rows")
+        elif outer:
+            # One row at most, and none is dropped. Only a certified join that does drop rows is another one.
+            if known and not known.get("optional") and known.get("kind") != "left":
+                doubt = doubt or Part("join", relation="extra", found=table, why="may_keep_more_rows")
+        elif not (known or r == v.dated_by or any(f.ref == r for f in v.filters)) or links and not _right_key(links, known, table, v):
+            # A row with no match is dropped. A lookup promises a match on its own key only: not on another, nor on one condition more.
+            doubt = doubt or Part("join", relation="extra", found=table, why="may_drop_rows" if not known else "other_join_key")
     return doubt or Part("join", "same")
+
+
+def _columns(known: dict | None, *names: str) -> set:
+    said = next((known[n] for n in names if known.get(n)), None) if known else None
+    return {_name(c) for c in ([said] if isinstance(said, str) else said or [])}
+
+
+def _right_key(links: list, known: dict | None, table: str | None, v: Value) -> bool:
+    """Is the join on the columns the lookup is meant to be joined on? The route says so with `on`. Without it only a name
+    can: `customer_id` leads to the key `id` or `customer_id` of customers; `id`, `order_id` and `parent_customer_id` do not."""
+    its, ours = _columns(known, "keys", "on"), _columns(known, "on")
+    if its and {side[1] for side, _ in links} != its or any(side[2] is not True for side, _ in links):
+        return False
+    if any(periods.role(side[1]) in ("date", "ts") for side, _ in links):      # a calendar: joined on the day the period is on, and on nothing else
+        return len(links) == 1 and bool(links[0][1][2]) and (ours == {links[0][1][1]} or v.dated_on is not None and periods.event(links[0][1][1]) == periods.event(v.dated_on))
+    if ours:
+        return {other[1] for _, other in links} == ours and all(other[2] is True for _, other in links)
+    return len(links) == 1 and links[0][1][2] is True and _leads_to(links[0][1][1], links[0][0][1], table)
+
+
+def _leads_to(column: str, key: str, table: str | None) -> bool:
+    stem = lambda w: re.sub(r"(?:ies|y)$", "i", w) if w.endswith(("ies", "y")) else w[:-1] if w.endswith("s") else w  # noqa: E731
+    ids = {"id", "key", "code", "no", "number", "sk", "nbr", "num", "cd", "fk"}
+    of = lambda name: [stem(w) for w in periods.words(name) if w not in ids]  # noqa: E731
+    mine, theirs = of(column), of(key)
+    named = [w for w in of((table or "").split(".")[-1]) if w not in {"dim", "fact", "tbl", "ref", "lkp", "lookup", "vw", "view", "master"}]
+    return bool(mine) and mine == (theirs or named)
 
 
 def _rows_per_key(table: str | None, keys: set, unique: dict, repeats: dict):

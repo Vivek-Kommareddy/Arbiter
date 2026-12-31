@@ -2,6 +2,8 @@
 import collections
 from datetime import date
 
+import pytest
+
 from core import sqldiff, sqlshape
 from core.platform import CertifiedRoute, Interval
 from tests.reading import golden as g
@@ -10,13 +12,17 @@ AT = "2026-12-15T10:00:00Z"
 KEYS = {g.C: ["id"], g.D: ["dt"], g.L: ["order_id", "line_no"], g.R: ["id"], g.G: ["id"]}
 
 
-def route(segment=None, **kw) -> CertifiedRoute:
-    return CertifiedRoute(g.R, "net_revenue", "sum", Interval(date(2026, 11, 1), date(2026, 12, 1)), segment=segment, unique_keys=KEYS, **{"joins": [{"table": g.C, "optional": True}, {"table": g.D, "optional": True}], **kw})
+def route(segment=None, told=True, **kw) -> CertifiedRoute:
+    """The certified route. `told`: it also names the column of its period and the column of the segment."""
+    r = CertifiedRoute(g.R, "net_revenue", "sum", Interval(date(2026, 11, 1), date(2026, 12, 1)), segment=segment, unique_keys=KEYS,
+                       **{"joins": [{"table": g.C, "optional": True}, {"table": g.D, "optional": True}], "filters": {"plan": segment} if told and segment else {}, **kw})
+    r.time_column = "order_date" if told else None
+    return r
 
 
-def read(sql, segment=None):
+def read(sql, segment=None, r=None):
     shape = sqlshape.read(sql, AT, "UTC", 1)
-    parts = sqldiff.compare(shape, route(segment))
+    parts = sqldiff.compare(shape, r or route(segment))
     return shape, {p.part for p in parts if p.outcome == "different"}, sqldiff.headline(parts), {p.why for p in parts if p.outcome == "cannot_tell" and p.why != "not_stated"}
 
 
@@ -47,10 +53,63 @@ def test_the_same_holds_against_other_certified_figures():
     keys = {g.O: ["order_id"], g.U: ["member_id"], g.L: ["order_id", "line_no"]}
     told = collections.Counter()
     for facts, truth, sql in g.OTHER_ROUTES:
-        parts = sqldiff.compare(sqlshape.read(sql, AT, "UTC", 1), CertifiedRoute(g.O, window=Interval(date(2026, 11, 1), date(2026, 12, 1)), unique_keys=keys, **facts))
+        r = CertifiedRoute(g.O, window=Interval(date(2026, 11, 1), date(2026, 12, 1)), unique_keys=keys, **facts)
+        r.time_column = "order_date"
+        parts = sqldiff.compare(sqlshape.read(sql, AT, "UTC", 1), r)
         different, head = {p.part for p in parts if p.outcome == "different"}, sqldiff.headline(parts)
         assert head != "none" or not truth, ("cleared", facts, sql)
         assert different <= set(truth.split()), ("accused", facts, sql, different)
         told["same" if head == "none" else "different" if different else "unclear"] += 1
     print(f"{len(g.OTHER_ROUTES)} statements: {dict(told)}")
     assert told["unclear"] <= 0.45 * len(g.OTHER_ROUTES), told
+
+
+def _reviewed(facts: dict, told: bool) -> CertifiedRoute:
+    facts = dict(facts)
+    if facts.get("window") == "ytd":
+        facts["window"] = Interval(date(2026, 1, 1), date(2026, 12, 16))
+    r = route(None, told)
+    for k, v in facts.items():
+        setattr(r, k, v)
+    return r
+
+
+@pytest.mark.parametrize("told", [True, False], ids=["the route names its columns", "it does not"])
+def test_what_a_reviewer_broke_stays_fixed(told):
+    """Labelled by what the statement gives, not by what the reader says. Ordinary ways of writing the period, keys, dates and codes."""
+    every, count, wrong = g.reviewed(), collections.Counter(), []
+    assert len({(repr(f), sql) for f, _, sql in every}) == len(every) >= 150
+    for facts, truth, sql in every:
+        shape, different, head, _ = read(sql, r=_reviewed(facts, told))
+        assert shape.quality != "unreadable", (shape.reasons, sql)
+        count["same" if head == "none" else "different" if different else "unclear"] += 1
+        if head == "none" and truth:
+            wrong.append(("cleared", sorted(truth), facts, sql))
+        if different - truth:
+            wrong.append(("accused", sorted(different - truth), facts, sql))
+    print(f"{len(every)} statements: {dict(count)}")
+    assert not wrong, (len(wrong), wrong[:12])
+
+
+def test_a_route_that_names_neither_its_date_column_nor_the_segments_clears_nothing_wrongly():
+    """What a platform may well leave out. The statements are the same 435; more of them stay open, none is wrong."""
+    count = collections.Counter()
+    for truth, segment, sql in g.statements():
+        _, different, head, why = read(sql, r=route(segment, told=False))
+        assert not (head == "none" and truth) and different <= truth, (head, different, truth, sql)
+        count["same" if head == "none" else "different" if different else "unclear"] += 1
+    print(dict(count))
+    assert count["same"] >= 10 and count["different"] >= 150
+
+
+def test_a_calendar_does_not_hide_the_date_column():
+    """The route names the column, and the statement joins the calendar on another one."""
+    sql = "SELECT SUM(r.net_revenue) FROM main.finance.revenue r JOIN main.ref.calendar d ON r.{} = d.dt WHERE d.period = 'last_month'"
+    told = {c: next((p.outcome, p.why) for p in sqldiff.compare(sqlshape.read(sql.format(c), AT, "UTC", 1), route()) if p.part == "window") for c in ("order_date", "order_ts", "ship_date")}
+    assert told == {"order_date": ("same", None), "order_ts": ("same", None), "ship_date": ("cannot_tell", "other_date_column")}
+
+
+@pytest.mark.parametrize("total,shown,outcome", [("SUM(net_revenue) * 100", "times_100", "cannot_tell"), ("SUM(net_revenue) / 100", "per_100", "cannot_tell"), ("SUM(net_revenue) / 1000", "per_1000", "same"), ("SUM(net_revenue / 1e6)", "per_1000000", "same"), ("SUM(net_revenue)", None, "same")])
+def test_a_factor_is_said(total, shown, outcome):
+    p = next(p for p in sqldiff.compare(sqlshape.read(f"SELECT {total} FROM {g.R} WHERE {g.NOV}", AT, "UTC", 1), route()) if p.part == "measure")
+    assert (p.shown_as, p.outcome) == (shown, outcome)

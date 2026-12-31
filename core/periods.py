@@ -205,24 +205,52 @@ def _bounds(today: date, unit: str, shift: int, first_month: int, to_date: bool)
 
 
 # ---- what a column of a statement holds --------------------------------------------------------------
-_PERSONAL = {"birth", "dob", "born", "death", "deceased", "birthdate", "birthday", "bday"}
+_PERSONAL = re.compile(r"b(?:i?r)?th.*|birth.*|brth.*|dob|dod|born|bday|bdate|death.*|dth|dcsd|deceas.*")
 _BOOKKEEPING = {"load", "loaded", "ingest", "ingested", "ingestion", "etl", "updated", "modified", "snapshot", "sync", "synced", "refreshed", "inserted"}
-_KINDS = {"year": "year", "yr": "year", "fy": "year", "month": "month", "mon": "month", "mth": "month", "ym": "month", "yearmonth": "month", "yyyymm": "month",
+_KINDS = {"year": "year", "yr": "year", "fy": "year", "month": "month", "mon": "month", "mth": "month", "mnth": "month", "ym": "month", "yearmonth": "month", "yyyymm": "month",
           "quarter": "quarter", "qtr": "quarter", "week": "week", "wk": "week", "period": "period", "window": "period", "timeframe": "period",
-          "ts": "ts", "at": "ts", "timestamp": "ts", "datetime": "ts", "time": "ts", "date": "date", "dt": "date", "day": "date"}
+          "ts": "ts", "at": "ts", "timestamp": "ts", "datetime": "ts", "time": "ts", "date": "date", "dt": "date", "dte": "date", "day": "date"}
+_SUFFIX = {"start", "begin", "key", "sk", "id", "end", "name", "nm", "label", "no", "nbr", "num", "number", "code", "cd"}      # month_id, order_dt_sk: still the month, the date
+_CALENDAR = {"cal", "calendar", "fiscal", "fisc", "reporting"}
+# Events of a business whose dates may be shown. A date column that names anything else may belong to a person, so its dates stay out of every finding.
+_BUSINESS = {"order", "ordered", "sale", "sales", "sold", "service", "claim", "invoice", "invoiced", "billing", "billed", "bill", "post", "posting", "posted", "transaction", "trans", "txn", "event", "booking", "booked", "revenue", "purchase",
+             "ship", "shipped", "shipping", "shipment", "deliver", "delivered", "delivery", "due", "paid", "payment", "settled", "settlement", "refund", "refunded", "return", "returned", "cancel", "canceled", "cancelled", "created", "creation",
+             "submission", "submitted", "closed", "approved", "received", "report", "accounting", "gl", "effective", "start", "end"}
+_TIME_WORD = re.compile(r"(?:.*(?:month|year|quarter|week|period|date|yyyy|mth|qtr).*|yr|mo|mon|mnth|wk|day|days|dt|dte|ts|at|time|times|timeframe|window|prd|cycle|season|semester|term|epoch|fy|fp|fw|fisc|fiscal|cal|calendar|[wmqyh]td|ago|last|lst|prior|previous|prev|past|"
+                        r"next|this|now|today|yesterday|current|curr|cur|recent|latest|closed|offset|rel|relative|lag|asof|as|lm|ly|lq|lw|pm|py|pq|cm|cy|cq|r12|t12m|ttm|ltm|snapshot|snap|as_of|vintage|bucket|horizon|range)")
+_TIME_VALUE = re.compile(r"(?:.*(?:19|20)\d\d.*|(?:fy|cy|q|h|p|m|w|wk)[ -]?\d{1,2}|.*\b(?:day|week|month|quarter|year|period|ytd|mtd|qtd|prior|previous|current|last|this|next|today|yesterday|recent|latest|closed)\w*\b.*"
+                         r"|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b.*|lm|ly|lq|pm|py|cm|cy)")
 
 
-_OTHER_EVENTS = {"ship", "shipped", "shipping", "shipment", "deliver", "delivered", "delivery", "due", "paid", "payment", "settled", "settlement", "refund", "refunded", "return", "returned", "cancel", "canceled", "cancelled", "created", "creation",
-                 "entered", "signup", "signed", "registered", "registration", "start", "end", "expiry", "expires", "expired", "renewal", "closed", "approved", "received"}
+def event(name: str | None) -> tuple:
+    """The words that say what a date column dates: ("order",) for `order_date` and for `order_ts`, nothing for `period` or
+    `fiscal_month`. Two columns of one event hold the same date."""
+    ws = words(name or "")
+    whole = any(_KINDS.get(w) in ("year", "month", "quarter", "week", "period") for w in ws)      # `month_start` is the month; `end_date` is an event
+    return tuple(w for w in ws if w not in _KINDS and w not in _CALENDAR and (w not in _SUFFIX or w in ("start", "begin", "end") and not whole))
 
 
-def other_event(name: str | None) -> bool:
-    """Does the column date something that need not be what the figure is counted by: shipping, payment, creation of the row?"""
-    return bool(_OTHER_EVENTS & set(words(name or "")))
+def shown(name: str | None, stated: str | None = None) -> bool:
+    """May the dates a statement compares this column with be put on the board? Only for a column that is known to date
+    something the business did; the date of any other column may be a person's."""
+    return set(event(name)) <= _BUSINESS or bool(stated) and event(name) == event(stated)
+
+
+def timely(name: str | None, values=()) -> bool:
+    """May a condition on this column be about time, though the column is not one this module can read? `is_last_month`,
+    `months_ago`, `reporting_cycle`, or any column compared with "2026-11". A yes costs a clear answer, never a wrong one."""
+    if personal(name or ""):
+        return False
+    return any(_TIME_WORD.fullmatch(w) for w in words(name or "")) or any(not isinstance(v, bool) and _TIME_VALUE.fullmatch(str(v).strip().lower()) for v in values if v is not None)
 
 
 def words(name: str) -> list[str]:
     return [w for w in re.split(r"[^a-z0-9]+", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()) if w]
+
+
+def personal(name: str) -> bool:
+    """A person's own date: birth or death, in any of the usual short forms."""
+    return any(_PERSONAL.fullmatch(w) for w in words(name))
 
 
 def role(name: str) -> str | None:
@@ -230,10 +258,12 @@ def role(name: str) -> str | None:
 
     A person's birth or death date is never a reporting period."""
     ws = words(name)
-    if not ws or _PERSONAL & set(ws) or ws[0] in ("is", "has", "num", "n") or (ws[0] in _KINDS and ws[1:2] == ["of"]):      # day_of_week is not a date
+    if not ws or personal(name) or ws[0] in ("is", "has", "num", "n") or (ws[0] in _KINDS and ws[1:2] == ["of"]):      # day_of_week is not a date
         return None
-    if ws[-1] in ("start", "begin", "key", "id", "end", "name", "label", "no", "number", "code") and len(ws) > 1:
+    while ws[-1] in _SUFFIX and len(ws) > 1:
         ws = ws[:-1]
+    if ws[-1] in ("ago", "offset", "flag", "ind"):
+        return None
     if ws[-1] == "range" and "time" in ws:
         return "period"
     kind = _KINDS.get(ws[-1])
@@ -250,7 +280,7 @@ def family(ref, name: str) -> tuple:
     """Columns that spell one date between them (`year` and `month`) share a family; any other column is its own."""
     ws = words(name)
     if role(name) in ("year", "month", "quarter"):
-        return (ref, "parts", *(w for w in ws if w not in _KINDS and w not in ("start", "begin", "key", "id", "name", "label", "no", "number", "code")))
+        return (ref, "parts", *(w for w in ws if w not in _KINDS and w not in _SUFFIX))
     return (ref, "column", name.lower())
 
 
@@ -449,7 +479,7 @@ def atom(op: str, a: tuple, b: tuple, ck: Clock) -> Atom:
         raise CannotTell("several_time_columns") if any(role(c[2]) for c in cols) else NotTime
     col = next(iter(cols))
     kind = role(col[2])
-    if _PERSONAL & set(words(col[2])):
+    if personal(col[2]):
         raise NotTime
     if (why := unknown(a) or unknown(b)):
         raise CannotTell(why) if kind or _dated(a) or _dated(b) else NotTime
@@ -529,6 +559,11 @@ def _label(op: str, kind: str, name: str, c, ck: Clock) -> tuple:
         return _days(op, ("fn", "year", _X), int(m[1]), None)
     if kind == "month" and same_only and (text in _NAMES or text in [n[:3] for n in _NAMES]):
         number = [n[:3] for n in _NAMES].index(text[:3]) + 1
+    if kind in ("month", "period") and same_only and (m := re.fullmatch(r"([a-z]{3,9})[ -]?'?((?:19|20)\d\d)|((?:19|20)\d\d)[ -]?([a-z]{3,9})", text)):      # Nov-2026, November 2026
+        spelled = m[1] or m[4]
+        at = _NAMES.index(spelled) if spelled in _NAMES else [n[:3] for n in _NAMES].index(spelled) if spelled in [n[:3] for n in _NAMES] else None
+        if at is not None:
+            return _days(op, ("fn", "trunc", "month", _X), date(int(m[2] or m[3]), at + 1, 1), None)
     if kind == "month" and number and 1 <= number <= 12:
         return _days(op, ("fn", "month", _X), number, None)
     if kind == "quarter" and (number and 1 <= number <= 4 or same_only and re.fullmatch(r"q[1-4]", text)):

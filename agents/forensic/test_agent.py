@@ -30,7 +30,8 @@ def ask(stage2, monkeypatch):
     """Runs the agent on one statement against a full certified route, as a platform would give it."""
     from datetime import date
     w = stage2
-    route = CertifiedRoute("main.sales.orders", "amount", "sum", Interval(date(2026, 11, 1), date(2026, 12, 1)), {"status": "paid"}, "west", "agent:sales", [], {"main.sales.orders": ["order_id"]}, "metric_view", [])
+    route = CertifiedRoute("main.sales.orders", "amount", "sum", Interval(date(2026, 11, 1), date(2026, 12, 1)), {"status": "paid", "region": "west"}, "west", "agent:sales", [], {"main.sales.orders": ["order_id"]}, "metric_view", [])
+    route.time_column = "order_date"
     monkeypatch.setattr(type(w.platform), "certified_route", lambda self, question, at=None: route)
     case = next(c for c in w.store.select("cases") if (w.store.get("turns", c["turn_id"]) or {}).get("status") == "ok")
 

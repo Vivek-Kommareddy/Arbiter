@@ -15,7 +15,9 @@ days, not moments; and a table written without its catalog or schema is the one 
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from functools import lru_cache
 
 import sqlglot
@@ -29,10 +31,11 @@ QUALITY = ("exact", "partial", "unreadable")
 FIELDS = ("source", "measure", "aggregate", "window", "filter", "join", "grain", "rows")
 # Read in full, and still not settled by the statement alone. These leave a field unknown without making the reading partial.
 DOUBTS = {"date_of_another_table", "several_time_columns", "bookkeeping_date", "date_or_timestamp", "no_aggregate", "several_aggregates", "arithmetic_on_total", "rounded",
-          "older_version", "union_branches", "always_false", "nested_aggregate"}
+          "older_version", "union_branches", "always_false", "nested_aggregate", "narrow_cast", "distinct_rows", "date_moved", "file_path"}
 MAX_CHARS, MAX_SELECTS, MAX_CASES = 40_000, 200, 96
 logging.getLogger("sqlglot").disabled = True      # its warnings quote the statement, and a statement can hold personal data
 
+_PLAIN_NAME = re.compile(r"[A-Za-z0-9_$\-]+")
 TRUE, FALSE, NONE = ("true",), ("false",), ("none",)
 
 
@@ -61,7 +64,10 @@ class Value:
     optional: set = field(default_factory=set)          # sources joined with an outer join: they cannot remove rows
     pinned: set = field(default_factory=set)            # (source, column) held to one constant
     dated_by: object = None                             # the row source whose column the period is on
-    dated_on: str | None = None                         # that column, when it is one column
+    dated_on: str | None = None                         # the column of the figure's own rows that the period is on
+    dated_as: str | None = None                         # the calendar's column, when the period is on a calendar joined to that one
+    loose: list = field(default_factory=list)           # conditions that hold in one branch of an OR only
+    divisor: object = 1                                 # what the total was divided by before it was shown
     keys: list = field(default_factory=list)            # what the figure is still split by
     rows: dict = field(default_factory=dict)            # limit, sample, distinct, having, qualify, repeated
     unknown: dict = field(default_factory=dict)         # field -> reason: not read, or in doubt
@@ -83,6 +89,7 @@ class QueryShape:
     periods: list = field(default_factory=list)         # what the statement compares a period column with, as written. Literals: echo only what periods.named allows
     renames: list = field(default_factory=list)         # (new name, expression) for every AS
     today: object = None
+    odd: set = field(default_factory=set)               # names written with spaces or signs: text somebody typed, not to be repeated
 
 
 @dataclass
@@ -122,6 +129,13 @@ class Refused(Exception):
 def _set(node, *known) -> set:
     """The arguments of a syntax node that are filled in and not in `known`."""
     return {k for k, v in node.args.items() if v and k not in known}
+
+
+_FORMATS_OF_FILES = {"csv", "parquet", "json", "delta", "orc", "avro", "text", "xml", "binaryfile", "iceberg", "excel"}
+
+
+def _is_path(parts: list) -> bool:
+    return any(c in p for p in parts for c in "/\\:@") or (len(parts) == 2 and parts[0].lower() in _FORMATS_OF_FILES and not parts[1].replace("_", "").isalnum())
 
 
 def _walk(e):
@@ -223,6 +237,9 @@ class Reader:
                 names = given or parts
             else:
                 r = self.base(".".join(parts))
+                if _is_path(parts):       # a file read by its path: the path can hold anything, a person's name too, so it is kept nowhere
+                    r = self.base(None)
+                    r.unknown = {"source": "file_path"}
                 if renamed:
                     r = self.lost("unknown_syntax", r)
                 names = given or [".".join(parts[i:]) for i in range(len(parts))]
@@ -534,7 +551,6 @@ class Reader:
             return ("fn", "days_between", go(node.this), go(node.expression)) if days else ("unk", "unknown_unit", go(node.this), go(node.expression))
         if t is exp.TimeToStr:
             fmt, inner = node.args["format"].name.replace("strict", ""), self.undated(go(node.this))
-            import re
             if set(re.findall(r"%-?[A-Za-z]", fmt)) <= _FORMATS and not re.search(r"[A-Za-z]", re.sub(r"%-?[A-Za-z]", "", fmt)):
                 return ("fn", "fmt", fmt, inner)
             return ("unk", "unknown_format", inner)
@@ -570,6 +586,8 @@ class Reader:
             return agg
         if t is exp.Anonymous:
             return self.called(node, go)
+        if t in (exp.Lower, exp.Upper, exp.Trim) and not _set(node, "this") and (x := go(node.this))[0] == "lit" and isinstance(x[1], str):
+            return ("lit", {exp.Lower: str.lower, exp.Upper: str.upper, exp.Trim: str.strip}[t](x[1]))
         if t in _PURE:
             return ("fn", _PURE[t], *(go(x) if not isinstance(x, (exp.JSONPath,)) else ("lit", x.sql()) for x in self.children(node)))
         if t is exp.Exists and not isinstance(node.this, exp.Query) and isinstance(node.expression, exp.Lambda):
@@ -623,6 +641,8 @@ class Reader:
             return ("fn", "text", x)
         if kind in _WIDE:
             digits = [p.name for p in to.expressions]
+            if kind not in ("DOUBLE", "FLOAT") and digits and all(d.isdigit() for d in digits) and int(digits[0]) - int(digits[1] if len(digits) > 1 else 0) < 8:
+                return ("unk", "narrow_cast", x)      # a large amount does not fit, and becomes empty
             return ("fn", "cast", x) if kind in ("DOUBLE", "FLOAT") or (len(digits) == 2 and digits[1].isdigit() and int(digits[1]) >= 2) else ("fn", "whole", x)
         if kind in ("INT", "BIGINT", "SMALLINT", "TINYINT"):
             return ("fn", "whole", x)
@@ -761,16 +781,19 @@ class Reader:
         """An aggregate over the current rows, which may themselves be the result of an aggregate."""
         if self.src.level in ("rows", "union") or not self.src.refs:
             return ("agg", func, arg, only) if not _has_agg(arg) else ("unk", "nested_aggregate")
-        a, _, _ = core(arg)
+        a, scale, rough = core(arg)
         if a[0] != "agg" or _has_agg(only) or a[2][0] == "agg":
             return ("unk", "nested_aggregate", *columns(arg))
+        if rough:
+            return ("unk", "rounded", *columns(arg))
+        shown = (lambda e: e) if scale == 1 else (lambda e: ("fn", "/", e, ("lit", scale)))      # the parts were scaled, so the total is
         if (func, a[1]) in (("sum", "sum"), ("sum", "count"), ("min", "min"), ("max", "max")):
-            return ("agg", a[1], a[2], self.both(a[3], only))
+            return shown(("agg", a[1], a[2], self.both(a[3], only)))
         if only != TRUE or func not in ("sum", "avg", "min", "max", "median", "any_value", "first", "measure"):
             return ("unk", "nested_aggregate", *columns(arg))
         if self.src.level == "one" and not self.many:
-            return a
-        return ("nest", func, a, self.many, *self.src.keys)
+            return shown(a)
+        return shown(("nest", func, a, self.many, *self.src.keys))
 
     # ---- conditions ------------------------------------------------------------------------------
     @staticmethod
@@ -841,38 +864,68 @@ class Reader:
 
     def semi(self, query, env: dict, x: tuple | None = None) -> tuple:
         for t in query.find_all(exp.Table):
-            if isinstance(t.this, exp.Identifier) and not (len(t.parts) == 1 and t.name.lower() in env):
+            if isinstance(t.this, exp.Identifier) and not _is_path([p.name for p in t.parts]) and not (len(t.parts) == 1 and t.name.lower() in env):
                 self.filter_tables.append(".".join(p.name for p in t.parts))
         return ("semi", False, *(columns(x) if x else ()))
 
 
 # ---- from rows to the figure ---------------------------------------------------------------------------
-def core(e: tuple) -> tuple[tuple, float, bool]:
-    """The expression without what only changes how it is shown: rounding, a wide cast, a power of ten. Returns
+def core(e: tuple) -> tuple[tuple, Fraction, bool]:
+    """The expression without what only changes how it is shown: rounding, a wide cast, a round factor. Returns
     (expression, divisor, rough): rough means the rounding could change the figure by more than a hair."""
-    scale, digits = 1.0, None
+    scale, rounds = Fraction(1), []                      # each rounding with the divisor outside it
     while e[0] == "fn":
         if e[1] in ("cast", "coalesce") and (e[1] == "cast" or (len(e) == 4 and e[3] == ("lit", 0))):
             e = e[2]
         elif e[1] == "round" and e[3][0] == "lit" and type(e[3][1]) is int:
-            digits, e = e[3][1] if digits is None else min(digits, e[3][1]), e[2]
+            rounds.append((e[3][1], scale))
+            e = e[2]
         elif e[1] == "whole":
-            digits, e = 0, e[2]
-        elif e[1] in ("/", "*") and e[3][0] == "lit" and e[3][1] in (1, 100, 1000, 10**6, 10**9, 10**12):
-            scale, e = scale * (e[3][1] if e[1] == "/" else 1 / e[3][1]), e[2]
+            rounds.append((0, scale))
+            e = e[2]
+        elif (one := _scaled(e)):
+            e, scale = one[0], scale * one[1]
+        elif e[1] == "/" and (r := _ratio(e)):
+            e, scale = r[0], scale * r[1]
+            break
         else:
             break
-    if e[0] == "fn" and e[1] == "/" and _ratio(e):
-        e = ("agg", "avg", *_ratio(e))
     small = e[0] in ("agg", "nest") and e[1] in ("avg", "median", "measure", "percentile")
-    return e, scale, digits is not None and (digits < 0 or (digits < 1 and (small or scale > 1)))
+    need = lambda by: 0 if by <= 1 else 1 if by <= 1000 else 2 if by <= 10**6 else 3      # noqa: E731 - 13.02 million is a figure, 0 billion is not
+    return e, scale, any(d < need(scale / outer) or d < 1 and small for d, outer in rounds)
+
+
+def _scaled(e: tuple) -> tuple | None:
+    """(expression, divisor) of one step that divides or multiplies by a power of ten."""
+    if e[0] != "fn" or e[1] not in ("/", "*") or len(e) != 4:
+        return None
+    if e[3][0] == "lit" and (by := _tens(e[3][1])):
+        return e[2], by if e[1] == "/" else 1 / by
+    return (e[3], 1 / by) if e[1] == "*" and e[2][0] == "lit" and (by := _tens(e[2][1])) else None
+
+
+def _measured(e: tuple) -> tuple[tuple, Fraction]:
+    """What is added up per row, and what each row was divided by: SUM(x / 100) is SUM(x) / 100."""
+    by = Fraction(1)
+    while e[0] == "fn" and (e[1] == "cast" or _scaled(e)):
+        e, by = (e[2], by) if e[1] == "cast" else (_scaled(e)[0], by * _scaled(e)[1])
+    return e, by
+
+
+def _tens(x) -> Fraction | None:
+    """A power of ten as an exact number. Any other factor changes the figure, not how it is shown."""
+    if isinstance(x, bool) or not isinstance(x, (int, float, Fraction)) or x <= 0:
+        return None
+    f = Fraction(str(x)) if isinstance(x, float) else Fraction(x)
+    n = f.numerator if f.denominator == 1 else f.denominator if f.numerator == 1 else 0
+    return f if n and n <= 10**12 and str(n).strip("0") == "1" else None
 
 
 def _ratio(e: tuple) -> tuple | None:
-    """SUM(x) / COUNT(x) is AVG(x)."""
-    a, b = core(e[2])[0], e[3]
+    """(AVG(x), divisor) for SUM(x) / COUNT(x)."""
+    (a, scale, rough), b = core(e[2]), e[3]
     b = b[2] if b[0] == "fn" and b[1] == "nullif" and b[3] == ("lit", 0) else b
-    return (a[2], a[3]) if a[0] == b[0] == "agg" and a[1] == "sum" and b[1] == "count" and a[2:] == b[2:] and a[2] != NONE else None
+    return (("agg", "avg", a[2], a[3]), scale) if not rough and a[0] == b[0] == "agg" and a[1] == "sum" and b[1] == "count" and a[2:] == b[2:] and a[2] != NONE else None
 
 
 def plain(e: tuple) -> tuple:
@@ -904,6 +957,7 @@ class Conditions:
 
     def __init__(self, ck: periods.Clock):
         self.ck = ck
+        self.loose: list = []
 
     def cases(self, c: tuple, no: bool = False) -> list[list]:
         kind = c[0]
@@ -959,8 +1013,6 @@ class Conditions:
             pass
         why, cols = unknown(c), list(dict.fromkeys(columns(c)))
         timed = any(periods.role(x[2]) for x in cols)
-        if kind == "null" and len(cols) == 1 and timed and no and not why:
-            return []
         if why or kind == "unk":
             return [("lost", "window", why)] if timed and all(periods.role(x[2]) for x in cols) else [("lost", "window", why), ("lost", "filter", why)] if timed or not cols else [("lost", "filter", why)]
         if kind == "semi":
@@ -971,10 +1023,14 @@ class Conditions:
         ref = cols[0][1]
         if kind == "null":
             x, _ = _bare(c[1])
-            return [Filter(x[1], x[2], "notnull" if no else "null")] if x[0] == "col" else [Filter(ref, cols[0][2], "other")]
+            if x[0] == "col":
+                return [Filter(x[1], x[2], "notnull" if no else "null")]
+            return [Filter(ref, cols[0][2], "notnull" if no else "other", frozenset([repr(plain(x))]))]      # of an expression: not the same as of the column
         if kind == "test":
             x, _ = _bare(c[1])
             return [Filter(x[1], x[2], "in", frozenset([not no]))] if x[0] == "col" else [Filter(ref, cols[0][2], "notother" if no else "other", frozenset([repr(plain(x))]))]
+        if kind in ("cmp", "in") and (c := self.filled(c, no)) is None:
+            return [("lost", "filter", "conditional_nulls")]
         x, any_case = _bare(c[1] if kind in ("in", "like") else c[2])
         rest = c[2:] if kind == "in" else c[3:4] if kind == "cmp" else ()
         op = c[1] if kind == "cmp" else "in"
@@ -997,9 +1053,21 @@ class Conditions:
         return [Filter(ref, cols[0][2], "notother" if no else "other", frozenset([repr(plain(c))]))]
 
     @staticmethod
+    def filled(c: tuple, no: bool) -> tuple | None:
+        """`coalesce(x, 0) <> 0` leaves the empty rows out, as `x <> 0` does. None when it lets them in: then it keeps more than any condition on x."""
+        i = 1 if c[0] == "in" else 2
+        e = c[i]
+        if e[0] != "fn" or e[1] != "coalesce" or len(e) != 4 or e[2][0] != "col" or e[3][0] != "lit" or any(r[0] != "lit" for r in c[i + 1:]):
+            return c
+        try:
+            kept = any(periods._TEST["=" if c[0] == "in" else c[1]](*periods._alike(e[3][1], r[1])) for r in c[i + 1:]) != no
+        except (CannotTell, TypeError):
+            return None
+        return None if kept else (*c[:i], e[2], *c[i + 1:])
+
+    @staticmethod
     def prefix(c: tuple) -> tuple | None:
         """`d LIKE '2026-11%'`, on a date, is a month."""
-        import re
         x, pattern = c[1], c[2][1]
         x = x[2] if x[0] == "fn" and x[1] == "text" else x
         m = re.fullmatch(r"(\d{4})(-\d\d)?(-\d\d)?-?%", pattern)
@@ -1042,6 +1110,7 @@ class Conditions:
                     break
         if len(done) == 1:
             return done[0][0], sorted(done[0][1], key=repr), False, lost
+        self.loose = [f for d in done for f in d[1]]
         whens = {d[0] for d in done}
         shared = sorted(frozenset.intersection(*(d[1] for d in done)), key=repr)
         if len(whens) == 1:
@@ -1092,8 +1161,16 @@ class Conditions:
         only_a, only_b = fa - fb, fb - fa
         if len(only_a) == len(only_b) == 1:
             x, y = next(iter(only_a)), next(iter(only_b))
-            if x.op == y.op == "in" and (x.ref, x.column.lower(), x.any_case) == (y.ref, y.column.lower(), y.any_case):
-                return ta, (fa & fb) | {Filter(x.ref, x.column, "in", x.values | y.values, x.any_case)}
+            if (x.ref, x.column.lower()) != (y.ref, y.column.lower()):
+                return None
+            if x.any_case == y.any_case and {x.op, y.op} <= {"in", "not in"}:
+                if x.op == y.op == "in":
+                    return ta, (fa & fb) | {Filter(x.ref, x.column, "in", x.values | y.values, x.any_case)}
+                a, b = (x, y) if x.op == "not in" else (y, x)      # everything but some values, or one of others: everything but what neither lets in
+                left = a.values & b.values if a.op == b.op else a.values - b.values
+                return ta, (fa & fb) | {Filter(x.ref, x.column, "not in", left, x.any_case) if left else Filter(x.ref, x.column, "notnull")}
+            if {x.op, y.op} == {"null", "notnull"} and not x.values and not y.values:
+                return ta, fa & fb
         return None
 
 
@@ -1139,12 +1216,15 @@ def _values(rel: Rel, e: tuple, ck: periods.Clock) -> list[Value]:
         [r for r in rel.refs if r in refs][:1] or list(rel.refs)[:1] if not (arg == NONE and len(rel.refs) > 1) else list(rel.refs)
     if several and len(set(refs)) > 1:
         lost.setdefault("source", "ambiguous_column")
-    return [_value(rel, o, main, func, arg, only, dict(lost), ck, {o} if several or arg == NONE else {r for r in refs if isinstance(r, int)} or {o}) for o in owners] or \
+    if func in ("sum", "avg", "min", "max", "median", "measure", None):
+        arg, by = _measured(arg)
+        scale *= by
+    return [_value(rel, o, main, func, arg, only, dict(lost), ck, scale, {o} if several or arg == NONE else {r for r in refs if isinstance(r, int)} or {o}) for o in owners] or \
         [Value(unknown=lost, measure=arg, aggregate=func)]
 
 
-def _value(rel: Rel, owner, main: tuple, func, arg: tuple, only: tuple, lost: dict, ck: periods.Clock, fed_by: set) -> Value:
-    v = Value(owner, dict(rel.refs), list(dict.fromkeys(rel.refs[r] for r in rel.refs if r in fed_by)), func, plain(arg), rows=dict(rel.rows), unknown=lost)
+def _value(rel: Rel, owner, main: tuple, func, arg: tuple, only: tuple, lost: dict, ck: periods.Clock, divisor, fed_by: set) -> Value:
+    v = Value(owner, dict(rel.refs), list(dict.fromkeys(rel.refs[r] for r in rel.refs if r in fed_by)), func, plain(arg), rows=dict(rel.rows), unknown=lost, divisor=divisor)
     if None in v.tables:
         lost.setdefault("source", "table_function")
     must, may = [*rel.where, *Reader.conjuncts(only)], []
@@ -1173,19 +1253,24 @@ def _value(rel: Rel, owner, main: tuple, func, arg: tuple, only: tuple, lost: di
     when, v.filters, v.mixed, more = found.merge(cases)
     for f, why in more.items():
         lost.setdefault(f, why)
-    if when is not None and "window" not in lost and (not isinstance(when.family[0], int) or when.family[0] != owner) and len(rel.refs) > 1:
-        # A period on another table's column counts only when that table is a calendar: joined to the figure's rows on a date.
-        ref = when.family[0]
-        calendar = isinstance(ref, int) and any(periods.role(a[1]) and periods.role(b[1]) and {a[0], b[0]} == {ref, owner} for a, b in v.edges)
-        if not calendar:
-            lost["window"] = "date_of_another_table"
+    v.loose = found.loose
+    if when is not None:
+        ref, name = when.family[0], when.family[2] if when.family[1] == "column" else "_".join([*when.family[2:], "month"])
+        v.dated_by, v.dated_on = ref, name
+        if "window" not in lost and ref != owner and len(rel.refs) > 1:
+            # A period on another table's column counts only when that table is a calendar: joined to the figure's rows on a date.
+            links = [(x, y) for a, b in v.edges for x, y in ((a, b), (b, a)) if isinstance(ref, int) and x[0] == ref and y[0] == owner and periods.role(x[1]) and periods.role(y[1])]
+            if not links or periods.event(name):
+                lost["window"] = "date_of_another_table"
+            elif len(links) > 1 or links[0][0][2] is not True or not links[0][1][2]:
+                lost["window"] = "date_moved"            # joined a month away, or on two dates
+            else:
+                v.dated_on, v.dated_as = links[0][1][1], links[0][0][1]
     if "window" not in lost:
         try:
             v.period = periods.readings(when) if when is not None else (periods.ALL,)
         except CannotTell as e:
             lost["window"] = e.reason
-    v.dated_by = when.family[0] if when is not None else None
-    v.dated_on = when.family[2] if when is not None and when.family[1] == "column" else None
     v.pinned |= {(f.ref, f.column.lower()) for f in v.filters if f.op == "in" and len(f.values) == 1}
     if when is not None and when.family[1] == "column":
         v.pinned |= {(when.family[0], when.family[2])} if any(periods.role(when.family[2]) == "period" and len(p) == 1 for p in v.period) else set()
@@ -1195,9 +1280,21 @@ def _value(rel: Rel, owner, main: tuple, func, arg: tuple, only: tuple, lost: di
     if main[0] == "nest":
         inner = [k for k in main[4:] if not _held(k, v, when, ck)]
         v.aggregate = main[2][1] if not inner and not main[3] else f"{func}_of_{main[2][1]}"
-    if func and "distinct" in v.rows and v.rows["distinct"][0] != "unk" and plain(v.rows["distinct"]) == v.measure:
-        v.rows.pop("distinct")
-        v.aggregate = func if func in ("min", "max") else func + "_distinct"
+    if func and "distinct" in v.rows:
+        one = v.rows["distinct"]
+        if one[0] != "unk" and plain(one) == v.measure:
+            v.rows.pop("distinct")
+            v.aggregate = func if func in ("min", "max") else func + "_distinct"
+        elif func == "count" and arg == NONE:
+            # COUNT(*) over the distinct values of one column counts them, and the empty value too unless it is left out
+            full = next((f for f in v.filters if one[:2] == ("col", f.ref) and f.column.lower() == one[2].lower() and f.op == "notnull" and not f.values), None)
+            if full and not v.mixed:
+                v.rows.pop("distinct")
+                v.filters.remove(full)
+                v.aggregate, v.measure = "count_distinct", plain(one)
+            else:
+                lost.setdefault("measure", "distinct_rows")
+                lost.setdefault("aggregate", "distinct_rows")
     for r in rel.refs:
         if r != owner and rel.refs[r] is None:
             lost.setdefault("join", "table_function")
@@ -1205,9 +1302,13 @@ def _value(rel: Rel, owner, main: tuple, func, arg: tuple, only: tuple, lost: di
 
 
 def _side(e: tuple) -> tuple | None:
-    """One side of a join condition: (source, column, is it the bare column)."""
-    x, _ = _bare(e)
+    """One side of a join condition: (source, column, how): True for the bare column, "day" for its day, False for anything else made of it."""
+    x = e
+    while x[0] == "fn" and x[1] in ("text", "cast") and len(x) == 3:
+        x = x[2]
     cols = columns(e)
+    if x[0] == "fn" and (x[1] in ("to_date", "to_ts") or x[1:3] == ("trunc", "day")) and x[-1][0] == "col":
+        return x[-1][1], x[-1][2].lower(), "day"
     return (x[1], x[2].lower(), True) if x[0] == "col" else (cols[0][1], cols[0][2].lower(), False) if len(cols) == 1 and not unknown(e) else None
 
 
@@ -1248,12 +1349,14 @@ def _joined(parts: list[Value]) -> Value:
         for k, why in p.unknown.items():
             lost.setdefault(k, why)
     out = replace(a, tables=list(dict.fromkeys(t for p in parts for t in p.tables)), rows={k: x for p in parts for k, x in p.rows.items()}, unknown=lost)
-    if len({p.measure for p in parts}) > 1:
+    if len({p.measure for p in parts}) > 1 or len({p.divisor for p in parts}) > 1:
         lost.setdefault("measure", "union_branches")
     if len({p.aggregate for p in parts}) > 1 or (a.aggregate or "").startswith(("avg_", "median", "count_distinct")):
         lost.setdefault("aggregate", "union_branches")
-    if any(p.refs.values() != a.refs.values() and list(p.refs.values()) != list(a.refs.values()) for p in parts) and any(len(p.refs) > 1 for p in parts):
+    if any(_joins(p) != _joins(a) for p in parts):
         lost.setdefault("join", "union_branches")
+    if len({periods.event(p.dated_on) for p in parts if p.dated_on}) > 1:
+        lost.setdefault("window", "union_branches")
     if any([plain(k) for k in p.keys] != [plain(k) for k in a.keys] for p in parts):
         lost.setdefault("grain", "union_branches")
     if len(out.tables) > 1:
@@ -1284,6 +1387,14 @@ def _joined(parts: list[Value]) -> Value:
     if overlap and a.aggregate not in ("min", "max"):
         out.rows["repeated"] = True
     return out
+
+
+def _joins(v: Value) -> tuple:
+    """How the tables of one branch are joined, by name."""
+    if len(v.refs) == 1:
+        return ()
+    side = lambda s: (v.refs.get(s[0]) or "?", s[1], str(s[2]))  # noqa: E731
+    return tuple(v.refs.values()), frozenset(frozenset(map(side, e)) for e in v.edges), frozenset(v.refs[r] or "?" for r in v.optional if r in v.refs)
 
 
 def _unsourced(filters: list) -> frozenset:
@@ -1332,7 +1443,8 @@ def read(sql: str | None, at: str | None, tz: str = "UTC", fiscal: int | None = 
 
 def _read(sql: str, ck: periods.Clock) -> QueryShape:
     reader = Reader()
-    rel = reader.query(_parse(sql), {})
+    tree = _parse(sql)
+    rel = reader.query(tree, {})
     rels = [rel] if not rel.parts else rel.parts
     if rel.parts and rel.merged:
         figures = []
@@ -1346,6 +1458,7 @@ def _read(sql: str, ck: periods.Clock) -> QueryShape:
             figures = [[Value(refs=dict(r.refs), tables=[t for t in r.refs.values() if t], unknown={"measure": "no_figure", "aggregate": "no_figure", **r.unknown})] for r in rels]
     s = QueryShape(values=figures, periods=list(dict.fromkeys(reader.periods)), renames=[(n, e) for n, e in reader.renames], today=ck.now.date() if ck.now else None)
     lost = [w for alts in figures for v in alts for w in v.unknown.values()]
+    s.odd = {"_".join(n.name.split()).lower() for n in tree.find_all(exp.Identifier) if not _PLAIN_NAME.fullmatch(n.name)}
     s.reasons = list(dict.fromkeys(lost))
     s.quality = "partial" if set(lost) - DOUBTS else "exact"
     every = [v for alts in figures for v in alts]
@@ -1364,12 +1477,13 @@ def _read(sql: str, ck: periods.Clock) -> QueryShape:
 
 @lru_cache(maxsize=2048)
 def expression(text: str) -> tuple | None:
-    """A measure given as a column name or an expression: (aggregate or None, expression in one fixed form)."""
+    """A measure given as a column name or an expression: (aggregate or None, expression in one fixed form, what it is divided by)."""
     try:
         node = _parse(f"SELECT {text} FROM t")
         rel = Reader().query(node, {})
-        e = core(rel.out[0][1])[0]
-        return None if len(rel.out) != 1 or unknown(e) else (e[1], plain(e[2])) if e[0] == "agg" and e[3] == TRUE else (None, plain(e)) if not _has_agg(e) else None
+        e, by, _ = core(rel.out[0][1])
+        x, per = _measured(e[2] if e[0] == "agg" else e)
+        return None if len(rel.out) != 1 or unknown(e) else (e[1], plain(x), by * per) if e[0] == "agg" and e[3] == TRUE else (None, plain(x), by * per) if not _has_agg(e) else None
     except (Refused, RecursionError, IndexError, KeyError, AttributeError):
         return None
 
@@ -1385,6 +1499,7 @@ def moments(conditions: list, ck: periods.Clock) -> tuple:
         kept = [_swap(k, refs) for k in kept]
         found = Conditions(ck)
         when, filters, mixed, lost = found.merge(found.cases(("and", *kept) if kept else TRUE))
+        filters = [f for f in filters if not (f.op == "notnull" and when is not None and f.column.lower() == when.family[-1])]      # a day in a period is not empty
         return periods.readings(when) if when is not None and not filters and not mixed and not lost else ()
     except (Refused, CannotTell, RecursionError):
         return ()
