@@ -53,6 +53,7 @@ class Analyst(Agent):
         self.last_call: dict = {}
 
     def run(self, ctx: Ctx) -> list[Finding]:
+        ctx = figures.Board(ctx)
         turn, cfg = ctx.turn, ctx.cfg
         ev = [{"table": "turns", "id": turn.get("turn_id", "")}]
         belief = reasoning.Belief().update(reasoning.observe(ctx.findings(), turn))

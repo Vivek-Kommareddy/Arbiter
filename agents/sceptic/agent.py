@@ -33,6 +33,7 @@ class Sceptic(Agent):
     question = "What would prove the leading explanation wrong?"
 
     def run(self, ctx: Ctx) -> list[Finding]:
+        ctx = figures.Board(ctx)
         lead = self._lead(ctx)
         if lead is None:
             return [Finding(self.name, "skipped", {"reason": "not_applicable"})]

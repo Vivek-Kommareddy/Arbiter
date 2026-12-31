@@ -50,6 +50,7 @@ class Diagnoser(Agent):
     question = "If it is wrong, what caused it?"
 
     def run(self, ctx: Ctx) -> list[Finding]:
+        ctx = figures.Board(ctx)
         ev = [{"table": "turns", "id": ctx.turn["turn_id"]}]
         incorrect, scaled = ctx.first("answer_incorrect"), ctx.first("unit_or_scale_mismatch")
         if ctx.failed_turn():

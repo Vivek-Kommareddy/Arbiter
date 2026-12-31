@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
+from agents.base import Ctx
 from board.findings import CLAIMS, Finding
 from core import periods, sqldiff, sqlshape, util
 from core.platform import CertifiedRoute, Interval, RecomputeSpec
@@ -97,6 +98,21 @@ def read(ctx, question: str | None = None) -> Reading:
         if (join := out.used.get("join")):
             join["table"] = full_name(ctx, join["table"])
     return out
+
+
+class Board:
+    """A case whose board is read once: the findings as they stood when an agent began, for one statement instead of ten. All else is the case's own."""
+
+    def __init__(self, ctx):
+        self._ctx, self._rows = ctx, ctx.findings()
+
+    def findings(self, claim: str | None = None, agent: str | None = None) -> list[dict]:
+        return [f for f in self._rows if claim in (None, f["claim"]) and agent in (None, f["agent"])]
+
+    all, first = Ctx.all, Ctx.first
+
+    def __getattr__(self, name):
+        return getattr(self._ctx, name)
 
 
 def is_name(v) -> bool:

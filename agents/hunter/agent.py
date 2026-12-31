@@ -8,6 +8,7 @@ can check is not counted: it neither failed nor passed.
 from __future__ import annotations
 
 from agents.base import Agent, Ctx, rerun
+from agents.repairer import figures
 from board.findings import Finding
 from core import controls
 
@@ -20,6 +21,7 @@ class Hunter(Agent):
     KINDS = ["rewording", "time_window", "segment", "neighbor_metric"]
 
     def run(self, ctx: Ctx) -> list[Finding]:
+        ctx = figures.Board(ctx)
         cfg = ctx.cfg
         if not ctx.first("answer_incorrect") and not ctx.failed_turn():
             return [Finding(self.name, "skipped", {"reason": "not_applicable"})]
