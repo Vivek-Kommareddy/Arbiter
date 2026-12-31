@@ -114,7 +114,7 @@ def _same_end(clean, store, out, alerts, where):
     for x in (want, seen):          # two cases can find the same wrong answer: the first one tells the person, in the words of its own cause
         x["drafts"] = collections.Counter()
         for d, n in (clean["drafts"] if x is want else seen_drafts).items():
-            x["drafts"][re.sub(r"What was wrong: .*", "", d)] += n
+            x["drafts"][re.sub(r"(?s)^(recall_notice.*Corrected figure: [^\n]*\n\n).*?(?=(?:Ask the question again|Please check))", r"\1", d)] += n
     diff = H.differences(want, seen)
     assert not diff, f"{where}: {diff}"
     assert not out["dead"], f"{where}: {len(out['dead'])} cases were set aside"
