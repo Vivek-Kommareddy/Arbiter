@@ -5,7 +5,7 @@ import hashlib
 from datetime import timedelta
 
 from agents.steward import agent as steward
-from core import approvals, util
+from core import approvals, benchmark, util
 from core.log import activity
 from core.platform import asked
 
@@ -15,6 +15,18 @@ def _mark(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()[:12]
 
 
+def _unsound(cfg, platform, origin: dict, sick: dict) -> tuple:
+    """From when until when answers built on this table were unsound. A late table was sound until it was late, a changed
+    one until it changed; it was sound again at its next load, where the platform can say when that was."""
+    turn, hours, asset = util.parse_ts(origin["time"]), sick.get("age_hours"), sick.get("asset")
+    since = turn if hours is None else turn - timedelta(hours=float(hours))
+    if sick.get("check") == "freshness" and hours is not None:
+        allowed = float((cfg.get("thresholds.expected_refresh_hours") or {}).get(asset, 24)) * cfg.threshold("freshness_grace", 1.5)
+        since = min(turn, since + timedelta(hours=allowed))
+    later = [e.at for e in platform.history(asset) or [] if e.operation == "data_load" and e.at > util.iso(turn)]
+    return util.iso(since), min(later) if later else util.iso()
+
+
 def sweep(store, cfg, platform, case: dict) -> list[dict]:
     """Find past answers in the failing region, recheck each, and register the recalls."""
     min_tier = int(cfg.threshold("recall_min_tier", 2))
@@ -22,6 +34,7 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
     members = set(case["turn_ids"] or [])
     already = {r["turn_id"] for r in store.select("recalls", {"case_id": case["case_id"]})}
     candidates: list[tuple[dict, float | None, float | None]] = []
+    reasons: dict[str, str] = {}        # why an answer is taken back when no corrected figure is known
     cost, checked = 0.0, []
     noticed = {(f.get("undo") or {}).get("recall_id") for f in store.select("fixes", {"case_id": case["case_id"], "type": "recall_notice"})}
     for r in store.select("recalls", {"case_id": case["case_id"], "state": "awaiting_signoff"}):
@@ -38,6 +51,7 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
         done, upto = set((earlier[0]["detail"] or {}).get("checked") or []) if earlier else set(), util.iso(util.parse_ts(earlier[0]["time"]) - timedelta(hours=6)) if earlier else ""
         settled = {r["turn_id"] for r in store.select("recalls", columns=["turn_id", "corrected_value"]) if r["corrected_value"] is not None}
         checked = sorted(done | {_mark(k) for k in keys})
+        figures: dict = {}          # the same question asked on the same day has one certified figure, and is paid for once
         for key in sorted(keys):
             for turn in store.select("turns", {"pattern_key": key}):
                 if turn["turn_id"] in members or turn["turn_id"] in already or turn["turn_id"] in settled or str(turn["turn_id"]).startswith("sentinel_"):
@@ -49,19 +63,25 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
                     continue
                 # Recheck: a past answer may have been right when it was given.
                 question = asked(store, platform, turn)
-                v = platform.verify(question.question, turn["time"], question)
-                cost += v.cost
-                if v.value is not None and not util.same_number(v.value, answer, tol):
+                same = (question.question, turn["time"][:10])
+                if same not in figures:
+                    figures[same] = platform.verify(question.question, turn["time"], question)
+                    cost += figures[same].cost
+                v = figures[same]
+                if v.value is not None and benchmark.same_request(question, v) and not util.same_number(v.value, answer, tol):
                     candidates.append((turn, answer, v.value))
     elif case["cause"] == "data_wrong":
-        sick = board.get("source_unhealthy") or {}
-        asset, hours = sick.get("asset"), sick.get("age_hours") or 0
         origin = store.get("turns", case["turn_id"]) or {}
-        if asset and origin:
-            anchor = util.parse_ts(origin["time"]) if sick.get("check") == "changed_just_before" else util.now()
-            since = util.iso(anchor - timedelta(hours=float(hours)))
+        taken = members | already
+        for sick in [f["value"] for f in store.select("findings", {"case_id": case["case_id"], "claim": "source_unhealthy"}, order="created_at asc")] if origin else []:
+            if sick.get("material") == "no":
+                continue                # shown not to have moved the figure
+            tables = {sick.get("asset"), sick.get("cited")} - {None, ""}
+            since, until = _unsound(cfg, platform, origin, sick)
             for turn in store.select("turns", {"time": (">=", since)}):
-                if asset in (turn["cited_assets"] or []) and turn["turn_id"] not in members and turn["turn_id"] not in already:
+                if turn["time"] < until and tables & set(turn["cited_assets"] or []) and turn["turn_id"] not in taken and not str(turn["turn_id"]).startswith("sentinel_"):
+                    taken.add(turn["turn_id"])
+                    reasons[turn["turn_id"]] = "source_was_stale" if sick.get("check") == "freshness" else "unknown"
                     candidates.append((turn, util.extract_number(turn["answer"]), None))
 
     signals = {s["turn_id"]: s for s in store.select("signals", {"turn_id": ("in", [c[0]["turn_id"] for c in candidates])})}
@@ -80,7 +100,7 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
         tier = int(sig.get("impact_tier") or 0)
         recall = {"recall_id": util.new_id("rcl"), "case_id": case["case_id"], "turn_id": turn["turn_id"], "person_hash": turn["person_hash"],
                   "impact_tier": tier, "state": "awaiting_signoff" if tier >= min_tier else "corrected", "wrong_value": wrong,
-                  "corrected_value": corrected, "created_at": util.iso()}
+                  "corrected_value": corrected, "reason": "corrected" if corrected is not None else reasons.get(turn["turn_id"], "unknown"), "created_at": util.iso()}
         store.insert("recalls", recall)
         if tier >= min_tier:
             # A notice names the answer, what was wrong and the corrected figure. It waits for an owner's sign-off.

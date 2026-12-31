@@ -2,21 +2,30 @@
 from __future__ import annotations
 
 import json
+import re
+
+
+def _loads(text):
+    """JSON text as data, or None. Text nested too deep to read is not read."""
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
+        return None
 
 
 def pick(row: dict, path: str | None):
-    """A column, or a dotted path inside a struct or JSON column."""
+    """A column, or a dotted path inside a struct or JSON column. A number picks from a list, counting back from the end
+    when negative: `request.messages.-1.content` is the last message."""
     if not path:
         return None
     node = row
     for part in path.split("."):
         if isinstance(node, str):
-            try:
-                node = json.loads(node)
-            except ValueError:
-                return None
+            node = _loads(node)
         if isinstance(node, dict):
             node = node.get(part)
+        elif isinstance(node, (list, tuple)) and re.fullmatch(r"-?[0-9]{1,6}", part):
+            node = node[int(part)] if -len(node) <= int(part) < len(node) else None
         else:
             return None
         if node is None:
@@ -28,11 +37,9 @@ def as_list(value) -> list:
     if value is None:
         return []
     if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except ValueError:
-            return [value]
-    return list(value) if isinstance(value, (list, tuple)) else [value]
+        read = _loads(value)
+        value = read if isinstance(read, (list, dict)) else [] if value.strip() in ("", "null") else [value]
+    return [v for v in value if v is not None] if isinstance(value, (list, tuple)) else [value]
 
 
 def as_text(value) -> str | None:
@@ -42,7 +49,7 @@ def as_text(value) -> str | None:
         for k in ("text", "content", "answer", "message", "value"):
             if isinstance(value, dict) and isinstance(value.get(k), str):
                 return value[k]
-        return json.dumps(value)
+        return json.dumps(value, default=str)
     return str(value)
 
 
