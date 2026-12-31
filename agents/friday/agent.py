@@ -224,6 +224,7 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     worthless = lambda a: not settled and reasoning.EXPERIMENTS[a]["cost"] > 0 and a != "verifier" and not worth.could_matter(  # noqa: E731
         a, board, rules, ruled, threshold, hold, ctx.failed_turn(), approved,
         lambda found, v: _doubted(cfg, belief.with_more(reasoning.observe(found, turn)), v, _broken(found)), **_about(ctx))
+    suspended = {h["agent"] for h in store.select("agent_health") if h["state"] != "active"}      # as the case begins: an agent runs once in it
     ran: set[str] = set(idle)
     ran_ok: list[str] = []
     while remaining and step < 2 * len(ROSTER):
@@ -237,7 +238,7 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
         remaining.remove(agent)
         ran.add(agent)
         gain, est = belief.gain(agent), reasoning.EXPERIMENTS[agent]["cost"]
-        skip = _skip_reason(store, cfg, ctx, belief, agent, total_cost, est)
+        skip = "agent_suspended" if agent in suspended else _skip_reason(store, cfg, ctx, belief, agent, total_cost, est)
         if useless and not skip:
             skip = "cannot_change_the_outcome"
         if skip:
@@ -324,8 +325,6 @@ def _order(belief, agents: list[str], favourite: str | None) -> list[str]:
 
 
 def _skip_reason(store, cfg, ctx, belief, agent: str, spent: float, est: float) -> str | None:
-    if health(store, agent)["state"] != "active":
-        return "agent_suspended"
     if controls.halted(store) and est > 0:
         return "stop_switch_on"
     if est > 0 and spent + est > float(cfg.get("budget.case_cost_cap", 8.0)) and agent != "verifier":
