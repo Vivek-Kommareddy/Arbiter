@@ -155,6 +155,11 @@ class Agent:
                  {"claims": [r["claim"] for r in rows], "version": self.version}, cost)
         return rows
 
+    def limit(self) -> float:
+        """What the charter lets one run of this agent cost. Findings that cost more are taken off the board."""
+        from agents.friday import agent as friday
+        return float(friday.charter(self.name)["max_cost"])
+
     def _gaps(self, ctx: Ctx, findings: list[Finding]) -> list[Finding]:
         """What this agent tried to read and could not, each once. "Nothing found" and "not looked" must never look the same."""
         said = {(f.value.get("what"), f.value.get("reason")) for f in findings if f.claim == "could_not_check"}

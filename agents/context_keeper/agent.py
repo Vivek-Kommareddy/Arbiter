@@ -18,6 +18,9 @@ from core import certified, periods, sqldiff, sqlshape
 from core.platform import Asked
 
 
+OPAQUE = ("other", "notother", "semi", "anti", "like", "notlike")      # conditions that may hold a segment nobody can see in them
+
+
 class ContextKeeper(Agent):
     name, version = "context_keeper", "1"
     question = "What had the person asked for by this turn?"
@@ -44,7 +47,7 @@ class ContextKeeper(Agent):
     def _request(ctx: Ctx, asked: Asked) -> dict:
         word = lambda v: certified.token(str(v).lower().replace(" ", "_")) if v else None  # noqa: E731
         date = lambda v: v if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(v or "")) else None  # noqa: E731
-        value = {"metric": word(ctx.metric()), "window": word(asked.window or ctx.context().window), "window_start": date(asked.window_start), "window_end": date(asked.window_end),
+        value = {"metric": word(ctx.metric()), "window": next((word(w) for w in (asked.window, ctx.context().window) if w and periods.named(w)), None), "window_start": date(asked.window_start), "window_end": date(asked.window_end),
                  "grain": word(asked.grain), "has_segment": bool(asked.segment or ctx.context().segment), "turns_used": asked.turns_used, "changed": asked.changed}
         return {k: v for k, v in value.items() if v is not None}
 
@@ -54,8 +57,10 @@ class ContextKeeper(Agent):
         if not ctx.cfg.get("features.sql_parser", True):
             return None
         shape = sqlshape.read(turn.get("sql"), turn.get("time"), ctx.cfg.get("calendar.timezone", "UTC"), ctx.cfg.get("calendar.fiscal_year_start_month", 1))
-        whole = shape.quality == "exact" and len(shape.values) == 1 and len(shape.values[0]) == 1
-        return shape if whole and not shape.values[0][0].mixed and "filter" not in shape.values[0][0].unknown else None
+        if shape.quality != "exact" or len(shape.values) != 1 or len(shape.values[0]) != 1:
+            return None
+        v = shape.values[0][0]
+        return None if v.mixed or v.loose or "filter" in v.unknown or any(f.op in OPAQUE for f in v.filters) else shape
 
     # -- the segment ---------------------------------------------------------------------
     def _segment(self, ctx: Ctx, asked: Asked, earlier: list[dict], value, followed: bool, ev: list) -> list[Finding]:
@@ -80,7 +85,7 @@ class ContextKeeper(Agent):
         route, shape = ctx.route(), self._read(ctx, before)
         held = list(route.filters.items()) if route else []
         held += [(f.column, v) for f in shape.values[0][0].filters if f.op == "in" and len(f.values) == 1 for v in f.values] if shape else []
-        return next((sqldiff._name(c) for c, v in held if not isinstance(v, (list, tuple, set)) and sqldiff._same(segment, v)), None)
+        return next((sqldiff._name(c) for c, v in held if not isinstance(v, (list, tuple, set)) and sqldiff._same(segment, v) is not False), None)
 
     @staticmethod
     def _certified(ctx: Ctx) -> set[str] | None:

@@ -85,10 +85,9 @@ class Verifier(Agent):
         value = {"factor": factor, "unit": certified.token(unit), "stated": "wrong" if stated else "missing"}
         return Finding(self.name, "unit_or_scale_mismatch", {k: x for k, x in value.items() if x is not None}, ev, 0.88, spent)
 
-    @staticmethod
-    def _second(ctx: Ctx, v: Verified) -> Verified:
-        """The same figure by Arbiter's own query on the certified route. Nothing when the check was that query already."""
-        spec = ctx.spec() if v.route != "metric_view" else None
+    def _second(self, ctx: Ctx, v: Verified) -> Verified:
+        """The same figure by Arbiter's own query on the certified route. Nothing when the check was that query already, or used up the budget."""
+        spec = ctx.spec() if v.route != "metric_view" and v.cost + float(ctx.cfg.get("budget.cost_per_recompute", 0.02)) <= self.limit() else None
         return ctx.recompute(spec) if spec else Verified()
 
     @staticmethod

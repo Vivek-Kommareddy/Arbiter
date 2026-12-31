@@ -39,7 +39,7 @@ class Reconciler(Agent):
             out.append(Finding(self.name, "dual_definition", {"metric": context.metric, "definitions": context.certified_definitions}, ev, 0.9))
         figure = self._figures(ctx)
         if figure and (figure["answer"] is not None or figure["verified"] is not None):
-            purse = _Purse(ctx, float(self._limit()))
+            purse = _Purse(ctx, self.limit())
             if figure["answer"] is not None and not figure["agree"]:
                 out += self._definitions(ctx, figure, purse, ev)
             out += self._routes(ctx, figure, purse, ev)
@@ -48,11 +48,6 @@ class Reconciler(Agent):
         out = out or [Finding(self.name, "skipped", {"reason": "not_applicable"})]       # one definition, one route, nothing declared: nothing to compare
         out[0].cost = spent
         return out
-
-    @staticmethod
-    def _limit() -> float:
-        from agents.friday import agent as friday
-        return friday.charter("reconciler")["max_cost"]
 
     @staticmethod
     def _figures(ctx: Ctx) -> dict | None:
