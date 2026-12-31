@@ -3,17 +3,22 @@
 Agents run as steps in a set order, not as a free conversation. Every step is
 logged, repeatable and easy to stop. `advance` moves one case as far as it can
 go and returns where it stopped; it stops wherever a person is needed.
+
+A step may be cut short at any statement. What it had decided is on record
+(core/intents.py) and the next worker finishes that first; what it had not is
+simply done again. An outage puts the case back in the queue untouched.
 """
 from __future__ import annotations
 
 from agents.base import Ctx
 from agents.steward import agent as steward
 from board.cases import clear_written, last_written, priority, set_state
-from board.schema import active_sub_causes
-from core import approvals, controls, fixes as fixlib, recalls, util
+from board.schema import SUB_CAUSES, active_sub_causes
+from core import approvals, breaker, controls, fixes as fixlib, intents, obs, recalls, util
 from core.config import effective
 from core.log import activity, setting
-from core.platform import asked
+from core.platform import TRANSIENT, LostLease, asked
+from core.store import StoreUnavailable
 from core.review import review, second_look  # noqa: F401  (a person's part of the lifecycle; called as pipeline.review)
 from rules import engine, precedents
 
@@ -21,8 +26,8 @@ ACTOR = "pipeline"
 
 
 def advance(store, cfg, platform, case_id: str, max_steps: int = 12, beat=None, mark: dict | None = None) -> str:
-    """Move a case as far as it can go. `beat` is called before each step: it renews the worker's lease, or raises
-    if the case is no longer this worker's, so a worker that was presumed dead writes nothing more."""
+    """Move a case as far as it can go. `beat` is called before each step: it proves, once in a while, that the lease
+    still holds, or raises if the case is no longer this worker's, so a worker presumed dead writes nothing more."""
     for _ in range(max_steps):
         if beat:
             beat()
@@ -38,7 +43,9 @@ def advance(store, cfg, platform, case_id: str, max_steps: int = 12, beat=None, 
                 mark["seen"] = ""        # stopped with work left: nothing was seen through, so it is queued again
             return case["state"]
         clear_written(case_id)
-        if not step(store, cfg, platform, case):
+        with obs.span(store, case["state"], case_id=case_id):
+            more = step(store, cfg, platform, case)
+        if not more:
             if mark is not None and last_written(case_id):
                 # The step moved the case itself and stopped. The version to record is exactly the one it wrote,
                 # never a later read: a decision that lands right after must still look new.
@@ -48,7 +55,7 @@ def advance(store, cfg, platform, case_id: str, max_steps: int = 12, beat=None, 
 
 
 def _open(store, cfg, platform, case) -> bool:
-    set_state(store, case["case_id"], "enrich", ACTOR)
+    set_state(store, case["case_id"], "enrich", ACTOR, was=case["state"])
     return True
 
 
@@ -62,7 +69,7 @@ def _enrich(store, cfg, platform, case) -> bool:
         more["domain"] = context.domain
     if context.owner:
         more["owner"] = context.owner
-    set_state(store, case["case_id"], "investigate", ACTOR, **more)
+    set_state(store, case["case_id"], "investigate", ACTOR, was=case["state"], **more)
     return True
 
 
@@ -85,11 +92,15 @@ def covering_case(store, case) -> dict | None:
 
 def _investigate(store, cfg, platform, case) -> bool:
     """FRIDAY runs the investigation: it plans, dispatches the agents, checks them and keeps the board."""
+    if case["reopened"]:        # the watch reopened it: from here on, what was drafted before is history
+        failed = [f for f in store.select("fixes", {"case_id": case["case_id"], "state": "confirmed"}) if (f["watch_result"] or {}).get("helped") is False and (f["handed_off_at"] or "") > (case["reopened_at"] or "")]
+        if failed:
+            store.update("cases", {"case_id": case["case_id"]}, {"reopened_at": case["updated_at"], "reopened_by_fix": failed[-1]["fix_id"]})
     from agents.friday import agent as friday
     result = friday.supervise(store, cfg, platform, case)
     known = result["known"]
     more = {"note": f"known pattern: already fixed under {known['case_id']}", "related_cases": [known["case_id"]]} if known else {}
-    set_state(store, case["case_id"], "verdict", ACTOR, **more)
+    set_state(store, case["case_id"], "verdict", ACTOR, was=case["state"], **more)
     return True
 
 
@@ -113,58 +124,78 @@ def _verdict(store, cfg, platform, case) -> bool:
         v = {**v, "needs_review": True, "review_reasons": v["review_reasons"] + ["always_review"]}
     if v["sub_cause"] and v["sub_cause"] not in active_sub_causes(store):      # a cause no admin has approved yet is never acted on alone
         v = {**v, "needs_review": True, "review_reasons": v["review_reasons"] + ["sub_cause_not_approved"]}
-    _write_verdict(store, case, v)
+    vid, issue = _issue(store, case, v)
     board = {f["claim"]: f["value"] for f in findings}
     region, impact = board.get("failure_region") or {}, board.get("impact") or {}
     reach, tier = int(region.get("failed") or 0), int(impact.get("tier") or 0)
     more = {"cause": v["verdict"], "sub_cause": v["sub_cause"], "confidence": v["confidence"], "reach": reach, "impact": tier,
             "priority": priority(v["verdict"], reach, tier, len(case["turn_ids"] or [])),
-            "assets": sorted(set((case["assets"] or []) + (region.get("assets") or [])))}
+            "assets": sorted(set((case["assets"] or []) + (region.get("assets") or []) + [c["asset"] for c in v.get("contributing") or [] if c.get("asset")]))}
     if case["planted"]:
         caught = "answer_incorrect" in board or v["verdict"] in ("ai_wrong", "data_wrong")
-        set_state(store, case["case_id"], "close", ACTOR, note="planted test: " + ("caught" if caught else "MISSED"), **more)
-        activity(store, "auditor", "planted.caught" if caught else "planted.missed", case["case_id"], {"verdict": v["verdict"]})
-        if not caught:
-            approvals.alert(store, "planted_missed", "A planted bad case was not caught. Check the rules and the Verifier.", case["case_id"])
+        set_state(store, case["case_id"], "close", ACTOR, was=case["state"], before=issue, note="planted test: " + ("caught" if caught else "MISSED"),
+                  after=[intents.log("auditor", "planted.caught" if caught else "planted.missed", case["case_id"], {"verdict": v["verdict"]})]
+                  + ([] if caught else [intents.alert("planted_missed", "A planted bad case was not caught. Check the rules and the Verifier.", case["case_id"])]), **more)
         return False
     if v["needs_review"]:
-        asked = [f for f in store.select("fixes", {"case_id": case["case_id"], "type": "follow_up"}) if f["state"] not in ("rejected", "failed", "reverted")]
-        if v["verdict"] == "unresolved" and engine.follow_up_would_decide(findings) and not asked:     # a retried step asks once
-            fu = steward.draft_follow_up(ctx)
-            approvals.submit(store, cfg, platform, fu["fix_id"])
-        set_state(store, case["case_id"], "review", ACTOR, **more)
+        if v["verdict"] == "unresolved" and engine.follow_up_would_decide(findings):
+            asked = [f for f in store.select("fixes", {"case_id": case["case_id"], "type": "follow_up"}) if f["state"] not in ("rejected", "failed", "reverted")]
+            ready = [f for f in asked if f["state"] == "drafted"] or ([] if asked else [steward.draft_follow_up(ctx)])     # a retried step asks once
+            if ready:
+                if issue:       # the desk shows the verdict beside the question
+                    issue = intents.run(store, "verdict.issue", case["case_id"], None, issue) and []
+                approvals.submit(store, cfg, platform, ready[0]["fix_id"])
+        set_state(store, case["case_id"], "review", ACTOR, was=case["state"], before=issue, **more)
         return False
-    set_state(store, case["case_id"], "act", ACTOR, **more)
+    set_state(store, case["case_id"], "act", ACTOR, was=case["state"], before=issue, **more)
     return True
 
 
-def _write_verdict(store, case, v, reviewer=None, outcome=None, reason=None) -> str:
-    for old in store.select("verdicts", {"case_id": case["case_id"]}):
-        if not old["superseded"]:
-            store.update("verdicts", {"verdict_id": old["verdict_id"]}, {"superseded": True})
+def _issue(store, case, v, reviewer=None, outcome=None, reason=None) -> tuple[str, list]:
+    """A verdict as effects: the new row, the older ones closed by name, and the log entry. Returns (verdict_id, effects)."""
+    live = store.select("verdicts", {"case_id": case["case_id"], "superseded": False}, columns=["verdict_id", "verdict", "sub_cause", "confidence", "rule", "reviewer", "created_at"])
+    for old in live:        # the same verdict from an attempt at this very step that was cut short: it is on record already
+        if not reviewer and not old["reviewer"] and old["created_at"] >= case["updated_at"] and all(old[k] == v.get(k) for k in ("verdict", "sub_cause", "confidence", "rule")):
+            return old["verdict_id"], []
     vid = util.new_id("vdt")
-    store.insert("verdicts", {"verdict_id": vid, "case_id": case["case_id"], "verdict": v["verdict"], "sub_cause": v.get("sub_cause"),
-                              "confidence": v["confidence"], "rule": v["rule"], "rules_version": v.get("rules_version"),
-                              "precedents": v.get("precedents") or [], "support": v.get("support") or {}, "reviewer": reviewer,
-                              "review_outcome": outcome, "review_reason": reason, "superseded": False, "created_at": util.iso(),
-                              "reviewed_at": util.iso() if reviewer else None, "contributing": v.get("contributing") or [], "basis": v.get("basis"),
-                              "skipped_review": v.get("needs_review") is False, "review_reasons": v.get("review_reasons") or []})
-    activity(store, reviewer or "rules", "verdict.issued", case["case_id"], {"verdict": v["verdict"], "sub_cause": v.get("sub_cause"), "confidence": v["confidence"], "rule": v["rule"]})
+    row = {"verdict_id": vid, "case_id": case["case_id"], "verdict": v["verdict"], "sub_cause": v.get("sub_cause"),
+           "confidence": v["confidence"], "rule": v["rule"], "rules_version": v.get("rules_version"),
+           "precedents": v.get("precedents") or [], "support": v.get("support") or {}, "reviewer": reviewer,
+           "review_outcome": outcome, "review_reason": reason, "superseded": False, "created_at": util.iso(),
+           "reviewed_at": util.iso() if reviewer else None, "contributing": v.get("contributing") or [], "basis": v.get("basis"),
+           "skipped_review": v.get("needs_review") is False, "review_reasons": v.get("review_reasons") or []}
+    effects = [{"do": "insert", "table": "verdicts", "row": row}]
+    if live:                # by id: finished late, this must not close a verdict a person has given since
+        effects.append({"do": "update", "table": "verdicts", "where": {"verdict_id": ["in", [o["verdict_id"] for o in live]]}, "values": {"superseded": True}})
+    return vid, effects + [intents.log(reviewer or "rules", "verdict.issued", case["case_id"], {"verdict": v["verdict"], "sub_cause": v.get("sub_cause"), "confidence": v["confidence"], "rule": v["rule"]})]
+
+
+def _write_verdict(store, case, v, reviewer=None, outcome=None, reason=None) -> str:
+    intents.replay(store, case["case_id"])       # an earlier try at this decision that was cut short comes first
+    vid, effects = _issue(store, case, v, reviewer, outcome, reason)
+    if effects:
+        intents.run(store, "verdict.issue", case["case_id"], None, effects)
     return vid
 
 
-def current_fixes(store, case_id: str) -> list[dict]:
+def current_fixes(store, case_id: str, case: dict | None = None) -> list[dict]:
     """The fixes this case is working with now. A case reopens because what was sent before did not hold, so
-    everything drafted before the last reopening is history: it neither blocks a new draft nor closes the case."""
-    back = store.select("activity_log", {"action": "case.reopened", "subject": case_id}, order="time desc", limit=1)
-    since = back[0]["time"] if back else ""
+    everything drafted before the last reopening is history: it neither blocks a new draft nor closes the case.
+    So is a fix whose watch found that it did not help, even where the reopening itself was cut short."""
+    since = (case or store.get("cases", case_id) or {}).get("reopened_at") or ""
     return [f for f in store.select("fixes", {"case_id": case_id}, order="created_at asc")
-            if f["type"] not in ("follow_up", "recall_notice") and f["created_at"] >= since]
+            if f["type"] not in ("follow_up", "recall_notice") and f["created_at"] >= since and (f["watch_result"] or {}).get("helped") is not False]
+
+
+def _causes(verdict: dict) -> list[str]:
+    """Every cause the evidence carries, the headline first, each once."""
+    own = verdict.get("sub_cause") or verdict["verdict"]
+    return list(dict.fromkeys([own] + [str(c["cause"]).split(":")[-1] for c in verdict.get("contributing") or [] if c.get("cause")]))
 
 
 def _act(store, cfg, platform, case) -> bool:
     ctx = Ctx(store, cfg, platform, case)
-    fixes = current_fixes(store, case["case_id"])
+    fixes = current_fixes(store, case["case_id"], case)
     live = [f for f in fixes if f["state"] not in ("rejected", "reverted")]
     rolled_back = any(f["state"] == "reverted" for f in fixes) and not [f for f in live if f["type"] not in steward.REPLY_TYPES]
     if rolled_back:
@@ -174,17 +205,25 @@ def _act(store, cfg, platform, case) -> bool:
             if f["state"] in ("drafted", "awaiting_approval"):      # never one that is approved, being sent or sent
                 store.update("fixes", {"fix_id": f["fix_id"], "state": f["state"]}, {"state": "rejected", "reason": "withdrawn: the fix it announced was rolled back"})
         live = []
+    more, after = {}, []
     if not live:
-        drafted = steward.draft(ctx, approvals.current_verdict(store, case["case_id"]), reply_only=(case["note"] or "").startswith("known pattern"))
-        before = approvals.did_not_hold(store, case["case_id"])
-        if before:      # the approver must see that this has been tried
-            sent = before[-1]["handed_off_at"][:10]
-            for f in drafted:
-                if f["type"] not in steward.REPLY_TYPES:
-                    store.update("fixes", {"fix_id": f["fix_id"]}, {"draft": f["draft"] + f"\n\nTried before: {len(before)} earlier fix{'' if len(before) == 1 else 'es'} for this case, the last sent on {sent}, "
-                                                                    "did not hold. The same question failed again afterwards. Check that the earlier change is still in place before approving this one."})
-            activity(store, ACTOR, "fix.did_not_hold", case["case_id"], {"fixes": [f["fix_id"] for f in before], "last_sent": sent})
-    set_state(store, case["case_id"], "prove", ACTOR)
+        verdict = approvals.current_verdict(store, case["case_id"])
+        reply_only = (case["note"] or "").startswith("known pattern")
+        live = steward.draft(ctx, verdict, reply_only=reply_only)       # `verdict` carries every contributing cause: one draft each
+        causes, named = _causes(verdict), {str(f["cause"]).split(":")[-1] for f in live if f.get("cause")}
+        left = [c for c in causes if c not in named] if named else causes[1:]
+        if left and not reply_only:         # never dropped in silence: the approver and the case page see what has no draft
+            more["note"] = "also found, with no fix drafted: " + ", ".join(c.replace("_", " ") for c in left)
+            after = [intents.log(ACTOR, "fix.cause_without_draft", case["case_id"], {"causes": left})]
+    mine = [f for f in live if f["type"] not in steward.REPLY_TYPES and f["state"] == "drafted" and "\n\nTried before: " not in f["draft"]]
+    before = approvals.did_not_hold(store, case["case_id"]) if mine and case["reopened"] else []
+    if before:      # the approver must see that this has been tried
+        sent = before[-1]["handed_off_at"][:10]
+        for f in mine:
+            store.update("fixes", {"fix_id": f["fix_id"]}, {"draft": f["draft"] + f"\n\nTried before: {len(before)} earlier fix{'' if len(before) == 1 else 'es'} for this case, the last sent on {sent}, "
+                                                            "did not hold. The same question failed again afterwards. Check that the earlier change is still in place before approving this one."})
+        after.append(intents.log(ACTOR, "fix.did_not_hold", case["case_id"], {"fixes": [f["fix_id"] for f in before], "last_sent": sent}))
+    set_state(store, case["case_id"], "prove", ACTOR, was=case["state"], after=after, **more)
     return True
 
 
@@ -192,7 +231,7 @@ def _prove(store, cfg, platform, case) -> bool:
     """Prove each behaviour-changing fix, then let the drafts wait at the approval desk."""
     ctx = Ctx(store, cfg, platform, case)
     verdict = approvals.current_verdict(store, case["case_id"])
-    all_fixes = [f for f in current_fixes(store, case["case_id"]) if f["state"] != "reverted"]
+    all_fixes = [f for f in current_fixes(store, case["case_id"], case) if f["state"] != "reverted"]
     primaries = [f for f in all_fixes if f["type"] not in steward.REPLY_TYPES or f["type"] == "explanation"]
     replies = [f for f in all_fixes if f["type"] == "reply"]
     for fix in primaries:
@@ -203,11 +242,12 @@ def _prove(store, cfg, platform, case) -> bool:
             fix = store.get("fixes", fix["fix_id"])
         if fix["state"] == "drafted":
             if approvals.type_policy(cfg, fix["type"]).get("needs_proof") and not fix.get("proof"):
-                fixlib.prove(ctx, fix, verdict)
+                cause = str(fix.get("cause") or "").split(":")[-1]          # with several causes, each fix is proved against its own
+                fixlib.prove(ctx, fix, {**verdict, "sub_cause": cause} if cause in SUB_CAUSES else verdict)
             approvals.submit(store, cfg, platform, fix["fix_id"])
     primaries = [store.get("fixes", f["fix_id"]) for f in primaries]
     if any(f["state"] == "rejected" for f in primaries):
-        set_state(store, case["case_id"], "review", ACTOR, note="a drafted fix was rejected at the approval desk")
+        set_state(store, case["case_id"], "review", ACTOR, was=case["state"], note="a drafted fix was rejected at the approval desk")
         return False
     if all(f["state"] in approvals.DONE for f in primaries):
         for r in replies:
@@ -215,7 +255,7 @@ def _prove(store, cfg, platform, case) -> bool:
                 approvals.submit(store, cfg, platform, r["fix_id"])   # the reply waits until the fix has shipped
         replies = [store.get("fixes", r["fix_id"]) for r in replies]
         if all(r["state"] in approvals.TERMINAL for r in replies):
-            set_state(store, case["case_id"], "close", ACTOR)
+            set_state(store, case["case_id"], "close", ACTOR, was=case["state"])
             return True
     return False   # waiting at the approval desk, or for outbound to be switched on
 
@@ -224,19 +264,31 @@ def _close(store, cfg, platform, case) -> bool:
     if case["planted"]:
         return False
     if case["cause"] in ("ai_wrong", "data_wrong"):
+        settle_notices(store, cfg, platform, case["case_id"])
         recalls.sweep(store, cfg, platform, case)
     # Learn first, then mark the case learned: an attempt that dies in between repeats the learning (which
     # only strengthens what is already recorded) instead of skipping it for good.
-    _learn(store, cfg, platform, case)
-    set_state(store, case["case_id"], "learn", ACTOR, closed_at=case["closed_at"] or util.iso())
+    learned = _learn(store, cfg, platform, case)
+    set_state(store, case["case_id"], "learn", ACTOR, was=case["state"], before=learned, closed_at=case["closed_at"] or util.iso())
     return False
 
 
-def _learn(store, cfg, platform, case) -> None:
-    """The case becomes a precedent, a benchmark item, a memory pattern and a ledger entry."""
+def settle_notices(store, cfg, platform, case_id: str) -> int:
+    """Recall notices that were drafted and never reached the approval desk, because the sweep was cut short."""
+    n = 0
+    for f in store.select("fixes", {"case_id": case_id, "type": "recall_notice", "state": "drafted"}):
+        if not (f["undo"] or {}).get("recall_id") and f["handoff_ref"]:         # the draft carries its recall here until it is linked
+            store.update("fixes", {"fix_id": f["fix_id"], "state": "drafted"}, {"undo": {"recall_id": f["handoff_ref"]}, "handoff_ref": None})
+        approvals.submit(store, cfg, platform, f["fix_id"])
+        n += 1
+    return n
+
+
+def _learn(store, cfg, platform, case) -> list[dict]:
+    """The case becomes a precedent, a benchmark item, a memory pattern and a ledger entry. Returns the log entry as an effect."""
     verdict = approvals.current_verdict(store, case["case_id"])
     if not verdict:
-        return
+        return []
     shipped = [f for f in store.select("fixes", {"case_id": case["case_id"]}) if f["state"] in approvals.DONE and f["type"] not in ("reply", "follow_up")]
     decision = "; ".join(f"{f['type'].replace('_', ' ')} → {f['target']}" for f in shipped) or "no fix shipped"
     precedents.record(store, case, verdict, decision)
@@ -246,14 +298,21 @@ def _learn(store, cfg, platform, case) -> None:
             turn = store.get("turns", case["turn_id"])
             if turn:
                 benchmark.add(store, asked(store, platform, turn).question, f["value"]["verified_value"], "correction", case["assets"])
-    activity(store, "librarian", "case.learned", case["case_id"], {"verdict": verdict["verdict"], "decision": decision})
+    return [intents.log("librarian", "case.learned", case["case_id"], {"verdict": verdict["verdict"], "decision": decision})]
 
 
 STEPS = {"open": _open, "enrich": _enrich, "investigate": _investigate, "verdict": _verdict, "act": _act, "prove": _prove, "close": _close}
 
 
+# Which dependency each platform call needs. Sending is not here: a send that failed is settled at the approval desk.
+NEEDS = {"ask": "genie_one", "verify": "verifier", "recompute": "verifier", "value_as_of": "verifier", "certified_route": "ontology", "definitions": "ontology",
+         "describe": "ontology", "resolve": "ontology", "complete": "models", "investigate": "genie_code", "join_max_rows": "table_health", "asset_health": "table_health",
+         "history": "table_health", "lineage": "table_health", "visibility": "table_health"}
+
+
 class Held:
-    """The platform as seen by the worker holding a case: every call first checks the case is still its own.
+    """The platform as seen by the worker holding a case: every call first checks the case is still its own, and that
+    what it is about to call is not being left alone (core/breaker.py).
 
     One step can make many slow calls (a proof asks Genie a hundred times). Checking only between steps let a
     step outlast its lease, a second worker start the same step, and the first one write over it."""
@@ -266,10 +325,33 @@ class Held:
         target = getattr(self._platform, name)
         if not callable(target) or name.startswith("_"):
             return target
+        needs = NEEDS.get(name)
 
         def call(*args, **kwargs):
             self._beat()
-            return target(*args, **kwargs)
+            if needs is None:
+                return target(*args, **kwargs)
+            if not breaker.allow(needs):
+                raise breaker.Open(needs)
+            told = breaker.recorded(needs)              # an adapter that reports its own calls is not counted twice
+            try:
+                out = target(*args, **kwargs)
+            except StoreUnavailable:
+                raise                                   # Arbiter's own tables, not the dependency
+            except TRANSIENT as exc:
+                if breaker.recorded(needs) == told:
+                    breaker.record(needs, False)
+                exc.dependency = getattr(exc, "dependency", None) or needs
+                raise
+            except LostLease:
+                raise
+            except Exception:
+                if breaker.recorded(needs) == told:
+                    breaker.record(needs, True)         # it answered, with an error
+                raise
+            if breaker.recorded(needs) == told:
+                breaker.record(needs, True)
+            return out
         return call
 
     def __setattr__(self, name, value):
@@ -278,9 +360,12 @@ class Held:
 
 def _handle(store, cfg, platform, item) -> tuple[str, str]:
     from core import queue
+    breaker.use(store, cfg)
     beat = queue.heartbeat(store, cfg, item)
+    beat(True)
+    intents.replay(store, item["subject"])       # finish what an attempt that was cut short had decided
     mark: dict = {}
-    state = advance(store, cfg, Held(platform, beat), item["subject"], beat=lambda: beat(True), mark=mark)
+    state = advance(store, cfg, Held(platform, beat), item["subject"], beat=beat, mark=mark)
     beat(True)                                   # still ours: what is recorded below is this worker's own work
     return state, mark.get("seen") or ""
 
@@ -303,26 +388,49 @@ def carry_on(store, cfg, platform, case_id: str) -> str:
         return case["state"]            # a worker holds it and will see the change
     started, before = time.time(), store.my_statements()
     try:
-        state, seen = _handle(store, effective(cfg, store), platform, item)
+        with obs.attempt(store, item):
+            state, seen = _handle(store, effective(cfg, store), platform, item)
         queue.complete(store, item, state, seen, started, store.my_statements() - before)
         return state
-    except queue.LostLease:
+    except LostLease:
+        return store.get("cases", case_id)["state"]
+    except TRANSIENT as exc:            # the decision is on record; the case waits for what did not answer
+        queue.postpone(store, cfg, item, exc, started)
         return store.get("cases", case_id)["state"]
     except Exception as exc:
-        queue.fail(store, cfg, item, type(exc).__name__, started)
+        queue.fail(store, cfg, item, type(exc).__name__, started, ref=obs.failure(exc))
         raise
 
 
-def run(store, cfg, platform, limit: int = 200, workers: int | None = None) -> dict:
-    """Work every case that can move, most important first, through the queue (core/queue.py)."""
+def run(store, cfg, platform, limit: int = 200, workers: int | None = None, seconds: float | None = None) -> dict:
+    """Work every case that can move, most important first, through the queue (core/queue.py).
+
+    `seconds` is how long this run may go on taking new cases. What comes before the queue is tried and, if it
+    fails, reported and left for the next run: a fix that cannot be sent must not keep every case waiting."""
     from core import queue
     cfg = effective(cfg, store)
-    approvals.release_held(store, cfg, platform)
-    queued = queue.fill(store, STEPS)
+    breaker.use(store, cfg)
+    trouble: dict[str, str] = {}
+
+    def part(name, call, otherwise=0):
+        try:
+            return call()
+        except Exception as exc:
+            trouble[name] = obs.failure(exc)
+            return otherwise
+
+    part("intents", lambda: intents.replay(store, older_than_minutes=5))
+    before = set(trouble)
+    part("release", lambda: approvals.release_held(store, cfg, platform))
+    if set(trouble) - before:           # one fix stopped the round: give each of the others its own chance
+        for fix in part("release_list", lambda: store.select("fixes", {"state": "approved"}, columns=["fix_id"]), []):
+            part("release", lambda f=fix: approvals.handoff(store, cfg, platform, f["fix_id"]))
+    part("waiting", lambda: queue.release_ready(store))
+    queued = part("fill", lambda: queue.fill(store, STEPS))
 
     def handle(item):
         return _handle(store, cfg, platform, item)
 
-    out = queue.drain(store, cfg, platform, handle, workers or int(cfg.get("queue.workers", 1)), limit)
-    activity(store, ACTOR, "pipeline.run", "", {**out, "queued": queued})
-    return out
+    out = queue.drain(store, cfg, platform, handle, workers or int(cfg.get("queue.workers", 1)), limit, seconds)
+    part("log", lambda: activity(store, ACTOR, "pipeline.run", "", {**out, "queued": queued, **({"trouble": trouble} if trouble else {})}))
+    return {**out, "trouble": len(trouble)} if trouble else out

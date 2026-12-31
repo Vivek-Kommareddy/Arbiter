@@ -1,0 +1,217 @@
+"""What the reliability tests share: a store that fails on command, a platform that goes away on command, a clock
+that only moves when it is told to, and one played month in a file that each trial starts from.
+
+A store fault is one of:
+  blip     one statement fails once. Arbiter's store tries again and nobody should notice.
+  burst    one call fails for good: every try of it.
+  outage   nothing answers from that statement until the job that was running has given up.
+Each with the statement not applied (`before`) or applied with its reply lost (`after`)."""
+from __future__ import annotations
+
+import collections
+import json
+import os
+import random
+import sqlite3
+from contextlib import contextmanager
+from datetime import timedelta
+
+from core import approvals, breaker, controls, health, pipeline, queue, reconcile, util
+from core.config import Config, effective
+from core.platform import Unavailable, get_platform
+from core.store import SqliteStore, StoreUnavailable
+
+DEEP = os.environ.get("ARBITER_DEEP") == "1"
+BASE = Config.load()
+SCENARIOS = None        # filled by `scenarios`
+
+
+class Faulty(SqliteStore):
+    """A SQLite store whose statements fail where a trial says so."""
+    WAITS = (0.0, 0.0)
+
+    def __init__(self, path=":memory:"):
+        super().__init__(path)
+        self.writes, self.reads, self.at, self.kind, self.mode = 0, 0, set(), "burst", "before"
+        self.left, self.down, self.armed, self.hit = 0, False, False, []
+        self.rate, self.rng = 0.0, random.Random(0)
+
+    def arm(self, at, kind, mode):
+        self.at, self.kind, self.mode, self.armed, self.writes, self.reads = set(at), kind, mode, True, 0, 0
+
+    def _run(self, sql, params):
+        if not self.armed:
+            return super()._run(sql, params)
+        write = not sql.lstrip()[:8].upper().startswith(("SELECT", "PRAGMA"))
+        self.writes, self.reads = self.writes + write, self.reads + (not write)
+        fail, first = self.down or self.left > 0, False
+        if self.left:
+            self.left -= 1
+        if write and self.writes in self.at:
+            fail = first = True
+            self.hit.append(" ".join(sql.split()[:4]))
+            self.left, self.down = (self.TRIES - 1 if self.kind == "burst" else 0), self.kind == "outage"
+        if self.rate and not fail and self.rng.random() < self.rate:
+            fail = first = True
+        if fail:
+            landed = write and first and (self.mode == "after" if not self.rate else self.rng.random() < 0.5)
+            if landed:
+                super()._run(sql, params)
+            raise StoreUnavailable("injected", maybe_applied=write)
+        return super()._run(sql, params)
+
+
+def copy_of(path) -> Faulty:
+    s, src = Faulty(), sqlite3.connect(str(path))
+    src.backup(s._db)
+    src.close()
+    s._db.commit()
+    return s
+
+
+@contextmanager
+def clock():
+    """Simulated time, put back afterwards. Waiting for the store costs none."""
+    before, pause = util._CLOCK_OFFSET, queue._pause
+    queue._pause = lambda s: None
+    try:
+        yield
+    finally:
+        util._CLOCK_OFFSET, queue._pause = before, pause
+        breaker.forget()
+
+
+def later(minutes: float) -> None:
+    util._CLOCK_OFFSET = (util._CLOCK_OFFSET or timedelta()) + timedelta(minutes=minutes)
+
+
+class Down:
+    """The platform with some calls failing. `down(name)` says whether a call fails now."""
+
+    def __init__(self, platform, down):
+        self.__dict__.update(_platform=platform, _down=down, calls=collections.Counter(), failed=collections.Counter())
+
+    def __getattr__(self, name):
+        target = getattr(self._platform, name)
+        if not callable(target) or name.startswith("_"):
+            return target
+
+        def call(*a, **k):
+            self.calls[name] += 1
+            if self._down(name):
+                self.failed[name] += 1
+                raise Unavailable("injected")
+            if name == "ask":
+                self._platform._runs = 0        # the simulated answer varies with the number of the call: fix it, so a repeated step reads the same
+            return target(*a, **k)
+        return call
+
+    def __setattr__(self, name, value):
+        setattr(self._platform, name, value)
+
+
+def platform_for(store, down=lambda name: False) -> Down:
+    return Down(get_platform(effective(BASE, store), store), down)
+
+
+def one_case(store, expected: dict, scenario: str) -> str:
+    """Keep one case of a scenario and nothing else on the board."""
+    keep = next(c["case_id"] for c in store.select("cases", order="opened_at asc") if (expected.get(c["turn_id"]) or {}).get("scenario") == scenario)
+    store.delete("cases", {"case_id": ("!=", keep)})
+    store.delete("clusters", {"case_id": ("!=", keep)})
+    return keep
+
+
+def people(store, platform, tries: list) -> None:
+    """A reviewer and an approver who do whatever waits for them, and try again next time if it did not go through."""
+    def attempt(call, *a, **k):
+        try:
+            call(*a, **k)
+        except Exception as exc:
+            tries.append(type(exc).__name__)
+        store.down = False
+    for f in store.select("fixes", {"state": "awaiting_approval"}):
+        attempt(approvals.decide, store, BASE, platform, f["fix_id"], "approver@example.invalid", "approved", "Proof reviewed and the draft is correct.")
+    for f in store.select("fixes", {"state": "failed", "handoff_ref": "interrupted"}):      # a person looks at the target, then settles it
+        if f["fix_id"] not in platform.delivered:
+            attempt(approvals.retry_handoff, store, BASE, platform, f["fix_id"], "approver@example.invalid")
+        else:
+            attempt(store.update, "fixes", {"fix_id": f["fix_id"]}, {"state": "watching" if f["type"] in approvals.PROVABLE else "handed_off", "handed_off_at": util.iso()})
+    for c in store.select("cases", {"state": "review"}):
+        attempt(pipeline.review, store, BASE, platform, c["case_id"], "reviewer@example.invalid", "confirmed", "Reviewed and the verdict is right.")
+    for w in store.select("work", {"state": "dead"}):
+        attempt(queue.retry, store, w["work_id"], "admin@example.invalid")
+
+
+def drive(store, platform, rounds=16, minutes=16, reconciling=True) -> dict:
+    """The jobs and the people, round after round, until nothing changes any more."""
+    out = {"sent": collections.Counter(), "people": [], "jobs": [], "dead": set(), "rounds": 0}
+    send = platform._platform.send
+    platform.__dict__["delivered"] = out["sent"]
+
+    def counted(fix, case):
+        ref = send(fix, case)
+        out["sent"][fix["fix_id"]] += 1
+        return ref
+    platform._platform.send = counted
+    quiet = 0
+    try:
+        for n in range(rounds):
+            for job in (lambda: pipeline.run(store, BASE, platform), lambda: reconcile.run(store, BASE, platform) if reconciling and n % 2 else None):
+                try:
+                    job()
+                except Exception as exc:
+                    out["jobs"].append(type(exc).__name__)
+                store.down = False              # the job is over: the next one finds a store that answers
+            armed, store.armed = store.armed, False
+            out["dead"] |= {w["subject"] for w in store.select("work", {"state": "dead"})}
+            idle = all(c["state"] == "learn" for c in store.select("cases")) and not store.count("fixes", {"state": ("in", ["awaiting_approval", "approved", "sending", "failed", "drafted"])}) \
+                and not store.count("work", {"state": ("in", ["queued", "leased"])})
+            store.armed = armed
+            quiet = quiet + 1 if idle else 0
+            out["rounds"] = n + 1
+            if quiet > 2:
+                break
+            people(store, platform, out["people"])
+            later(minutes)
+        store.armed = store.down = False
+        store.left = 0
+        if reconciling:
+            later(45)
+            reconcile.run(store, BASE, platform)
+            pipeline.run(store, BASE, platform)
+    finally:
+        platform._platform.send = send
+        store.armed = store.down = False
+        store.left = 0
+    return out
+
+
+def state(store, sent) -> dict:
+    """Everything that matters at the end, without ids and times. Rows that only say a step was tried again are left
+    out: attempts, retries, spans, the messages and findings of an attempt that was cut short, and what was spent on it."""
+    count = lambda xs: dict(sorted(collections.Counter(xs).items()))  # noqa: E731
+    fixes = {f["fix_id"]: f for f in store.select("fixes")}
+    return {
+        "cases": count(f"{c['state']}|{c['cause']}|{c['sub_cause']}|{c['reopened']}|{len(c['turn_ids'] or [])}" for c in store.select("cases")),
+        "verdicts": count(f"{v['verdict']}|{v['sub_cause']}|{v['rule']}|{v['reviewer']}|{v['review_outcome']}|{v['superseded']}" for v in store.select("verdicts")),
+        "fixes": count(f"{f['type']}|{f['state']}|{(f['proof'] or {}).get('status')}" for f in fixes.values()),
+        "sent": count(f"{fixes[i]['type'] if i in fixes else 'gone'}|{n}" for i, n in sent.items()),
+        "approvals": count(f"{fixes[a['fix_id']]['type'] if a['fix_id'] in fixes else 'gone'}|{a['decision']}" for a in store.select("approvals")),
+        "recalls": count(f"{r['state']}|{r['impact_tier']}" for r in store.select("recalls")),
+        "clusters": count(str(c["open"]) for c in store.select("clusters")),
+        "precedents": count(f"{p['verdict']}|{p['state']}" for p in store.select("precedents")),
+        "benchmark": store.count("benchmark"), "memory": store.count("memory"),
+        "alerts": count(a["kind"] for a in store.select("alerts")),
+        "open_steps": store.count("intents", {"state": "open"}),
+        "work": count(w["state"] for w in store.select("work")),
+        "strikes": sum(h["strikes"] or 0 for h in store.select("agent_health")) + store.count("guard_events", {"rule": "crashed"}),
+        "log": count(a["action"] for a in store.select("activity_log") if a["action"] in LOGGED),
+    }
+
+
+LOGGED = {"case.opened", "case.state", "verdict.issued", "fix.approved", "fix.handed_off", "fix.sent", "case.learned", "verdict.confirmed", "case.reopened", "case.joined"}
+
+
+def differences(clean: dict, seen: dict) -> dict:
+    return {k: (clean[k], seen[k]) for k in clean if clean[k] != seen[k]}

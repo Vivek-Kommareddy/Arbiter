@@ -1,19 +1,212 @@
 """Leave a dependency alone for a while once it keeps failing (settings `breaker.*`).
 
-NOT BUILT YET: every breaker is closed, so every call goes through as it does today.
+An outage delays work. It must not use up a case's attempts, flood the desk with alerts, or meet a struggling service
+with more load. So each dependency has a breaker:
+
+  closed     calls go through. This many failures in a row (`breaker.failures`) open it.
+  open       nobody calls. Work that needs the dependency waits in the queue and keeps its attempts.
+  half_open  the pause is over: one caller is let through as a test. If that call works the breaker closes and the
+             waiting work is released. If it fails the pause doubles, up to `breaker.max_open_seconds`.
+
+The state is one row per dependency in `breakers`, so every worker in every job sees the same outage and it raises one
+alert, however many cases it touches. Failures before the breaker opens are counted in memory: a call that works
+costs no statement. When the store itself does not answer, the breakers live in memory until it does.
 """
 from __future__ import annotations
 
+import threading
+import time
+from datetime import timedelta
+
+from core import util
+from core.platform import TRANSIENT, Unavailable
+
+DEPENDENCIES = {"genie_one": "Genie One", "verifier": "the independent checker", "models": "the model endpoints", "ontology": "the ontology",
+                "genie_code": "Genie Code", "table_health": "table health and lineage", "warehouse": "the SQL warehouse"}
+REFRESH = 5.0               # seconds a process may go on using the state it last read from the store
+PROBE_MINUTES = 15          # a test call that has not come back by then is given up, and another may be made
+SAME_OUTAGE_MINUTES = 30    # a dependency that fails again this soon after it recovered is still the same outage
+
+
+class Open(Unavailable):
+    """The call was not made, because its dependency is being left alone. Nothing was sent and nothing was learned."""
+    not_called = True
+
+    def __init__(self, dependency: str):
+        super().__init__(f"{dependency} is being left alone")
+        self.dependency = dependency
+
+
+class _Book:
+    """What one process knows about the breakers of one store."""
+
+    def __init__(self, store):
+        self.store, self.lock = store, threading.RLock()
+        self.rows: dict[str, dict] = {}
+        self.fails: dict[str, int] = {}
+        self.read_at = -REFRESH
+        self.failures, self.open_seconds, self.max_open_seconds = 5, 60.0, 900.0
+
+    def read(self, fresh: bool = False) -> dict[str, dict]:
+        with self.lock:
+            if fresh or time.monotonic() - self.read_at >= REFRESH:
+                try:
+                    self.rows = {r["dependency"]: r for r in self.store.select("breakers")}
+                except TRANSIENT:
+                    pass                    # keep what is known
+                self.read_at = time.monotonic()
+            return self.rows
+
+    def state(self, dep: str) -> str:
+        return (self.read().get(dep) or {}).get("state") or "closed"
+
+
+_here = threading.local()       # the store this thread works with, and the test calls it is making
+_last: _Book | None = None
+
+
+def use(store, cfg=None) -> None:
+    """Say which store this thread's breakers live in. The job and the pipeline call it; nobody else needs to."""
+    global _last
+    _last = _here.book = _of(store)
+    if cfg is not None:
+        b = _here.book
+        b.failures = int(cfg.get("breaker.failures", 5))
+        b.open_seconds, b.max_open_seconds = float(cfg.get("breaker.open_seconds", 60)), float(cfg.get("breaker.max_open_seconds", 900))
+
+
+def _of(store) -> _Book:
+    if "_breakers" not in store.__dict__:
+        store.__dict__["_breakers"] = _Book(store)
+    return store.__dict__["_breakers"]
+
+
+def _book() -> _Book | None:
+    return getattr(_here, "book", None) or _last
+
+
+def _probes() -> dict:
+    if not hasattr(_here, "probes"):
+        _here.probes = {}
+    return _here.probes
+
 
 def allow(dependency: str) -> bool:
-    """May this dependency be called now?"""
-    return True
+    """May this dependency be called now? While it is out, True means "you are the test call": say how it went."""
+    book = _book()
+    if book is None or book.state(dependency) == "closed" or (id(book), dependency) in _probes():
+        return True
+    row = book.rows[dependency]
+    if row["open_until"] and row["open_until"] > util.iso():
+        return False
+    token = util.new_id("probe")
+    try:        # of all the workers that see the pause end, one gets to try
+        won = book.store.claim("breakers", {"dependency": dependency, "state": ("in", ["open", "half_open"]), "open_until": ("<=", util.iso())},
+                               {"state": "half_open", "open_until": util.iso(util.now() + timedelta(minutes=PROBE_MINUTES))} | {"reason": token}, "reason")
+    except TRANSIENT:
+        return False
+    book.read(fresh=True)
+    if won:
+        _probes()[(id(book), dependency)] = token
+    return won or book.state(dependency) == "closed"
 
 
 def record(dependency: str, ok: bool) -> None:
-    """Tell the breaker how a call went."""
+    """Tell the breaker how a call went. `ok` means it answered, whatever the answer was."""
+    book = _book()
+    seen = _counts()
+    seen[dependency] = seen.get(dependency, 0) + 1
+    if book is None:
+        return
+    probing = _probes().pop((id(book), dependency), None)
+    try:
+        if ok:
+            book.fails[dependency] = 0
+            if probing:
+                _close(book, dependency, probing)
+        elif probing:
+            _reopen(book, dependency, probing)
+        elif book.state(dependency) == "closed":
+            with book.lock:
+                n = book.fails[dependency] = book.fails.get(dependency, 0) + 1
+            if n >= book.failures:
+                _open(book, dependency, n)
+    except TRANSIENT:
+        pass        # the store is away too: the next call finds out again
+
+
+def _counts() -> dict:
+    if not hasattr(_here, "counts"):
+        _here.counts = {}
+    return _here.counts
+
+
+def recorded(dependency: str) -> int:
+    """How often this thread has reported on a dependency, so that an outer layer does not count one call twice."""
+    return _counts().get(dependency, 0)
+
+
+def _until(book, failures: int) -> str:
+    seconds = min(book.max_open_seconds, book.open_seconds * 2 ** min(20, max(0, failures - book.failures)))
+    return util.iso(util.now() + timedelta(seconds=seconds))
+
+
+def _open(book, dep: str, failures: int) -> None:
+    from core import approvals
+    from core.log import activity
+    store = book.store
+    before = store.get("breakers", dep)
+    if before is None:
+        store.insert_absent("breakers", [{"dependency": dep, "state": "closed", "failures": 0, "changed_at": None, "reason": None}])
+    won = store.claim("breakers", {"dependency": dep, "state": "closed"},
+                      {"state": "open", "failures": failures, "open_until": _until(book, failures), "changed_at": util.iso(), "reason": util.new_id("open")}, "reason")
+    book.read(fresh=True)
+    if not won:
+        return          # another worker noticed first and has said so
+    same = before is not None and before["changed_at"] and before["changed_at"] > util.ago(minutes=SAME_OUTAGE_MINUTES)
+    activity(store, "breaker", "breaker.opened", dep, {"failures": failures, "same_outage": bool(same)})
+    if not same:
+        approvals.alert(store, "dependency_down", f"No answer from {DEPENDENCIES.get(dep, dep.replace('_', ' '))}. Work that needs it waits and goes on by itself "
+                                                  "when it answers again. No case is set aside and no attempt is used.", dep)
+
+
+def _reopen(book, dep: str, token: str) -> None:
+    failures = int((book.rows.get(dep) or {}).get("failures") or book.failures) + 1
+    book.store.update("breakers", {"dependency": dep, "reason": token}, {"state": "open", "failures": failures, "open_until": _until(book, failures)})
+    book.read(fresh=True)
+
+
+def _close(book, dep: str, token: str) -> None:
+    from core import queue
+    from core.log import activity
+    since = (book.rows.get(dep) or {}).get("changed_at")
+    won = book.store.claim("breakers", {"dependency": dep, "reason": token, "state": "half_open"},
+                           {"state": "closed", "failures": 0, "open_until": None, "changed_at": util.iso(), "reason": util.new_id("closed")}, "reason")
+    book.read(fresh=True)
+    if won:
+        minutes = round((util.now() - util.parse_ts(since)).total_seconds() / 60, 1) if since else None
+        activity(book.store, "breaker", "breaker.closed", dep, {"minutes": minutes, "released": queue.release(book.store, dep)})
 
 
 def status(store) -> dict:
     """Dependencies that are not closed, each with its state. Empty: none."""
-    return {}
+    now = util.iso()
+    return {d: {"state": r["state"], "since": r["changed_at"], "failures": r["failures"], "next_try": r["open_until"], "due": (r["open_until"] or "") <= now}
+            for d, r in sorted(_of(store).read().items()) if r["state"] != "closed"}
+
+
+def reset(store, by: str) -> int:
+    """Close every breaker, for example after a restore: what was down then says nothing about now."""
+    n = store.count("breakers", {"state": ("!=", "closed")})
+    if n:
+        store.update("breakers", {"state": ("!=", "closed")}, {"state": "closed", "failures": 0, "open_until": None, "changed_at": util.iso(), "reason": f"reset {by}"[:60]})
+    _of(store).read(fresh=True)
+    return n
+
+
+def forget() -> None:
+    """Let go of the store this thread was working with. The next `use` starts afresh."""
+    global _last
+    _last = None
+    for name in ("book", "probes", "counts"):
+        _here.__dict__.pop(name, None)

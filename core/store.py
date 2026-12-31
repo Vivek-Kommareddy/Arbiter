@@ -25,7 +25,7 @@ _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _PART = r"(?:[A-Za-z_][A-Za-z0-9_]*|`[A-Za-z0-9_][A-Za-z0-9_\- ]*`)"
 _LOCATION = re.compile(rf"^{_PART}(?:\.{_PART}){{0,2}}$")
 _mine = threading.local()
-_OPS = {"=", "!=", "<", "<=", ">", ">=", "in", "like"}
+_OPS = {"=", "!=", "<", "<=", ">", ">=", "in", "due", "like"}
 
 
 class StoreError(RuntimeError):
@@ -58,8 +58,10 @@ def conflict(exc: Exception) -> bool:
 
 
 def _lost_connection(exc: Exception) -> bool:
+    """Whether the connection failed, not the statement. The SQL connector's own connection errors all derive from
+    its OperationalError; a statement the warehouse refused (no such table, no permission) does not."""
     text = f"{type(exc).__name__} {exc}".lower()
-    return any(m in text for m in _LOST)
+    return isinstance(exc, (TimeoutError, ConnectionError)) or any(c.__name__ == "OperationalError" for c in type(exc).__mro__) or any(m in text for m in _LOST)
 
 
 def _reply_lost(exc: Exception) -> bool:
@@ -93,7 +95,33 @@ class Store:
 
     # -- backend hooks --------------------------------------------------------
     def _run(self, sql: str, params: list) -> list[dict]:
+        """Send one statement, once. A connection that failed is raised as StoreUnavailable, a lost race as WriteConflict."""
         raise NotImplementedError
+
+    TRIES = 3
+    WAITS = (0.1, 0.6)      # seconds before the second and the third try, each stretched by up to its own length
+
+    def _again(self, send):
+        """Run `send(try number)` until it goes through. A short break is waited out here and nobody notices it.
+
+        Every statement sent this way gives the same result when it is applied twice, so a write whose reply was
+        lost is simply sent again. What outlasts the tries is raised, and the queue takes over from there."""
+        lost = False
+        for n in range(self.TRIES):
+            try:
+                return send(n)
+            except WriteConflict:
+                if n == self.TRIES - 1:
+                    raise
+            except (StoreUnavailable, TimeoutError, ConnectionError) as exc:
+                lost = lost or _reply_lost(exc)
+                if n == self.TRIES - 1:
+                    raise StoreUnavailable(str(exc) if isinstance(exc, StoreUnavailable) else type(exc).__name__, maybe_applied=lost) from exc
+            wait = self.WAITS[min(n, len(self.WAITS) - 1)]
+            time.sleep(wait * (1 + random.random()))
+
+    def _ask(self, sql: str, params: list | None = None) -> list[dict]:
+        return self._again(lambda _: self._run(sql, params or []))
 
     def _table(self, table: str) -> str:
         return table
@@ -152,6 +180,9 @@ class Store:
                     params.append(self._enc(cols[col], v))
                     marks.append(self._ph(len(params) - 1))
                 parts.append(f"{col} IN ({', '.join(marks)})")
+            elif op == "due":           # not set, or in the past
+                params.append(self._enc(cols[col], val))
+                parts.append(f"({col} IS NULL OR {col} <= {self._ph(len(params) - 1)})")
             else:
                 params.append(self._enc(cols[col], val))
                 parts.append(f"{col} {op.upper() if op == 'like' else op} {self._ph(len(params) - 1)}")
@@ -209,7 +240,9 @@ class Store:
                     params.append(self._enc(cols[c], r.get(c)))
                     marks.append(self._ph(len(params) - 1))
                 groups.append("(" + ", ".join(marks) + ")")
-            self._run(f"INSERT INTO {self._table(table)} ({', '.join(names)}) VALUES {', '.join(groups)}", params)
+            sql, batch = f"INSERT INTO {self._table(table)} ({', '.join(names)}) VALUES {', '.join(groups)}", rows[start:start + step]
+            # Sent again only as insert-if-absent: the first try may have landed with its reply lost.
+            self._again(lambda n: self._insert_absent(table, names, TABLES[table]["key"], batch) if n else self._run(sql, params))
         return len(rows)
 
     def insert_absent(self, table: str, rows: list[dict]) -> None:
@@ -222,7 +255,7 @@ class Store:
         names = list(cols)
         step = max(1, min(200, self.max_params // len(names)))
         for start in range(0, len(rows), step):
-            self._insert_absent(table, names, key, rows[start:start + step])
+            self._again(lambda _: self._insert_absent(table, names, key, rows[start:start + step]))
 
     def _insert_absent(self, table, names, key, rows) -> int | None:
         cols, params, groups = TABLES[table]["columns"], [], []
@@ -238,7 +271,7 @@ class Store:
         if TABLES[table]["columns"].get(column) not in ("int", "float"):
             raise StoreError(f"{table}.{column} is not a number")
         params: list = []
-        rows = self._run(f"SELECT SUM({column}) AS n FROM {self._table(table)}" + self._where(table, where, params), params)
+        rows = self._ask(f"SELECT SUM({column}) AS n FROM {self._table(table)}" + self._where(table, where, params), params)
         return float(rows[0]["n"] or 0)
 
     def select(self, table: str, where: dict | None = None, order: str | None = None,
@@ -262,7 +295,7 @@ class Store:
             sql += f" LIMIT {int(limit)}"
         if offset:
             sql += f" OFFSET {int(offset)}"
-        return [{c: self._dec(cols[c], r.get(c)) for c in names} for r in self._run(sql, params)]
+        return [{c: self._dec(cols[c], r.get(c)) for c in names} for r in self._ask(sql, params)]
 
     def _select_split(self, table, where, col, order, limit, names, offset) -> list[dict]:
         """A long IN list is read in pieces, then ordered and cut here: no statement outgrows its parameter limit."""
@@ -302,10 +335,14 @@ class Store:
 
     def count(self, table: str, where: dict | None = None) -> int:
         params: list = []
-        rows = self._run(f"SELECT COUNT(*) AS n FROM {self._table(table)}" + self._where(table, where, params), params)
+        rows = self._ask(f"SELECT COUNT(*) AS n FROM {self._table(table)}" + self._where(table, where, params), params)
         return int(rows[0]["n"])
 
-    def update(self, table: str, where: dict, values: dict) -> None:
+    def update(self, table: str, where: dict, values: dict) -> int | None:
+        """Set `values` on the rows that match. Returns how many matched, or None when the backend does not say.
+
+        A count of 0 is not proof that nothing was written: the first try may have landed with its reply lost, and
+        the rows no longer match. Read the row back where that matters."""
         self._touched(table)
         if TABLES[table].get("append_only"):
             raise StoreError(f"{table} is append-only")
@@ -317,7 +354,8 @@ class Store:
                 raise StoreError(f"{table} has no column {c}")
             params.append(self._enc(cols[c], v))
             sets.append(f"{c} = {self._ph(len(params) - 1)}")
-        self._run(f"UPDATE {self._table(table)} SET {', '.join(sets)}" + self._where(table, where, params), params)
+        sql = f"UPDATE {self._table(table)} SET {', '.join(sets)}" + self._where(table, where, params)
+        return self._again(lambda _: self._write(sql, params))
 
     def _write(self, sql: str, params: list) -> int | None:
         """Send one write and say how many rows it changed; None when the backend does not tell."""
@@ -362,7 +400,12 @@ class Store:
             except Exception as exc:
                 if not _reply_lost(exc):
                     raise
-                changed = None
+                # The token says whether it landed. If it did not, and the row still waits, the claim is made again.
+                if self.count(table, {token_column: token}):
+                    return True
+                if attempt == tries - 1 or not self.count(table, where):
+                    return False
+                continue
             return changed > 0 if changed is not None else self.count(table, {token_column: token}) > 0
         return False
 
@@ -410,13 +453,21 @@ class Store:
             self.update(table, {key: row[key]}, {k: v for k, v in row.items() if k != key})
 
     def upsert_many(self, table: str, rows: list[dict]) -> int:
-        """Replace many whole rows in three statements, however many rows there are."""
-        key, rows = TABLES[table]["key"], list(rows)
-        if not rows:
-            return 0
-        latest = {r[key]: r for r in rows}
-        self.delete(table, {key: ("in", list(latest))})
-        return self.insert(table, list(latest.values()))
+        """Replace many whole rows, a batch in one statement: a row is never deleted without its replacement."""
+        self._touched(table)
+        if TABLES[table].get("append_only"):
+            raise StoreError(f"{table} is append-only")
+        cols, key = TABLES[table]["columns"], TABLES[table]["key"]
+        names, latest = list(cols), list({r[key]: r for r in rows}.values())
+        step = max(1, min(200, self.max_params // len(names)))
+        for start in range(0, len(latest), step):
+            params, groups = [], []
+            for r in latest[start:start + step]:
+                params += [self._enc(cols[c], r.get(c)) for c in names]
+                groups.append("(" + ", ".join("?" for _ in names) + ")")
+            sql = f"INSERT OR REPLACE INTO {self._table(table)} ({', '.join(names)}) VALUES {', '.join(groups)}"
+            self._again(lambda _: self._run(sql, params))
+        return len(latest)
 
     def delete(self, table: str, where: dict) -> None:
         self._touched(table)
@@ -431,7 +482,8 @@ class Store:
                 self.delete(table, dict(where, **{long: ("in", values[i:i + self.max_in])}))
             return
         params: list = []
-        self._run(f"DELETE FROM {self._table(table)}" + self._where(table, where, params), params)
+        sql = f"DELETE FROM {self._table(table)}" + self._where(table, where, params)
+        self._again(lambda _: self._run(sql, params))
 
     # -- sources: read-only ---------------------------------------------------
     def describe_source(self, location: str) -> list[dict]:
@@ -451,11 +503,11 @@ class Store:
             sql += f" ORDER BY {time_column}"
         if limit:
             sql += f" LIMIT {int(limit)}"
-        return self._run(sql, params)
+        return self._ask(sql, params)
 
     def count_source(self, location: str) -> int:
         check_location(location)
-        return int(self._run(f"SELECT COUNT(*) AS n FROM {location}", [])[0]["n"])
+        return int(self._ask(f"SELECT COUNT(*) AS n FROM {location}", [])[0]["n"])
 
 
 class SqliteStore(Store):
@@ -472,7 +524,12 @@ class SqliteStore(Store):
         with self._lock:
             self.statements += 1
             _mine.n = getattr(_mine, "n", 0) + 1
-            cur = self._db.execute(sql, params)
+            try:
+                cur = self._db.execute(sql, params)
+            except sqlite3.OperationalError as exc:
+                if "locked" in str(exc) or "busy" in str(exc):          # another process holds the file: nothing was written
+                    raise WriteConflict(type(exc).__name__) from exc
+                raise
             rows = [dict(r) for r in cur.fetchall()] if cur.description else []
             _mine.changed = cur.rowcount if cur.rowcount >= 0 else None
             self._db.commit()
@@ -557,7 +614,8 @@ class DatabricksStore(Store):
                 kw["access_token"] = self._token
             else:
                 kw["credentials_provider"] = lambda: sdk.authenticate
-            self._conn = sql.connect(**kw)
+            # The connector would go on trying one request for 15 minutes, half a worker's lease. The store tries again itself.
+            self._conn = sql.connect(**kw, _retry_stop_after_attempts_duration=60, _socket_timeout=300)
         return self._conn
 
     def _table(self, table: str) -> str:
@@ -568,37 +626,31 @@ class DatabricksStore(Store):
 
     def _run(self, sql: str, params: list) -> list[dict]:
         reading = sql.lstrip()[:8].upper().startswith(("SELECT", "DESCRIBE", "SHOW"))
-        for attempt in (1, 2):
-            with self._lock:
-                self.statements += 1
-                _mine.n = getattr(_mine, "n", 0) + 1
-                try:
-                    with self._connect().cursor() as cur:
-                        cur.execute(sql, {f"p{i}": v for i, v in enumerate(params)})
-                        if not cur.description:
-                            return []
-                        names = [d[0] for d in cur.description]
-                        return [dict(zip(names, [self._plain(v) for v in row])) for row in cur.fetchall()]
-                except Exception as exc:
-                    if conflict(exc):
-                        # The commit lost a race with another writer and was not applied, so sending it again is
-                        # safe. A conditional update that lost its race will then simply match no row.
-                        if attempt == 1 and not reading:
-                            time.sleep(0.2 + random.random() * 0.6)
-                            continue
-                        raise WriteConflict(type(exc).__name__) from exc
-                    if not _lost_connection(exc):
-                        raise
-                    # The warehouse restarted or the session expired. Open a new connection next time.
-                    # A read is tried once more; a write is not, because it may already have been applied.
-                    self._conn = None
-                    if not reading or attempt == 2:
-                        raise
-        return []
+        with self._lock:
+            self.statements += 1
+            _mine.n = getattr(_mine, "n", 0) + 1
+            sent = False
+            try:
+                with self._connect().cursor() as cur:
+                    sent = True
+                    cur.execute(sql, {f"p{i}": v for i, v in enumerate(params)})
+                    if not cur.description:
+                        return []
+                    names = [d[0] for d in cur.description]
+                    return [dict(zip(names, [self._plain(v) for v in row])) for row in cur.fetchall()]
+            except Exception as exc:
+                if conflict(exc):       # the commit lost a race with another writer and was not applied
+                    raise WriteConflict(type(exc).__name__) from exc
+                if not _lost_connection(exc):
+                    raise
+                # The warehouse restarted, the session expired or the network failed: a new connection next time. Only
+                # the kind of error is passed on, because its text can quote the statement.
+                self._conn = None
+                raise StoreUnavailable(type(exc).__name__, maybe_applied=sent and not reading) from exc
 
     def _columns(self, table: str) -> list[str]:
         out = []
-        for r in self._run(f"DESCRIBE TABLE {self._table(table)}", []):
+        for r in self._ask(f"DESCRIBE TABLE {self._table(table)}"):
             name = r.get("col_name") or ""
             if not name or name.startswith("#"):
                 break
@@ -625,9 +677,10 @@ class DatabricksStore(Store):
         key, params = TABLES[table]["key"], []
         rows_sql = " UNION ALL ".join(self._typed(table, names, r, params) for r in rows)
         sets = ", ".join(f"t.{c} = s.{c}" for c in names if c != key)
-        self._run(f"MERGE INTO {self._table(table)} t USING ({rows_sql}) s ON t.{key} = s.{key} "
-                  + (f"WHEN MATCHED THEN UPDATE SET {sets} " if sets else "")
-                  + f"WHEN NOT MATCHED THEN INSERT ({', '.join(names)}) VALUES ({', '.join('s.' + c for c in names)})", params)
+        sql = (f"MERGE INTO {self._table(table)} t USING ({rows_sql}) s ON t.{key} = s.{key} "
+               + (f"WHEN MATCHED THEN UPDATE SET {sets} " if sets else "")
+               + f"WHEN NOT MATCHED THEN INSERT ({', '.join(names)}) VALUES ({', '.join('s.' + c for c in names)})")
+        self._again(lambda _: self._run(sql, params))
 
     def _insert_absent(self, table, names, key, rows) -> int | None:
         params: list = []
@@ -670,7 +723,7 @@ class DatabricksStore(Store):
 
     def describe_source(self, location: str) -> list[dict]:
         check_location(location)
-        rows = self._run(f"DESCRIBE TABLE {location}", [])
+        rows = self._ask(f"DESCRIBE TABLE {location}")
         out = []
         for r in rows:
             name = r.get("col_name") or ""

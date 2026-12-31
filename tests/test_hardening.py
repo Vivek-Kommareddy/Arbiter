@@ -249,7 +249,8 @@ def test_an_outage_is_retried_and_never_counts_against_an_agent(world):
     p.ask = down
     queue.enqueue(world.store, "advance", case["case_id"])
     out = queue.work(world.store, world.cfg, p, lambda item: pipeline._handle(world.store, world.cfg, p, item), "w", 1)
-    assert out == {"failed_queued": 1}
+    assert out == {"postponed": 1}
+    assert world.store.get("work", queue.work_id("advance", case["case_id"]))["attempts"] == 0
     assert world.store.count("guard_events", {"rule": "crashed"}) == 0
     assert all(not h["strikes"] for h in world.store.select("agent_health"))
     assert not world.store.select("verdicts", {"case_id": case["case_id"]})
