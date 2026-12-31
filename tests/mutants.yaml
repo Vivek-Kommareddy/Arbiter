@@ -1,0 +1,386 @@
+# Planted faults in the product's own code. `python -m jobs.mutate` puts in one at a time, in a copy, and runs the tests:
+# a fault that no test notices is a hole in the tests. Those with `source: review` were planted by the reviews; ten of the
+# twelve survived the tests of that day. `old` must occur exactly once in `file`; when the code moves on, plant it again.
+# `survives` is the written reason for a fault that is not caught.
+mutants:
+- name: quality_check_removed
+  file: agents/lineage/agent.py
+  about: a table that failed its quality check counts as healthy
+  old: 'elif h.quality_ok is False:'
+  new: 'elif False:'
+  source: review
+- name: expectation_agreement_inverted
+  file: rules/engine.py
+  about: what the person expected counts the wrong way round
+  old: return truth_is_higher == (exp["direction"] == "higher")
+  new: return truth_is_higher != (exp["direction"] == "higher")
+  source: review
+- name: failure_region_never_counts_against
+  file: rules/engine.py
+  about: a failure that does not repeat no longer lowers confidence
+  old: '                    against.append("failure_region")'
+  new: '                    pass'
+  source: review
+- name: contradiction_penalty_zero
+  file: rules/rules.yaml
+  about: a finding that disagrees costs nothing
+  old: 'contradiction_penalty: 0.15'
+  new: 'contradiction_penalty: 0.0'
+  source: review
+- name: reader_direction_reversed
+  file: agents/reader/agent.py
+  about: an expected figure is read as the opposite direction
+  old: '"higher" if expected > answer else "lower"'
+  new: '"lower" if expected > answer else "higher"'
+  source: review
+- name: billion_read_as_million
+  file: core/util.py
+  about: billions are read as millions
+  old: '"bn": 1e9, "billion": 1e9'
+  new: '"bn": 1e6, "billion": 1e6'
+  source: review
+- name: judge_tolerance_8pct
+  file: config/arbiter.yaml
+  about: an answer eight percent off counts as right
+  old: 'judge_tolerance: 0.02'
+  new: 'judge_tolerance: 0.08'
+  source: review
+- name: changed_before_any_age
+  file: config/arbiter.yaml
+  about: a change a hundred days ago counts as just before
+  old: 'changed_just_before_hours: 24'
+  new: 'changed_just_before_hours: 2400'
+  source: review
+- name: split_with_overlap
+  file: agents/tracer/agent.py
+  about: teams that are divided inside themselves count as a team split
+  old: lines = not (up & down) and
+  new: lines =
+  source: review
+- name: segment_diff_dropped
+  file: core/sqlscan.py
+  about: a missing segment filter is not noticed in the SQL
+  old: if route.get("segment") and shape["filters"]
+  new: if False and shape["filters"]
+  source: review
+- name: source_unhealthy_never_against_ai
+  file: rules/engine.py
+  about: a bad table no longer lowers confidence that the AI is to blame
+  old: |2-
+                if "source_unhealthy" in b:
+                    against.append("source_unhealthy")
+                if "sql_diff.found"
+  new: '            if "sql_diff.found"'
+  source: review
+- name: access_repeat_ignored
+  file: agents/diagnoser/agent.py
+  about: one lucky run without a table is enough to blame it
+  old: |-
+    if again["judge"] != "pass":
+                            continue
+  new: |-
+    if False:
+                            continue
+  source: review
+- name: sql_never_corroborates
+  file: rules/engine.py
+  about: the SQL no longer adds to confidence
+  old: 'if "sql_diff.found" in b and b.get("context_cause", {}).get("experiment") != "sql_forensics":'
+  new: 'if False:'
+- name: bonus_without_limit
+  file: rules/rules.yaml
+  about: agreement can lift any confidence to certainty
+  old: 'max_bonus: 0.08'
+  new: 'max_bonus: 0.8'
+- name: belief_wrong_needs_no_review
+  file: rules/rules.yaml
+  about: a person is told they are mistaken and nobody looks
+  old: 'always_review: [belief_wrong, unresolved]'
+  new: 'always_review: [unresolved]'
+- name: unresolved_needs_no_review
+  file: rules/rules.yaml
+  about: a case nobody could explain is closed without a person
+  old: 'always_review: [belief_wrong, unresolved]'
+  new: 'always_review: [belief_wrong]'
+- name: threshold_ignored
+  file: rules/engine.py
+  about: a verdict of low confidence goes ahead without a person
+  old: or confidence < threshold or bool(asks)
+  new: or bool(asks)
+- name: data_wrong_before_ai_wrong
+  file: rules/rules.yaml
+  about: the order of the rules changes
+  old: 'order: [ai_wrong_failed_turn, ai_wrong, data_wrong,'
+  new: 'order: [ai_wrong_failed_turn, data_wrong, ai_wrong,'
+- name: data_wrong_without_check
+  file: rules/rules.yaml
+  about: a bad table is blamed without checking the answer
+  old: 'needs: [answer_correct, source_unhealthy]'
+  new: 'needs: [source_unhealthy]'
+- name: org_disagrees_although_wrong
+  file: rules/rules.yaml
+  about: teams that disagree over a wrong answer hide that it is wrong
+  old: |2-
+        needs_any: [rating_split.team_lines, dual_definition]
+        not: [answer_incorrect]
+  new: '    needs_any: [rating_split.team_lines, dual_definition]'
+- name: belief_wrong_on_bad_table
+  file: rules/rules.yaml
+  about: the person is blamed although the table was bad
+  old: |2-
+        needs: [answer_correct, source_healthy, stated_expectation]
+        not: [source_unhealthy]
+  new: '    needs: [answer_correct, stated_expectation]'
+- name: status_cause_unseen
+  file: rules/engine.py
+  about: a turn that failed outright is not recognised as one
+  old: 'if cause and cause.get("experiment") == "status":'
+  new: 'if False:'
+- name: weaker_cause_wins
+  file: rules/engine.py
+  about: of two causes the worse evidenced one stands
+  old: b["context_cause"]["_confidence"] > f["confidence"]
+  new: b["context_cause"]["_confidence"] < f["confidence"]
+- name: sub_cause_gate_open
+  file: core/pipeline.py
+  about: a cause no admin has approved is acted on
+  old: 'if v["sub_cause"] and v["sub_cause"] not in active_sub_causes(store):'
+  new: 'if False:'
+- name: held_case_goes_on
+  file: core/pipeline.py
+  about: FRIDAY's hold is ignored
+  old: 'if held and v["rule"] != "known_pattern":'
+  new: 'if False:'
+- name: freshness_ignored
+  file: agents/lineage/agent.py
+  about: a stale table counts as healthy
+  old: 'if h.fresh is False:'
+  new: 'if False:'
+- name: only_first_table_checked
+  file: agents/lineage/agent.py
+  about: only the first cited table is checked
+  old: 'for asset in turn.get("cited_assets") or []:'
+  new: 'for asset in (turn.get("cited_assets") or [])[:1]:'
+- name: health_as_of_now
+  file: agents/lineage/agent.py
+  about: a table is judged by its state today, not when the answer was given
+  old: ctx.platform.asset_health(asset, turn["time"])
+  new: ctx.platform.asset_health(asset)
+- name: verifier_date_dropped
+  file: agents/verifier/agent.py
+  about: the check is made against today's data and today's last month
+  old: v = ctx.platform.verify(asked.question, ctx.turn["time"], asked)
+  new: v = ctx.platform.verify(asked.question, None, asked)
+- name: gap_against_larger_only
+  file: agents/verifier/agent.py
+  about: an answer that is too high counts as right
+  old: gap = abs(v.value - answer) / max(abs(v.value), abs(answer), 1e-9)
+  new: gap = (v.value - answer) / max(abs(v.value), abs(answer), 1e-9)
+- name: small_split_counts
+  file: agents/tracer/agent.py
+  about: two ratings are enough for a team split
+  old: len(rated) >= ctx.cfg.threshold("split_rating_min", 4)
+  new: len(rated) >= 1
+- name: window_never_compared
+  file: core/sqlscan.py
+  about: a wrong period in the SQL is not noticed
+  old: if route.get("window") and shape["window"]
+  new: if False and shape["window"]
+- name: measure_never_compared
+  file: core/sqlscan.py
+  about: a wrong measure in the SQL is not noticed
+  old: if route.get("measure") and shape["measures"]
+  new: if False and shape["measures"]
+- name: source_never_compared
+  file: core/sqlscan.py
+  about: a wrong table in the SQL is not noticed
+  old: if route.get("source") and shape["tables"]
+  new: if False and shape["tables"]
+- name: agent_never_compared
+  file: agents/forensic/agent.py
+  about: an answer by the wrong agent is not noticed
+  old: elsewhere = bool(route.agent and turn.get("agent") and turn["agent"] != route.agent)
+  new: elsewhere = False
+- name: sql_text_in_finding
+  file: agents/forensic/agent.py
+  about: a literal from the SQL enters a finding
+  old: found if _PERIOD.fullmatch(found) else "other_value"
+  new: found
+- name: access_error_as_tool_error
+  file: agents/diagnoser/agent.py
+  about: a refused permission is called a tool error
+  old: access = re.search(r"permission|denied|not authori[sz]ed|access|forbidden|privilege", error)
+  new: access = None
+- name: ambiguity_ignored
+  file: agents/diagnoser/agent.py
+  about: a question with two meanings is treated as clear
+  old: 'if context.ambiguous and not ctx.signals.get("clarifying_question"):'
+  new: 'if False:'
+- name: identity_difference_ignored
+  file: agents/diagnoser/agent.py
+  about: a failure that a service identity cannot repeat is still blamed on a table
+  old: 'if base["judge"] == "pass":'
+  new: 'if False:'
+- name: missing_page_certain
+  file: agents/diagnoser/agent.py
+  about: a guess by elimination is stated with near certainty
+  old: '"asset": target, "experiment": "ontology_lookup"}, ev, 0.6, cost)'
+  new: '"asset": target, "experiment": "ontology_lookup"}, ev, 0.9, cost)'
+- name: window_match_is_metric
+  file: agents/diagnoser/agent.py
+  about: the two coincidence tests name each other's cause
+  old: (("time_window", "wrong_time_window", "window_match"), ("neighbor_metric", "wrong_metric_definition", "metric_match"))
+  new: (("time_window", "wrong_metric_definition", "window_match"), ("neighbor_metric", "wrong_time_window", "metric_match"))
+- name: negative_sign_lost
+  file: core/util.py
+  about: a loss is read as a profit
+  old: |2
+            if m.group(0).lstrip().startswith("-"):
+                value = -value
+  new: ''
+- name: year_read_as_figure
+  file: core/util.py
+  about: a year in the answer is read as its figure
+  old: (1900 <= value <= 2100 or before.endswith("q"))
+  new: before.endswith("q")
+- name: one_rerun_decides
+  file: agents/base.py
+  about: one rerun decides instead of a majority of three
+  old: n = int(ctx.cfg.threshold("reruns_per_variant", 3))
+  new: n = 1
+- name: error_judged_unknown
+  file: agents/base.py
+  about: a rerun that failed counts as right
+  old: |2-
+        if answer.status != "ok":
+            return "fail"
+  new: |2-
+        if answer.status != "ok":
+            return "pass"
+- name: free_text_accepted
+  file: board/findings.py
+  about: a finding may hold any text
+  old: '            _check(shape[k], k, v)'
+  new: '            pass'
+- name: unknown_field_accepted
+  file: board/findings.py
+  about: a finding may hold fields nobody declared
+  old: '            if k not in shape:'
+  new: '            if False:'
+- name: sends_while_stopped
+  file: core/approvals.py
+  about: fixes leave while the stop is on
+  old: |-
+    if not cfg.flag("outbound") or controls.halted(store):
+            return fix
+  new: |-
+    if not cfg.flag("outbound"):
+            return fix
+- name: sends_while_outbound_off
+  file: core/approvals.py
+  about: fixes leave although outbound was never switched on
+  old: |-
+    if not cfg.flag("outbound") or controls.halted(store):
+            return fix
+  new: |-
+    if controls.halted(store):
+            return fix
+- name: second_decision_taken
+  file: core/approvals.py
+  about: a decision can be taken twice, or on a draft that already left
+  old: 'if fix["state"] != "awaiting_approval":'
+  new: 'if False:'
+- name: short_reason_accepted
+  file: core/approvals.py
+  about: an approval needs no written reason
+  old: 'if len((reason or "").strip()) < MIN_REASON:'
+  new: 'if False:'
+- name: retry_of_anything
+  file: core/approvals.py
+  about: a rejected fix can be sent again
+  old: 'if not fix or fix["state"] != "failed":'
+  new: 'if not fix:'
+- name: retries_for_ever
+  file: core/approvals.py
+  about: a send that keeps failing is repeated for ever
+  old: 0 < tries < MAX_HANDOFF_TRIES
+  new: 0 < tries
+- name: old_verdict_stays
+  file: core/pipeline.py
+  about: two verdicts are live on one case
+  old: 'store.update("verdicts", {"verdict_id": old["verdict_id"]}, {"superseded": True})'
+  new: pass
+- name: rejected_fix_closes_case
+  file: core/pipeline.py
+  about: a case whose fix was rejected waits for nobody
+  old: 'if any(f["state"] == "rejected" for f in primaries):'
+  new: 'if False:'
+- name: rejection_moves_nothing
+  file: core/approvals.py
+  about: a rejection leaves its case where it was
+  old: '    nudge(store, fix["case_id"])        # a rejection moves'
+  new: '    # a rejection moves'
+- name: auto_without_proof
+  file: core/approvals.py
+  about: auto mode sends a fix that failed its proof
+  old: ok = proof.get("status") == "passed"
+  new: ok = True
+- name: auto_after_failure
+  file: core/approvals.py
+  about: auto mode repeats what did not hold
+  old: '"name": "first_attempt", "ok": not failed_before'
+  new: '"name": "first_attempt", "ok": True'
+- name: regressions_ignored
+  file: core/fixes.py
+  about: a fix that breaks other questions passes its proof
+  old: '"passed" if improved and bench["regressions"] == 0 else "failed"'
+  new: '"passed" if improved else "failed"'
+- name: no_gain_passes
+  file: core/fixes.py
+  about: a fix that changes nothing passes its proof
+  old: improved = failing["after_pass"] > failing["before_pass"]
+  new: improved = failing["after_pass"] >= failing["before_pass"]
+- name: silence_is_success
+  file: core/fixes.py
+  about: too few answers after a fix are judged all the same
+  old: 'if len(after) < 3:'
+  new: 'if len(after) < 0:'
+- name: superseded_precedent_used
+  file: rules/precedents.py
+  about: a ruling that was replaced still decides
+  old: |-
+    if p["state"] == "active"]
+        return
+  new: |-
+    if True]
+        return
+- name: overturned_case_still_teaches
+  file: core/learning.py
+  about: an overturned verdict is learned as the truth
+  old: 'if v["reviewer"] and v["review_outcome"] == "confirmed":'
+  new: 'if v["reviewer"]:'
+- name: review_outside_review
+  file: core/review.py
+  about: a verdict can be reviewed at any moment
+  old: 'if case is None or case["state"] != "review":'
+  new: 'if case is None:'
+- name: small_team_named
+  file: agents/tracer/agent.py
+  about: a team of fewer than five people is named
+  old: |2
+            down = {privacy.safe_team(store, t, floor) for t in down}
+  new: ''
+- name: lease_not_checked
+  file: core/queue.py
+  about: two workers hold the same case
+  old: 'if mine and mine["lease_owner"] == token:      # another'
+  new: 'if mine:      # another'
+- name: never_set_aside
+  file: core/queue.py
+  about: a case that keeps failing is tried for ever
+  old: |2-
+        dead = attempts >= most
+        wait
+  new: |2-
+        dead = False
+        wait
