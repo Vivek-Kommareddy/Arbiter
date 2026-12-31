@@ -65,6 +65,18 @@ def test_counting_rows_is_a_wrong_total_and_a_person_looks_when_that_count_is_a_
     assert causes(found) == {("wrong_aggregation", "experiment"), ("wrong_metric_definition", "coincidence")} and max(confidence(found).values()) < 0.7
 
 
+def test_two_clauses_that_only_move_the_figure_together_are_not_dropped(store, cfg):
+    """Rows counted instead of buyers, and every region instead of one. In the one region each buyer bought once, so there both
+    ways of counting agree; either half of the change alone gives the same figure too, and only the whole of it shows."""
+    approve(store, *ALL)
+    data = [{**r, "buyer_id": r["order_id"] if r["region"] == "north" else r["order_id"] % 7} for r in rows()]
+    route = CertifiedRoute(T, "buyer_id", "count_distinct", JULY, {"status": "paid", "region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+    told, right = (total(data, spec(measure=m, aggregate=a, filters=f)) for m, a, f in (("*", "count", {"status": "paid"}), ("buyer_id", "count_distinct", {"status": "paid", "region": "north"})))
+    sql = f"SELECT COUNT(*) AS v FROM {T} AS o WHERE {WHERE}".replace(" AND o.region = 'north'", "")
+    found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told, right)], route=route, versions={T: [(AT.replace(month=1), "data_load", data)]}))
+    assert causes(found) == {("wrong_aggregation", "experiment"), ("wrong_filter", "experiment")}
+
+
 def test_every_cause_is_posted_not_one(store, cfg):
     approve(store, *ALL)
     sql = f"SELECT SUM(o.gross) AS v FROM {T} AS o WHERE {WHERE.replace('2025-07', '2025-06').replace('2025-08', '2025-07').replace('north', 'west')}"

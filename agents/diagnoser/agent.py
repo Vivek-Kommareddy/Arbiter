@@ -144,6 +144,9 @@ class _Work:
         if explained:       # the certified source gives the same answer when it is read the way the statement reads it: what it does otherwise is known
             differ = [c for c in figures.CLAUSES if c in differ or c in changed]
         moved = [c for c in differ if self._moves(c, changed, certified)]
+        both = {"measure", "aggregate"}         # a count of rows and a count of a key: either half put right alone may change nothing
+        if both <= set(differ) and not both & set(moved) and self._moves(both, changed, certified):
+            moved = [c for c in differ if c in moved or c in both]
         self.trail.append(trial("sql_forensics", "supports" if moved or other else "refutes" if r.quality == "exact" and not r.open() else "inconclusive",
                                 CAUSE.get(moved[0], "") if moved else "", self._found(parts, moved), self.ev))
         for c in differ:
@@ -167,16 +170,17 @@ class _Work:
         if explained is False and not other & {"rows"}:
             self.whole = False
 
-    def _moves(self, clause: str, changed: list[str], certified: float | None) -> bool:
+    def _moves(self, clause: str | set, changed: list[str], certified: float | None) -> bool:
         """Does the figure change when this clause alone is put right, or alone is put wrong? A difference that moves nothing is
         no cause. Not known counts as yes: the statement itself has shown the difference."""
         if clause == "source":      # the other clauses as the statement has them, on the certified source: the answer itself?
             v = self.bench.value(self.bench.mix(changed))
             return v is None or not figures.same(v, self.answer, self.tol)
-        every, without = self.bench.value(self.bench.mix(changed)), self.bench.value(self.bench.mix([c for c in changed if c != clause]))
-        if every is None or without is None or clause not in changed or not figures.same(every, without, self.tol):
+        mine = {clause} if isinstance(clause, str) else clause
+        every, without = self.bench.value(self.bench.mix(changed)), self.bench.value(self.bench.mix([c for c in changed if c not in mine]))
+        if every is None or without is None or not mine <= set(changed) or not figures.same(every, without, self.tol):
             return True
-        alone = self.bench.value(self.bench.mix([clause]))
+        alone = self.bench.value(self.bench.mix(sorted(mine)))
         return alone is None or certified is None or not figures.same(alone, certified, self.tol)
 
     def _found(self, parts: dict, moved: list[str]) -> str:
