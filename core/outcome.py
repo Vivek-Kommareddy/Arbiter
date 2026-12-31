@@ -34,7 +34,8 @@ GOVERNANCE_TOLD = "Data governance has been asked to settle which definition sta
 
 
 def status(thumb: str | None, case: dict | None, verdict: dict | None, fixes: list[dict], asked: bool = False) -> str:
-    """The one word for where a piece of feedback stands. `asked`: one question to this very person has been sent and not answered."""
+    """The one word for where a piece of feedback stands. `fixes` are those made since it was given. `asked`: one question to
+    this very person has been sent and not answered."""
     if case is None:
         return "received" if thumb == "down" else "thanks"
     if case["state"] not in CLOSED:
@@ -47,19 +48,20 @@ def status(thumb: str | None, case: dict | None, verdict: dict | None, fixes: li
         return {"belief_wrong": "answer_was_right", "data_wrong": "table_was_wrong", "org_disagrees": "definitions_differ"}[v]
     if v != "ai_wrong":
         return "not_settled"
-    sent = [f for f in fixes if f["type"] not in truth.TELLING and f["state"] in truth.SENT and (f["handed_off_at"] or "") >= (case.get("reopened_at") or "")]
+    sent = [f for f in fixes if f["type"] not in truth.TELLING and f["state"] in truth.SENT and (f.get("watch_result") or {}).get("helped") is not False]
     if not sent:
         return "no_action"
     if any(f["state"] == "watching" for f in sent):
         return "watching"
     judged = [f for f in sent if f["type"] in truth.CORRECTIONS]
-    return "fixed" if judged and all((f.get("watch_result") or {}).get("helped") is True for f in judged) else "fix_sent"
+    held = all((f.get("watch_result") or {}).get("helped") is True and (f["handed_off_at"] or "") >= (case.get("reopened_at") or "") for f in judged)
+    return "fixed" if judged and held else "fix_sent"
 
 
-def say(name: str, fixes: list[dict] = (), since: str = "") -> tuple[str, str | None]:
+def say(name: str, fixes: list[dict] = ()) -> tuple[str, str | None]:
     """(what to show, what to do next). Who was told is added only when that was really sent."""
     sentence, then = SAID[name]
-    sent = {f["type"] for f in fixes if f["state"] in truth.SENT and (f["handed_off_at"] or "") >= (since or "")}
+    sent = {f["type"] for f in fixes if f["state"] in truth.SENT}
     if name == "table_was_wrong" and "data_incident" in sent:
         sentence += " " + OWNER_TOLD
     if name == "definitions_differ" and "decision_brief" in sent:

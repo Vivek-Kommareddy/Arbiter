@@ -378,7 +378,7 @@ def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
                "may_say_still_wrong": False, "still_wrong": None}
         own, asked = [], False
         if c:
-            own = fixes[c["case_id"]] + [f for f in fixes.get(earlier.get(c["case_id"]), []) if f["type"] not in approvals.TELLING]
+            own = [f for f in fixes[c["case_id"]] if (f["handed_off_at"] or f["created_at"] or "") >= (mine[tid]["time"] or "")] + [f for f in fixes.get(earlier.get(c["case_id"]), []) if f["type"] not in approvals.TELLING]
             mine_too = [f for f in fixes[c["case_id"]] if f["type"] in ("reply", "explanation", "follow_up") and f["state"] in approvals.DONE and _about(c, log[c["case_id"], False], f["created_at"]) == tid]
             told = [f for f in mine_too if f["type"] != "follow_up"]
             said = [a for a in log[c["case_id"], True] if (a["detail"] or {}).get("turn_id") == tid]
@@ -391,7 +391,7 @@ def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
                     "still_wrong": {"time": last["time"], **{k: last["detail"].get(k) for k in ("about", "direction", "expected_value")}} if last else None}
         row["status"] = outcome.status(s["thumb"], c, verdicts.get(c["case_id"]) if c else None, own, asked)
         row["may_say_still_wrong"] = bool(c) and (row["status"] == "question_for_you" or (c["state"] in outcome.CLOSED and not (row["still_wrong"] and row["still_wrong"]["time"] > (c["closed_at"] or ""))))
-        row["sentence"], row["next"] = outcome.say(row["status"], own, c["reopened_at"] if c else "")
+        row["sentence"], row["next"] = outcome.say(row["status"], own)
         out.append(row)
     back = [] if only else [r for r in store.select("recalls", {"person_hash": person_hash}, order="notified_at desc") if r["state"] in ("notified", "acknowledged")] if person_hash else []
     asked_then = {**mine, **{t: q for t, q in _questions(store, {r["turn_id"] for r in back} - set(mine)).items()}}

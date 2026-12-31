@@ -52,7 +52,7 @@ def metrics(store, cfg, platform, some_withheld: bool = False) -> dict:
         ruled = precedents.in_force(store, metric, domain) or (next((p for p in store.select("precedents", {"pattern_key": rows[0]["pattern_key"], "state": "active"}) if p["binding"]), None) if kind == "question" and rows[0]["pattern_key"] else None)
         held = waiting.get(metric or "") or next((waiting[f"{metric} in {d}"] for d in domains if f"{metric} in {d}" in waiting), None)
         out.append({"metric": metric, "label": W(metric) if metric else question or "a figure whose name is not known", "domain": domain, "domains": domains, "cases": [c["case_id"] for c in rows[:CASES_SHOWN]],
-                    "case_count": len(rows), "open_cases": len(opened), "definitions": definitions, "definitions_sentence": _count(counted), "teams": teams, "teams_sentence": _teams(teams, bool(raters), floor),
+                    "case_count": len(rows), "open_cases": len(opened), "definitions": definitions, "definitions_sentence": _count(counted) + (" Which they are is not on record here." if counted > len(definitions) else ""), "teams": teams, "teams_sentence": _teams(teams, bool(raters), floor),
                     "last_seen": max(c["updated_at"] or c["opened_at"] or "" for c in rows) or None,
                     "ruling": ruled and {k: ruled[k] for k in ("precedent_id", "decision", "domain", "effective_from", "expires_at", "decided_at")},
                     "waiting": held and {"proposal_id": held["proposal_id"], "decision": (held["change"] or {}).get("decision"), "proposed_by": held["proposed_by"], "created_at": held["created_at"]},

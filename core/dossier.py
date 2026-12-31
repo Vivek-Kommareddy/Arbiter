@@ -166,7 +166,8 @@ def describe(f: dict) -> str:
     if c == "fix_conflict":
         return f"A fix here would contradict the definition {v.get('with_definition')} of {v.get('asset')}."
     if c == "blast_radius":
-        return f"The fix touches {v.get('questions', 0)} known question(s). {v.get('at_risk', 0)} of them were not reported wrong and could change; the benchmark would notice {v.get('covered', 0)} of those."
+        n, risk = v.get("questions") or 0, v.get("at_risk") or 0
+        return f"The fix touches {n} known question{'' if n == 1 else 's'}. " + (f"{risk} of them {'was' if risk == 1 else 'were'} not reported wrong and could change; the benchmark would notice {v.get('covered') or 0} of those." if risk else "It takes nothing away from a question that is right today.")
     if c == "could_not_check":
         return f"Could not check the {W(v.get('what') or 'source')}: " + {"unreachable": "it did not answer", "no_access": "Arbiter may not read it", "not_configured": "it is not set up",
                                                                           "malformed": "its reply could not be read"}.get(v.get("reason"), "no reason given") + "."
