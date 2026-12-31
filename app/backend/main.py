@@ -2,24 +2,28 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
-from fastapi import Depends, FastAPI, HTTPException, Request  # noqa: E402
+from fastapi import Depends, FastAPI, HTTPException, Request, Response  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
-from pydantic import BaseModel  # noqa: E402
 
 from app.backend import agents_view, views  # noqa: E402
 from app.backend import enterprise  # noqa: E402  (incidents, the audit trail and search)
 from app.backend import product  # noqa: E402  (names and lists the screens read)
 from app.backend.auth import current_user, need  # noqa: E402
-from core import approvals, controls, gate, living, pipeline, recalls, util  # noqa: E402
+from app.backend.guard import Body, Guard, Name, Text  # noqa: E402
+from core import approvals, controls, duties, erasure, gate, living, pipeline, privacy, recalls, util  # noqa: E402
+from core import review as review_work  # noqa: E402
 from core.config import Config, effective  # noqa: E402
-from core.log import activity, set_setting, setting  # noqa: E402
+from core import log as activity_log  # noqa: E402
+from core.log import activity, change_setting, set_setting, setting  # noqa: E402
 from core.platform import get_platform  # noqa: E402
 from core.store import StoreError, check_location, open_store  # noqa: E402
 from intake.extract import mapped, suggest_mapping  # noqa: E402
@@ -28,13 +32,16 @@ from jobs.run import job as run_job  # noqa: E402
 approvals.LEAVE_SENDING_TO_WORKERS = os.environ.get("ARBITER_MODE", "databricks") != "sim"
 from rules import engine, precedents  # noqa: E402
 
-app = FastAPI(title="Arbiter", docs_url=None, redoc_url=None)
+app = FastAPI(title="Arbiter", docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(product.router)
 app.include_router(enterprise.router)       # before the interface's catch-all route at the end of this file
 BASE = Config.load()
 views.FLOOR = int(BASE.get("privacy.min_group_size", 5) or 5)
 STORE = open_store(BASE)
 app.state.cfg = lambda: effective(BASE, STORE)
+app.add_middleware(Guard, store=lambda: STORE, floor=lambda: views.FLOOR, dist=ROOT / "app" / "frontend" / "dist")
+PAGE_MAX = 10_000
+RAW_READS_PER_DAY = 40       # different cases whose raw question one reviewer opens in a day before an alert is raised
 SOURCE_KINDS = ("traces", "annotations", "audit", "table_changes", "directory")
 REQUIRED = {"traces": ["trace_id", "time", "question", "answer"], "annotations": ["trace_id", "value"], "audit": ["time", "action"],
             "table_changes": ["asset", "time"], "directory": ["person", "team"]}
@@ -83,7 +90,7 @@ def demo_seed() -> None:
         pipeline.review(STORE, cfg(), platform, c["case_id"], "sim-reviewer", "confirmed", "Simulated review on invented data: the evidence supports this verdict.")
     close = sorted((c for c in STORE.select("cases", {"state": "prove"}) if c["sub_cause"] == "missing_knowledge"), key=lambda c: c["confidence"] or 0)[:2]
     for c in close:
-        pipeline.second_look(STORE, cfg(), c["case_id"], "sim-reviewer", False, "Simulated second look on invented data: the definition page exists under another name.", "ai_wrong", "wrong_metric_definition")
+        pipeline.second_look(STORE, cfg(), c["case_id"], "sim-second-reviewer", False, "Simulated second look on invented data: the definition page exists under another name.", "ai_wrong", "wrong_metric_definition")
     learning.sweep(STORE, cfg())
     from core import evals
     evals.nightly(STORE, cfg())
@@ -99,7 +106,8 @@ def _loadtest_record() -> None:
 
 @app.exception_handler(ValueError)
 async def bad_request(_, exc: ValueError):
-    return JSONResponse({"detail": str(exc)}, status_code=400)
+    """403: this person may not, because of what they did before. 409: somebody else was first, or it has changed. 400: the rest."""
+    return JSONResponse({"detail": str(exc)}, status_code=403 if isinstance(exc, duties.NotAllowed) else 409 if isinstance(exc, (duties.Moved, erasure.Held)) else 400)
 
 
 @app.exception_handler(StoreError)
@@ -107,56 +115,102 @@ async def store_error(_, exc: StoreError):
     return JSONResponse({"detail": str(exc)}, status_code=400)
 
 
-class Decision(BaseModel):
-    decision: str
-    reason: str
+class Decision(Body):
+    decision: Name
+    reason: Text
+    digest: Name | None = None              # of the text the person read; needed to approve
+    sent_back: Name | None = None           # why, from approvals.SENT_BACK, when the decision is `sent_back`
+    opened: list[Name] | None = None        # what the person opened before deciding
 
 
-class Review(BaseModel):
-    outcome: str
-    reason: str
-    verdict: str | None = None
-    sub_cause: str | None = None
+class Choice(Body):
+    decision: Name
+    reason: Text
 
 
-class SecondLook(BaseModel):
+class Review(Body):
+    outcome: Name
+    reason: Text
+    verdict: Name | None = None
+    sub_cause: Name | None = None
+
+
+class SecondLook(Body):
     agrees: bool
-    reason: str
-    verdict: str | None = None          # required when the person disagrees
-    sub_cause: str | None = None
+    reason: Text
+    verdict: Name | None = None          # required when the person disagrees
+    sub_cause: Name | None = None
 
 
-class Reason(BaseModel):
-    reason: str = ""
-    on: bool | None = None
+class Reason(Body):
+    reason: Text = ""
 
 
-class Mode(BaseModel):
-    mode: str | None = None
+class Stop(Body):
+    on: bool
+    reason: Text = ""
+
+
+class AtTarget(Body):
+    found: bool
+    reason: Text
+
+
+class Mode(Body):
+    mode: Name | None = None
     min_confidence: float | None = None
     unlocked: bool | None = None
+    reason: Text = ""
 
 
-class Source(BaseModel):
-    kind: str
-    location: str
-    mapping: dict | None = None
+class Source(Body):
+    kind: Name
+    location: Name
+    mapping: dict[Name, Name | None] | None = None
 
 
-class Flags(BaseModel):
-    flags: dict
+class Flags(Body):
+    flags: dict[Name, bool]
+    reason: Text = ""
 
 
-class GateUpdate(BaseModel):
-    dependencies: dict | None = None
-    other_checks: dict | None = None
-    reviewed_by: str | None = None
-    reviewed_on: str | None = None
+class GateUpdate(Body):
+    dependencies: dict[Name, bool | None] | None = None
+    other_checks: dict[Name, bool] | None = None
+    reviewed_by: Name | None = None
+    reviewed_on: Name | None = None
+    reason: Text = ""
 
 
-class Ruling(BaseModel):
-    decision: str
-    reason: str
+class Ruling(Body):
+    decision: Text
+    reason: Text
+
+
+class Hold(Body):
+    on: bool
+    reason: Text
+    person: Name | None = None              # their address, or the hash Arbiter keeps; left out, the hold covers everyone
+
+
+class Erase(Body):
+    person: Name
+    reason: Text
+
+
+def _requested(out: dict, response: Response) -> dict:
+    """What became of a change, as every route that can need a second admin says it: 202 while part of it waits."""
+    if out["state"] == duties.WAITING:
+        response.status_code = 202
+    return {k: out[k] for k in ("state", "request_id", "applied", "waiting", "why")}
+
+
+def _follow(action: str, change: dict) -> None:
+    """What comes after a change that lets fixes leave: the ones that waited are sent, and their cases move on."""
+    if action == "stop_release" or (action == "features" and (change.get("flags") or {}).get("outbound") is True):
+        approvals.release_held(STORE, BASE, platform())
+        for c in STORE.select("cases", {"state": "prove"}):
+            pipeline.carry_on(STORE, BASE, platform(), c["case_id"])
 
 
 # ---- everyone ---------------------------------------------------------------------
@@ -186,7 +240,21 @@ def me(user=Depends(current_user)):
 @app.get("/api/overview")
 def overview(user=Depends(current_user)):
     need(user, *STAFF)
-    return views.overview(STORE, cfg(), platform())
+    out = views.overview(STORE, cfg(), platform())
+    closed = [c for c in privacy.Gate(STORE, user, views.FLOOR).closed_cases().values() if not c["planted"] and c["cause"]]
+    if closed:          # a total that moves when one such case closes would say what its verdict was
+        for c in closed:
+            out["verdict_totals"][c["cause"]] = max(0, out["verdict_totals"].get(c["cause"], 0) - 1)
+            start = util.parse_ts(c["opened_at"])
+            week = next((w for w in out["verdict_mix"] if w["week"] == (start - timedelta(days=start.weekday())).strftime("%Y-%m-%d")), None)
+            if week:
+                week[c["cause"]] = max(0, week.get(c["cause"], 0) - 1)
+        out["verdicts_withheld"] = privacy.SMALL
+    return out
+
+
+def _page(page: int, page_size: int) -> tuple[int, int]:
+    return max(1, min(PAGE_MAX, page)), max(1, min(200, page_size))
 
 
 @app.get("/api/cases")
@@ -208,9 +276,15 @@ def cases(state: str | None = None, cause: str | None = None, domain: str | None
         where["case_id"] = ("like", q + "%")
     elif q:
         where["search"] = ("like", "%" + q.replace("%", "").replace("_", " ") + "%")
-    page, page_size = max(1, page), max(1, min(200, page_size))
-    total = STORE.count("cases", where)
-    rows = STORE.select("cases", where, order="priority desc, opened_at desc", limit=page_size, offset=(page - 1) * page_size)
+    page, page_size = _page(page, page_size)
+    hidden = privacy.Gate(STORE, user, views.FLOOR).closed_cases(where) if cause else {}
+    if hidden:          # finding a case by a verdict this person may not see would be seeing it
+        found = [c["case_id"] for c in STORE.select("cases", where, columns=["case_id"], order="priority desc, opened_at desc") if c["case_id"] not in hidden]
+        total, some = len(found), found[(page - 1) * page_size:page * page_size]
+        rows = sorted(STORE.select("cases", {"case_id": ("in", some)}), key=lambda c: some.index(c["case_id"]))
+    else:
+        total = STORE.count("cases", where)
+        rows = STORE.select("cases", where, order="priority desc, opened_at desc", limit=page_size, offset=(page - 1) * page_size)
     return {"cases": views.case_rows(STORE, rows), "total": total, "page": page, "page_size": page_size, "pages": max(1, -(-total // page_size)),
             "domains": sorted({c["domain"] for c in STORE.select("cases", columns=["domain"]) if c["domain"]})}
 
@@ -227,11 +301,23 @@ def case(case_id: str, request: Request, user=Depends(current_user)):
             restricted = STORE.with_token(user["token"]) if user.get("token") and hasattr(STORE, "with_token") else STORE if BASE.sim else None
         out = views.case_detail(STORE, cfg(), case_id, restricted, True)
         if restricted is not None:
-            activity(STORE, user["email"], "restricted.viewed", case_id, {})      # logged once the read has succeeded
+            _raw_read(user, case_id)      # logged once the read has succeeded
+        for f in out["fixes"]:
+            f["digest"] = approvals.digest(f)       # of the text in this very answer, whatever the column says
+        out["timeline"] = activity_log.visible(STORE, user, out["timeline"])
         return out
     finally:
         if restricted is not None and restricted is not STORE and hasattr(restricted, "close"):
             restricted.close()
+
+
+def _raw_read(user: dict, case_id: str, detail: dict | None = None) -> None:
+    """Log that a person read raw text, and raise one alert when they read far more in a day than the work asks for."""
+    activity(STORE, user["email"], "restricted.viewed", case_id, detail or {})
+    since = util.iso()[:10] + "T00:00:00.000Z"
+    today = {a["subject"] for a in STORE.select("activity_log", {"actor": user["email"], "action": "restricted.viewed", "time": (">=", since)}, columns=["subject"])}
+    if len(today) > RAW_READS_PER_DAY and not STORE.count("alerts", {"kind": "restricted_read_volume", "subject": user["email"], "time": (">=", since)}):
+        approvals.alert(STORE, "restricted_read_volume", f"One person opened the raw questions of more than {RAW_READS_PER_DAY} cases today. The audit trail lists them under restricted.viewed.", user["email"])
 
 
 @app.get("/api/my-feedback")
@@ -264,19 +350,41 @@ def regions(user=Depends(current_user)):
 @app.get("/api/recalls")
 def recall_register(page: int = 1, page_size: int = 50, state: str | None = None, user=Depends(current_user)):
     need(user, *STAFF)
-    return views.recall_register(STORE, max(1, page), max(1, min(200, page_size)), state)
+    return views.recall_register(STORE, *_page(page, page_size), state)
 
 
 @app.get("/api/beliefs")
 def beliefs(user=Depends(current_user)):
     need(user, *STAFF)
-    return views.beliefs(STORE, cfg())
+    out = views.beliefs(STORE, cfg())
+    step = max(1, views.FLOOR)
+    for cell in out["cells"]:
+        # Rounded down to the floor: an exact count that moves by one when one case closes says whose case it was.
+        cell.update({k: cell[k] - cell[k] % step for k in ("count", "confirmed", "people")})
+    out["hidden_small_groups"] = None       # how many are hidden is itself a count of a small group
+    out["rounded_down_to"] = step
+    return out
 
 
 @app.get("/api/contested")
 def contested(user=Depends(current_user)):
     need(user, *STAFF)
-    return views.contested(STORE, cfg())
+    out = views.contested(STORE, cfg())
+    for item in out["items"]:
+        raters = _raters(item["case_id"])
+        for side, thumb in (("teams_accept", "up"), ("teams_reject", "down")):      # five people of a team must have said it, not five be in the team
+            item[side] = [t for t in item[side] if len(raters.get((t, thumb), ())) >= views.FLOOR]
+    return out
+
+
+def _raters(case_id: str) -> dict[tuple, set]:
+    case = STORE.get("cases", case_id) or {}
+    turns = {t["turn_id"]: t for t in STORE.select("turns_redacted", {"pattern_key": case["pattern_key"]}, columns=["turn_id", "team", "person_hash"])} if case.get("pattern_key") else {}
+    turns.update({t["turn_id"]: t for t in STORE.select("turns_redacted", {"turn_id": ("in", case.get("turn_ids") or [])}, columns=["turn_id", "team", "person_hash"])})
+    out: dict[tuple, set] = {}
+    for s in STORE.select("signals", {"turn_id": ("in", list(turns))}, columns=["turn_id", "thumb"]) if turns else []:
+        out.setdefault((turns[s["turn_id"]]["team"], s["thumb"]), set()).add(turns[s["turn_id"]]["person_hash"])
+    return out
 
 
 @app.get("/api/inbox")
@@ -296,6 +404,10 @@ def review(case_id: str, body: Review, user=Depends(current_user)):
 @app.post("/api/cases/{case_id}/second-look")
 def second_look(case_id: str, body: SecondLook, user=Depends(current_user)):
     need(user, "reviewer", "admin")
+    if STORE.get("cases", case_id) is None:
+        raise HTTPException(404, "No such case.")
+    if not review_work.sampled(STORE, case_id):
+        raise HTTPException(409, "This case was not drawn for a second look, or somebody has already taken it. The Auditor draws the cases, so nobody picks which verdicts are checked.")
     pipeline.second_look(STORE, BASE, case_id, user["email"], body.agrees, body.reason, body.verdict, body.sub_cause)
     STORE.update_setting("audit.queue", lambda queue: [c for c in queue or [] if c != case_id], user["email"])
     return {"ok": True}
@@ -304,27 +416,50 @@ def second_look(case_id: str, body: SecondLook, user=Depends(current_user)):
 @app.get("/api/desk")
 def desk(user=Depends(current_user)):
     need(user, "approver", "admin", "reviewer", "governance")
-    return views.desk(STORE, cfg())
+    out = views.desk(STORE, cfg())
+    for f in out["waiting"] + out["held"] + out["decided"]:
+        f["digest"] = approvals.digest(f)           # of the text in this very answer: what the approver sends back
+    unsure = STORE.select("fixes", {"state": "check_at_target"}, order="decided_at desc", limit=200)
+    out["check_at_target"] = [{k: f[k] for k in ("fix_id", "case_id", "type", "title", "target", "decided_at", "state")} for f in unsure]
+    out["counts"]["check_at_target"] = len(unsure)
+    out["sent_back_reasons"] = list(approvals.SENT_BACK)
+    return out
 
 
 @app.post("/api/fixes/{fix_id}/decide")
 def decide(fix_id: str, body: Decision, user=Depends(current_user)):
     need(user, "approver", "admin")
-    try:
-        fix = approvals.decide(STORE, BASE, platform(), fix_id, user["email"], body.decision, body.reason)
-    except approvals.ApprovalError as e:
-        raise HTTPException(400, str(e))
+    if body.decision == "approved" and not body.digest:
+        raise HTTPException(400, "Send the digest of the draft you read (`digest`), so that your approval is for that text and no other.")
+    fix = approvals.decide(STORE, BASE, platform(), fix_id, user["email"], body.decision, body.reason, body.digest, body.sent_back, body.opened)
     state = pipeline.carry_on(STORE, BASE, platform(), fix["case_id"])
     return {"fix": fix, "case_state": state}
 
 
 @app.post("/api/fixes/{fix_id}/retry-handoff")
-def retry_handoff(fix_id: str, user=Depends(current_user)):
+def send_again(fix_id: str, user=Depends(current_user)):
+    need(user, "approver", "admin")
+    fix = STORE.get("fixes", fix_id)
+    if fix and (fix["state"] == "check_at_target" or fix["handoff_ref"] == "interrupted"):
+        raise HTTPException(409, "This fix may already be at its target. Look there first, then say what you found (at-target).")
+    return retry_handoff(fix_id, user)
+
+
+def retry_handoff(fix_id: str, user: dict, reason: str = ""):
+    """Also called by the incident remedy, which asks for the reason and warns that the target may have the fix."""
     need(user, "approver", "admin")
     try:
-        return approvals.retry_handoff(STORE, cfg(), platform(), fix_id, user["email"])
+        return approvals.retry_handoff(STORE, cfg(), platform(), fix_id, user["email"], reason)
     except ValueError as e:
         raise HTTPException(409, str(e))
+
+
+@app.post("/api/fixes/{fix_id}/at-target")
+def at_target(fix_id: str, body: AtTarget, user=Depends(current_user)):
+    """A send ended without an answer. A person looked at the target and says whether the fix is there."""
+    need(user, "approver", "admin")
+    fix = approvals.at_target(STORE, BASE, platform(), fix_id, user["email"], body.found, body.reason)
+    return {"fix": fix, "case_state": pipeline.carry_on(STORE, BASE, platform(), fix["case_id"])}
 
 
 @app.post("/api/fixes/{fix_id}/rollback")
@@ -332,10 +467,7 @@ def rollback(fix_id: str, body: Reason, user=Depends(current_user)):
     need(user, "approver", "admin")
     if len(body.reason.strip()) < 10:
         raise HTTPException(400, "A written reason of at least 10 characters is required.")
-    try:
-        return approvals.rollback(STORE, BASE, platform(), fix_id, user["email"], body.reason)
-    except approvals.ApprovalError as e:
-        raise HTTPException(400, str(e))
+    return approvals.rollback(STORE, BASE, platform(), fix_id, user["email"], body.reason)
 
 
 @app.post("/api/contested/{case_id}/decide")
@@ -347,8 +479,10 @@ def rule_on_definition(case_id: str, body: Ruling, user=Depends(current_user)):
     c = STORE.get("cases", case_id)
     if not c or c["cause"] != "org_disagrees":
         raise HTTPException(404, "No contested definition under that case.")
-    pid = precedents.record(STORE, c, {"verdict": "org_disagrees", "sub_cause": None}, body.decision.strip(), binding=True, actor=user["email"])
-    activity(STORE, user["email"], "governance.decided", case_id, {"precedent": pid, "reason": body.reason.strip()})
+    duties.check(STORE, "case.rule", case_id, user["email"], BASE)
+    said = privacy.staff_text(STORE, case_id, user["email"], body.decision)
+    pid = precedents.record(STORE, c, {"verdict": "org_disagrees", "sub_cause": None}, said, binding=True, actor=user["email"])
+    activity(STORE, user["email"], "governance.decided", case_id, {"precedent": pid, "decision": said, "reason": privacy.staff_text(STORE, case_id, user["email"], body.reason)})
     return {"precedent_id": pid}
 
 
@@ -356,16 +490,83 @@ def rule_on_definition(case_id: str, body: Ruling, user=Depends(current_user)):
 @app.get("/api/ops")
 def ops(user=Depends(current_user)):
     need(user, "admin", "reviewer", "approver")
-    return views.ops(STORE, cfg(), platform())
+    out = views.ops(STORE, cfg(), platform())
+    out["activity"] = activity_log.visible(STORE, user, out["activity"])
+    return out
 
 
 @app.post("/api/ops/stop")
-def stop(body: Reason, user=Depends(current_user)):
+def stop(body: Stop, response: Response, user=Depends(current_user)):
+    """Anyone on staff may press the stop switch, at once and without a reason. Releasing it takes two admins."""
+    if body.on:
+        need(user, *STAFF)
+        controls.set_stop(STORE, True, user["email"], body.reason)
+        return {"stopped": True, "state": "applied", "request_id": None}
     need(user, "admin")
-    controls.set_stop(STORE, bool(body.on), user["email"], body.reason)
-    if not body.on:
-        approvals.release_held(STORE, BASE, platform())
-    return {"stopped": controls.stopped(STORE)}
+    if not controls.stopped(STORE):
+        return {"stopped": False, "state": "applied", "request_id": None}
+    out = _requested(duties.request(STORE, "stop_release", "", {}, user["email"], body.reason, BASE), response)
+    if out["state"] == "applied":
+        _follow("stop_release", {})
+    return {"stopped": controls.stopped(STORE), **out}
+
+
+# ---- changes that take two admins ----------------------------------------------------
+@app.get("/api/changes")
+def changes(state: str | None = None, user=Depends(current_user)):
+    need(user, "admin", "governance")
+    if state and state not in duties.REQUEST_STATES:
+        raise HTTPException(400, "state is one of: " + ", ".join(duties.REQUEST_STATES))
+    rows = duties.waiting(STORE, state)
+    return {"requests": [{**r, "yours": duties.same_person(r["requested_by"], user["email"])} for r in rows], "two_person": duties.two_person(BASE),
+            "waiting": STORE.count("change_requests", {"state": duties.WAITING, "expires_at": (">", util.iso())})}
+
+
+@app.post("/api/changes/{request_id}/decide")
+def change_decide(request_id: str, body: Choice, user=Depends(current_user)):
+    need(user, "admin")
+    if body.decision not in ("approved", "rejected"):
+        raise HTTPException(400, "decision must be approved or rejected")
+    r = STORE.get("change_requests", request_id)
+    if r is None:
+        raise HTTPException(404, "No such request.")
+    if r["action"] == "features" and body.decision == "approved":
+        _cleared(r["change"]["flags"])
+    done = duties.decide_request(STORE, request_id, user["email"], body.decision == "approved", body.reason, BASE)
+    if done["state"] == "applied":
+        _follow(done["action"], done["change"])
+    return {"request": done}
+
+
+# ---- a person's records ----------------------------------------------------------------
+def _hash(person: str) -> str:
+    person = person.strip()
+    return person if re.fullmatch(r"p_[0-9a-f]{16}", person) else privacy.hash_person(person, BASE)
+
+
+@app.get("/api/admin/privacy")
+def privacy_view(user=Depends(current_user)):
+    need(user, "admin", "governance")
+    h = setting(STORE, erasure.HOLD, {}) or {}
+    return {"hold_everyone": h.get("all") or None, "held_people": len(h.get("people") or {}), "to_erase": len(setting(STORE, "privacy.to_erase", []) or [])}
+
+
+@app.post("/api/admin/privacy/hold")
+def legal_hold(body: Hold, user=Depends(current_user)):
+    """Governance or an admin places a hold at once. Lifting one is for governance only: it is not the admins' to lift before an erasure."""
+    need(user, *(("governance", "admin") if body.on else ("governance",)))
+    erasure.hold(STORE, BASE, user["email"], body.on, body.reason, _hash(body.person) if body.person else None)
+    return privacy_view(user)
+
+
+@app.post("/api/admin/privacy/erase")
+def erase(body: Erase, response: Response, user=Depends(current_user)):
+    """Ask for one person's records to be removed for good. A second admin approves it under /api/changes."""
+    need(user, "admin")
+    who = _hash(body.person)
+    if erasure.held(STORE, who):
+        raise HTTPException(409, erasure.held(STORE, who).capitalize() + ".")
+    return _requested(duties.request(STORE, "erase", who, {"person": who}, user["email"], body.reason, BASE), response)
 
 
 @app.post("/api/ops/jobs/{name}")
@@ -405,12 +606,13 @@ def approval_modes(user=Depends(current_user)):
 
 
 @app.put("/api/approval-modes/{ftype}")
-def set_mode(ftype: str, body: Mode, user=Depends(current_user)):
+def set_mode(ftype: str, body: Mode, response: Response, user=Depends(current_user)):
     need(user, "admin")
-    try:
-        return approvals.set_mode(STORE, BASE, ftype, user["email"], body.mode, body.min_confidence, body.unlocked)
-    except approvals.ApprovalError as e:
-        raise HTTPException(400, str(e))
+    change = {k: v for k, v in (("mode", body.mode), ("min_confidence", body.min_confidence), ("unlocked", body.unlocked)) if v is not None}
+    if not change:
+        raise HTTPException(400, "Nothing to change was given.")
+    out = _requested(duties.request(STORE, "approval_mode", ftype, change, user["email"], body.reason, BASE), response)
+    return {**approvals.type_policy(cfg(), ftype), **out}
 
 
 @app.post("/api/approval-modes/{ftype}/rehearse-rollback")
@@ -472,9 +674,7 @@ def attach(body: Source, user=Depends(current_user)):
         sample = [mapped(r, mapping) for r in STORE.read_source(location, limit=50)]
         coverage = {f: sum(1 for r in sample if r.get(f) not in (None, "", [])) for f in mapping if mapping[f]}
         coverage["_rows"] = len(sample)
-    over = setting(STORE, "sources", {}) or {}
-    over[body.kind] = {"location": location, "mapping": mapping}
-    set_setting(STORE, "sources", over, user["email"])
+    change_setting(STORE, "sources", lambda old: {**(old or {}), body.kind: {"location": location, "mapping": mapping}}, user["email"])
     activity(STORE, user["email"], "source.attached" if location else "source.detached", body.kind, {"location": location})
     return {"kind": body.kind, "location": location, "coverage": coverage}
 
@@ -485,30 +685,30 @@ def features(user=Depends(current_user)):
     c = cfg()
     g = gate.check(STORE, BASE)
     status = {d["flag"]: d for d in g["dependencies"] if d["flag"]}
-    return {"flags": [{"name": k, "on": bool(v), "gate": (status.get(k) or {}).get("status"), "cleared": (status.get(k) or {}).get("cleared"),
+    return {"flags": [{"name": k, "on": v is True, "gate": (status.get(k) or {}).get("status"), "cleared": (status.get(k) or {}).get("cleared"),
                        "fallback": (status.get(k) or {}).get("fallback")} for k, v in (c.get("features") or {}).items()], "sim": c.sim}
 
 
-@app.put("/api/admin/features")
-def set_features(body: Flags, user=Depends(current_user)):
-    need(user, "admin")
-    c = cfg()
-    known = c.get("features") or {}
-    g = {d["flag"]: d for d in gate.check(STORE, BASE)["dependencies"] if d["flag"]}
-    for name, on in body.flags.items():
-        if name not in known:
-            raise HTTPException(400, f"Unknown flag {name}.")
+def _cleared(flags: dict) -> None:
+    """A switch whose service is not cleared for this cloud cannot be turned on outside the simulator."""
+    c, sheet = cfg(), gate.check(STORE, BASE)
+    g = {d["flag"]: d for d in sheet["dependencies"] if d["flag"]}
+    for name, on in flags.items():
         dep = g.get(name)
-        if on and dep and dep["cleared"] is not True and not c.sim and gate.check(STORE, BASE)["handles_phi"]:
+        if on is not False and dep and dep["cleared"] is not True and not c.sim and sheet["handles_phi"]:
             raise HTTPException(400, f"{name} is not cleared on the compliance checklist for {c.cloud}. Clear it under Admin → Gate first.")
-    over = setting(STORE, "features", {}) or {}
-    over.update({k: bool(v) for k, v in body.flags.items()})
-    set_setting(STORE, "features", over, user["email"])
-    if body.flags.get("outbound"):
-        approvals.release_held(STORE, BASE, platform())
-        for c2 in STORE.select("cases", {"state": "prove"}):
-            pipeline.carry_on(STORE, BASE, platform(), c2["case_id"])
-    return features(user)
+
+
+@app.put("/api/admin/features")
+def set_features(body: Flags, response: Response, user=Depends(current_user)):
+    """Turning a switch off is at once. Turning on outbound or auto mode waits for a second admin."""
+    need(user, "admin")
+    if not body.flags:
+        raise HTTPException(400, "No switch was named.")
+    _cleared(body.flags)
+    out = _requested(duties.request(STORE, "features", "", {"flags": body.flags}, user["email"], body.reason, BASE), response)
+    _follow("features", out["applied"])
+    return {**features(user), **out}
 
 
 @app.get("/api/admin/gate")
@@ -518,21 +718,14 @@ def gate_view(user=Depends(current_user)):
 
 
 @app.put("/api/admin/gate")
-def gate_update(body: GateUpdate, user=Depends(current_user)):
+def gate_update(body: GateUpdate, response: Response, user=Depends(current_user)):
+    """Taking a clearance back is at once. Giving one waits for a second admin."""
     need(user, "admin")
-    over = setting(STORE, "compliance", {}) or {}
-    for part in ("dependencies", "other_checks"):
-        if getattr(body, part):
-            over.setdefault(part, {}).update(getattr(body, part))
-    if body.reviewed_by is not None:
-        over["reviewed_by"] = body.reviewed_by
-    if body.reviewed_on is not None:
-        over["reviewed_on"] = body.reviewed_on
-    # `reviewed_by` names the compliance owner who did the review. Who recorded it here, and when, is not typed.
-    over["recorded_by"], over["recorded_at"] = user["email"], util.iso()
-    set_setting(STORE, "compliance", over, user["email"])
-    activity(STORE, user["email"], "gate.changed", "", {"dependencies": body.dependencies, "other_checks": body.other_checks, "reviewed_by": body.reviewed_by})
-    return gate.check(STORE, BASE)
+    change = {k: v for k, v in body.model_dump().items() if k != "reason" and v is not None}
+    if not change:
+        raise HTTPException(400, "Nothing to change was given.")
+    out = _requested(duties.request(STORE, "gate", "", change, user["email"], body.reason, BASE), response)
+    return {**gate.check(STORE, BASE), **out}
 
 
 # ---- the agent board, FRIDAY and learning ----------------------------------------------
@@ -551,7 +744,7 @@ def case_investigation(case_id: str, user=Depends(current_user)):
     try:
         out = agents_view.investigation(STORE, case_id, restricted)
         if restricted is not None:
-            activity(STORE, user["email"], "restricted.viewed", case_id, {"what": "model notes"})
+            _raw_read(user, case_id, {"what": "model notes"})
         return out
     finally:
         if restricted is not None and restricted is not STORE and hasattr(restricted, "close"):
@@ -570,14 +763,32 @@ def friday_agent(agent: str, action: str, body: Reason, user=Depends(current_use
     from agents.friday import agent as friday
     if action not in ("suspend", "reinstate"):
         raise HTTPException(404, "Not found.")
-    (friday.suspend if action == "suspend" else friday.reinstate)(STORE, agent, user["email"], body.reason)
+    if agent not in friday.ROSTER:
+        raise HTTPException(400, "Unknown agent.")
+    if len(body.reason.strip()) < duties.MIN_REASON:
+        raise HTTPException(400, f"A written reason of at least {duties.MIN_REASON} characters is required.")
+    note = privacy.staff_text(STORE, agent, user["email"], body.reason)
+    (friday.suspend if action == "suspend" else friday.reinstate)(STORE, agent, user["email"], note)
     return agents_view.console(STORE, cfg())
 
 
 @app.get("/api/learning")
 def learning_view(user=Depends(current_user)):
     need(user, "reviewer", "approver", "governance", "admin")
-    return agents_view.learning(STORE, cfg())
+    return _learning(user)
+
+
+def _learning(user: dict) -> dict:
+    out = agents_view.learning(STORE, cfg())
+    closed = privacy.Gate(STORE, user, views.FLOOR).closed_cases()
+    if closed:          # the same as for the totals on the overview
+        small = {(STORE.get("cases", i) or {}).get("domain") for i in closed} | {"*"}
+        out["truths"] = [t for t in out["truths"] if t["hypothesis"] != "belief_wrong"]
+        for p in out["priors"]:
+            if p["domain"] in small:
+                p.update(counts=None, shift=[])
+        out["withheld"] = privacy.SMALL
+    return out
 
 
 @app.post("/api/learning/sweep")
@@ -588,13 +799,16 @@ def learning_sweep(user=Depends(current_user)):
 
 
 @app.post("/api/learning/proposals/{proposal_id}/decide")
-def proposal_decide(proposal_id: str, body: Decision, user=Depends(current_user)):
+def proposal_decide(proposal_id: str, body: Choice, response: Response, user=Depends(current_user)):
+    """A change that sends more to a person takes one admin. One that sends less, such as a lower threshold, takes two."""
     need(user, "admin")
-    from core import learning
     if body.decision not in ("approved", "rejected"):
         raise HTTPException(400, "decision must be approved or rejected")
-    learning.decide_proposal(STORE, cfg(), proposal_id, user["email"], body.decision == "approved", body.reason)
-    return agents_view.learning(STORE, cfg())
+    if len(body.reason.strip()) < duties.MIN_REASON:
+        raise HTTPException(400, f"A written reason of at least {duties.MIN_REASON} characters is required.")
+    duties.check(STORE, "proposal.decide", proposal_id, user["email"], BASE)
+    out = _requested(duties.request(STORE, "proposal", proposal_id, {"approve": body.decision == "approved"}, user["email"], body.reason, BASE), response)
+    return {**_learning(user), "change": out}
 
 
 @app.get("/api/health")
@@ -618,7 +832,11 @@ def retry_work(work_id: str, user=Depends(current_user)):
 @app.get("/api/quality")
 def quality(user=Depends(current_user)):
     need(user, "admin", "governance", "approver", "reviewer")
-    return agents_view.quality(STORE, cfg())
+    out = agents_view.quality(STORE, cfg())
+    if privacy.Gate(STORE, user, views.FLOOR).closed_cases():
+        out["set"]["labels"] = [r for r in out["set"]["labels"] if r["label"] != "belief_wrong"]
+        out["withheld"] = privacy.SMALL
+    return out
 
 
 @app.post("/api/quality/run")
@@ -630,7 +848,7 @@ def quality_run(user=Depends(current_user)):
     return {"set": frozen, "passed": result["passed"], "reasons": result["reasons"]}
 
 
-class WhatIf(BaseModel):
+class WhatIf(Body):
     review_confidence: float
 
 

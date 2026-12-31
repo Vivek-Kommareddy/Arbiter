@@ -2,7 +2,8 @@
 
 Every route here reads. The only things written are entries in the append-only
 activity log: who acknowledged or annotated an incident, who carried out a
-remedy and why, and who exported the audit trail with which filters.
+remedy and why, and who exported the audit trail with which filters. What a
+person typed goes to `staff_notes`, redacted; the log gets the note's id.
 
 A remedy never does anything new. It calls the route function that already
 exists for that action in `main.py` (or, for the one action without its own
@@ -21,14 +22,14 @@ import json
 import time
 from collections import Counter
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
 
 from app.backend import agents_view, views
 from app.backend.auth import current_user, need
+from app.backend.guard import Body, Name, Text
 from board.schema import TABLES
-from core import approvals, incidents, util
+from core import approvals, incidents, privacy, util
 from core.log import activity
 
 router = APIRouter(prefix="/api")
@@ -52,18 +53,18 @@ def _main():
     return main
 
 
-class Ack(BaseModel):
-    owner: str | None = None
-    note: str = ""
+class Ack(Body):
+    owner: Name | None = None
+    note: Text = ""
 
 
-class Note(BaseModel):
-    note: str
+class Note(Body):
+    note: Text
 
 
-class Remedy(BaseModel):
-    reason: str = ""
-    target: str | None = None       # one work item, fix or agent; left out, the remedy applies to everything it lists
+class Remedy(Body):
+    reason: Text = ""
+    target: Name | None = None       # one work item, fix or agent; left out, the remedy applies to everything it lists
 
 
 # ---- incidents --------------------------------------------------------------------------------------------------------
@@ -80,7 +81,7 @@ def incident_list(status: str | None = None, severity: str | None = None, page: 
     """Incidents derived from the board: what still holds first, worst first."""
     main = _main()
     need(user, *main.STAFF)
-    out = incidents.listing(main.STORE, main.cfg(), status, severity, page, page_size, days)
+    out = incidents.listing(main.STORE, main.cfg(), status, severity, max(1, min(main.PAGE_MAX, page)), max(1, min(200, page_size)), max(1, min(365, days)))
     out["can"] = {"acknowledge": "admin" in user["roles"], "roles": user["roles"]}
     return out
 
@@ -102,7 +103,7 @@ def incident_ack(incident_id: str, body: Ack, user=Depends(current_user)):
     main = _main()
     need(user, "admin")
     try:
-        incidents.acknowledge(main.STORE, _incident(main, incident_id), user["email"], body.owner, body.note)
+        incidents.acknowledge(main.STORE, _incident(main, incident_id), user["email"], body.owner, privacy.staff_text(main.STORE, incident_id, user["email"], body.note))
     except incidents.IncidentError as exc:
         raise HTTPException(409, str(exc))
     return incident_detail(incident_id, user)
@@ -112,8 +113,10 @@ def incident_ack(incident_id: str, body: Ack, user=Depends(current_user)):
 def incident_note(incident_id: str, body: Note, user=Depends(current_user)):
     main = _main()
     need(user, "admin")
+    if len(body.note.strip()) < 3:
+        raise HTTPException(400, "A note needs some text.")
     try:
-        incidents.add_note(main.STORE, _incident(main, incident_id), user["email"], body.note)
+        incidents.add_note(main.STORE, _incident(main, incident_id), user["email"], privacy.staff_text(main.STORE, incident_id, user["email"], body.note))
     except incidents.IncidentError as exc:
         raise HTTPException(400, str(exc))
     return incident_detail(incident_id, user)
@@ -124,13 +127,13 @@ def _carry_out(main, user: dict, name: str, target: str | None, reason: str):
     if name == "retry_work":
         return main.retry_work(target, user)
     if name == "retry_handoff":
-        fix = main.retry_handoff(target, user)
+        fix = main.retry_handoff(target, user, reason)
         return {"state": fix["state"]}
     if name == "reinstate_agent":
         main.friday_agent(target, "reinstate", main.Reason(reason=reason), user)
         return {"state": "active"}
     if name == "release_stop":
-        return main.stop(main.Reason(on=False, reason=reason), user)
+        return main.stop(main.Stop(on=False, reason=reason), Response(), user)      # asks for a second admin, as the switch itself does
     if name in ("run_pulse", "run_intake", "run_workers"):
         ran = main.run_one({"run_pulse": "pulse", "run_intake": "intake", "run_workers": "investigate"}[name], user)
         return {"job": ran["job"]}
@@ -183,7 +186,7 @@ def incident_remedy(incident_id: str, name: str, body: Remedy, user=Depends(curr
         except ValueError as exc:       # the core functions refuse with a ValueError and a plain sentence
             failed.append({"target": t, "error": str(exc)})
             status = 400
-    incidents.record_remedy(main.STORE, incident, user["email"], remedy, [t for t in targets if t], reason, {"done": len(done), "failed": failed})
+    incidents.record_remedy(main.STORE, incident, user["email"], remedy, [t for t in targets if t], privacy.staff_text(main.STORE, incident_id, user["email"], reason), {"done": len(done), "failed": failed})
     if failed and not done:
         raise HTTPException(status, failed[0]["error"])
     after = incidents.get(main.STORE, main.cfg(), incident_id)
@@ -281,7 +284,7 @@ def audit(actor: str | None = None, action: str | None = None, subject: str | No
     main = _main()
     need(user, *AUDITORS)
     f = _filters(actor, action, subject, since, until, q)
-    page, page_size = max(1, page), max(1, min(AUDIT_PAGE_MAX, page_size))
+    page, page_size = max(1, min(main.PAGE_MAX, page)), max(1, min(AUDIT_PAGE_MAX, page_size))
     total = _count(main.STORE, f)
     rows = _read(main.STORE, f, page_size, (page - 1) * page_size)
     sample = main.STORE.select("activity_log", columns=["actor", "action"], order="time desc", limit=FACET_SAMPLE)
@@ -322,6 +325,7 @@ def audit_export(format: str = "csv", actor: str | None = None, action: str | No
     rows_out = min(matched, EXPORT_MAX)
     activity(store, user["email"], "audit.exported", "", {"format": format, "filters": {k: v for k, v in f.items() if v}, "matched": matched,
                                                           "rows": rows_out, "truncated": matched > EXPORT_MAX, "cap": EXPORT_MAX})
+    gate = privacy.Gate(store, user, views.FLOOR)       # as on the screen, except that what staff typed stays in Arbiter: the file has the notes' ids
     before = util.iso()         # entries written after this moment are not in this file, so the pages do not shift under it
 
     def lines():
@@ -337,7 +341,7 @@ def audit_export(format: str = "csv", actor: str | None = None, action: str | No
             offset += len(rows)
             buf = io.StringIO()
             out = csv.writer(buf) if format == "csv" else None
-            for r in rows:
+            for r in gate.apply(rows, notes=False):
                 if r["activity_id"] in seen:
                     continue
                 seen.add(r["activity_id"])
