@@ -17,6 +17,7 @@ variables:
   verifier_sp: {description: "Application id of the read-only verifier service principal. Used in the printed grants; the verifier job itself is made by hand.", default: ""}
   verifier_job_id: {description: "Id of the hand-made verifier job (docs/genie-code-task.md). Empty until that job exists.", default: ""}
   app_sp: {description: "Application id of the app's own service principal. Databricks creates it with the app: deploy once, read it from the app's page, deploy again.", default: ""}
+  seal_sp: {description: "Application id of the service principal that seals the activity log (arbiter-seal). Used in the printed grants; nothing runs as it yet.", default: ""}
   hash_salt_scope: {description: "Secret scope with the hashing salt (key hash_salt, and ARBITER_HASH_SALT for jobs) and any connector addresses", default: arbiter}
   notify: {description: "Address that receives job failure mail. No default: until notices are wired, this mail is the only push channel."}
   # Given at install. Sources and models can also be changed later in the app (Admin). Roles follow the deploy.
@@ -59,7 +60,7 @@ resources:
                          "ARBITER_SOURCE_TABLE_CHANGES=${var.source_table_changes}", "ARBITER_SOURCE_DIRECTORY=${var.source_directory}",
                          "ARBITER_ADMINS=${var.admins}", "ARBITER_APPROVERS=${var.approvers}", "ARBITER_REVIEWERS=${var.reviewers}", "ARBITER_GOVERNANCE=${var.governance}",
                          "ARBITER_MODEL_DEFAULT=${var.model_default}",
-                         "ARBITER_INTAKE_SP=${var.intake_sp}", "ARBITER_APP_SP=${var.app_sp}", "ARBITER_VERIFIER_SP=${var.verifier_sp}"]
+                         "ARBITER_INTAKE_SP=${var.intake_sp}", "ARBITER_APP_SP=${var.app_sp}", "ARBITER_VERIFIER_SP=${var.verifier_sp}", "ARBITER_SEAL_SP=${var.seal_sp}"]
         - task_key: gate
           depends_on: [{task_key: setup}]
           environment_key: arbiter

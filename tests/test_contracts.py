@@ -125,6 +125,38 @@ def test_an_agent_that_is_not_built_moves_no_belief():
     assert reasoning.observe(silent) == {}
 
 
+OPEN_IF_SILENT = [("forensic", "forensic"), ("diagnoser", "cause"), ("lineage", "source"), ("reconciler", "definitions"), ("reader", "expectation"), ("tracer", "split")]
+
+
+@pytest.mark.parametrize("agent, variable", OPEN_IF_SILENT)
+def test_an_agent_that_could_not_look_leaves_its_variable_open(agent, variable):
+    def seen(claim, **value):      # with a board made after the split, where the Diagnoser no longer speaks for others
+        others = [{"agent": "sceptic", "claim": "skipped", "value": {"reason": "not_built"}, "confidence": 1.0}]
+        return reasoning.observe(others + [{"agent": agent, "claim": claim, "value": value, "confidence": 1.0}])
+    for reason in CLAIMS["skipped"]["reason"][5:].split("|"):
+        assert (variable in seen("skipped", reason=reason)) == (reason == "not_applicable"), reason
+    assert seen("could_not_check", what="history", reason="unreachable") == {}
+
+
+def test_what_an_agent_did_see_counts_even_when_it_could_not_see_everything():
+    def seen(agent, claim, **value):
+        return reasoning.observe([{"agent": agent, "claim": "could_not_check", "value": {"what": "history", "reason": "unreachable"}, "confidence": 1.0},
+                                  {"agent": agent, "claim": claim, "value": value, "confidence": 0.9}])
+    assert seen("lineage", "source_unhealthy", asset="main.a.b")["source"] == "unhealthy"
+    assert seen("reconciler", "dual_definition", definitions=2)["definitions"] == "dual"
+    assert seen("diagnoser", "context_cause", sub_cause="wrong_source")["cause"] == "cause:wrong_source"
+    assert seen("reader", "stated_expectation", direction="higher")["expectation"] == "stated"
+    blind = lambda reason: reasoning.observe([{"agent": "lineage", "claim": "source_unknown", "value": {"reason": reason}, "confidence": 1.0}])  # noqa: E731
+    assert blind("unreachable") == blind("no_access") == {} and blind("no_history") == {"source": "unknown"}
+
+
+def test_a_suspended_lineage_is_not_read_as_a_board_from_before_it_existed():
+    alone = [{"agent": "diagnoser", "claim": "no_context_cause", "value": {}, "confidence": 0.7}]
+    assert {"source": "unknown", "definitions": "single"}.items() <= reasoning.observe(alone).items()
+    now = alone + [{"agent": "context_keeper", "claim": "skipped", "value": {"reason": "not_built"}, "confidence": 1.0}]
+    assert reasoning.observe(now) == {"cause": "none"}
+
+
 def test_evidence_no_cause_explains_raises_unmodelled_and_that_is_never_a_verdict():
     b = reasoning.Belief()
     b.update({"status": "ok", "verifier": "incorrect", "repair": "none_match", "variation": "intermittent"})
@@ -158,6 +190,25 @@ def test_the_screens_have_words_for_every_hold_reason_and_new_alert():
     pages = ROOT / "app/frontend/src/pages"
     assert all(re.search(rf"\b{h}: \"", (pages / "Agents.tsx").read_text()) for h in HOLD_REASONS)
     assert all(re.search(rf"\b{a}: \"", (pages / "Incidents.tsx").read_text()) for a in ALERT_KINDS[11:])
+
+
+def test_a_literal_from_the_sql_never_reaches_a_finding(stage2):
+    case = next(c for c in stage2.store.select("cases") if stage2.platform.describe(Ctx(stage2.store, stage2.cfg, stage2.platform, c).asked().question).window)
+    ctx = Ctx(stage2.store, stage2.cfg, stage2.platform, case)
+    route = ctx.context()
+
+    def found(where):
+        ctx.turn = {**ctx.turn, "status": "ok", "agent": route.agent, "sql": f"SELECT SUM(t.{route.measure}) FROM {route.source} t WHERE {where}"}
+        return friday.ROSTER["forensic"].run(ctx)[0].value
+    for where in ("t.period = 'Dana Whitfield'", "t.period = 'dana_whitfield'", "t.period = '4111 1111 1111 1111'", "t.order_date >= 'Dana Whitfield'",
+                  f"t.period = '{route.window}' AND t.region = 'Dana Whitfield'"):
+        v = found(where)
+        assert not re.search("dana|whitfield|1111", str(v).lower()), v
+        assert v["kind"] == ("none" if "region" in where else "window")
+    assert found("t.period = 'Dana Whitfield'")["found"] == "other_value"
+    assert found(f"t.period = '{route.window.upper()}'")["found_window"] == route.window
+    for period in ("last_30_days", "2024-01-31", "2024-Q1", "ytd", "previous month"):
+        assert found(f"t.period = '{period}'")["found_window"] == period
 
 
 # ---- agents --------------------------------------------------------------------------------------
@@ -282,6 +333,33 @@ def test_an_older_database_gains_what_is_missing_and_keeps_its_rows(monkeypatch)
     assert store.get("settings", "features")["version"] == 1
 
 
+def test_setup_goes_through_on_an_empty_database_and_on_an_older_one(monkeypatch, cfg):
+    from jobs.run import job
+    empty = SqliteStore(":memory:")
+    assert job("setup", empty, cfg)["tables"] == "ready"
+    _complete(empty)
+    old = SqliteStore(":memory:")
+    with monkeypatch.context() as m:
+        _before_this_version(m)
+        old.ensure_schema()
+        old.insert("settings", {"key": "features", "value": {"reruns": True}, "updated_by": "admin", "updated_at": util.iso()})
+    first = job("setup", old, cfg)
+    _complete(old)
+    assert "settings.version" in first["columns_added"] and setting(old, "schema.version")["version"] == schema.SCHEMA_VERSION
+    assert setting(old, "features") == {"reruns": True}, "what an admin chose is kept"
+    again = job("setup", old, cfg)
+    assert again["columns_added"] == [] and again["memory_rebuilt"] is None and again["installed"] == []
+
+
+def test_text_past_its_time_is_removed_from_every_restricted_table_or_kept_for_a_reason(store, cfg):
+    from intake.pipeline import retention
+    kept = {"activity_log", "benchmark", "eval_set", "recalls", "staff_notes"}      # the record itself, labelled sets, and notes that wait for a legal-hold rule
+    store.insert("spans", [{"span_id": "old", "started_at": util.ago(days=365)}, {"span_id": "new", "started_at": util.iso()}])
+    removed = retention(store, cfg)
+    assert {t for t, spec in TABLES.items() if spec["tier"] == RESTRICTED} == kept | (set(removed) & {t for t, spec in TABLES.items() if spec["tier"] == RESTRICTED})
+    assert not kept & set(removed) and [r["span_id"] for r in store.select("spans")] == ["new"]
+
+
 def test_approvals_and_seals_can_only_be_added_to(store):
     row = {"approval_id": "a1", "fix_id": "f1", "decision": "approved", "time": util.iso()}
     store.insert("approvals", row)
@@ -293,11 +371,15 @@ def test_approvals_and_seals_can_only_be_added_to(store):
         assert "appendOnly" in schema.ddl(t, "delta", f"c.s.{t}")
 
 
-def test_every_restricted_table_is_a_decision_in_the_grants():
+def test_every_restricted_table_is_a_decision_in_the_grants(monkeypatch):
     restricted = {t for t, spec in TABLES.items() if spec["tier"] == RESTRICTED}
     assert set(grants.APP_RESTRICTED) | {"turns"} == restricted and "turns" not in grants.APP_RESTRICTED
     sql = grants.statements(Config.load())
     seal = [s for s in sql if s.startswith("GRANT") and s.endswith("`arbiter-seal`")]
+    monkeypatch.setenv("ARBITER_SEAL_SP", "11111111-2222-3333-4444-555555555555")
+    named = grants.statements(Config.load())
+    assert any(s.startswith("GRANT") and s.endswith("`11111111-2222-3333-4444-555555555555`") for s in named) and not any("arbiter-seal" in s for s in named)
+    assert "ARBITER_SEAL_SP=${var.seal_sp}" in (ROOT / "databricks.yml").read_text()
     assert [s for s in seal if "MODIFY" in s] == [s for s in seal if "`seals`" in s] and any("SELECT ON TABLE" in s and "`activity_log`" in s for s in seal)
 
 
@@ -424,7 +506,8 @@ def test_a_digest_survives_the_store_and_is_kept_with_the_decision(make_world):
     assert kept["digest"] == approvals.digest(fix) == approvals.digest(w.store.get("fixes", fix["fix_id"]))
 
 
-def test_what_is_not_built_yet_says_so_and_never_raises(store):
+# What is not built yet says so and never raises: one test for each stream, which it replaces when it builds its part.
+def test_stream_a_the_sql_and_period_readers_are_not_built():
     for sql in ("SELECT sum(amount) FROM main.a.b WHERE d >= '2026-01-01'", "not sql", "", None):
         shape = sqlshape.read(sql, util.iso())
         assert shape.quality == "unreadable" and shape.window is None
@@ -433,11 +516,23 @@ def test_what_is_not_built_yet_says_so_and_never_raises(store):
         assert {p.outcome for p in sqldiff.compare(shape, None)} == {"cannot_tell"}
     assert set(sqldiff.PARTS) == set(CLAIMS["sql_part"]["part"][5:].split("|"))
     assert periods.interval_of([], util.iso()) is None and periods.window("last_quarter", util.iso()) is None
+
+
+def test_stream_c_the_statistics_are_not_built():
     assert stats.binom_interval(5, 5) == (0.0, 1.0) and stats.beta_compare((0, 100), (100, 100))["verdict"] == "inconclusive"
     assert stats.split_test([("a", 1)] * 50 + [("b", -1)] * 50)["verdict"] == "inconclusive" and stats.benjamini_hochberg([0.0, 0.5]) == [False, False]
     assert effect.fix_effect((50, 100), (0, 100))["verdict"] == "inconclusive"
+
+
+def test_stream_d_the_breakers_are_not_built(store):
     assert breaker.allow("warehouse") is True and breaker.record("warehouse", False) is None and breaker.allow("warehouse") is True and breaker.status(store) == {}
+
+
+def test_stream_f_the_table_of_true_sentences_is_not_built():
     assert truth.check("figure_was_right", {}) is None and truth.sentence("figure_was_right", {}) is None
+
+
+def test_stream_e_the_separation_of_duties_is_not_built(store):
     assert duties.conflict(store, "approve", "f1", "a@example.invalid") is None
 
 

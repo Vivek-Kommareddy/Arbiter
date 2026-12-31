@@ -134,13 +134,18 @@ def suspend(store, agent: str, by: str, reason: str) -> dict:
 # ---- guardrails -------------------------------------------------------------------------------
 def inspect(store, case_id: str, agent: str, rows: list[dict]) -> list[dict]:
     """Hold one agent's findings to its charter. Returns the findings that may stay on the board."""
-    ch, kept = charter(agent), []
+    ch, kept, there = charter(agent), [], {}
+
+    def exists(table, key) -> bool:      # nearly every finding points at the same turn: look once
+        if (table, key) not in there:
+            there[table, key] = store.get(table, key) is not None
+        return there[table, key]
     for r in rows:
         if r["claim"] not in ch["claims"]:
             store.delete("findings", {"finding_id": r["finding_id"]})
             strike(store, case_id, agent, "out_of_charter_claim", "finding_removed", {"claim": r["claim"]})
             continue
-        bad = [e for e in (r["evidence"] or []) if e.get("table") not in TABLES or (e.get("id") and e["table"] in ("turns", "cases") and not store.get(e["table"], e["id"]))]
+        bad = [e for e in (r["evidence"] or []) if e.get("table") not in TABLES or (e.get("id") and e["table"] in ("turns", "cases") and not exists(e["table"], e["id"]))]
         if bad:
             store.delete("findings", {"finding_id": r["finding_id"]})
             strike(store, case_id, agent, "evidence_points_nowhere", "finding_removed", {"claim": r["claim"]})

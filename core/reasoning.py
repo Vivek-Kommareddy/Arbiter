@@ -127,13 +127,16 @@ EXPERIMENTS = {
 }
 SQL_CAUSES = {"source": "wrong_source", "measure": "wrong_metric_definition", "window": "wrong_time_window", "agent": "wrong_agent", "aggregate": "wrong_aggregation",
               "segment": "wrong_filter", "extra_filter": "wrong_filter", "missing_filter": "wrong_filter", "fan_out": "wrong_join_grain", "grain": "wrong_join_grain"}
+# Agents that came after the Diagnoser stopped checking tables and definitions. A board with none of them is an older one.
+SINCE_SPLIT = {"context_keeper", "access_steward", "lineage", "reconciler", "repairer", "sceptic"}
 SQL_KINDS = {"segment": "filter", "extra_filter": "filter", "missing_filter": "filter", "fan_out": "join", "grain": "join", "partial_rows": "unclear"}
 
 
 def observe(findings: list[dict], turn: dict | None = None) -> dict[str, str]:
     """Turn the typed findings on the board into one outcome per variable that has been settled.
 
-    A variable is settled only by evidence. An agent that did not run, or could not look, leaves it open.
+    A variable is settled only by evidence. An agent that did not run, or could not look, leaves it open: what it did
+    see still counts, what it did not say means nothing.
     Evidence counts once: a cause that was read off another finding, and a check that reuses the checker's
     figure, add nothing here, because what they rest on is already counted."""
     by: dict[str, dict] = {}
@@ -141,7 +144,10 @@ def observe(findings: list[dict], turn: dict | None = None) -> dict[str, str]:
         if f["claim"] == "context_cause" and "context_cause" in by and by["context_cause"]["confidence"] > f["confidence"]:
             continue
         by[f["claim"]] = f
-    agents = {f["agent"] for f in findings if not (f["claim"] == "skipped" and f["value"].get("reason") == "not_built")}
+    present = {f["agent"] for f in findings}
+    # From these agents silence is an answer too: they looked, and had nothing to report. "Not applicable" is such an answer.
+    agents = present - {f["agent"] for f in findings if f["claim"] == "could_not_check" or (f["claim"] == "skipped" and f["value"].get("reason") != "not_applicable")
+                        or (f["claim"] == "source_unknown" and f["value"].get("reason") in ("unreachable", "no_access"))}
     val = lambda claim: (by.get(claim) or {}).get("value") or {}  # noqa: E731
     o: dict[str, str] = {}
     if turn is not None:
@@ -171,22 +177,27 @@ def observe(findings: list[dict], turn: dict | None = None) -> dict[str, str]:
         o["forensic"] = kind if kind in LIKELIHOOD["forensic"] else "none"
     elif "sql_unavailable" in by or ("forensic" in agents):
         o["forensic"] = "unavailable"
-    if "diagnoser" in agents:
+    if "diagnoser" in present:
         c = val("context_cause")
-        if c.get("sub_cause") not in SUB_CAUSES:
+        if c.get("sub_cause") in SUB_CAUSES:
+            if c.get("derived_from") in (None, "none"):
+                o["cause"] = "cause:" + c["sub_cause"]
+        elif "diagnoser" in agents:
             o["cause"] = "none"
-        elif c.get("derived_from") in (None, "none"):
-            o["cause"] = "cause:" + c["sub_cause"]
         if "intermittent" in by:
             o["variation"] = "intermittent"
         elif any(f["claim"] == "experiment" and f["value"].get("name") == "rate_comparison" for f in findings):
             o["variation"] = "steady"
     # A board from before Lineage and the Reconciler existed has only the Diagnoser, which did their work.
-    before_split = "diagnoser" in agents and not agents & {"lineage", "reconciler"}
-    if "lineage" in agents or before_split:
-        o["source"] = "unhealthy" if "source_unhealthy" in by else "healthy" if "source_healthy" in by else "unknown"
-    if "reconciler" in agents or before_split:
-        o["definitions"] = "dual" if "dual_definition" in by else "single"
+    before_split = "diagnoser" in agents and not present & SINCE_SPLIT
+    if "source_unhealthy" in by or "source_healthy" in by:
+        o["source"] = "unhealthy" if "source_unhealthy" in by else "healthy"
+    elif "lineage" in agents or before_split:
+        o["source"] = "unknown"
+    if "dual_definition" in by:
+        o["definitions"] = "dual"
+    elif "reconciler" in agents or before_split:
+        o["definitions"] = "single"
     match = [f["value"] for f in findings if f["claim"] == "definition_match"]
     if match:
         o["definition"] = "other" if other_definition(match) else "default_or_none"
@@ -200,11 +211,14 @@ def observe(findings: list[dict], turn: dict | None = None) -> dict[str, str]:
         o["repair"] = "supports:" + repairs.pop()
     elif "no_single_repair" in by and not repairs:
         o["repair"] = "none_match"
-    if "reader" in agents:
-        exp = val("stated_expectation")
-        o["expectation"] = "stated" if exp.get("direction") in ("higher", "lower", "different") else "none"
-    if "tracer" in agents:
-        o["split"] = "team_lines" if val("rating_split").get("follows_team_lines") else "none"
+    if val("stated_expectation").get("direction") in ("higher", "lower", "different"):
+        o["expectation"] = "stated"
+    elif "reader" in agents:
+        o["expectation"] = "none"
+    if val("rating_split").get("follows_team_lines"):
+        o["split"] = "team_lines"
+    elif "tracer" in agents or "rating_split" in by:
+        o["split"] = "none"
     if "failure_region" in by and set(val("failure_region").get("failing_kinds") or []) != {"rewording"}:      # the same question in other words
         v = by["failure_region"]["value"]                                                                      # repeats the checker's figure
         failed, tested = v.get("failed") or 0, v.get("tested") or 0

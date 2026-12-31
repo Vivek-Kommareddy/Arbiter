@@ -14,7 +14,18 @@ from board.findings import Finding
 from core import sqlscan
 
 _ID_SAFE = re.compile(r"[^A-Za-z0-9_.:\-/ ]")
+# The only periods repeated from a statement: a closed set of shapes. Anything else a person could have typed.
+_PERIOD = re.compile(r"(this|last|current|previous|prior|next|trailing|rolling)([_ ]\d{1,3})?[_ ](day|week|month|quarter|half|year)s?|today|yesterday|[wmqy]td"
+                     r"|(week|month|quarter|year)_to_date|(fy)?(19|20)\d\d([-_ ]?(q[1-4]|h[12]|\d\d))?(-\d\d)?|q[1-4][-_ ]?(19|20)\d\d", re.I)
 SUB_CAUSE = {"source": "wrong_source", "measure": "wrong_metric_definition", "window": "wrong_time_window", "agent": "wrong_agent"}
+
+
+def _period(found: str | None, certified: str | None) -> str:
+    """The period a statement filtered on, or `other_value`: a SQL literal never enters a finding."""
+    same = lambda v: re.sub(r"[^a-z0-9]", "", str(v or "").lower())  # noqa: E731
+    if not found:
+        return ""
+    return certified if certified and same(found) == same(certified) else found if _PERIOD.fullmatch(found) else "other_value"
 
 
 class Forensic(Agent):
@@ -31,6 +42,7 @@ class Forensic(Agent):
             return [Finding(self.name, "sql_unavailable", {"reason": "no_definition"}, ev, 0.9)]
         expected = {"source": route.source, "measure": route.measure, "window": route.window, "segment": route.segment}
         shape = sqlscan.scan(turn.get("sql"))
+        shape["window"] = _period(shape["window"], route.window)
         elsewhere = bool(route.agent and turn.get("agent") and turn["agent"] != route.agent)
         if elsewhere and not shape["parsed"]:
             return [Finding(self.name, "sql_diff", {"kind": "agent", "expected": route.agent, "found": turn["agent"], "tables": [], "joins": 0}, ev, 0.88)]

@@ -237,8 +237,10 @@ def retention(store, cfg) -> dict:
     cutoff = util.ago(days=days)
     removed = {}
     # Everything that holds question or answer text, raw or redacted. Redaction can miss an identifier, so the
-    # redacted copies are not kept longer than the raw ones.
-    for table, col in (("turns", "time"), ("turns_redacted", "time"), ("findings", "created_at"), ("reruns", "created_at"), ("deliberations", "time")):
+    # redacted copies are not kept longer than the raw ones. `staff_notes` waits for a rule: what staff typed is the reason
+    # behind a decision, and its erasure must respect a legal hold (docs/enterprise-plan.md 2.12).
+    for table, col in (("turns", "time"), ("turns_redacted", "time"), ("findings", "created_at"), ("reruns", "created_at"), ("deliberations", "time"),
+                       ("spans", "started_at")):
         removed[table] = store.count(table, {col: ("<", cutoff)})
         if removed[table]:
             store.delete(table, {col: ("<", cutoff)})

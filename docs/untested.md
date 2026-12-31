@@ -62,8 +62,8 @@ platform in `fixtures/sim.py`. It says nothing about the real platform.
 | U38 | The second redaction pass by a hosted model (`features.redaction_model`) | `core/privacy.py second_pass` | Open. Tested with a stand-in model only: its recall on real names, its cost at 500 responses an hour (about 50 calls an hour, 20 texts each) and its latency are unknown. It fails closed: text it cannot check is withheld. | Switch it on in a non-production workspace, run intake, then `python -m jobs.run redaction_audit`. |
 | U39 | `run_if: ALL_DONE` on the worker, health, watch and retention tasks | `databricks.yml` | Open. | Fail the intake task on purpose; the workers must still run. |
 | U37 | Grants as printed, against the real principals | `board/grants.py` | Open. The app's principal id is known only after the first deploy (`app_sp`). | Run the printed statements; open each screen as each role. |
-| U41 | Compare and set, and versioned settings: the count of changed rows in the reply to an `UPDATE` or `MERGE`, and a lost reply settled by reading the token back | `core/store.py claim`, `update_setting` | Open. Settled on SQLite, including six stores on one file. | Approve one fix from two sessions at once; one must win. |
-| U42 | Turning `delta.appendOnly` on for a table that already exists (`approvals`) | `DatabricksStore._protect` | Open. | Run setup on an upgraded schema, then try an `UPDATE` on `approvals`; it must be refused. |
+| U51 | Compare and set, and versioned settings: the count of changed rows in the reply to an `UPDATE` or `MERGE`, and a lost reply settled by reading the token back | `core/store.py claim`, `update_setting` | Open. Settled on SQLite, including six stores on one file. | Approve one fix from two sessions at once; one must win. |
+| U52 | Turning `delta.appendOnly` on for a table that already exists (`approvals`) | `DatabricksStore._protect` | Open. | Run setup on an upgraded schema, then try an `UPDATE` on `approvals`; it must be refused. |
 
 ## Not workspace-dependent, and settled by tests
 

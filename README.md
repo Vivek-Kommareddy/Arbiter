@@ -34,7 +34,7 @@ Use "View as" in the top bar to see the app as an admin, approver, reviewer,
 governance member or feedback giver. Press Ctrl+K to search.
 
 ```bash
-python -m pytest -q        # 269 tests, invented data only
+python -m pytest -q        # the whole suite, invented data only; about 5 minutes
 ```
 
 ## Where things are

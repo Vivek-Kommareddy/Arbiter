@@ -85,10 +85,11 @@ class Diagnoser(Agent):
         # The SQL itself: Forensic has already read what the statement did. Free, and needs no rerun.
         seen = ctx.first("sql_diff") or {}
         sub = {"source": "wrong_source", "measure": "wrong_metric_definition", "window": "wrong_time_window", "agent": "wrong_agent"}.get(seen.get("kind"))
+        at = seen.get("found") if seen.get("found") not in (None, "", "other_value") else target
         if seen:
-            out.append(trial("sql_forensics", "supports" if sub else "refutes", sub or "", seen.get("found") or target, ev))
+            out.append(trial("sql_forensics", "supports" if sub else "refutes", sub or "", at, ev))
         if sub:
-            return Finding(self.name, "context_cause", {"sub_cause": sub, "asset": seen.get("found") or target, "experiment": "sql_forensics"}, ev, 0.88, cost)
+            return Finding(self.name, "context_cause", {"sub_cause": sub, "asset": at, "experiment": "sql_forensics"}, ev, 0.88, cost)
         # Experiments 2 and 3: does the answer match another window, or a neighbouring metric?
         if cfg.sim or cfg.flag("genie_code_task") or cfg.flag("metric_view_verifier"):
             for kind, sub, experiment in (("time_window", "wrong_time_window", "window_match"), ("neighbor_metric", "wrong_metric_definition", "metric_match")):

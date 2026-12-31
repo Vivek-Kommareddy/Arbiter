@@ -84,10 +84,11 @@ def failed(name: str, result: dict) -> str | None:
 
 
 def job(name: str, store, cfg) -> dict:
+    if name == "setup":     # before anything is read: a first install has no settings table, and an older one lacks the new columns
+        added = store.ensure_schema()       # creates what is missing and adds new columns; never drops or rewrites
     eff = effective(cfg, store)
     platform = get_platform(eff, store)
     if name == "setup":
-        added = store.ensure_schema()       # creates what is missing and adds new columns; never drops or rewrites
         from core.log import set_setting
         set_setting(store, "schema.version", {"version": SCHEMA_VERSION, "columns_added": added}, "install")
         from core import learning
@@ -177,8 +178,8 @@ def main() -> None:
     elif name != "setup":
         try:
             have = (store.get("settings", "schema.version") or {}).get("value") or {}
-        except Exception as exc:        # no tables yet: the very first deploy
-            raise SystemExit(f"Arbiter's tables are not there yet ({type(exc).__name__}): run the setup job first")
+        except Exception as exc:        # no tables yet (the very first deploy), or tables without the columns this code reads
+            raise SystemExit(f"Arbiter's tables are not there yet, or are older than this code ({type(exc).__name__}): run the setup job first")
         if (have.get("version") or 0) < SCHEMA_VERSION:     # older code on a newer schema is fine: nothing is ever removed
             raise SystemExit(f"the tables are at schema version {have.get('version')} and this code needs {SCHEMA_VERSION}: run the setup job first")
     log.info("job %s starting", name)

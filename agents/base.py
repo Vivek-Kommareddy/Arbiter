@@ -38,14 +38,15 @@ class Ctx:
         return rows[-1]["value"] | {"_confidence": rows[-1]["confidence"]} if rows else None
 
     def context(self):
-        """Ontology context for the question, looked up once per case."""
+        """Ontology context for the question, looked up once per Ctx."""
         if self._context is None:
             self._context = self.platform.describe(self.asked().question)
         return self._context
 
     def asked(self) -> Asked:
         """What the person was asking for, with the conversation before it. Every check and rerun asks this, not the
-        bare text: a follow-up such as "and last month?" cannot be checked alone. Resolved once per case."""
+        bare text: a follow-up such as "and last month?" cannot be checked alone. Resolved once per Ctx, and each step
+        of a case makes its own: a `resolve` that costs something must keep its result."""
         if self._asked is None:
             self._asked = resolve_asked(self.store, self.platform, self.turn)
         return self._asked

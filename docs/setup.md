@@ -94,7 +94,8 @@ are wired.
 The app runs as its own service principal, which Databricks creates with the
 app. Read its application id from the app's page, then deploy again with
 `--var app_sp=<that id>` and run setup again: the grants it prints now name the
-right principal. Run them as a catalog owner. They give the app the analytics
+right principal. `--var seal_sp=<application id>` does the same for the identity that
+seals the activity log; nothing runs as it yet. Run them as a catalog owner. They give the app the analytics
 schema and the typed evidence tables, and **not** the raw `turns` table.
 (untested.md: U33, U37)
 

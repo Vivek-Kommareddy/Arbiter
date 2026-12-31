@@ -358,6 +358,21 @@ asset_health(asset, at)                                  # must be as of `at`, n
 
   - The corpus is invented SQL. Nothing here was run on SQL that Genie wrote. "Parsed" means a tree came back, not that the shape read from it is right: criterion 3 measures that. The pins carry a version, not a hash, so an install does not check the hash.
 
+## 2.12 What the streams should know first (measured at the end of Step 0)
+
+On the 46 seeded cases, reruns off and on. Verdicts, confidence and holds are the same as before Step 0.
+
+| For | Point |
+|---|---|
+| A | A SQL literal no longer reaches a finding: a period outside a few fixed forms is `other_value`. The forms are in `agents/forensic/agent.py`; replace them with dates from `periods`. |
+| B | The Diagnoser does not set `basis`, `derived_from` or `observation` yet, so a cause it reads off the Forensic finding is still counted twice in belief. |
+| B | Lineage and the Reconciler are working agents, not stubs. They do the checks the Diagnoser used to do. |
+| B, C | An agent that posts `could_not_check`, or a `skipped` other than `not_applicable`, settles no variable by its silence. What it did find still counts. |
+| C | With eighteen causes belief is more spread out: the Analyst runs on 7 cases, against 3 before. With hosted models on, that is more paid calls. Tune `deep_dive_below` and `deep_dive_entropy`. |
+| C, D | Store statements per case, for the investigation and the benchmark harvest, without intake: about 175 with reruns off and 250 with them on (158 and 233 before Step 0). Criterion 20 allows 260, and four agents are not built yet. |
+| D | `resolve` runs once per `Ctx`, and a case has several. If it ever costs something, keep its result. |
+| D, E | `staff_notes` has no time to live. Decide it with the legal hold before anything writes to it. `spans` are removed after `privacy.retention_days`. |
+
 ---
 
 # PART 3. SEVEN PARALLEL WORKSTREAMS
@@ -667,5 +682,7 @@ It can be split into Python and TypeScript with no shared files.
 - **U48** clone-based backup and restore
 - **U49** token-based identity check in the app
 - **U50** parser coverage on real SQL
+
+U51 (compare and set) and U52 (append-only on an existing table) come from Step 0 and are already in the file.
 
 **Correct U24 and U5** to say "not built" until D's adapter code is merged. **Correct U22**, whose claim "never guessed" is false today.

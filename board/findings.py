@@ -6,7 +6,8 @@ instruction hidden in a user's question or a tool result cannot travel from one
 agent to the next.
 
 A value from a SQL statement never enters a finding: a segment is echoed only when
-it equals the certified one, and is `other_value` otherwise. A period is shown as dates.
+it equals the certified one, and is `other_value` otherwise. A period is shown as dates, or
+by name when it has one of a few fixed forms (`last_quarter`).
 """
 from __future__ import annotations
 
