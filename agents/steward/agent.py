@@ -10,6 +10,8 @@ from what really happened, just before it goes to the desk.
 """
 from __future__ import annotations
 
+from datetime import timedelta
+
 from agents.base import Ctx
 from board.findings import Finding
 from core import intents, privacy, truth, util
@@ -296,7 +298,9 @@ def _notes(ctx: Ctx, rows: list[dict], b: dict, told: dict) -> list[dict]:
     mine = {case["pattern_key"], *((b.get("failure_region") or {}).get("failing_keys") or [])}
     touched = set(case.get("assets") or ctx.turn.get("cited_assets") or []) | set(sources)
     if touched:
-        known = {t["pattern_key"] for t in store.select("turns_redacted", {"domain": case["domain"], "time": (">=", util.ago(days=30))}, columns=["pattern_key", "cited_assets"], limit=5000) if touched & set(t["cited_assets"] or [])}
+        # The month before the case, not the month before now: a draft that an outage delayed says the same.
+        month = util.iso(util.parse_ts(case.get("opened_at") or util.iso()) - timedelta(days=30))
+        known = {t["pattern_key"] for t in store.select("turns_redacted", {"domain": case["domain"], "time": (">=", month)}, columns=["pattern_key", "cited_assets"], order="time desc", limit=5000) if touched & set(t["cited_assets"] or [])}
         right = {i["pattern_key"] for i in store.select("benchmark", {"state": "active"}, columns=["pattern_key", "assets"]) if touched & set(i["assets"] or [])} - mine
         risky = any(p["part"] not in TRANSIENT for p in patches)
         out.append(Finding(NAME, "blast_radius", {"questions": len(known | right | mine), "at_risk": len((known | right) - mine) if risky else 0, "covered": len(right) if risky else 0}, ev, 0.9))

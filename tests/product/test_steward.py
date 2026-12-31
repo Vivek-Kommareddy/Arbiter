@@ -153,3 +153,18 @@ def test_two_fixes_that_contradict_each_other_are_named(make_world):
     s.delete("fixes", {"case_id": case["case_id"]})
     steward.draft(Ctx(s, w.cfg, w.platform, case), w.verdict(case["case_id"]))
     assert "fix_other" not in {f["value"]["with_definition"] for f in s.select("findings", {"case_id": case["case_id"], "claim": "fix_conflict"})}
+
+
+def test_a_draft_that_was_delayed_says_the_same(make_world, monkeypatch):
+    """An outage of three weeks between the verdict and the drafts: how many questions the change would touch is counted from the case, not from the day."""
+    from datetime import timedelta
+    from core import util
+    w = make_world(investigate=True)
+    s, seen = w.store, []
+    case = s.get("cases", next(f["case_id"] for f in s.select("fixes") if f["patch"]))
+    for later in (0, 21):
+        monkeypatch.setattr(util, "_NOW_OVERRIDE", util.now() + timedelta(days=later))
+        s.delete("fixes", {"case_id": case["case_id"]})
+        steward.draft(Ctx(s, w.cfg, w.platform, case), w.verdict(case["case_id"]))
+        seen.append([f["value"] for f in s.select("findings", {"case_id": case["case_id"], "agent": "steward"}, order="claim asc")])
+    assert seen[0] == seen[1] and any("questions" in v for v in seen[0])
