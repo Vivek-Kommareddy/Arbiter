@@ -1,0 +1,256 @@
+"""The Sentinel: every check a change calls for is run once, late if need be, and only a broken answer opens a case."""
+from datetime import timedelta
+
+import pytest
+
+from agents.sentinel import agent as sentinel
+from core import benchmark, controls, queue, util
+from core.config import effective
+from core.log import set_setting, setting
+from core.platform import Answer, Platform, Unavailable, Verified
+
+TABLE = "main.finance.orders"
+
+
+class Scripted(Platform):
+    """A platform of plain numbers: what is certified now, what Genie One says now, and a change feed."""
+    name = "sim"
+
+    def __init__(self, cfg, store, items=19):
+        super().__init__(cfg, store)
+        self.true = {f"What was metric{i} last year?": 100.0 + i for i in range(items)}
+        self.says = dict(self.true)
+        self.feed, self.log, self.down = [], [], set()
+
+    def verify(self, question, at=None, asked=None):
+        self.log.append(("verify", question))
+        if "verify" in self.down or question in self.down:
+            raise Unavailable("invented outage")
+        v = self.true[question]
+        if isinstance(v, Exception):
+            raise v
+        return v if isinstance(v, Verified) else Verified(v, "sim", None, 0.1)
+
+    def ask(self, question, identity=None, candidate_fix=None):
+        self.log.append(("ask", question))
+        if "ask" in self.down:
+            raise Unavailable("invented outage")
+        return Answer(f"It was {self.says[question]}", self.says[question], [TABLE], "agent:finance", cost=0.05)
+
+    def changes(self, since):
+        return [dict(c) for c in sorted(self.feed, key=lambda c: c["time"]) if not since or c["time"] > since]
+
+    def change(self, kind="data_update", asset=TABLE, at=None):
+        self.feed.append({"asset": asset, "time": util.iso(at), "change_type": kind})
+
+    def checked(self):
+        return [q for what, q in self.log if what == "verify"]
+
+
+@pytest.fixture()
+def make(store, cfg):
+    def build(items=19, reruns=True):
+        set_setting(store, "features", {"reruns": reruns}, "test")
+        set_setting(store, "budget", {"rerun_spend_cap_per_day": 10_000}, "test")
+        p = Scripted(cfg, store, items)
+        for q, v in p.true.items():
+            benchmark.add(store, q, v, "correction", [TABLE])
+        assert store.count("benchmark") == items
+        return p
+    return build
+
+
+def test_blocked_checks_are_all_run_once_when_they_may(make, store, cfg):
+    """Nineteen are owed. Earlier only ten were ever looked at, and a change seen while reruns were off was forgotten."""
+    p = make(19, reruns=False)
+    p.change()
+    for i in range(3):
+        out = sentinel.run(store, cfg, p)
+        assert (out["changes"], out["checked"], out["pending"]) == (1 if i == 0 else 0, 0, 19) and out["waiting_on"]
+    assert not p.log
+    set_setting(store, "features", {"reruns": True}, "test")
+    out = sentinel.run(store, cfg, p)
+    assert (out["checked"], out["failed"], out["cases"], out["pending"]) == (19, 0, 0, 0)
+    assert sorted(p.checked()) == sorted(p.true) and len(set(p.checked())) == 19
+    assert sentinel.run(store, cfg, p)["checked"] == 0 and len(p.checked()) == 19
+
+
+def test_refreshes_that_come_while_checks_are_blocked_are_one_check(make, store, cfg):
+    p = make(19, reruns=False)
+    for i in range(10):
+        p.change()
+        sentinel.run(store, cfg, p)
+    set_setting(store, "features", {"reruns": True}, "test")
+    assert sentinel.run(store, cfg, p)["checked"] == 19
+
+
+def test_a_normal_refresh_opens_no_case_and_moves_the_figure(make, store, cfg):
+    """The data moved and Genie One moved with it. Measured against the old figure, all nineteen would have looked broken."""
+    p = make(19)
+    p.true = {q: v * 1.4 for q, v in p.true.items()}
+    p.says = dict(p.true)
+    p.change()
+    out = sentinel.run(store, cfg, p)
+    assert (out["checked"], out["failed"], out["cases"]) == (19, 0, 0) and store.count("cases") == 0
+    assert {b["question"]: b["verified_value"] for b in store.select("benchmark")} == p.true
+
+
+def test_one_changed_instruction_among_fifty_refreshes_opens_exactly_one_case(make, store, cfg):
+    """Fifty daily refreshes, each moving every figure. After the 31st, one edited instruction makes one answer wrong for good."""
+    p, bad, opened, start = make(5), "What was metric3 last year?", [], util.now()
+    try:
+        for day in range(50):
+            util.set_now(start + timedelta(days=day))
+            p.true = {q: v * 1.05 for q, v in p.true.items()}
+            p.change()
+            if day == 31:
+                p.change("instruction_change")
+            p.says = {q: v * (1.3 if q == bad and day >= 31 else 1.0) for q, v in p.true.items()}
+            out = sentinel.run(store, cfg, p)
+            assert out["checked"] == 5
+            opened += [day] * out["cases"]
+    finally:
+        util.set_now(None)
+    assert opened == [31]
+    (case,) = store.select("cases")
+    assert case["trigger"] == "sentinel" and store.get("turns", case["turn_id"])["question"] == bad
+    first, later = [a["detail"] for a in store.select("activity_log", {"action": "sentinel.check"}, order="time asc") if a["detail"]["result"] == "broke"][:2]
+    assert (first["broken_before"], later["broken_before"], first["case"], later["case"]) == (False, True, "opened", "joined")
+
+
+def test_a_case_a_person_closed_is_not_opened_again_by_the_next_refresh(make, store, cfg):
+    p = make(1)
+    (q,) = p.true
+    p.says[q] = 1.0
+    p.change()
+    assert sentinel.run(store, cfg, p)["cases"] == 1
+    (case,) = store.select("cases")
+    store.update("cases", {"case_id": case["case_id"]}, {"state": "learn"})
+    p.change()
+    out = sentinel.run(store, cfg, p)
+    assert (out["failed"], out["cases"], store.count("cases")) == (1, 0, 1)
+    p.says[q] = p.true[q]           # it got better, and then broke again: that is news
+    p.change()
+    assert sentinel.run(store, cfg, p)["failed"] == 0
+    p.says[q] = 2.0
+    p.change()
+    assert sentinel.run(store, cfg, p)["cases"] == 1
+
+
+def test_an_outage_or_a_bad_check_loses_nothing(make, store, cfg):
+    p = make(19)
+    p.change()
+    for p.down in ({"verify"}, {"ask"}):
+        out = sentinel.run(store, cfg, p)
+        assert (out["checked"], out["pending"], out["cases"]) == (0, 19, 0) and len(p.log) <= 9, "three without an answer end the run"
+        p.log.clear()
+    p.down = {"What was metric3 last year?"}
+    p.true["What was metric7 last year?"] = RuntimeError("a bug, not an outage")
+    out = sentinel.run(store, cfg, p)
+    assert (out["checked"], out["errors"], out["pending"]) == (17, 1, 2)
+    p.down, p.true["What was metric7 last year?"] = set(), 107.0
+    p.log.clear()
+    assert sentinel.run(store, cfg, p)["checked"] == 2 and len(p.checked()) == 2
+
+
+def test_the_days_budget_and_the_stop_switch_hold_in_the_middle_of_a_run(make, store, cfg):
+    p = make(19)
+    set_setting(store, "budget", {"rerun_spend_cap_per_day": 1.0}, "test")
+    p.change()
+    out = sentinel.run(store, cfg, p)
+    assert 0 < out["checked"] < 19 and out["checked"] + out["pending"] == 19 and controls.spent_today(store) < 1.3 and out["waiting_on"]
+    set_setting(store, "budget", {"rerun_spend_cap_per_day": 10_000}, "test")
+    controls.set_stop(store, True, "admin@example.invalid", "test")
+    assert sentinel.run(store, cfg, p)["checked"] == 0
+    controls.set_stop(store, False, "admin@example.invalid", "test")
+    sentinel.run(store, cfg, p)
+    assert len(p.checked()) == len(set(p.checked())) == 19
+
+
+def test_a_run_that_dies_half_way_owes_the_rest(make, store, cfg, monkeypatch):
+    p, real = make(19), sentinel.activity
+
+    def dies(store, actor, action, *a, **k):
+        if action == "sentinel.change":
+            raise KeyboardInterrupt
+        return real(store, actor, action, *a, **k)
+    p.change()
+    monkeypatch.setattr(sentinel, "activity", dies)
+    with pytest.raises(KeyboardInterrupt):
+        sentinel.run(store, cfg, p)
+    monkeypatch.setattr(sentinel, "activity", real)
+    assert setting(store, "sentinel.watermark") is None
+    ask, calls = p.ask, []
+
+    def killed(*a, **k):
+        calls.append(a)
+        if len(calls) == 10:
+            raise KeyboardInterrupt
+        return ask(*a, **k)
+    p.ask = killed
+    with pytest.raises(KeyboardInterrupt):
+        sentinel.run(store, cfg, p)
+    done = store.count("work", {"state": "done"})
+    p.ask = ask
+    assert done == 3 and store.count("work", {"state": sentinel.HELD}) == 1
+    assert sentinel.run(store, cfg, p)["checked"] == 15, "the one in the dead run's hands is still held"
+    try:
+        util.set_now(util.now() + timedelta(minutes=sentinel.HOLD_MINUTES + 1))
+        assert sentinel.run(store, cfg, p)["checked"] == 1
+    finally:
+        util.set_now(None)
+
+
+def test_a_change_that_reaches_the_feed_late_is_still_seen(make, store, cfg):
+    p, now = make(2), util.now()
+    p.change(at=now)
+    assert sentinel.run(store, cfg, p)["changes"] == 1
+    p.change("schema_change", at=now - timedelta(minutes=10))
+    assert (sentinel.run(store, cfg, p)["changes"], sentinel.run(store, cfg, p)["changes"]) == (1, 0)
+    p.change(at=now + timedelta(days=30))           # a clock that is wrong must not hide a month of changes
+    assert sentinel.run(store, cfg, p)["changes"] == 1
+    p.change(at=util.now())
+    assert sentinel.run(store, cfg, p)["changes"] == 1
+
+
+def test_a_check_that_measured_something_else_retires_and_opens_nothing(make, store, cfg):
+    p = make(3)
+    q = list(p.true)
+    p.true[q[0]], p.true[q[1]] = Verified(None, "sim", "route_failed", 0.1), Verified(None, "sim", "no_route")
+    p.change()
+    out = sentinel.run(store, cfg, p)
+    assert (out["checked"], out["failed"]) == (3, 0)
+    assert {b["question"]: b["state"] for b in store.select("benchmark")} == {q[0]: "active", q[1]: "retired", q[2]: "active"}
+
+
+def test_the_riskiest_question_is_checked_first(make, store, cfg):
+    p = make(6)
+    bad = store.select("benchmark", {"question": "What was metric4 last year?"})[0]
+    store.insert("cases", {"case_id": "c_old", "trigger": "thumbs_down", "state": "learn", "pattern_key": bad["pattern_key"], "cause": "ai_wrong", "turn_ids": [], "opened_at": util.iso(), "updated_at": util.iso()})
+    p.change()
+    sentinel.run(store, cfg, p)
+    assert p.checked()[0] == bad["question"]
+
+
+def test_once_the_queue_takes_the_kind_the_job_only_owes(make, store, cfg, monkeypatch):
+    """What core/queue.py must do: name the kind in HANDLES and call run_check(store, cfg, platform, item) for each row."""
+    p = make(4)
+    monkeypatch.setattr(queue, "HANDLES", ("advance", sentinel.KIND), raising=False)
+    p.change()
+    out = sentinel.run(store, cfg, p)
+    assert (out["checked"], out["pending"]) == (0, 4) and not p.log
+    p.says["What was metric2 last year?"] = 5.0
+    rows = queue.claim(store, effective(cfg, store), "w1", 10)
+    assert len(rows) == 4 and sorted(sentinel.run_check(store, cfg, p, r) for r in rows) == ["broke", "holds", "holds", "holds"]
+    assert [sentinel.run_check(store, cfg, p, r) for r in rows].count("broke") == 1 and store.count("cases") == 1 and store.count("turns") == 1, "run twice, nothing is added"
+    set_setting(store, "features", {"reruns": False}, "test")
+    with pytest.raises(sentinel.Blocked) as e:
+        sentinel.run_check(store, cfg, p, rows[0])
+    assert isinstance(e.value, Unavailable) and e.value.dependency == "reruns"
+
+
+def test_a_case_worker_never_picks_up_a_check_before_the_queue_knows_the_kind(make, store, cfg):
+    p = make(4, reruns=False)
+    p.change()
+    sentinel.run(store, cfg, p)
+    assert queue.ready(store, 50) == [] and queue.reap(store, cfg) == 0
