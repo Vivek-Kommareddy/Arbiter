@@ -119,6 +119,8 @@ asked or what the verdict was, and comparing every answer
 - Figures about agents (calibration, uncertainty) and the scores of the nightly
   evaluation are over all cases. They move a little with each one. The comparison above
   does not run the nightly evaluation, so it says nothing about them.
+- A cell of the beliefs screen appears when a fifth mistaken person joins it. Whoever
+  knows about the other four learns about the fifth.
 - Everybody of a group of exactly five may turn out to have been mistaken, and
   then the group's size protects nobody.
 

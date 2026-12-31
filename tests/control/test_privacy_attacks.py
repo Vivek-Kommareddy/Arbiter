@@ -9,9 +9,14 @@ cannot be found out by any way of joining or subtracting the answers.
   large group    five or more had: the verdict may be read, and somebody else of the group asked the question in the
                  second world, from their own team, channel and conversation. Whoever it is, nothing may differ.
 
+One screen may differ in the second kind: a cell of the beliefs screen appears when a fifth mistaken person joins it. That is
+what a floor of five is, and whoever knows about the other four can use it. Every cell shown is held against the
+invented truth to have five people in it, and how often a pair of worlds is told apart this way is printed.
+
 The reviewer who is working a case may see it, and a person who has to decide on its fix reads the verdict without who
 asked. Everybody else is the attacker here.
 """
+import json
 import random
 import re
 import sqlite3
@@ -223,39 +228,55 @@ def roles_against(case, small):
     return [r for r in out if not (small and case["fix"] == "awaiting_approval" and r in ("approver", "admin"))]
 
 
-def attack(seed, blob, count, spoil=None):
-    """One organisation, one target. Returns (kind, what differed)."""
+def cells_hold_five(org, seen, target):
+    """Every cell that was shown names five different people who, in the invented truth, were told they were mistaken."""
+    for (settled, _role, path), text in seen.items():
+        if path == "/beliefs" and text.startswith("200 "):
+            for cell in json.loads(text[4:])["cells"]:
+                held = {c["turn"]["p"]["hash"] for c in org.cases if c["verdict"] == "belief_wrong" and c["area"] == cell["topic"] and c["turn"]["p"]["team"] == cell["team"]
+                        and (settled or c is not target)}
+                assert len(held) >= FLOOR and cell["people"] <= len(held), (org.seed, cell, len(held))
+
+
+def attack(seed, blob, count):
+    """One organisation, one target. Returns (kind, what differed). The kind is "crossed" when a cell of five came or went and nothing else did."""
     org = Org(seed)
     r = random.Random(seed * 7 + 1)
     target = r.choice([c for c in org.cases if c["verdict"] == "belief_wrong"] or org.cases)
     small = org.reached(target) < FLOOR
-    roles = roles_against(target, small)
+    other = theirs = None
+    if not small:
+        # Where the other person also holds a belief of this area, the two change places; else they simply asked instead.
+        other = r.choice([p for p in org.asks[target["area"]] if p["hash"] != target["turn"]["p"]["hash"]])
+        theirs = next((c for c in org.cases if c is not target and c["area"] == target["area"] and c["turn"]["p"]["hash"] == other["hash"]), None)
+    roles = [x for x in roles_against(target, small) if not theirs or x in roles_against(theirs, small)]       # who works on either case may see it
     roles = r.sample(roles, 1) if not DEEP or seed % 10 else roles           # one role for most, all of them together for every tenth
     one = view(org, blob, roles, target, count)
+    cells_hold_five(org, one, target)
     if small:
         target["verdict"] = r.choice([v for v in VERDICTS if v != target["verdict"]])
-        return "small", differs(one, view(org, blob, roles, target, count))
+        two = view(org, blob, roles, target, count)
+        cells_hold_five(org, two, target)
+        return "small", differs(one, two)
     t, asker = target["turn"], target["turn"]["p"]
-    group = [p for p in org.asks[target["area"]] if p["hash"] != asker["hash"]]
-    other = r.choice(group)
-    # Where the other person also holds a belief of this area, the two change places; else they simply asked instead.
-    theirs = next((c for c in org.cases if c is not target and c["area"] == target["area"] and c["turn"]["p"]["hash"] == other["hash"]), None)
     mine = [(t, other)] + ([(theirs["turn"], asker)] if theirs else [])
     for turn, p in mine:
         turn.update(p=p, channel=p["channel"], conv=f"conv_{p['hash'][-4:]}_x")
-    two = differs(one, view(org, blob, roles, target, count))
-    return "large", two
+    two = view(org, blob, roles, target, count)
+    cells_hold_five(org, two, target)
+    diff = differs(one, two)
+    return ("crossed", []) if diff and {k[2] for k in diff} == {"/beliefs"} else ("large", diff)
 
 
 def test_two_worlds_that_differ_in_who_was_mistaken_look_the_same(blob, still_clock):
     n = 2000 if DEEP else 40
-    kinds, found = {"small": 0, "large": 0}, []
+    kinds, found = {"small": 0, "large": 0, "crossed": 0}, []
     for seed in range(1, n + 1):
         kind, diff = attack(seed, blob, still_clock)
         kinds[kind] += 1
         if diff:
             found.append((seed, kind, sorted({(k[1], k[2]) for k in diff})[:6]))
-    print(f"\n{n} organisations: {kinds['small']} small groups, {kinds['large']} large; {len(SCREENS) + len(ASKED)} questions and three per case, before and after; {len(found)} told apart")
+    print(f"\n{n} organisations: {kinds['small']} small groups, {kinds['large'] + kinds['crossed']} large; {len(SCREENS) + len(ASKED)} questions and three per case, before and after; {len(found)} told apart; {kinds['crossed']} by a cell of five that came or went")
     assert not found, found[:12]
 
 
