@@ -239,7 +239,7 @@ def state(store, sent) -> dict:
     }
 
 
-TRIES = ("work.", "pipeline.", "reconcile.", "breaker.", "agent.", "friday.", "model.", "investigation.", "recall.sweep")      # one entry for each try
+TRIES = ("work.", "pipeline.", "reconcile.", "breaker.", "agent.", "friday.", "model.", "investigation.", "recall.sweep", "fix.handoff_failed")      # one entry for each try
 
 
 def _no_ids(value) -> str:
