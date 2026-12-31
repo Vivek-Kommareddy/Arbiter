@@ -16,6 +16,7 @@ import re
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 
 from board.schema import TABLES, ddl
@@ -23,6 +24,7 @@ from core import util
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _PART = r"(?:[A-Za-z_][A-Za-z0-9_]*|`[A-Za-z0-9_][A-Za-z0-9_\- ]*`)"
+_COPY = re.compile(r"(\w+)__copy_([a-z0-9]{6,40})")
 _LOCATION = re.compile(rf"^{_PART}(?:\.{_PART}){{0,2}}$")
 _mine = threading.local()
 _OPS = {"=", "!=", "<", "<=", ">", ">=", "in", "due", "like"}
@@ -61,7 +63,7 @@ def _lost_connection(exc: Exception) -> bool:
     """Whether the connection failed, not the statement. The SQL connector's own connection errors all derive from
     its OperationalError; a statement the warehouse refused (no such table, no permission) does not."""
     text = f"{type(exc).__name__} {exc}".lower()
-    return isinstance(exc, (TimeoutError, ConnectionError)) or any(c.__name__ == "OperationalError" for c in type(exc).__mro__) or any(m in text for m in _LOST)
+    return isinstance(exc, (StoreUnavailable, TimeoutError, ConnectionError)) or any(c.__name__ == "OperationalError" for c in type(exc).__mro__) or any(m in text for m in _LOST)
 
 
 def _reply_lost(exc: Exception) -> bool:
@@ -231,6 +233,24 @@ class Store:
     def copy_out(self, copy_id: str, tables: list[str]) -> None:
         raise NotImplementedError
 
+    def _names(self) -> list[str]:
+        """The names of the tables beside Arbiter's own, its copies among them."""
+        raise NotImplementedError
+
+    def copies(self) -> dict[str, list[str]]:
+        """Every copy that is there, finished or not: its id and the tables it holds. Read from the tables, not from the log."""
+        out: dict[str, list[str]] = {}
+        for name in sorted(set(self._names())):
+            m = _COPY.fullmatch(name)
+            if m and m[1] in TABLES:
+                out.setdefault(m[2], []).append(m[1])
+        return out
+
+    def copy_add(self, copy_id: str, table: str, row: dict) -> None:
+        """Add one row to a copy, for example the one that says that it is complete."""
+        cols = TABLES[table]["columns"]
+        self._ask(f"INSERT INTO {self._copy(copy_id, table)} ({', '.join(row)}) VALUES ({', '.join(self._ph(i) for i in range(len(row)))})", [self._enc(cols[c], v) for c, v in row.items()])
+
     def copy_drop(self, copy_id: str, tables: list[str]) -> None:
         for t in tables:
             self._ask(f"DROP TABLE IF EXISTS {self._copy(copy_id, t)}")
@@ -262,8 +282,13 @@ class Store:
         raise NotImplementedError
 
     def insert(self, table: str, rows: list[dict] | dict) -> int:
-        self._touched(table)
         rows = [rows] if isinstance(rows, dict) else list(rows)
+        if table in self.GATHERED and getattr(_mine, "gathers", None) is self:
+            _mine.waiting += [(table, r) for r in rows]
+            if len(_mine.waiting) >= self.GATHER:
+                self._send_waiting()
+            return len(rows)
+        self._touched(table)
         if not rows:
             return 0
         cols = TABLES[table]["columns"]
@@ -311,12 +336,14 @@ class Store:
     def total(self, table: str, column: str, where: dict | None = None) -> float:
         if TABLES[table]["columns"].get(column) not in ("int", "float"):
             raise StoreError(f"{table}.{column} is not a number")
+        self._read(table)
         params: list = []
         rows = self._ask(f"SELECT SUM({column}) AS n FROM {self._table(table)}" + self._where(table, where, params), params)
         return float(rows[0]["n"] or 0)
 
     def select(self, table: str, where: dict | None = None, order: str | None = None,
                limit: int | None = None, columns: list[str] | None = None, offset: int | None = None) -> list[dict]:
+        self._read(table)
         cols = TABLES[table]["columns"]
         names = columns or list(cols)
         long = next((c for c, cond in (where or {}).items() if isinstance(cond, tuple) and cond[0] == "in" and len(list(cond[1])) > self.max_in), None)
@@ -370,11 +397,68 @@ class Store:
         rows = self.select(table, {TABLES[table]["key"]: key}, limit=1)
         return rows[0] if rows else None
 
+    GATHERED, GATHER = ("reruns", "spend"), 60      # tables that only record a call that was made, and how many rows may wait
+
+    @contextmanager
+    def gathering(self):
+        """Inside, the rows this thread adds to `reruns` and `spend` wait until it writes anything else, reads one of
+        the two, or has 60 of them, and then go out together: a proof makes a hundred calls, and would send two
+        statements for each. So whatever is written next always finds the calls it rests on in the tables. Rows that
+        could not be sent go with the next ones. Only a process that is killed loses what waits."""
+        if getattr(_mine, "gathers", None):
+            yield
+            return
+        _mine.gathers, _mine.waiting = self, []
+        try:
+            yield
+            self._send_waiting()
+        except BaseException:
+            try:
+                self._send_waiting()
+            except Exception:
+                pass
+            raise
+        finally:
+            _mine.gathers = None
+
+    def _send_waiting(self) -> None:
+        if getattr(_mine, "gathers", None) is not self:
+            return
+        mine, _mine.waiting, _mine.gathers = _mine.waiting, [], None
+        late = self.__dict__.setdefault("_unsent", [])      # what an earlier try could not send, or perhaps did
+        try:
+            while late:
+                table, rows = late.pop(0)
+                try:
+                    self.insert_absent(table, rows)
+                except Exception:
+                    late.append((table, rows))
+                    raise
+            while mine:
+                table = mine[0][0]
+                rows, mine = [r for t, r in mine if t == table], [x for x in mine if x[0] != table]
+                try:
+                    self.insert(table, rows)
+                except Exception:
+                    late.append((table, rows))
+                    raise
+        finally:
+            late.extend((t, [r]) for t, r in mine)
+            _mine.gathers = self
+
     def _touched(self, table: str) -> None:
+        """Before every write."""
+        self._send_waiting()
         if table == "settings":
             self.__dict__.setdefault("_settings", {}).clear()
 
+    def _read(self, table: str) -> None:
+        """Before every read."""
+        if table in self.GATHERED:
+            self._send_waiting()
+
     def count(self, table: str, where: dict | None = None) -> int:
+        self._read(table)
         params: list = []
         rows = self._ask(f"SELECT COUNT(*) AS n FROM {self._table(table)}" + self._where(table, where, params), params)
         return int(rows[0]["n"])
@@ -440,7 +524,10 @@ class Store:
                 continue
             except Exception as exc:
                 if not _reply_lost(exc):
-                    raise
+                    if attempt == tries - 1 or not _lost_connection(exc):
+                        raise
+                    time.sleep(self.WAITS[min(attempt, len(self.WAITS) - 1)] * (1 + random.random()))      # it was never sent: send it now
+                    continue
                 # The token says whether it landed. If it did not, and the row still waits, the claim is made again.
                 if self.count(table, {token_column: token}):
                     return True
@@ -475,9 +562,13 @@ class Store:
             except WriteConflict:
                 changed = 0
             except Exception as exc:
-                if not _reply_lost(exc):
+                if _reply_lost(exc):
+                    changed = None
+                elif _lost_connection(exc) and attempt < self.TRIES - 1:       # it was never sent
+                    changed = 0
+                    time.sleep(self.WAITS[min(attempt, len(self.WAITS) - 1)] * (1 + random.random()))
+                else:
                     raise
-                changed = None
             self._touched("settings")
             if changed is None:         # not told, or the reply was lost: the row itself says who wrote last
                 changed = int(self.select("settings", {"key": key}, limit=1) == [{**row, "value": json.loads(json.dumps(row["value"], default=str))}])
@@ -591,6 +682,9 @@ class SqliteStore(Store):
                 self._db.rollback()
                 raise
 
+    def _names(self) -> list[str]:
+        return [r["name"] for r in self._ask("SELECT name FROM sqlite_master WHERE type = 'table'")]
+
     def _copy_columns(self, copy: str) -> list[str]:
         return self._columns(copy)
 
@@ -676,7 +770,10 @@ class DatabricksStore(Store):
             self._ask(f"CREATE OR REPLACE TABLE {self._copy(copy_id, t)} DEEP CLONE {self._table(t)} VERSION AS OF {at[t]}")
 
     def _copy_columns(self, copy: str) -> list[str]:
-        return [r["name"] for r in self.describe_source(copy.replace("`", ""))]
+        return self._described(copy)
+
+    def _names(self) -> list[str]:
+        return [r["tableName"] for schema in dict.fromkeys(self.schemas.values()) for r in self._ask(f"SHOW TABLES IN `{self.catalog}`.`{schema}` LIKE '*__copy_*'")]
 
     def _replace(self, name: str, cols: str, copy: str) -> None:
         self._ask(f"INSERT OVERWRITE {name} ({cols}) SELECT {cols} FROM {copy}")       # one commit: the table is never seen empty
@@ -729,8 +826,11 @@ class DatabricksStore(Store):
                 raise StoreUnavailable(type(exc).__name__, maybe_applied=sent and not reading) from exc
 
     def _columns(self, table: str) -> list[str]:
+        return self._described(self._table(table))
+
+    def _described(self, name: str) -> list[str]:
         out = []
-        for r in self._ask(f"DESCRIBE TABLE {self._table(table)}"):
+        for r in self._ask(f"DESCRIBE TABLE {name}"):
             name = r.get("col_name") or ""
             if not name or name.startswith("#"):
                 break

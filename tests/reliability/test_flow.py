@@ -130,6 +130,90 @@ def test_a_claim_whose_reply_is_lost_is_settled_by_its_token(store):
     assert store.count("breakers", {"state": "open"}) == 2
 
 
+@pytest.mark.parametrize("call", [
+    lambda s: s.claim("breakers", {"dependency": "a", "state": "closed"}, {"state": "open"}, "reason"),
+    lambda s: s.update_setting("k", lambda v: (v or 0) + 1, "test") == 1,
+    lambda s: s.update_setting("old", lambda v: v + 1, "test") == 2,
+    lambda s: s.update("breakers", {"dependency": "a"}, {"state": "open"}) == 1])
+def test_a_statement_that_was_never_sent_is_sent_now(store, call):
+    """The connection is refused before anything leaves. Two refusals are waited out; three are an outage."""
+    store.WAITS = (0, 0)
+    store.insert("breakers", {"dependency": "a", "state": "closed"})
+    store.update_setting("old", lambda _: 1, "test")
+    real, left = store._write, []
+
+    def write(sql, params):
+        if left:
+            left.pop()
+            raise StoreUnavailable("refused", maybe_applied=False)
+        return real(sql, params)
+    store._write = write
+    left[:] = [1] * 9
+    with pytest.raises(StoreUnavailable) as exc:
+        call(store)
+    assert not exc.value.maybe_applied and len(left) >= 5, "it gives up after a few tries"
+    left[:] = [1] * 2
+    assert call(store) is True
+
+
+def _calls_made(store):
+    return store.count("reruns"), round(store.total("spend", "amount"), 4)
+
+
+def test_records_of_calls_wait_for_the_next_write_and_none_is_lost(store):
+    """A row about a call goes out before anything else is written, and before either table is read."""
+    store.WAITS = (0, 0)
+    row = lambda i: {"rerun_id": f"r{i}", "case_id": "c", "created_at": util.iso()}  # noqa: E731
+    pay = lambda i: {"spend_id": f"s{i}", "day": "2026-01-01", "amount": 0.5, "time": util.iso()}  # noqa: E731
+    raw = lambda t: store._run(f"SELECT COUNT(*) AS n FROM {t}", [])[0]["n"]  # noqa: E731
+    with store.gathering():
+        n = store.statements
+        for i in range(5):
+            store.insert("reruns", [row(i)])
+            store.insert("spend", pay(i))
+        assert store.statements == n and raw("reruns") == 0
+        store.update_setting("k", lambda _: 1, "test")
+        assert raw("reruns") == raw("spend") == 5
+        store.insert("spend", pay(5))
+        assert store.total("spend", "amount") == 3.0
+        store.insert("reruns", [row(5)])
+        assert len(store.select("reruns", {"case_id": "c"})) == 6
+        for i in range(6, 6 + store.GATHER):
+            store.insert("reruns", [row(i)])
+        assert raw("reruns") == 6 + store.GATHER, "no more than this many ever wait"
+        store.insert("spend", pay(6))
+    assert raw("spend") == 7
+    with pytest.raises(KeyError), store.gathering():
+        store.insert("spend", pay(7))
+        raise KeyError("a step that breaks")
+    assert raw("spend") == 8, "what was paid is on record all the same"
+    store.insert("spend", pay(8))
+    assert raw("spend") == 9, "outside, nothing waits"
+
+
+@pytest.mark.parametrize("landed", [False, True])
+def test_records_of_calls_that_could_not_be_sent_go_with_the_next(store, landed):
+    store.WAITS = (0, 0)
+    real, away = store._run, [True]
+
+    def run(sql, params):
+        if away and sql.startswith("INSERT"):
+            if landed and sql.startswith("INSERT INTO"):
+                real(sql, params)
+            raise StoreUnavailable("injected", maybe_applied=landed)
+        return real(sql, params)
+    store._run = run
+    for _ in range(2):          # two cases in a row, both during the outage
+        with pytest.raises(StoreUnavailable), store.gathering():
+            store.insert("reruns", [{"rerun_id": util.new_id("rr"), "created_at": util.iso()}])
+            store.insert("spend", {"spend_id": util.new_id("sp"), "day": "d", "amount": 1.0, "time": util.iso()})
+            store.insert("alerts", {"alert_id": "a", "kind": "k"})
+    away.clear()
+    with store.gathering():
+        store.insert("spend", {"spend_id": "last", "day": "d", "amount": 1.0, "time": util.iso()})
+    assert _calls_made(store) == (2, 3.0)
+
+
 def test_a_copy_name_cannot_carry_sql(store):
     for bad in ("x; DROP TABLE cases", "", "a b", "../../x", "B1"):
         with pytest.raises(StoreError):
@@ -228,6 +312,54 @@ def test_a_store_that_stays_away_ends_the_run_and_says_so(one):
     assert queue.reap(store, H.BASE) == 1 and store.select("work")[0]["attempts"] == 1, "known limit: this looks like a worker that died"
 
 
+@pytest.mark.parametrize("table", ["work", "activity_log", "alerts"])
+def test_a_case_is_never_set_aside_in_silence(one, monkeypatch, table):
+    """The last attempt fails and so does one write of what follows, for good. The next run finishes it: one entry, one alert."""
+    store, case, platform = one
+    queue.fill(store, pipeline.STEPS)
+    store.update("work", {"subject": case}, {"attempts": 3})
+    real, away = store._run, []
+
+    def run(sql, params):
+        if away and sql.lstrip()[:6].upper() in ("INSERT", "UPDATE") and f" {table} " in sql:
+            raise StoreUnavailable("injected", maybe_applied=False)
+        return real(sql, params)
+    store._run = run
+
+    def handler(item):
+        away.append(1)
+        raise ValueError("it breaks every time")
+    try:
+        queue.drain(store, H.BASE, platform, handler, 1, 10)
+    except StoreUnavailable:
+        pass
+    assert away and not store.count("alerts")
+    away.clear()
+    H.later(6)
+    monkeypatch.setattr(pipeline, "_handle", lambda *a: (_ for _ in ()).throw(AssertionError("a case that was set aside is not worked")))
+    pipeline.run(store, H.BASE, platform)
+    assert store.select("work", {"subject": case})[0]["state"] == "dead"
+    assert store.count("alerts", {"kind": "work_dead"}) == 1 and store.count("activity_log", {"action": "work.dead"}) == 1
+
+
+def test_a_lease_that_was_lost_sets_nothing_aside(one):
+    store, case, _ = one
+    queue.fill(store, pipeline.STEPS)
+    store.update("work", {"subject": case}, {"attempts": 3})
+    item = queue.claim(store, H.BASE, "w")[0]
+    store.update("work", {"work_id": item["work_id"]}, {"lease_owner": "another"})
+    assert queue.fail(store, H.BASE, item, "ValueError", 0.0) == "lost"
+    assert store.get("work", item["work_id"])["state"] == "leased" and not store.count("alerts") and not store.count("activity_log", {"action": "work.dead"})
+
+
+def test_what_waited_is_released_without_the_reconciler(one):
+    store, case, platform = one
+    queue.fill(store, pipeline.STEPS)
+    store.update("work", {"subject": case}, {"waiting_on": "genie_one", "not_before": util.iso(util.now() + timedelta(hours=5))})
+    pipeline.run(store, H.BASE, platform)
+    assert store.get("cases", case)["state"] != "open"
+
+
 # ---- steps written down before they are taken -----------------------------------------------------------------------
 
 def test_a_step_cut_short_anywhere_is_finished_once(one):
@@ -275,6 +407,82 @@ def test_a_step_finished_late_does_not_undo_what_happened_since(one):
     store.update("cases", {"case_id": case}, {"state": "close"})
     intents.apply(store, late)
     assert store.get("cases", case)["state"] == "close"
+
+
+def test_a_move_that_somebody_was_quicker_than_leaves_no_trace(one):
+    """A worker closes a case it found in `close`. An admin's rollback moved the case to review a moment before."""
+    store, case, _ = one
+    before = [intents.log("rules", "verdict.issued", case)]
+    store.update("cases", {"case_id": case}, {"state": "review"})
+    entries = store.count("activity_log")
+    assert cases.set_state(store, case, "learn", "pipeline", was="close", before=before, after=[intents.log("librarian", "case.learned", case), intents.alert("x", "y", case)]) is False
+    assert store.get("cases", case)["state"] == "review" and store.count("clusters", {"case_id": case, "open": True}) == 1
+    assert store.count("activity_log") == entries + 1 and store.count("activity_log", {"action": "verdict.issued"}) == 1 and not store.count("alerts")
+    assert not store.count("intents", {"state": "open"}), "it is settled: nobody tries again"
+    assert cases.set_state(store, case, "act", "reviewer@example.invalid") is True, "without `was` a person moves it from wherever it is"
+
+
+def test_a_rollback_during_the_last_step_wins(one, monkeypatch):
+    """The same race through the pipeline itself: the case stays open for the reviewer, and is not called learned."""
+    store, case, platform = one
+    H.drive(store, platform)
+    fix = store.select("fixes", {"case_id": case, "state": "watching"})[0]
+    cases.set_state(store, case, "close", "test")
+    learn, raced = pipeline._learn, []
+
+    def slow(*a):
+        out = learn(*a)
+        if not raced:
+            raced.append(approvals.rollback(store, H.BASE, platform, fix["fix_id"], "admin@example.invalid", "It made other answers worse."))
+        return out
+    monkeypatch.setattr(pipeline, "_learn", slow)
+    said = store.count("activity_log", {"action": "case.learned"})
+    pipeline.run(store, H.BASE, platform)
+    assert raced and store.get("cases", case)["state"] == "review" and store.count("activity_log", {"action": "case.learned"}) == said
+    assert store.select("activity_log", {"action": "case.state"}, order="time desc", limit=1)[0]["detail"] == {"state": "review"}
+
+
+def test_an_open_case_can_be_joined_again(one):
+    store, case, platform = one
+    can = lambda: store.count("clusters", {"case_id": case, "open": True}) == 1  # noqa: E731
+    done = _finished(store, platform, case)
+    assert not can()
+    cases.reopen(store, done, "why", "tester")
+    assert can()
+    cases.set_state(store, case, "learn", "tester")
+    assert not can()
+    cases.set_state(store, case, "review", "tester")
+    assert can()
+
+
+def test_two_who_reopen_a_case_reopen_it_once(one):
+    store, case, platform = one
+    done = _finished(store, platform, case)
+    for who in ("intake", "watch"):
+        cases.reopen(store, done, "why", who)
+    assert store.get("cases", case)["reopened"] == 1 and [a["actor"] for a in store.select("activity_log", {"action": "case.reopened"})] == ["intake"]
+
+
+def test_two_changes_in_one_instant_are_two_versions(one, monkeypatch):
+    """A turn joins in the same millisecond in which a worker wrote the case. `seen` must tell the two apart."""
+    store, case, _ = one
+    at = store.get("cases", case)["updated_at"]
+    monkeypatch.setattr(cases.util, "iso", lambda v=None, real=util.iso: at if v is None else real(v))
+    cases._join(store, case, "t_new")
+    c = store.get("cases", case)
+    assert "t_new" in c["turn_ids"] and c["updated_at"] > at
+
+
+def test_a_verdict_finished_late_leaves_the_one_a_person_gave_since(one):
+    store, case, platform = one
+    pipeline.run(store, H.BASE, platform)
+    c = store.get("cases", case)
+    v = {"verdict": "ai_wrong", "sub_cause": "wrong_source", "confidence": 0.5, "rule": "a_rule"}
+    _, late = pipeline._issue(store, c, v)
+    _, person = pipeline._issue(store, c, {**v, "confidence": 1.0, "rule": "human_review"}, reviewer="reviewer@example.invalid", outcome="overturned", reason="r")
+    intents.run(store, "verdict.issue", case, None, person)
+    intents.run(store, "verdict.issue", case, None, late)
+    assert not store.select("verdicts", {"case_id": case, "rule": "human_review"})[0]["superseded"]
 
 
 def test_a_late_log_entry_carries_the_time_it_was_written(one):
@@ -437,6 +645,44 @@ def test_the_reconciler_puts_right(one, name):
     assert any(a["subject"] == rule for a in store.select("activity_log", {"action": "reconcile.repaired"}))
     H.later(60)
     assert rule not in reconcile.run(store, H.BASE, platform)["repaired"]
+
+
+def test_every_kind_of_decision_is_known_to_the_reconciler(one):
+    """Each decision the schema allows, logged by its own module: nothing is added. Without its entry: one, once.
+    A draft sent back twice has two decisions, and both entries count."""
+    from board.schema import DECISIONS
+    store, case, platform = one
+    _finished(store, platform, case)
+    store._run("DELETE FROM approvals", [])
+    fix = {"case_id": case, "type": "ontology_page", "state": "rejected", "created_at": util.iso()}
+    for d in DECISIONS:
+        for twice in range(2):
+            for logged in (True, False):
+                name = f"{d}_{logged}"
+                store.insert_absent("fixes", [{**fix, "fix_id": name}])
+                store.insert("approvals", {"approval_id": f"{name}_{twice}", "fix_id": name, "decision": d, "mode": "manual", "approver": "approver@example.invalid", "reason": "r", "time": util.iso()})
+                if logged:
+                    store.insert("activity_log", {"activity_id": f"{name}_{twice}", "time": util.iso(util.now() + timedelta(seconds=1)), "actor": "approver@example.invalid", "action": f"fix.{d}", "subject": name, "detail": {}})
+        H.later(1)
+    H.later(60)
+    assert reconcile.run(store, H.BASE, platform)["repaired"] == {"a_decision_is_in_the_log": len(DECISIONS)}
+    for d in DECISIONS:
+        assert store.count("activity_log", {"action": f"fix.{d}", "subject": f"{d}_True"}) == 2
+        late = store.select("activity_log", {"action": f"fix.{d}", "subject": f"{d}_False"})
+        assert [a["actor"] for a in late] == ["approver@example.invalid"] and late[0]["detail"]["recorded_late"]
+    for _ in range(3):
+        H.later(60)
+        assert reconcile.run(store, H.BASE, platform)["repaired"] == {}
+
+
+def test_a_case_that_is_being_worked_is_left_to_its_worker(one):
+    """A recall whose notice the worker is about to draft is no gap in the records."""
+    store, case, platform = one
+    _finished(store, platform, case)
+    _broken_boards()["a recall without a notice"][0](store, case)
+    store.update("work", {"subject": case}, {"state": "leased", "lease_owner": "w", "lease_until": util.iso(util.now() + timedelta(hours=3))})
+    H.later(60)
+    assert "every_recall_reaches_the_desk" not in reconcile.run(store, H.BASE, platform)["repaired"]
 
 
 @pytest.mark.parametrize("was_broken", [False, True])
@@ -684,16 +930,14 @@ def test_health_keeps_its_readings(one):
 
 
 def test_the_statements_of_a_case_stay_within_the_budget(board):
-    """Bar criterion 20: at most 260 statements for a case, from its opening until it waits for a person.
-
-    Every case stays within it with reruns off. With reruns on it holds for the average only: a case that needs many
-    reruns takes up to about 330, of which some 60 are one insert each into `reruns` and `spend`."""
+    """Bar criterion 20: at most 260 statements for a case, from its opening until it waits for a person, for each of
+    the 46 cases and with reruns off and on."""
     path, _ = board
-    for reruns, longest in ((False, 260), (True, 340)):
+    for reruns in (False, True):
         with H.clock():
             store = H.copy_of(path)
             store.update_setting("features", lambda f: {**f, "reruns": reruns}, "test")
             before = store.statements
             pipeline.run(store, H.BASE, H.platform_for(store))
             each = [w["statements"] for w in store.select("work_runs")]
-            assert (store.statements - before) / 46 <= 260 and max(each) <= longest, (reruns, (store.statements - before) / 46, max(each))
+            assert (store.statements - before) / 46 <= 260 and max(each) <= 260, (reruns, (store.statements - before) / 46, max(each))

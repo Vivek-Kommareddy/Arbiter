@@ -271,7 +271,7 @@ def _close(store, cfg, platform, case) -> bool:
     # Learn first, then mark the case learned: an attempt that dies in between repeats the learning (which
     # only strengthens what is already recorded) instead of skipping it for good.
     learned = _learn(store, cfg, platform, case)
-    set_state(store, case["case_id"], "learn", ACTOR, was=case["state"], before=learned, closed_at=case["closed_at"] or util.iso())
+    set_state(store, case["case_id"], "learn", ACTOR, was=case["state"], after=learned, closed_at=case["closed_at"] or util.iso())
     return False
 
 
@@ -291,7 +291,7 @@ def _learn(store, cfg, platform, case) -> list[dict]:
     verdict = approvals.current_verdict(store, case["case_id"])
     if not verdict:
         return []
-    shipped = [f for f in store.select("fixes", {"case_id": case["case_id"]}) if f["state"] in approvals.DONE and f["type"] not in ("reply", "follow_up")]
+    shipped = [f for f in store.select("fixes", {"case_id": case["case_id"]}) if f["state"] in approvals.DONE and f["type"] not in ("reply", "follow_up", "recall_notice")]     # a notice tells people about the decision, it is not part of it
     decision = "; ".join(f"{f['type'].replace('_', ' ')} → {f['target']}" for f in shipped) or "no fix shipped"
     precedents.record(store, case, verdict, decision)
     if verdict["verdict"] == "ai_wrong":
@@ -367,7 +367,8 @@ def _handle(store, cfg, platform, item) -> tuple[str, str]:
     beat(True)
     intents.replay(store, item["subject"])       # finish what an attempt that was cut short had decided
     mark: dict = {}
-    state = advance(store, cfg, Held(platform, beat), item["subject"], beat=beat, mark=mark)
+    with store.gathering():
+        state = advance(store, cfg, Held(platform, beat), item["subject"], beat=beat, mark=mark)
     beat(True)                                   # still ours: what is recorded below is this worker's own work
     return state, mark.get("seen") or ""
 
