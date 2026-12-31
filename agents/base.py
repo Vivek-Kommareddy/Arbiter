@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from dataclasses import replace
 
+from agents.verifier import reading
 from board.findings import Finding
-from core import privacy, controls, util
+from core import certified, controls, privacy, util
 from core.log import activity
-from core.platform import Asked
+from core.platform import Asked, CertifiedRoute, Definition, RecomputeSpec, Verified
 from core.platform import asked as resolve_asked
 
 
@@ -18,8 +20,19 @@ class Ctx:
         self.store, self.cfg, self.platform, self.case = store, cfg, platform, case
         self.turn = store.get("turns", case["turn_id"]) or {}
         self.signals = store.get("signals", case["turn_id"]) or {}
-        self._context = None
-        self._asked = None
+        self._kept: dict = {}           # what a platform call answered, with the gaps it left, for every agent of this step
+        self.gaps: list[dict] = []      # what the agent at work could not read: {"what", "reason"}
+        self.checked: Verified | None = None       # the checker's whole reply, for the Reconciler: a finding holds only part of it
+
+    def _once(self, key, call):
+        """One platform call per step, however many agents ask. What it could not read counts for each agent that relies on it."""
+        if key not in self._kept:
+            self.gaps += self.platform.gaps()
+            value = call()
+            self._kept[key] = (value, self.platform.gaps())
+        value, missed = self._kept[key]
+        self.gaps += missed
+        return value
 
     def findings(self, claim: str | None = None, agent: str | None = None) -> list[dict]:
         where = {"case_id": self.case["case_id"]}
@@ -39,20 +52,67 @@ class Ctx:
 
     def context(self):
         """Ontology context for the question, looked up once per Ctx."""
-        if self._context is None:
-            self._context = self.platform.describe(self.asked().question)
-        return self._context
+        question = self.asked().question
+        return self._once("context", lambda: self.platform.describe(question))
 
     def asked(self) -> Asked:
         """What the person was asking for, with the conversation before it. Every check and rerun asks this, not the
         bare text: a follow-up such as "and last month?" cannot be checked alone. Resolved once per Ctx, and each step
         of a case makes its own: a `resolve` that costs something must keep its result."""
-        if self._asked is None:
-            self._asked = resolve_asked(self.store, self.platform, self.turn)
-        return self._asked
+        return self._once("asked", lambda: resolve_asked(self.store, self.platform, self.turn))
+
+    def earlier(self) -> list[dict]:
+        """The turns of the same person in this conversation before this one, oldest first."""
+        t = self.turn
+        if not (t.get("conversation_id") and t.get("person_hash") and t.get("time")):
+            return []
+        return self.store.select("turns", {"conversation_id": t["conversation_id"], "person_hash": t["person_hash"], "time": ("<", t["time"])}, order="time asc")
+
+    def dangling(self) -> bool:
+        """A follow-up that says too little to be checked by itself, and that could not be completed from the earlier turns."""
+        a = self.asked()
+        return not a.metric and not a.changed and bool(_ELLIPSIS.match(a.question.strip())) and len(a.question.split()) <= 8 and bool(self.earlier())
+
+    # -- the certified side ------------------------------------------------------------
+    def route(self) -> CertifiedRoute | None:
+        """The certified route of the question as of the turn, or None where the platform cannot say."""
+        question = self.asked().question
+        return self._once("route", lambda: self.platform.certified_route(question, self.turn.get("time")))
+
+    def definitions(self) -> list[Definition]:
+        question = self.asked().question
+        return self._once("definitions", lambda: self.platform.definitions(question))
+
+    def spec(self) -> RecomputeSpec | None:
+        """The certified route as a query Arbiter can run itself, when nothing that moves the figure is unknown."""
+        r = self.route()
+        if r is None or not (r.source and r.measure and r.aggregate and r.window) or set(r.unknown) - {"joins", "agent"}:
+            return None
+        return RecomputeSpec(r.source, r.measure, r.aggregate, r.window, dict(r.filters))
+
+    def recompute(self, spec: RecomputeSpec) -> Verified:
+        """One figure by Arbiter's own query, as of the turn. Asked for again in the same step it is not run again, and costs nothing."""
+        key = ("recompute", spec.source, spec.measure, spec.aggregate, repr(spec.window), repr(sorted(spec.filters.items(), key=str)), repr(spec.join))
+        paid = key in self._kept
+        v = self._once(key, lambda: self.platform.recompute(spec, self.turn.get("time")))
+        return replace(v, cost=0.0) if paid else v
+
+    # -- the figure in the answer --------------------------------------------------------
+    def metric(self) -> str | None:
+        return self.asked().metric or self.context().metric
+
+    def unit(self) -> str | None:
+        """The unit the metric is configured in, where it is."""
+        known = certified.metrics(self.cfg).get(self.metric() or "")
+        return known.unit if known else None
+
+    def figure(self, unit: str | None = None) -> reading.Figure:
+        """The figure the answer states, read with the question, the metric and its unit. `unit`: what the checker says it measured."""
+        unit = self.unit() or unit
+        return self._once(("figure", unit), lambda: reading.read(self.turn.get("answer"), self.asked().question, self.metric(), unit, self.asked().segment))
 
     def answer_value(self) -> float | None:
-        return util.extract_number(self.turn.get("answer"))
+        return self.figure().value
 
     def failed_turn(self) -> bool:
         return (self.turn.get("status") or "ok") not in ("ok", "success", "succeeded", "completed")
@@ -83,7 +143,10 @@ class Agent:
         if controls.stopped(ctx.store):
             findings = [Finding(self.name, "skipped", {"reason": "stopped"})]
         else:
+            ctx.platform.gaps()             # what others could not read is on record with them
+            ctx.gaps = []
             findings = self.run(ctx) or []
+            findings += self._gaps(ctx, findings)
         rows = self.rows(ctx, findings)
         ctx.store.delete("findings", {"case_id": ctx.case["case_id"], "agent": self.name})
         ctx.store.insert("findings", rows)
@@ -91,6 +154,12 @@ class Agent:
         activity(ctx.store, self.name, "agent.run", ctx.case["case_id"],
                  {"claims": [r["claim"] for r in rows], "version": self.version}, cost)
         return rows
+
+    def _gaps(self, ctx: Ctx, findings: list[Finding]) -> list[Finding]:
+        """What this agent tried to read and could not, each once. "Nothing found" and "not looked" must never look the same."""
+        said = {(f.value.get("what"), f.value.get("reason")) for f in findings if f.claim == "could_not_check"}
+        missed = dict.fromkeys((g["what"], g["reason"]) for g in ctx.gaps + ctx.platform.gaps())
+        return [Finding(self.name, "could_not_check", {"what": w, "reason": r}, [{"table": "turns", "id": ctx.case.get("turn_id") or ""}], 1.0) for w, r in missed if (w, r) not in said]
 
 
 class Stub(Agent):
@@ -102,6 +171,7 @@ class Stub(Agent):
         return [Finding(self.name, "skipped", {"reason": "not_built"})]
 
 
+_ELLIPSIS = re.compile(r"(?:and|or|but|also|then|ok(?:ay)?|now|again|same|just|only|what about|how about|for|in|by|split|break)\b", re.I)
 _ID_SAFE = re.compile(r"[^A-Za-z0-9_.:\-/ ]")
 
 
@@ -111,14 +181,17 @@ def trial(name: str, outcome: str, points_to: str, subject, ev: list, runs=None,
                                       "runs": runs, "passed": passed, "value": value, "compared_with": compared_with}, ev, 0.9)
 
 
-def judge(answer, expected: float | None, tolerance: float, accept_clarification: bool = False) -> str:
+def judge(answer, expected: float | None, tolerance: float, accept_clarification: bool = False, question: str = "", metric: str | None = None, unit: str | None = None) -> str:
     """pass | fail | unknown — code, not a model."""
     if answer.status != "ok":
         return "fail"
     if answer.clarifying:
         return "pass" if accept_clarification else "fail"
-    same = util.same_number(answer.value if answer.value is not None else util.extract_number(answer.text), expected, tolerance)
-    return "unknown" if same is None else "pass" if same else "fail"
+    said = reading.read(answer.text, question, metric, unit)
+    figures = said.readings() or ([] if said.ambiguous or answer.value is None else [answer.value])
+    if expected is None or not figures:
+        return "unknown"
+    return "pass" if any(util.same_number(f, expected, tolerance) for f in figures) else "fail"
 
 
 def rerun(ctx: Ctx, question: str, expected: float | None, purpose: str, kind: str = "original", identity: dict | None = None,
@@ -128,9 +201,10 @@ def rerun(ctx: Ctx, question: str, expected: float | None, purpose: str, kind: s
     identity = identity or {"name": ctx.cfg.get("identities.hunter", "test")}
     tol = ctx.cfg.threshold("judge_tolerance", 0.02)
     votes, rows, cost, assets, last = [], [], 0.0, set(), None
+    metric, unit = (ctx.metric(), ctx.unit()) if ctx.turn and kind != "neighbor_metric" else (None, None)      # that one asks for another measure
     for _ in range(n):
         a = ctx.platform.ask(question, identity, candidate_fix)
-        j = judge(a, expected, tol, accept_clarification)
+        j = judge(a, expected, tol, accept_clarification, question, metric, unit)
         if j == "unknown" and expected is not None and a.text:
             from core import judge as model_judge          # only once it has earned its place (core/judge.py)
             j = model_judge.read(ctx.store, ctx.cfg, ctx.platform, ctx.case["case_id"], a.text, expected, tol)
