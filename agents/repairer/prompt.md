@@ -2,11 +2,9 @@
 
 **Question it answers:** Which single change to the query gives the right figure?
 
-**What it does:** Undoes one part of the query at a time, recomputes, and splits the gap into parts.
+**What it does:** Puts one clause of the query back to the certified form at a time, asks the certified source for the figure, and splits the gap into parts that add up to it. What no certified figure can show stays `unexplained`.
 
-**Status:** not built yet. It posts `skipped: not_built` on every case and settles nothing.
-
-**Reads:** The SQL differences on the board and certified sources.
+**Reads:** The turn's SQL, the certified route for the question and the Verifier's finding.
 
 **Tools:** The platform's `recompute` call, under the read-only verifier identity.
 

@@ -9,6 +9,7 @@ The values of the conditions stay in here. A finding gets the clause's name, dat
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date
@@ -271,3 +272,31 @@ def settle(bench: Bench, answer: float | None, tol: float) -> bool:
 def same(a, b, tol: float) -> bool:
     """The same number by the judge's tolerance. A figure that is not known is the same as nothing."""
     return bool(util.same_number(a, b, tol))
+
+
+def scaled(figure, answer) -> bool:
+    """Exactly a power of ten apart: the same figure in thousands, in millions, or as a fraction."""
+    if not figure or not answer or figure * answer < 0:
+        return False
+    power = math.log10(abs(figure / answer))
+    return round(power) != 0 and abs(power - round(power)) < 0.0005
+
+
+def kin(ctx, r: Reading) -> str | None:
+    """What the statement added up, when that has a name: `same` for what the certified figure adds up, `certified` for another
+    certified definition of the metric, `neighbour` for another metric. By the words only: on another table they prove nothing."""
+    col, how = r.used.get("measure"), r.used.get("aggregate")
+    ours, by, source = r.certified.get("measure"), r.certified.get("aggregate"), r.certified.get("source")
+    if not col or not how:
+        return None
+    if ours and col.lower() == ours.lower() and by in (None, how):
+        return "same"
+    question = ctx.asked().question
+    for d in ctx.platform.definitions(question):
+        if not d.is_default and d.measure and (d.measure.lower(), d.aggregate) == (col.lower(), how) and (not d.source or not source or sqldiff._table(d.source, source)):
+            return "certified"
+    for v in [v for v in ctx.context().variants if v.kind == "neighbor_metric"][:4]:
+        near = ctx.platform.certified_route(v.question, ctx.turn.get("time"))
+        if near and near.measure and (near.measure.lower(), near.aggregate) == (col.lower(), how):
+            return "neighbour"
+    return None

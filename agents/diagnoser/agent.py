@@ -18,7 +18,6 @@ table or the agent under suspicion (rates.py). The state of the tables is the Li
 """
 from __future__ import annotations
 
-import math
 import re
 from dataclasses import dataclass
 
@@ -193,48 +192,25 @@ class _Work:
             self.causes.append(Cause("wrong_source", figures.full_name(self.ctx, found) if figures.shown(r, found) else self.target))
         if asked_first:         # which metric was meant is the open question: its measure is no second fault
             moved = [c for c in moved if c not in ("measure", "aggregate")]
-        kin = self._kin()
+        kin = figures.kin(self.ctx, r)
         if "measure" in moved and "measure" not in parts and "aggregate" in parts:
             moved = [c for c in moved if c != "measure"]        # counting rows instead of adding a column up: one change, to how it is worked out
         if kin == "certified" and {"measure", "aggregate"} & set(moved):
             self.whole = False                                  # another certified definition: not a wrong one, and no cause of its own
         elif "measure" in moved:
             self.causes.append(Cause("wrong_metric_definition", self.target))
-            if "aggregate" in moved and not kin:
+            if "aggregate" in moved and kin != "neighbour":
                 self.causes.append(Cause("wrong_aggregation", self.target))
         elif "aggregate" in moved:
             self.causes.append(Cause("wrong_aggregation", self.target))
         elif elsewhere or "source" in moved:       # a column of another table proves nothing by its name: one known to be another metric's is a hint
-            if kin == "neighbour" and not self._same_words():
+            if kin == "neighbour":
                 self.causes.append(Cause("wrong_metric_definition", self.target, basis="coincidence", confidence=0.65))
                 self.whole = False
         self.causes += [Cause(CAUSE[c], self.target) for c in moved if c in ("window", "filter", "join")]
 
-    def _words(self) -> tuple | None:
-        a, b = self.r.used.get("measure"), self.r.used.get("aggregate")
-        return (a.lower(), b) if a and b else None
-
     def _same_words(self) -> bool:
-        m, a = self.r.certified.get("measure"), self.r.certified.get("aggregate")
-        words = self._words()
-        return bool(m and words) and words[0] == m.lower() and a in (None, words[1])
-
-    def _kin(self) -> str | None:
-        """What the statement added up, when it is something with a name of its own: `certified` for another certified
-        definition of the same metric, `neighbour` for another metric."""
-        words, ctx = self._words(), self.ctx
-        if words is None:
-            return None
-        question = ctx.asked().question
-        source = self.r.certified.get("source")
-        for d in ctx.platform.definitions(question):
-            if not d.is_default and d.measure and (d.measure.lower(), d.aggregate) == words and (not d.source or not source or sqldiff._table(d.source, source)):
-                return "certified"
-        for v in [v for v in ctx.context().variants if v.kind == "neighbor_metric"][:4]:
-            near = ctx.platform.certified_route(v.question, ctx.turn.get("time"))
-            if near and near.measure and (near.measure.lower(), near.aggregate) == words:
-                return "neighbour"
-        return None
+        return figures.kin(self.ctx, self.r) == "same"
 
     def _no_page(self, asked_first: bool, changed: list[str]) -> None:
         """Nobody has written down what the metric is, and the statement used something that is not it."""
@@ -266,15 +242,9 @@ class _Work:
 
     def _scale(self, rebuilt: float | None, elsewhere: bool) -> None:
         """The right figure said in thousands, or as a fraction: exactly a power of ten off."""
-        if self.scaled:
-            self.causes.append(Cause("presentation_error", self.target, derived="none"))
-            return
         nothing = self.r.quality == "exact" and not self.causes
         figure = None if elsewhere else rebuilt if rebuilt is not None else self.verified if nothing else None
-        if not figure or not self.answer or figure * self.answer < 0:
-            return
-        power = math.log10(abs(figure / self.answer))
-        if round(power) and abs(power - round(power)) < 0.0005:
+        if self.scaled or figures.scaled(figure, self.answer):
             self.causes.append(Cause("presentation_error", self.target, derived="none"))
 
     # -- the conversation --------------------------------------------------------------------------------

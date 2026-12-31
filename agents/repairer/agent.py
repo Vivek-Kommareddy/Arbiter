@@ -52,7 +52,10 @@ class Repairer(Agent):
         return out + figures.gaps(ctx)
 
     def _repairs(self, r, bench, answer: float, target: float, tol: float, ev: list) -> list[Finding]:
-        parts = [("measure", "aggregate") if c == "measure" and "aggregate" in r.changed() else (c,) for c in r.changed() if not (c == "aggregate" and "measure" in r.changed())]
+        changed, proven = r.changed(), r.differ()
+        what = ("aggregate", "measure") if "aggregate" in proven and "measure" not in proven else ("measure", "aggregate")      # the column and how it is added up are put right together
+        parts = [tuple(c for c in what if c in changed), *((c,) for c in changed if c not in what)]
+        parts = [p for p in parts if p]
         worth = lambda some: bench.value(bench.mix([c for p in parts if p in some for c in p]))  # noqa: E731
         whole = worth(parts) if r.value else None       # everything as the statement has it, on the certified source
         rebuilt = whole is not None
