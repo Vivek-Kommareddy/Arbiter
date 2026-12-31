@@ -1,25 +1,54 @@
 """Weeks of invented use, played through the whole pipeline. Every text is judged at the moment it leaves, by rules written apart from the
 code that wrote it, and every screen that sums the history up is held against the rows."""
 import os
+import random
 import re
 from collections import Counter
+from datetime import timedelta
 
 import pytest
 
 from app.backend import views
-from core import outcome, truth
+from core import outcome, truth, util
 from core.config import Config
 from core.store import SqliteStore
 from product import by_hand, stores
 
 DEEP = os.environ.get("ARBITER_DEEP") == "1"
 DAYS = 60 if DEEP else 12
+# What happens depends on the moment the history ends: which weekday, how far into the day, what was still waiting. So the clock is
+# the test's own, and there are several. In the first two, a reply about one person's question once left after the case had been
+# opened again for somebody else's.
+ENDS = ["2026-12-31T20:56:00Z", "2026-12-15T09:12:00Z"]
+if DEEP:
+    ENDS += ["2026-11-03T07:20:00Z", "2026-11-29T23:40:00Z", "2027-02-12T12:00:00Z"]
 
 
-@pytest.fixture(scope="module")
-def played():
+class Clock:
+    """The time of the played history, and the ids handed out in it. A run gives the same history on any machine, however slow."""
+
+    def __init__(self, end: str):
+        self.end = self.at = util.parse_ts(end)
+        self.rng = random.Random(end)
+
+    def now(self):
+        self.at += timedelta(milliseconds=2)
+        return self.at
+
+    def set(self, at):
+        self.at = self.end if at is None else min(at, self.end)
+
+    def advance(self, seconds):
+        self.at = min(self.at + timedelta(seconds=max(0, seconds) * util._CLOCK_PACE), self.end)
+
+    def new_id(self, prefix):
+        return f"{prefix}_{self.rng.getrandbits(48):012x}"
+
+
+@pytest.fixture(scope="module", params=ENDS)
+def played(request):
     from fixtures import history
-    s, sent, real = stores.empty(), {}, SqliteStore.update
+    s, sent, real, clock = stores.empty(), {}, SqliteStore.update, Clock(request.param)
 
     def update(self, table, where, values, *a, **k):
         n = real(self, table, where, values, *a, **k)
@@ -28,12 +57,12 @@ def played():
             if f["state"] == "handed_off" and f["type"] in truth.TELLING:
                 sent[f["fix_id"]] = (f, by_hand.lies(f["draft"], by_hand.of(self, f)), by_hand.blanks(f["draft"]))
         return n
-    SqliteStore.update = update
-    try:
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(SqliteStore, "update", update)
+        for name, fn in (("now", clock.now), ("set_clock", clock.set), ("advance", clock.advance), ("new_id", clock.new_id)):
+            m.setattr(util, name, fn)
         history.play(s, Config.load(), days=DAYS)
-    finally:
-        SqliteStore.update = real
-    return s, sent
+        yield s, sent
 
 
 def test_nobody_was_told_anything_untrue(played):

@@ -55,20 +55,20 @@ def quoted(question: str | None) -> str | None:
 
 # ---- reading the facts ---------------------------------------------------------------------------------------------
 def facts(store, fix: dict) -> dict:
-    """Everything the table below may rest on, for one draft."""
-    from core import approvals, privacy
+    """Everything the table below may rest on, for one draft. The app asks this too, and it may not read the raw questions."""
+    from core import approvals
     case = store.get("cases", fix["case_id"]) or {}
     turn_id, recall, asked = case.get("turn_id"), None, None
     if fix["type"] == "recall_notice":
         rid = (fix.get("undo") or {}).get("recall_id") or fix.get("handoff_ref")
         recall = store.get("recalls", rid) if rid else None
         turn_id, asked = (recall or {}).get("turn_id"), _measured_for(store, case)
-    turn = (store.get("turns", turn_id) or store.get("turns_redacted", turn_id)) if turn_id else None
+    turn = store.get("turns_redacted", turn_id) if turn_id else None
     earlier = []
     if (case.get("note") or "").startswith("known pattern") and case.get("related_cases"):
         earlier = store.select("fixes", {"case_id": case["related_cases"][0]}, order="created_at asc")
     return {**approvals.facts(store, fix), "findings": store.select("findings", {"case_id": fix["case_id"]}, order="created_at asc"), "recall": recall,
-            "question": readable(privacy.stored_question(store, turn)) if turn else None, "asked_at": (turn or {}).get("time"), "cited": (turn or {}).get("cited_assets") or [], "measured_for": asked,
+            "question": readable((turn or {}).get("question")), "asked_at": (turn or {}).get("time"), "cited": (turn or {}).get("cited_assets") or [], "measured_for": asked,
             "thumb": (store.get("signals", turn_id) or {}).get("thumb") if turn_id else None, "earlier": earlier}
 
 
@@ -89,7 +89,7 @@ def _measured_for(store, case: dict) -> list[tuple]:
     log = [a for a in log if (a["detail"] or {}).get("turn_id")]
     first = store.select("activity_log", {"action": "case.opened", "subject": case["case_id"]}, order="time asc", limit=1, columns=["time", "detail"]) if log else []
     turns = [("", ((first[0]["detail"] if first else None) or {}).get("turn_id") if log else case.get("turn_id")), *((a["time"], a["detail"]["turn_id"]) for a in log)]
-    times = {t["turn_id"]: t["time"] for table in ("turns_redacted", "turns") for t in store.select(table, {"turn_id": ("in", sorted({t for _, t in turns if t}))}, columns=["turn_id", "time"])}
+    times = {t["turn_id"]: t["time"] for t in store.select("turns_redacted", {"turn_id": ("in", sorted({t for _, t in turns if t}))}, columns=["turn_id", "time"])}
     return [(since, times.get(t)) for since, t in turns]
 
 

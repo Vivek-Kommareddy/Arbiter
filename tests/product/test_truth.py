@@ -397,3 +397,67 @@ def test_two_figures_that_differ_never_look_the_same():
     assert "It said 0.042." in text and "The certified figure is 0.031." in text and truth.check(text, f) is True
     assert truth.check("The answer was wrong. It said 0.0. The certified figure is 0.0.", f) is False
     print(f"\n{n} pairs")
+
+
+# ---- at the door -----------------------------------------------------------------------------------------------------------
+def _held_reply(w):
+    """A correction that was sent, with its reply approved. The target of the reply was down, so it is still here."""
+    from core import approvals, pipeline
+    s, p = w.store, w.platform
+    case = next(c for c, e, v in w.labelled() if v and v["sub_cause"] == "wrong_source")
+    for f in s.select("fixes", {"case_id": case["case_id"], "state": "awaiting_approval"}):
+        approvals.decide(s, w.base, p, f["fix_id"], "approver@example.invalid", "approved", "Checked by hand against the source.")
+    pipeline.carry_on(s, w.base, p, case["case_id"])
+    reply = next(f for f in s.select("fixes", {"case_id": case["case_id"], "type": "reply"}) if f["state"] == "awaiting_approval")
+    p.send = lambda fix, case: (_ for _ in ()).throw(ConnectionError("connector down"))
+    out = approvals.decide(s, w.base, p, reply["fix_id"], "approver@example.invalid", "approved", "Checked by hand against the source.")
+    assert out["state"] == "failed" or s.get("fixes", reply["fix_id"])["state"] in ("failed", "approved")
+    del p.send
+    return case, s.get("fixes", reply["fix_id"]), p
+
+
+def test_a_reply_does_not_leave_once_the_case_is_about_somebody_elses_question(make_world):
+    """The connector was down, the case closed, and the same question failed again for somebody who never rated it. An admin sends the
+    failed reply again: it thanks a person for flagging a question that is not the case's any more. It is withdrawn, and a new one is written."""
+    from board import cases
+    from core import approvals
+    w = make_world(investigate=True, outbound=True)
+    s = w.store
+    case, reply, p = _held_reply(w)
+    later = {**s.get("turns_redacted", case["turn_id"]), "turn_id": "later", "person_hash": "p_ffffffffffffffff", "question": "Net revenue, please", "time": util.iso()}
+    s.insert("turns_redacted", later)
+    s.update("cases", {"case_id": case["case_id"]}, {"state": "close", "closed_at": util.iso()})
+    cases.reopen(s, s.get("cases", case["case_id"]), "the pattern failed again after its fix", "intake", {"turn_id": "later"}, turn_id="later")
+    s.update("fixes", {"fix_id": reply["fix_id"]}, {"state": "failed", "handoff_ref": "error: ConnectionError"})
+    now = approvals.retry_handoff(s, w.base, p, reply["fix_id"], "approver@example.invalid")
+    assert now["state"] == "rejected" and "opened again" in now["reason"] and not s.count("activity_log", {"action": "fix.sent", "subject": reply["fix_id"]})
+
+
+def test_a_text_that_stopped_being_true_does_not_leave(make_world):
+    """The findings are read at the door as well: an approved reply whose figure is not the one on record any more goes back to a person."""
+    from core import approvals
+    w = make_world(investigate=True, outbound=True)
+    s = w.store
+    case, reply, p = _held_reply(w)
+    row = s.select("findings", {"case_id": case["case_id"], "claim": "answer_incorrect"})[0]
+    s.update("findings", {"finding_id": row["finding_id"]}, {"value": {**row["value"], "answer_value": row["value"]["answer_value"] * 3}})
+    s.update("fixes", {"fix_id": reply["fix_id"]}, {"state": "failed", "handoff_ref": "error: ConnectionError"})
+    now = approvals.retry_handoff(s, w.base, p, reply["fix_id"], "approver@example.invalid")
+    assert now["state"] == "awaiting_approval" and not s.count("activity_log", {"action": "fix.sent", "subject": reply["fix_id"]})
+
+
+def test_the_reply_at_the_desk_says_what_the_test_of_the_fix_showed(make_world):
+    """The pipeline writes a reply again once its corrections have gone out: a passed test is known only then."""
+    from core import approvals, pipeline
+    w = make_world(reruns=True, investigate=True, outbound=True)
+    s, p, n = w.store, w.platform, 0
+    for page in s.select("fixes", {"type": "ontology_page", "state": "awaiting_approval"})[:3]:
+        if (page["proof"] or {}).get("status") != "passed":
+            continue
+        for f in s.select("fixes", {"case_id": page["case_id"], "state": "awaiting_approval"}):
+            approvals.decide(s, w.base, p, f["fix_id"], "approver@example.invalid", "approved", "Checked by hand against the source.")
+        pipeline.carry_on(s, w.base, p, page["case_id"])
+        reply = s.select("fixes", {"case_id": page["case_id"], "type": "reply"})[0]
+        assert reply["state"] == "awaiting_approval" and "In a test, the questions that had failed went right more often" in reply["draft"] and not by_hand.lies(reply["draft"], by_hand.of(s, reply))
+        n += 1
+    assert n

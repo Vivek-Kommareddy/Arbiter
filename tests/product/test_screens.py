@@ -189,3 +189,42 @@ def test_the_answers_have_the_shape_the_page_of_the_api_promises(shared):
             _shape(want, r.json(), path, missing, seen)
     assert missing == set()
     print(f"\n{len(seen)} promised fields found")
+
+
+def test_no_screen_reads_a_table_the_app_may_not(make_world):
+    """In a workspace the app's identity holds no right on the raw questions and answers (board/grants.py). A page that reads them works
+    here and fails there."""
+    from board.grants import APP_RESTRICTED
+    from board.schema import RESTRICTED, TABLES
+    from core.store import SqliteStore
+    w = make_world(investigate=True, outbound=True)
+    s, closed = w.store, {t for t, spec in TABLES.items() if spec["tier"] == RESTRICTED} - set(APP_RESTRICTED)
+    assert "turns" in closed
+
+    class Narrow(SqliteStore):
+        """The same database, asked with the app's rights."""
+    def refuse(fn):
+        def call(self, table, *a, **k):
+            if table in closed:
+                raise PermissionError(f"the app may not read {table}")
+            return fn(self, table, *a, **k)
+        return call
+    for name in ("get", "select", "count"):
+        setattr(Narrow, name, refuse(getattr(SqliteStore, name)))
+    s.__class__ = Narrow
+    api = Api(s)
+    try:
+        fixes = s.select("fixes", columns=["fix_id", "type", "case_id"])
+        one_of_each = {f["type"]: f for f in fixes}
+        assert len(one_of_each) >= 7
+        paths = [f"/desk/items?list={x}" for x in ("waiting", "held", "decided", "check_at_target")] + [f"/desk/items/{f['fix_id']}" for f in one_of_each.values()] + ["/governance/metrics", "/my-feedback", "/overview", "/contested", "/inbox", "/regions", "/recalls",
+                                                                                                                                                                                   "/delegations", "/meta", "/quality"]
+        for path in paths:
+            got = api("GET", path, "admin", A1)
+            assert got.status_code == 200, (path, got.text[:300])
+        from core import truth
+        for f in one_of_each.values():
+            truth.facts(s, s.get("fixes", f["fix_id"]))
+    finally:
+        s.__class__ = SqliteStore
+        api.close()
