@@ -20,7 +20,9 @@ ADDED = {
     "answer_incorrect": ({"answer_value": 1.0, "verified_value": 2.0}, "the figure had been checked and found wrong"), "answer_correct": ({}, "the figure had been checked and found right"),
     "context_cause": ({"sub_cause": "wrong_source"}, "a cause had been found"), "source_unhealthy": ({"material": "yes"}, "something had been found wrong with the tables"),
     "source_healthy": ({}, "the tables had been checked and found sound"), "dual_definition": ({"definitions": 2}, "there were a second certified definition"),
-    "rating_split": ({"follows_team_lines": True}, "the ratings differed by team"), "stated_expectation": ({"direction": "different"}, "the person had said which figure they expected")}
+    "rating_split": ({"follows_team_lines": True}, "the ratings differed by team"), "stated_expectation": ({"direction": "different"}, "the person had said which figure they expected"),
+    "unit_or_scale_mismatch": ({"factor": 100.0, "stated": "wrong"}, "the figure had been right and its unit wrong"), "definition_match": ({"definition": "another", "matches": True, "is_default": False}, "another certified definition had given the answer's figure"),
+    "visibility_scoped": ({"affects_measure": "yes"}, "a policy had limited this figure")}
 FIELD = {
     ("source_unhealthy", "material"): {"yes": "what was wrong with the table had changed the figure", "no": "what was wrong with the table had not changed the figure"},
     ("visibility_scoped", "affects_measure"): {"no": "the policy did not touch this figure", "yes": "the policy limited this figure"},

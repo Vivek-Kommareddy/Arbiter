@@ -2,6 +2,7 @@
 import itertools
 import random
 import re
+from pathlib import Path
 
 import pytest
 
@@ -151,3 +152,25 @@ def test_the_page_of_a_case_with_nothing_known_yet():
     case = {"case_id": "c", "state": "open", "reopened": 0, "reopened_at": None, "pattern_key": None, "domain": None, "metric": None}
     page = dossier.build(s, CFG, case, [], [])
     assert page["causes"] == page["sql_parts"] == [] and page["gap"] is None and page["would_change"] is None and page["next"]["who"] == "arbiter" and page["visibility"]["state"] == "unknown"
+
+
+@pytest.mark.parametrize("name", ["rules", "challenger"])
+def test_two_changes_are_shown_only_where_no_single_one_would_do(name):
+    """Every board of up to three findings out of thirteen, under both rule sets, searched again by hand: one finding taken away or put there."""
+    rules = engine.load_rules(Path(__file__).resolve().parents[2] / "rules" / f"{name}.yaml")
+    f = lambda claim, **v: {"finding_id": claim, "agent": "x", "claim": claim, "value": v, "confidence": 0.95}      # noqa: E731
+    pool = [f("answer_incorrect", answer_value=1.0, verified_value=2.0), f("answer_correct", answer_value=1.0, verified_value=1.0), f("context_cause", sub_cause="wrong_source", basis="experiment"), f("context_cause", sub_cause="tool_error", basis="experiment"),
+            f("source_unhealthy", asset="a", check="freshness", material="yes"), f("source_healthy", assets=["a"]), f("stated_expectation", direction="higher"), f("unit_or_scale_mismatch", factor=100, stated="wrong"),
+            f("definition_match", definition="d2", matches=True, is_default=False, value=1.0), f("dual_definition", metric="m", definitions=2), f("visibility_scoped", asset="a", affects_measure="yes"),
+            f("rating_split", teams_up=["a"], teams_down=["b"], follows_team_lines=True), f("answer_unverifiable", reason="no_route")]
+    decide, n, two = lambda rows: engine.decide(rows, rules, precedents=[], review_threshold=0.8), 0, 0       # noqa: E731
+    key = lambda v: (v["verdict"], v["sub_cause"])      # noqa: E731
+    for size in (1, 2, 3):
+        for board in map(list, itertools.combinations(pool, size)):
+            now = decide(board)
+            got, _ = replay.shortest(board, now, rules, [], 0.8)
+            near = [[y for y in board if y is not x] for x in board] + [board + [x] for x in pool if x not in board]
+            if any(key(decide(rows)) != key(now) for rows in near):
+                assert got and len(got["changes"]) == 1, ([x["claim"] for x in board], now["verdict"], got and got["sentence"])
+            n, two = n + 1, two + bool(got and len(got["changes"]) == 2)
+    print(f"\n{n} boards, two changes shown for {two}")
