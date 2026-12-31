@@ -125,6 +125,8 @@ RUNBOOK: dict[str, dict] = {
         "Arbiter is stopped on purpose: its tables are older than the world.",
         "Fixes marked check at target may already have been delivered. Look at each target, then settle each fix on the approval desk.",
         "Drafts sent after the backup was made are named in the entry. Their cases are drafted again: do not approve what the person already received.",
+        "Switch on again, on the Admin screens, what was switched off to be safe and is still wanted. If the entry says that roles came from the backup, check who holds one.",
+        "Erase again what was erased for a person since the backup was made.",
         "Then release the stop switch. Intake reads everything since the backup again by itself."]},
     "intake": {"section": "Jobs", "steps": [
         "Check the intake job's last runs in the Jobs screen. Intake is safe to run twice and safe to run again after it failed half-way.",
@@ -629,7 +631,11 @@ def _recovery(store, bucket, by_action) -> None:
     b.title = "A backup was put back and has not been checked yet" if b.active else "A backup was put back"
     b.cause = (f"Arbiter's tables are as they were at {now.get('made_at')}. {_plural(len(todo), 'approved fix', 'approved fixes')} may already have been delivered and must be checked at the target. " if now else "") + \
               ("The log since then is missing, so every draft on the approval desk may have been sent as well: look before approving. " if now.get("look_before_approving") else "") + \
-              (f"{_plural(len(lost), 'fix', 'fixes')} left after the backup was made and {'is' if len(lost) == 1 else 'are'} no longer on record." if lost else "")
+              (f"{_plural(len(lost), 'fix', 'fixes')} left after the backup was made and {'is' if len(lost) == 1 else 'are'} no longer on record. " if lost else "") + \
+              (f"{_plural(len(now['rolled_back']), 'fix', 'fixes')} rolled back since stay{'s' if len(now['rolled_back']) == 1 else ''} rolled back, and a reviewer decides again. " if now.get("rolled_back") else "") + \
+              (f"Switched off to be safe: {', '.join(_words(k) for k in now['switched_off'])}. " if now.get("switched_off") else "") + \
+              ("Roles were gone and came from the backup: check who holds one. " if "roles" in (now.get("settings_put_back") or []) else "") + \
+              (f"{_plural(int(now['erased_since']), 'erasure')} made since must be made again." if now.get("erased_since") else "")
     b.severity, b.why = "critical", "Arbiter is stopped until a person has checked what was sent"
 
 

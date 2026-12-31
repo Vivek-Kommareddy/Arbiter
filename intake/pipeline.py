@@ -262,5 +262,7 @@ def retention(store, cfg) -> dict:
     if old:                                     # a closed case keeps its verdict and its record, not the question text
         store.update("cases", {"case_id": ("in", old)}, {"search": None})
     removed["case_text"] = len(old)
+    from core import backup
+    removed["copies"] = backup.clear(store, cfg)        # they hold the same text, and backups may have stopped
     activity(store, ACTOR, "retention.run", "", {"cutoff": cutoff, "removed": removed})
     return removed

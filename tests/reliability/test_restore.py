@@ -104,7 +104,7 @@ def _trip(copied, back, lose_the_log=False, held=0):
         for t in TABLES:
             if TABLES[t].get("append_only"):
                 key, copy = TABLES[t]["key"], m.store._copy(made["backup_id"], t)
-                m.store._run(f"DELETE FROM {t} WHERE {key} NOT IN (SELECT {key} FROM {copy}) AND NOT (action = 'backup.made')" if t == "activity_log" else f"DELETE FROM {t} WHERE {key} NOT IN (SELECT {key} FROM {copy})", [])
+                m.store._run(f"DELETE FROM {t} WHERE {key} NOT IN (SELECT {key} FROM {copy})", [])
     H.later(20)
     out = backup.restore(m.store, H.BASE, made["backup_id"], by="admin@example.invalid")
     return m, made, out, before
@@ -157,6 +157,10 @@ def test_a_fix_the_log_knows_was_sent_is_recorded_as_sent():
         assert out["marked_as_sent"] and not out["check_at_target"]
         for f in m.store.select("fixes", {"fix_id": ("in", out["marked_as_sent"])}):
             assert f["state"] in ("handed_off", "watching") and f["handed_off_at"] and m.platform.delivered[f["fix_id"]] == 1
+            if f["watch_until"]:        # the watch counts from the send, not from the restore
+                sent = m.store.select("activity_log", {"action": "fix.sent", "subject": f["fix_id"]})[0]["time"]
+                assert abs(util.parse_ts(f["watch_until"]) - util.parse_ts(sent) - timedelta(days=14)) < timedelta(seconds=5)
+        assert m.store.count("fixes", {"fix_id": ("in", out["marked_as_sent"]), "watch_until": ("!=", None)})
 
 
 def test_without_the_log_a_person_is_asked():
@@ -173,6 +177,7 @@ def test_the_copy_is_the_tables_and_the_log_only_grows():
         for n in range(6):
             m.step(n)
         tables = [t for t in backup.tables() if t not in ("settings", "work", "breakers", "migrations")]
+        tables = [t for t in tables if t not in backup.AS_NOW]
         was = {t: sorted(map(str, m.store.select(t))) for t in tables}
         made = backup.backup(m.store, H.BASE)
         for n in range(6, 9):
@@ -209,4 +214,189 @@ def test_only_finished_copies_are_offered_and_old_ones_go(monkeypatch):
         kept = backup.listing(m.store)
         assert len(kept) <= backup.KEEP
         left = {r["name"].split("__copy_")[1] for r in m.store._run("SELECT name FROM sqlite_master WHERE name LIKE '%\\_\\_copy\\_%' ESCAPE '\\'", [])}
-        assert {b["backup_id"] for b in kept} <= left and len(left) <= backup.KEEP + 1      # + the one that never finished
+        assert {b["backup_id"] for b in kept} == left
+
+
+# ---- what happened between the copy and the restore -----------------------------------------------------------------
+
+@pytest.fixture()
+def sent(board):
+    """A case whose fix has been sent and is being watched: (store, platform, case id, fix)."""
+    path, expected = board
+    with H.clock():
+        store = H.copy_of(path)
+        case, platform = H.one_case(store, expected, "D1"), H.platform_for(store)
+        H.drive(store, platform)
+        yield store, platform, case, store.select("fixes", {"case_id": case, "state": "watching"})[0]
+
+
+def _put(store, key, value):
+    store.update_setting(key, lambda _: value, "admin@example.invalid")
+
+
+def test_a_copy_is_found_when_the_whole_log_is_gone(sent):
+    store, _, case, _ = sent
+    made, entries = backup.backup(store, H.BASE)["backup_id"], store.count("activity_log")
+    store._run("DELETE FROM activity_log", [])
+    store._run("DROP TABLE settings", [])
+    store._settings = {}
+    assert [b["backup_id"] for b in backup.listing(store)] == [made]
+    out = backup.restore(store, H.BASE, made)
+    assert controls.stopped(store) and store.count("activity_log") >= entries - 1 and store.get("cases", case)["state"] == "learn"
+    assert "sources" in out["settings_put_back"] and setting(store, backup.COMPLETE) is None
+
+
+def test_every_draft_is_in_doubt_when_the_log_has_a_gap(board):
+    """The copy's own entry is missing from the log: what else is missing nobody can say, however fresh the rest is."""
+    path, expected = board
+    with H.clock():
+        store = H.copy_of(path)
+        case = H.one_case(store, expected, "D1")
+        pipeline.run(store, H.BASE, H.platform_for(store))
+        made = backup.backup(store, H.BASE)["backup_id"]
+        assert not backup.restore(store, H.BASE, made)["look_before_approving"]
+        store._run("DELETE FROM activity_log WHERE action = 'backup.made'", [])
+        waiting = {f["fix_id"] for f in store.select("fixes", {"case_id": case, "state": ("in", ["drafted", "awaiting_approval"])})}
+        assert waiting and set(backup.restore(store, H.BASE, made)["look_before_approving"]) == waiting
+        assert {store.get("fixes", f)["reason"] for f in waiting} == {backup.MAYBE_SENT}
+
+
+def test_a_fix_rolled_back_after_the_copy_stays_rolled_back(sent):
+    store, platform, case, fix = sent
+    made = backup.backup(store, H.BASE)["backup_id"]
+    H.later(60)
+    approvals.rollback(store, H.BASE, platform, fix["fix_id"], "admin@example.invalid", "It made other answers worse.")
+    was = store.get("fixes", fix["fix_id"])
+    assert store.get("cases", case)["state"] == "review"
+    for _ in range(2):          # and the same again when the restore is run twice
+        out = backup.restore(store, H.BASE, made)
+        now = store.get("fixes", fix["fix_id"])
+        assert out["rolled_back"] == [fix["fix_id"]] and now["state"] == "reverted" and now["undo"]["undone_at_target"] == was["undo"]["undone_at_target"]
+        assert store.get("cases", case)["state"] == "review" and store.get("cases", case)["closed_at"] is None
+    assert "rolled back since stays rolled back" in next(i for i in incidents.derive(store, H.BASE) if i["kind"] == "recovery")["cause"]
+    controls.set_stop(store, False, "admin@example.invalid", "checked")
+    H.later(16 * 24 * 60)
+    fixlib.watch(store, H.BASE, platform)
+    assert store.get("fixes", fix["fix_id"])["state"] == "reverted" and store.get("cases", case)["state"] == "review"
+
+
+def test_what_people_switched_off_or_took_away_stays_so(sent):
+    store, *_ = sent
+    _put(store, "features", {"reruns": True, "outbound": True, "hosted_models": True, "auto_mode": True})
+    _put(store, "roles", {"admin": ["left@example.invalid", "admin@example.invalid"]})
+    _put(store, "thresholds", {"watch_days": 14})
+    _put(store, "gone.since", {"x": 1})
+    _put(store, "intake.watermark.traces", "2026-01-01T00:00:00.000Z")
+    store.upsert("agent_health", {"agent": "analyst", "state": "trusted"})
+    made = backup.backup(store, H.BASE)["backup_id"]
+    _put(store, "features", {"reruns": True, "outbound": False, "hosted_models": False, "newer": True})
+    _put(store, "roles", {"admin": ["admin@example.invalid"]})
+    _put(store, "thresholds", {"watch_days": 7})
+    _put(store, "intake.watermark.traces", "2026-02-01T00:00:00.000Z")
+    _put(store, "intake.watermark.new_source", "2026-02-01T00:00:00.000Z")
+    store.upsert("agent_health", {"agent": "analyst", "state": "suspended"})
+    store.delete("settings", {"key": "gone.since"})
+    versions = {r["key"]: r["version"] for r in store.select("settings")}
+    out = backup.restore(store, H.BASE, made)
+    assert setting(store, "features") == {"reruns": True, "outbound": False, "hosted_models": False, "newer": False, "auto_mode": False}
+    assert out["switched_off"] == ["auto_mode", "hosted_models", "newer", "outbound"] and out["settings_put_back"] == ["gone.since"]
+    assert setting(store, "roles") == {"admin": ["admin@example.invalid"]} and setting(store, "thresholds") == {"watch_days": 7} and setting(store, "gone.since") == {"x": 1}
+    assert setting(store, "intake.watermark.traces") == "2026-01-01T00:00:00.000Z" and setting(store, "intake.watermark.new_source") is None
+    assert store.get("agent_health", "analyst")["state"] == "suspended"
+    now = {r["key"]: r["version"] for r in store.select("settings")}
+    assert all(now[k] >= v for k, v in versions.items() if k in now) and now["features"] > versions["features"], "a writer that read before the restore must lose"
+    cause = next(i for i in incidents.derive(store, H.BASE) if i["kind"] == "recovery")["cause"]
+    assert "Switched off to be safe" in cause and "outbound" in cause
+
+
+def test_a_switch_that_only_the_file_turns_on_is_judged_too(sent):
+    """A switch nobody has set counts as it stands in the deployed file."""
+    from core.config import Config
+    store, *_ = sent
+    file = Config({**H.BASE.data, "features": {**H.BASE.data["features"], "auto_mode": True}})
+    _put(store, "features", {"reruns": True})
+    made = backup.backup(store, file)["backup_id"]
+    backup.restore(store, file, made)
+    assert setting(store, "features")["auto_mode"] is False and setting(store, "features")["reruns"] is True
+
+
+def test_a_restore_starts_with_every_service_allowed(sent):
+    from core import breaker
+    store, *_ = sent
+    breaker.use(store, H.BASE)
+    for _ in range(5):
+        breaker.record("genie_one", False)
+    assert breaker.status(store)
+    made = backup.backup(store, H.BASE)["backup_id"]
+    backup.restore(store, H.BASE, made)
+    assert breaker.status(store) == {} and breaker.allow("genie_one")
+
+
+def test_no_copy_outlives_the_text_it_holds(sent, monkeypatch):
+    """Backups that die half-way, with the store away so that they cannot clear up either, and then stop altogether."""
+    store, *_ = sent
+    for _ in range(3):
+        monkeypatch.setattr(store, "copy_count", lambda *a: 1 / 0)
+        monkeypatch.setattr(store, "copy_drop", lambda *a: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            backup.backup(store, H.BASE)
+        monkeypatch.undo()
+        H.later(60)
+    assert len(store.copies()) == 3 and backup.listing(store) == []
+    H.later(24 * 60)
+    made = backup.backup(store, H.BASE)["backup_id"]
+    assert list(store.copies()) == [made], "the next backup removes them"
+    H.later(20 * 24 * 60)
+    intake.retention(store, H.BASE)
+    assert list(store.copies()) == [made], "the only copy is kept while its text may be"
+    H.later(75 * 24 * 60)
+    assert intake.retention(store, H.BASE)["copies"] == 1 and store.copies() == {}, "and no longer"
+
+
+def test_a_copy_that_lost_a_table_is_not_offered(sent):
+    store, *_ = sent
+    made = backup.backup(store, H.BASE)["backup_id"]
+    store.copy_drop(made, ["cases"])
+    assert backup.listing(store) == []
+    with pytest.raises(backup.RestoreError):
+        backup.restore(store, H.BASE, made)
+    assert not controls.stopped(store)
+
+
+@pytest.mark.parametrize("catalog", ["acme", "acme-dev"])
+def test_the_statements_a_warehouse_gets(catalog):
+    """What is sent to Databricks for a copy, the list of copies and the way back. Whether it runs there is untested."""
+    from tests.reliability.test_flow import _databricks
+    name, copy = f"`{catalog}`.`a`.`cases`", f"`{catalog}`.`a`.`cases__copy_babc123456`"
+    s = _databricks([[{"version": 3}]])
+    s.catalog = catalog
+    s.copy_out("babc123456", ["cases"])
+    assert s.sent[-1] == f"CREATE OR REPLACE TABLE {copy} DEEP CLONE {name} VERSION AS OF 3" and s.sent[0].startswith(f"DESCRIBE HISTORY {name}")
+    s = _databricks([[{"col_name": c, "data_type": "string"} for c in ("case_id", "state", "gone_column")]])
+    s.catalog = catalog
+    s.copy_back("babc123456", "cases")
+    assert s.sent == [f"DESCRIBE TABLE {copy}", f"INSERT OVERWRITE {name} (case_id, state) SELECT case_id, state FROM {copy}"]
+    s = _databricks([[{"col_name": "activity_id", "data_type": "string"}]])
+    s.catalog = catalog
+    s.copy_back("babc123456", "activity_log")
+    assert s.sent[1].startswith(f"INSERT INTO `{catalog}`.`r`.`activity_log` (activity_id) SELECT") and "NOT IN" in s.sent[1]
+    s = _databricks([[{"tableName": "cases__copy_babc123456"}, {"tableName": "other__copy_babc123456"}], [{"tableName": "turns__copy_babc123456"}]])
+    s.catalog = catalog
+    assert s.copies() == {"babc123456": ["cases", "turns"]}
+    assert s.sent == [f"SHOW TABLES IN `{catalog}`.`{x}` LIKE '*__copy_*'" for x in "ar"]
+
+
+def test_the_restore_job_without_an_id_lists_the_copies_and_changes_nothing(sent, monkeypatch):
+    from jobs import run as jobs
+    store, *_ = sent
+    made = backup.backup(store, H.BASE)["backup_id"]
+    before = store.count("activity_log")
+    for empty in (None, " "):
+        monkeypatch.delenv("ARBITER_BACKUP_ID", raising=False) if empty is None else monkeypatch.setenv("ARBITER_BACKUP_ID", empty)
+        out = jobs.job("restore", store, H.BASE)
+        assert [c["backup_id"] for c in out["copies"]] == [made] and out["copies"][0]["rows"] > 100
+        assert "nothing was changed" in jobs.failed("restore", out)
+    assert not controls.stopped(store) and store.count("activity_log") == before
+    monkeypatch.setenv("ARBITER_BACKUP_ID", made)
+    out = jobs.job("restore", store, H.BASE)
+    assert out["backup_id"] == made and jobs.failed("restore", out) is None and controls.stopped(store)

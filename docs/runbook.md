@@ -155,12 +155,16 @@ itself and you see none of this.)
 
 Genie One, the verifier, the ontology, the Genie Code job, table health and the
 model endpoints each have a breaker (`core/breaker.py`). After
-`breaker.failures` failures in a row (5) the breaker opens and nothing calls
-that service until a pause is over. Then one case tries. If it gets an answer,
-every waiting case is released; if not, the pause doubles, up to 15 minutes.
+`breaker.failures` failures in a row (5), or three in a row that reach over a
+quarter of an hour, the breaker opens and nothing calls that service until a
+pause is over. The count is kept in the `breakers` table, so it goes on from
+one worker run to the next. Then one case tries. If it gets an answer, every
+waiting case is released; if not, the pause doubles, up to 15 minutes.
 
 - One alert is raised per outage. A service that fails again within two hours of
   recovering comes and goes: that is the same outage, and only the log says so.
+- An outage that fewer calls than that ran into raises no alert. The cases it
+  met were tried again and went on.
 - A case that ran into the outage goes back to the queue with its attempts
   untouched. No agent is struck and no verdict is reached on half the evidence.
 - Work goes on by itself. **There is nothing to retry.** System health shows
@@ -196,25 +200,40 @@ The nightly job copies every table beside itself (`<table>__copy_<id>`) and
 keeps seven copies. Copies are for a bad release, a bad change or a bad
 deletion. **They do not protect against losing the schema or the catalog**, and
 they hold question text for up to seven days longer than the retention period.
+Only if backups stop altogether is the newest copy kept longer, until it is as
+old as the retention period itself. A copy that was cut short is never offered,
+and the next backup or retention run removes it.
 **None of this has been tried in a workspace: rehearse it on dev first.**
 
 1. Pause every schedule.
-2. Find the copy: Audit trail, action `backup.made`. The subject is its id.
+2. Find the copy: run the **restore** job without a `backup_id`. It lists the
+   copies that can be put back, changes nothing, and shows red to say so. This
+   reads the copies themselves, so it works when the log is gone.
 3. Run the **restore** job with that `backup_id`. It refuses an unknown id and
    changes nothing. If it stops half-way, run it again with the same id.
-4. Arbiter is now in recovery mode. The **stop switch is on**, auto mode is off,
-   and an incident lists what needs a person:
+4. Arbiter is now in recovery mode. The **stop switch is on**, and an incident
+   lists what needs a person:
    - fixes the log knows were sent are marked as sent;
+   - fixes the log knows were rolled back since stay rolled back, and their
+     cases wait for a reviewer;
    - fixes that may have been sent show `check_at_target`. Look at each target,
      then settle the fix on the approval desk;
-   - if the log since the copy was lost as well, every draft waiting for
-     approval says that it may have been sent. Look before you approve.
+   - if the log since the copy was lost as well, or has a gap, every draft
+     waiting for approval says that it may have been sent. Look before you
+     approve. A rollback the log lost cannot be known: ask the approvers;
+   - what people have set since the copy stays: roles, delegations, thresholds,
+     approval modes, a legal hold, suspended agents. A feature switch is on only
+     if it was on both in the copy and just before the restore, and auto mode is
+     off. The incident names what was switched off: switch it on again if it is
+     still wanted. Settings that were gone come from the copy; if that includes
+     the roles, check who holds one before you go on.
 5. Unpause intake. It reads again everything since the copy, so every complaint
    gets its case back. Decisions people made since the copy are gone from the
    tables and are made again; the log still shows them.
 6. When every `check_at_target` is settled, release the stop switch with a
    reason and unpause the rest.
-7. If someone's data was erased after the copy was made, erase it again.
+7. If someone's data was erased after the copy was made, erase it again. The
+   incident says how many erasures the log holds since then.
 
 To take a copy before a risky change, run `python -m jobs.run backup`.
 
@@ -260,8 +279,8 @@ learned from the confirmed cases it still holds, and reports how many
 
 - The retention job deletes raw and redacted turns, findings, reruns and model
   notes older than `privacy.retention_days`, blanks the question text on closed
-  cases of that age, and trims the attempt log, read alerts, the spend ledger
-  and old agent threads. Kept: verdicts, fixes and their drafts, recalls,
+  cases of that age, trims the attempt log, read alerts, the spend ledger and
+  old agent threads, and removes backup copies that are too old. Kept: verdicts, fixes and their drafts, recalls,
   precedents, the labelled set, the benchmark and the activity log
   (`docs/security.md`).
 - The nightly evaluation fails for two different reasons, and the alert says

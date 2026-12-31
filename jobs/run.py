@@ -1,6 +1,7 @@
 """One entry point for every scheduled job.
 
     python -m jobs.run intake | investigate | sentinel | ledger | librarian | auditor | benchmark | watch | reconcile | retention | backup | setup | gate | all
+    python -m jobs.run restore                                 # lists the copies that can be put back and changes nothing
     python -m jobs.run restore ARBITER_BACKUP_ID=<id>          # by hand only: puts a copy back and stops Arbiter until an admin has checked
 
 A job that fails logs one line with a reference, the kind of error and the code it went through, and exits with 1.
@@ -89,6 +90,8 @@ def failed(name: str, result: dict) -> str | None:
             return "part of the run failed before the queue was worked (activity log, pipeline.run)"
     if name == "reconcile" and result.get("broken"):
         return "records that do not agree and could not be repaired: " + ", ".join(sorted(result["broken"]))
+    if name == "restore" and "copies" in result:
+        return "no backup_id was given, so nothing was changed. The copies that can be put back are listed above"
     if name == "verify_audit" and result.get("ok") is False:
         return f"the activity log does not match its seals ({result.get('problem_count', len(result.get('problems') or []))} problems)"
     if name == "intake" and result.get("skipped"):
@@ -141,7 +144,10 @@ def job(name: str, store, cfg) -> dict:
         return backup.backup(store, eff)
     if name == "restore":
         from core import backup
-        return backup.restore(store, eff, os.environ.get("ARBITER_BACKUP_ID", ""), by=os.environ.get("ARBITER_RESTORED_BY") or "recovery")
+        wanted = os.environ.get("ARBITER_BACKUP_ID", "").strip()
+        if not wanted:
+            return {"restored": None, "copies": [{k: b.get(k) for k in ("backup_id", "started", "schema_version")} | {"rows": sum(b["rows"].values())} for b in backup.listing(store)]}
+        return backup.restore(store, cfg, wanted, by=os.environ.get("ARBITER_RESTORED_BY") or "recovery")
     if name == "librarian":
         return librarian.run(store, cfg, platform)
     if name == "auditor":
