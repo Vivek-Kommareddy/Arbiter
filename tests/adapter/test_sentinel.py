@@ -7,7 +7,7 @@ from agents.sentinel import agent as sentinel
 from core import benchmark, controls, queue, util
 from core.config import effective
 from core.log import set_setting, setting
-from core.platform import Answer, Platform, Unavailable, Verified
+from core.platform import Answer, Asked, Platform, Unavailable, Verified
 
 TABLE = "main.finance.orders"
 
@@ -219,8 +219,114 @@ def test_a_check_that_measured_something_else_retires_and_opens_nothing(make, st
     p.true[q[0]], p.true[q[1]] = Verified(None, "sim", "route_failed", 0.1), Verified(None, "sim", "no_route")
     p.change()
     out = sentinel.run(store, cfg, p)
-    assert (out["checked"], out["failed"]) == (3, 0)
+    assert (out["checked"], out["failed"], out["errors"], out["pending"]) == (2, 0, 1, 1), "a checker that failed has checked nothing"
+    assert store.count("benchmark", {"state": "active"}) == 3, "one check does not see whether the checker can compute anything"
+    benchmark.reverify(store, cfg, p, max_age_days=0)           # the weekly run retires what cannot be computed
     assert {b["question"]: b["state"] for b in store.select("benchmark")} == {q[0]: "active", q[1]: "retired", q[2]: "active"}
+
+
+def test_a_check_the_checker_failed_at_is_still_owed(make, store, cfg):
+    """An edited instruction breaks three answers while the checker is broken or held back. It recovers: all three are found."""
+    for i, (reply, waits) in enumerate(((Verified(None, "sim", "route_failed", 0.1), None), (Verified(50.0, "sim", None, 0.1, segment="south"), None), (Verified(None, "sim", "not_cleared"), "verifier"))):
+        for t in ("benchmark", "work", "cases", "activity_log", "settings", "turns"):
+            store._run(f"DELETE FROM {store._table(t)}", [])
+        p = make(3)
+        right, p.says, p.true = p.true, dict.fromkeys(p.true, 1.0), dict.fromkeys(p.true, reply)
+        p.resolve = lambda turns: Asked(turns[-1]["question"], segment="north")
+        p.change("instruction_change")
+        out = sentinel.run(store, cfg, p)
+        assert (out["checked"], out["pending"], out.get("waiting_on")) == (0, 3, waits) and not [x for x in p.log if x[0] == "ask"]
+        p.true = right
+        out = sentinel.run(store, cfg, p)
+        assert (out["changes"], out["checked"], out["cases"], out["pending"]) == (0, 3, 3, 0), i
+
+
+def test_a_check_that_keeps_failing_is_set_aside_and_a_person_is_told(make, store, cfg):
+    p, now, tried = make(2), util.now(), []
+    bad = "What was metric0 last year?"
+    p.true[bad] = Verified(None, "sim", "route_failed", 0.1)
+    p.change()
+    try:
+        for hour in range(24):
+            util.set_now(now + timedelta(hours=hour))
+            n = len(p.checked())
+            sentinel.run(store, cfg, p)
+            tried += [hour] if bad in p.checked()[n:] else []
+        assert tried == [0, 1, 3, 7], "later each time, and not for ever"
+        assert store.count("work", {"state": "dead"}) == 1 and [a["kind"] for a in store.select("alerts")] == ["work_dead"]
+        assert sentinel.backlog(store)["owed"] == 0
+        p.true[bad] = 100.0
+        queue.retry(store, store.select("work", {"state": "dead"})[0]["work_id"], "admin@example.invalid")          # a person puts it back
+        assert sentinel.run(store, cfg, p)["checked"] == 1
+    finally:
+        util.set_now(None)
+
+
+def test_a_check_waits_while_no_checker_is_switched_on(make, store, cfg, monkeypatch):
+    p = make(2)
+    p.change()
+    monkeypatch.setattr(benchmark, "can_check", lambda cfg: False)
+    out = sentinel.run(store, cfg, p)
+    assert (out["checked"], out["pending"], out["waiting_on"]) == (0, 2, "verifier") and not p.log
+    monkeypatch.undo()
+    assert sentinel.run(store, cfg, p)["checked"] == 2
+
+
+def test_a_change_while_its_check_is_running_is_checked_again(make, store, cfg):
+    p, real = make(1), Scripted.ask
+
+    def ask(*a, **k):
+        if len(p.feed) == 1:
+            p.change("instruction_change", at=util.now() + timedelta(seconds=1))
+            sentinel.owe(store, [{**p.feed[-1], "mark": "second"}])
+        return real(p, *a, **k)
+    p.ask = ask
+    p.change()
+    assert sentinel.run(store, cfg, p)["checked"] == 2 and len(p.checked()) == 2
+
+
+def closed_once(store, cfg, p, q, says):
+    p.says[q] = says
+    p.change()
+    assert sentinel.run(store, cfg, p)["cases"] == 1
+    (case,) = store.select("cases")
+    store.update("cases", {"case_id": case["case_id"]}, {"state": "learn"})
+
+
+def test_another_fault_in_a_question_a_person_closed_is_news(make, store, cfg):
+    p = make(1)
+    (q,) = p.true
+    closed_once(store, cfg, p, q, 97.0)
+    for true, says, cases in ((100.0, 97.0, 0), (140.0, 97.0 * 1.4, 0), (100.0, 97.5, 0), (100.0, 5.0, 1)):       # the same figure, as far off after a refresh, nearly the same; and another fault
+        p.true[q], p.says[q] = true, says
+        p.change("instruction_change")
+        out = sentinel.run(store, cfg, p)
+        assert (out["failed"], out["cases"]) == (1, cases), (true, says)
+
+
+def test_a_fault_that_grows_a_little_each_day_is_news_in_the_end(make, store, cfg):
+    p = make(1)
+    (q,) = p.true
+    closed_once(store, cfg, p, q, 97.0)
+    opened = []
+    for day in range(1, 7):
+        p.says[q] = 97.0 * 0.99 ** day
+        p.change()
+        opened.append(sentinel.run(store, cfg, p)["cases"])
+    assert opened[0] == 0 and 1 in opened
+
+
+def test_an_answer_that_fails_in_the_same_words_is_the_same_fault(make, store, cfg):
+    p = make(1)
+    (q,) = p.true
+    said = ["TIMEOUT after 120 s, request 81ab"]
+    p.ask = lambda *a, **k: Answer("", None, [], None, "error", said[0], cost=0.05)
+    p.change()
+    assert sentinel.run(store, cfg, p)["cases"] == 1
+    store.update("cases", {"state": ("!=", "learn")}, {"state": "learn"})
+    for said[0], cases in (("TIMEOUT after 121 s, request 9c2f", 0), ("PERMISSION_DENIED on a table", 1)):
+        p.change()
+        assert sentinel.run(store, cfg, p)["cases"] == cases, said
 
 
 def test_the_riskiest_question_is_checked_first(make, store, cfg):

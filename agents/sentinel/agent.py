@@ -6,8 +6,10 @@ touch it, before anyone asks. Read-only; it only triggers checks.
 
 A change is turned into *owed checks*, one row in `work` per benchmark question
 and changed asset, before the change is marked as seen. A check that may not
-run now (reruns off, budget spent, quiet hours, an outage) stays owed; nothing
-is dropped and nothing is run twice.
+run now (reruns off, budget spent, quiet hours, an outage) stays owed. One the
+checker failed at is tried again, later each time, and after
+`queue.max_attempts` it is set aside and a person is told. Nothing is dropped
+and nothing is run twice.
 
 One check: the certified figure is computed afresh first, because data moves
 and an old figure proves nothing. Only an answer that disagrees with the fresh
@@ -16,13 +18,14 @@ figure opens a case.
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from collections import Counter
 from datetime import timedelta
 
 from agents.base import Ctx, rerun
 from board.cases import LIVE_FIX, TERMINAL, open_case
-from core import benchmark, controls, queue, util
+from core import approvals, benchmark, controls, queue, util
 from core.config import effective
 from core.log import activity, setting
 from core.platform import TRANSIENT, Unavailable
@@ -36,8 +39,14 @@ HOLD_MINUTES = 45
 
 
 class Blocked(Unavailable):
-    """Reruns are not allowed now (off, stopped, quiet hours or the day's budget). The check stays owed; no attempt is used."""
+    """Reruns are not allowed now (off, stopped, quiet hours or the day's budget), or no checker may run (`dependency` is then
+    "verifier"). The check stays owed; no attempt is used."""
     dependency = "reruns"
+
+
+class Unsettled(RuntimeError):
+    """The checker ran and failed, or measured something else, so Genie One was not asked. An attempt is used: the check is
+    tried again, and set aside for a person when that does not help."""
 
 
 def wired() -> bool:
@@ -125,9 +134,11 @@ def backlog(store) -> dict:
 
 def run_check(store, cfg, platform, item: dict) -> str:
     """Run one owed check. `item` is its row in `work`. Returns what came of it: holds | broke | unclear | unverified | gone.
+    `unverified`: the checker says that it cannot compute this question.
 
-    Raises `Blocked` when reruns may not run now, and `Unavailable` when the platform did not answer. In both cases nothing
-    was learned and the check is still owed. It may be run twice safely: a second run finds the case the first one opened."""
+    Raises `Blocked` when reruns may not run now, `Unavailable` when the platform did not answer and `Unsettled` when the
+    checker failed. Each time nothing was learned and the check is still owed; only the last uses an attempt. It may be run
+    twice safely: a second run finds the case the first one opened."""
     return _check(store, cfg, platform, item)[0]
 
 
@@ -141,29 +152,53 @@ def _check(store, cfg, platform, item: dict) -> tuple[str, str | None]:
     blocked = controls.reruns_allowed(store, cfg)
     if blocked:
         raise Blocked(blocked)
+    if not benchmark.can_check(cfg):
+        raise _no_checker("no checker is switched on")
     before = entry["verified_value"]
-    what, v = benchmark.refresh(store, cfg, platform, entry) if benchmark.can_check(cfg) else ("unsettled", None)
-    detail = {"asset": asset, "figure": what, "before": before, "after": v.value if v else None}
-    cost, result = v.cost if v else 0.0, "unverified"
+    what, v = benchmark.refresh(store, cfg, platform, entry, retire=False)         # the weekly run retires: it sees whether the checker can compute anything
+    if v.reason == "not_cleared":
+        raise _no_checker("the checker may not run")
+    detail = {"asset": asset, "figure": "not_computed" if what == "retired" else what, "before": before, "after": v.value}
+    cost, result = v.cost, "unverified"
     if what in ("same", "moved"):
         ctx = Ctx(store, cfg, platform, {"case_id": f"sentinel:{asset}", "turn_id": "", "pattern_key": entry["pattern_key"]})
         r = rerun(ctx, entry["question"], v.value, "sentinel", "original")
         cost += r["cost"]
         result = {"pass": "holds", "fail": "broke"}.get(r["judge"], "unclear")
         if result == "broke":
-            last = next(iter(store.select("activity_log", {"action": "sentinel.check", "subject": benchmark_id}, order="time desc", limit=1)), None)
+            last = next((a["detail"] for a in store.select("activity_log", {"action": "sentinel.check", "subject": benchmark_id}, order="time desc", limit=20)
+                         if (a["detail"] or {}).get("result") in ("holds", "broke")), {})
             wrong = next(iter(store.select("reruns", {"case_id": ctx.case["case_id"], "pattern_key": r["pattern_key"], "judge": "fail"}, order="created_at desc", limit=1)), {})
             # Broken at the last check too: this change is not to blame, and the log says so. An answer that still gives the
             # old figure is a different fault from one that gives a figure nobody ever certified.
-            detail["broken_before"] = bool(last and (last["detail"] or {}).get("result") == "broke")
+            detail["broken_before"] = last.get("result") == "broke"
             detail["old_figure"] = what == "moved" and util.same_number(wrong.get("answer_value"), before, cfg.threshold("judge_tolerance", 0.02)) is True
-            seen = store.get("cases", ((last or {}).get("detail") or {}).get("case_id") or "") if detail["broken_before"] else None
+            detail["fault"] = {"said": wrong.get("answer_value"), "of": v.value, "words": _mark(re.sub(r"\S*\d\S*", "", wrong.get("answer") or ""))}
+            seen = store.get("cases", last.get("case_id") or "") if detail["broken_before"] and _same_fault(last.get("fault"), detail["fault"], cfg.threshold("judge_tolerance", 0.02)) else None
             if seen and seen["state"] in TERMINAL and not any(f["handed_off_at"] for f in store.select("fixes", {"case_id": seen["case_id"], "state": ("in", list(LIVE_FIX))})):
-                detail["case_id"], detail["case"] = seen["case_id"], "known"        # a person closed this very failure without a fix: no new case at each refresh
+                # A person closed this very failure without a fix: no new case at each refresh. The failure they saw stays the
+                # measure, so that one which creeps away from it a little at a time is noticed too.
+                detail["case_id"], detail["case"], detail["fault"] = seen["case_id"], "known", last["fault"]
             else:
                 detail["case_id"], detail["case"] = _open(store, entry, asset, r, wrong)
     activity(store, NAME, "sentinel.check", benchmark_id, {**detail, "result": result}, cost)
+    if what == "unsettled":
+        raise Unsettled(v.reason or "it measured something else")
     return result, detail.get("case")
+
+
+def _no_checker(why: str) -> Blocked:
+    exc = Blocked(why)
+    exc.dependency = "verifier"
+    return exc
+
+
+def _same_fault(a: dict | None, b: dict, tolerance: float) -> bool:
+    """Whether two wrong answers are one fault: the same figure, or as far off the certified one as before (data moves both).
+    Without a figure, the same words."""
+    if not a or a.get("said") is None or b["said"] is None:
+        return bool(a) and a.get("said") is None and b["said"] is None and a.get("words") == b["words"]
+    return util.same_number(a["said"], b["said"], tolerance) is True or bool(a["of"] and b["of"] and util.same_number(a["said"] / a["of"], b["said"] / b["of"], tolerance))
 
 
 def _open(store, entry: dict, asset: str, r: dict, wrong: dict) -> tuple[str, str]:
@@ -182,13 +217,15 @@ def _open(store, entry: dict, asset: str, r: dict, wrong: dict) -> tuple[str, st
 
 def drain(store, cfg, platform, seconds: float) -> dict:
     """Run owed checks, the riskiest first, until none is left, time is up or reruns may no longer run. A check that fails or
-    gets no answer stays owed and lets the next one have its turn; three in a row without an answer end the run."""
+    gets no answer stays owed and lets the next one have its turn; three in a row without an answer end the run. One that failed
+    `queue.max_attempts` times is set aside, and a person is told."""
     out = {"checked": 0, "failed": 0, "cases": 0, "errors": 0}
     until, tried, silent = time.monotonic() + seconds, set(), 0
     store.update("work", {"kind": KIND, "state": HELD, "lease_until": ("<", util.iso())}, {"state": OWED, "lease_owner": None, "lease_until": None})      # its run died
     while time.monotonic() < until and silent < 3 and controls.reruns_allowed(store, effective(cfg, store)) is None:
-        rows = store.select("work", {"kind": KIND, "state": OWED}, order="priority desc, created_at asc", limit=1 + len(tried))
-        w = next((w for w in rows if w["work_id"] not in tried), None)
+        rows = [w for when in (None, ("<=", util.iso())) for w in
+                store.select("work", {"kind": KIND, "state": OWED, "not_before": when}, order="priority desc, created_at asc", limit=1 + len(tried))]
+        w = min((w for w in rows if w["work_id"] not in tried), key=lambda w: (-(w["priority"] or 0), w["created_at"] or ""), default=None)
         if w is None:
             break
         tried.add(w["work_id"])
@@ -207,7 +244,13 @@ def drain(store, cfg, platform, seconds: float) -> dict:
         except TRANSIENT:               # the store itself: this row's hold runs out and the check is owed again
             raise
         except Exception as e:          # one bad check does not stop the others. Only the kind of error is kept
-            store.update("work", mine, {"state": OWED, "attempts": (w["attempts"] or 0) + 1, "error": type(e).__name__, "priority": 0.0, **free})
+            n, why = (w["attempts"] or 0) + 1, type(e).__name__
+            aside = n >= int(cfg.get("queue.max_attempts", 4))
+            store.update("work", mine, {"state": "dead" if aside else OWED, "attempts": n, "error": why, "priority": 0.0,
+                                        "not_before": util.iso(util.now() + timedelta(hours=2 ** (n - 1))) if 1 < n and not aside else None, **free})
+            if aside:
+                activity(store, NAME, "work.dead", w["subject"], {"attempts": n, "error": why})
+                approvals.alert(store, "work_dead", f"A check of a benchmark question failed {n} times and was set aside: what changed was not checked (System health, Set aside).", w["subject"])
             out["errors"] += 1
             continue
         silent = 0
@@ -232,6 +275,8 @@ def run(store, cfg, platform) -> dict:
         store.update_setting("sentinel.watermark", lambda was: max(was or "", upto), NAME)
     if wired():         # from now on the queue's workers run the checks, those from before included
         store.update("work", {"kind": KIND, "state": ("in", [OWED, HELD])}, {"state": "queued", "lease_owner": None, "lease_until": None})
+    else:               # a check set aside and put back by a person ("Retry") is this job's again
+        store.update("work", {"kind": KIND, "state": "queued"}, {"state": OWED})
     ran = {"checked": 0, "failed": 0, "cases": 0} if wired() else drain(store, cfg, platform, float(cfg.get("queue.run_seconds", 600)))
     left = backlog(store)
     stats = {"changes": len(changes), **ran, "pending": left["owed"], "oldest_hours": left["oldest_hours"]}
