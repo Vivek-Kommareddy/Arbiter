@@ -141,7 +141,7 @@ class _Work:
         target = self.verified if self.verified is not None else certified
         # What the statement gives on the certified source, against what the person was told. None: another table, or not in the closed form.
         explained = None if rebuilt is None or elsewhere else figures.same(rebuilt, self.answer, self.tol)
-        changed = [c for c in figures.CLAUSES if c != "source" and self._changed(c)]
+        changed = r.changed()
         if explained:       # the certified source gives the same answer when it is read the way the statement reads it: what it does otherwise is known
             differ = [c for c in figures.CLAUSES if c in differ or c in changed]
         moved = [c for c in differ if self._moves(c, changed, certified)]
@@ -161,21 +161,12 @@ class _Work:
             return
         # Something is left: a clause nobody could read, or a figure the clauses do not account for.
         left = [c for c in r.open() if not (elsewhere and c == "measure" and self._same_words())]
-        if left or r.quality != "exact" and r.quality != "unreadable":
-            self.unnamed.append("unclear") if self.causes or not elsewhere else None
+        if left or r.quality != "exact":
             self.whole = False
+            if self.causes:         # without one, `_elsewhere` looks further
+                self.unnamed.append("unclear")
         if explained is False and not other & {"rows"}:
             self.whole = False
-
-    def _changed(self, clause: str) -> bool:
-        """The statement has it otherwise, as far as its own words go."""
-        a, b = self.r.used.get(clause), self.r.certified.get(clause)
-        if a is None or b is None:
-            return False
-        if clause == "filter":
-            low = lambda f: {k.lower(): sorted(map(str, v)) if isinstance(v, list) else [str(v)] for k, v in f.items()}  # noqa: E731
-            return low(a) != low(b)
-        return a.lower() != b.lower() if isinstance(a, str) else a != b
 
     def _moves(self, clause: str, changed: list[str], certified: float | None) -> bool:
         """Does the figure change when this clause alone is put right, or alone is put wrong? A difference that moves nothing is

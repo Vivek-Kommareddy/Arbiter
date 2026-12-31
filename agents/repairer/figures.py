@@ -45,6 +45,26 @@ class Reading:
         found = {p.part for p in self.parts if p.outcome == "different"}
         return [c for c in CLAUSES if c in found]
 
+    def changed(self) -> list[str]:
+        """The clauses the statement has otherwise than the certified route, by the words of both. The table is not among them: no
+        figure of another table can be asked for here."""
+        return [c for c in CLAUSES if c != "source" and self._otherwise(self.used.get(c), self.certified.get(c))]
+
+    def elsewhere(self) -> bool:
+        """The figure was read from another table than the certified one, or that cannot be ruled out."""
+        a, b = self.used.get("source"), self.certified.get("source")
+        return not (a and b and sqldiff._table(a, b))
+
+    @staticmethod
+    def _otherwise(a, b) -> bool:
+        if a is None or b is None:
+            return False
+        if isinstance(a, str):
+            return a.lower() != b.lower()
+        if isinstance(a, dict):
+            a, b = ({k.lower(): sorted(map(str, v)) if isinstance(v, list) else v if isinstance(v, dict) else [str(v)] for k, v in f.items()} for f in (a, b))
+        return a != b
+
     def open(self) -> list[str]:
         """The clauses of the statement nobody could settle. What the certified route itself does not say is not among them."""
         return list(dict.fromkeys(p.part for p in self.parts if p.outcome == "cannot_tell" and p.why not in SILENT and p.part in (*CLAUSES, "rows")))
@@ -176,6 +196,7 @@ def windows(v: sqlshape.Value | None) -> list[Interval]:
         return []
     out = []
     for (lo, hi), in v.period:
+        hi -= hi < periods.HI and hi % periods.DAY == 1        # the one moment of midnight itself
         if lo > periods.LO and lo % periods.DAY or hi < periods.HI and hi % periods.DAY:
             return []
         out.append(Interval(FIRST if lo <= periods.LO else periods.day_of(lo), LAST if hi >= periods.HI else periods.day_of(hi)))

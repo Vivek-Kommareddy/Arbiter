@@ -1,0 +1,241 @@
+"""One small invented company for the tests of the Diagnoser, Lineage, Repairer, Sceptic, Hunter and Analyst, and the tests of
+the "what if" figures they share. The company is a list of rows; a statement is SQL text that is only ever read, and every
+figure is worked out from the rows by `total` below, so an agent that asks the wrong thing gets the wrong number."""
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from agents.base import Ctx
+from agents.repairer import figures
+from core.platform import (Answer, Asked, CertifiedRoute, Health, HistoryEvent, Interval, Platform, QuestionContext, Unavailable, Variant,
+                           Verified)
+from core import util
+
+T, OLD, FEED, LANDING, MEMO, LINES = ("main.sales.orders", "main.old.orders_copy", "main.land.feed", "main.land.landing", "main.sales.memo", "main.sales.order_lines")
+AT = datetime(2025, 8, 14, 10, tzinfo=timezone.utc)
+JUNE, JULY = Interval(date(2025, 6, 1), date(2025, 7, 1)), Interval(date(2025, 7, 1), date(2025, 8, 1))
+QUESTION, OWN = "What was net sales last month for north?", "agent:sales"
+WHERE = "o.sold_on >= DATE '2025-07-01' AND o.sold_on < DATE '2025-08-01' AND o.status = 'paid' AND o.region = 'north'"
+
+
+def rows():
+    """Every day from May on: three regions, one refunded row in five, net and gross that move apart."""
+    out, n = [], 0
+    for d in range(105):
+        for k, region in enumerate(("north", "south", "west")):
+            for j in range(3):
+                n += 1
+                net = 100 + 7 * ((n * 37) % 23) + 40 * k + d
+                out.append({"order_id": n, "sold_on": date(2025, 5, 1) + timedelta(days=d), "region": region, "status": "refunded" if n % 5 == 0 else "paid",
+                            "net": float(net), "gross": round(net * (1.2 + 0.01 * (n % 9)), 2), "buyer_id": n % 41})
+    return out
+
+
+def total(data, spec) -> float | None:
+    """The figure of one closed query over the rows, the way a warehouse would give it."""
+    hit = [r for r in data if (spec.window is None or spec.window.start <= r["sold_on"] < spec.window.end)
+           and all(r.get(c) in (v if isinstance(v, list) else [v]) for c, v in spec.filters.items())]
+    if spec.join:
+        hit = [r for r in hit for _ in range(1 + r["order_id"] % 3)]            # one to three lines for each order
+    vs = [r[spec.measure] for r in hit if spec.measure == "*" or r.get(spec.measure) is not None] if spec.measure != "*" else hit
+    if spec.aggregate == "count":
+        return float(len(vs))
+    if spec.aggregate == "count_distinct":
+        return float(len(set(vs)))
+    if not vs:
+        return None
+    return round({"sum": sum, "avg": lambda x: sum(x) / len(x), "max": max, "min": min}[spec.aggregate](vs), 4)
+
+
+class Company(Platform):
+    name = "sim"
+
+    def __init__(self, cfg, store, **change):
+        super().__init__(cfg, store)
+        self.route = CertifiedRoute(T, "net", "sum", JULY, {"status": "paid", "region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+        self.versions = {T: [(AT - timedelta(hours=8 + 24 * k), "data_load", rows()) for k in range(6)]}      # newest first
+        self.health, self.edges = {}, []
+        self.context = QuestionContext("net_sales", "sales", "sales_team", False, True, 1, [Variant("rewording", "Net sales last month, north"), Variant("time_window", "What was net sales in June for north?"),
+                                                                                             Variant("neighbor_metric", "What was gross sales last month for north?")])
+        self.others = {"What was gross sales last month for north?": CertifiedRoute(T, "gross", "sum", JULY, {"status": "paid", "region": "north"}, "north", OWN)}
+        self.known, self.checker, self.away, self.asked, self.gapped, self.cost = [], None, set(), [], [], 0.02
+        self.genie = lambda lacks: False              # does Genie One get it right, with these taken away?
+        self.follow = Asked(QUESTION)
+        for k, v in change.items():
+            setattr(self, k, v)
+
+    def _call(self, name, what=None):
+        self.asked.append((name, what))
+        if name in self.away:
+            raise Unavailable(name)
+
+    def at(self, table, when):
+        when = AT if when is None else util.parse_ts(when)
+        return next((r for t, _, r in self.versions.get(table, []) if t <= when), None)
+
+    def recompute(self, spec, at=None):
+        self._call("recompute", spec)
+        data = self.at(spec.source, at)
+        return Verified(None, reason="not_cleared", cost=0.0) if data is None else Verified(total(data, spec), cost=self.cost)
+
+    def value_as_of(self, spec, version_at):
+        self._call("value_as_of", version_at)
+        data = self.at(spec.source, version_at)
+        return Verified(None, reason="no_number", cost=self.cost) if data is None else Verified(total(data, spec), cost=self.cost)
+
+    def certified_route(self, question, at=None):
+        self._call("certified_route", question)
+        return self.others[question] if question in self.others else self.route
+
+    def definitions(self, question):
+        return self.known
+
+    def describe(self, question):
+        return self.context
+
+    def resolve(self, turns):
+        return self.follow
+
+    def verify(self, question, at=None, asked=None):
+        self._call("verify", question)
+        return Verified(self.checker(question) if self.checker else None, reason=None, cost=0.1)
+
+    def asset_health(self, asset, at=None):
+        self._call("asset_health", asset)
+        return self.health.get(asset, Health(True, True, 8.0, True) if asset in (T, OLD, FEED, LANDING, MEMO, LINES) else Health())
+
+    def history(self, asset, until=None):
+        self._call("history", asset)
+        end = util.parse_ts(until) if until else AT
+        return [HistoryEvent(util.iso(t), op, len(r)) for t, op, r in reversed(self.versions.get(asset, [])) if t <= end] or None
+
+    def lineage(self, asset, depth=3):
+        self._call("lineage", asset)
+        return self.edges
+
+    def gaps(self):
+        out, self.gapped = self.gapped, []
+        return out
+
+    def test_identities(self, assets):
+        return [{"name": f"without-{n}", "lacks": [a]} for n, a in enumerate(assets)]
+
+    def ask(self, question, identity=None, candidate_fix=None):
+        self._call("ask", tuple((identity or {}).get("lacks") or ()))
+        right = self.genie(tuple((identity or {}).get("lacks") or ()))
+        value = 100.0 if right else 7.0
+        return Answer(str(value), value, [T], OWN, cost=0.05)
+
+
+def spec(**change):
+    from core.platform import RecomputeSpec
+    return RecomputeSpec(**{"source": T, "measure": "net", "aggregate": "sum", "window": JULY, "filters": {"status": "paid", "region": "north"}} | change)
+
+
+RIGHT = total(rows(), spec())
+
+
+def scene(store, cfg, sql=None, answer=None, board=(), turn=None, **change):
+    """One case: the statement Genie One ran, what it answered, and what is already on the board."""
+    store.insert("turns", {"turn_id": "t1", "time": util.iso(AT), "conversation_id": "c1", "person_hash": "p", "team": "x", "question": QUESTION, "answer": f"It was {answer}", "cited_assets": [T],
+                           "agent": OWN, "sql": sql or f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE}", "status": "ok", "pattern_key": "k", **(turn or {})})
+    case = {"case_id": "case1", "turn_id": "t1", "turn_ids": ["t1"], "pattern_key": "k", "state": "investigate", "opened_at": util.iso(AT)}
+    store.insert("cases", case)
+    ctx = Ctx(store, cfg, Company(cfg, store, **change), case)
+    for n, (agent, claim, value, confidence) in enumerate(board):
+        store.insert("findings", {"finding_id": f"f{n}", "case_id": "case1", "agent": agent, "claim": claim, "value": value, "evidence": [], "confidence": confidence, "cost": 0.0, "agent_version": "1",
+                                  "created_at": util.iso(AT + timedelta(seconds=n))})
+    return ctx
+
+
+def wrong(answer, verified=RIGHT):
+    return ("verifier", "answer_incorrect", {"answer_value": answer, "verified_value": verified}, 0.9)
+
+
+def right(answer=RIGHT):
+    return ("verifier", "answer_correct", {"answer_value": answer, "verified_value": answer}, 0.9)
+
+
+def ran(agent, ctx):
+    """What the agent posted, as (claim, value) pairs, each checked against its closed shape and the agent's charter."""
+    from agents.friday.agent import charter
+    found = agent.run(ctx)
+    for f in found:
+        f.validate()
+        assert f.claim in charter(agent.name)["claims"], f"{f.claim} is not in the charter of {agent.name}"
+    assert sum(f.cost for f in found) <= charter(agent.name)["max_cost"] + 1e-9
+    return found
+
+
+def values(found, claim):
+    return [f.value for f in found if f.claim == claim]
+
+
+# ---- the shared figures ------------------------------------------------------------------------------
+STATEMENTS = {
+    "as certified": (f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE}", {}),
+    "the month before": (f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE.replace('2025-07', '2025-06').replace('2025-08', '2025-07')}", {"window": JUNE}),
+    "no period": (f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE o.status = 'paid' AND o.region = 'north'", {"window": Interval(figures.FIRST, figures.LAST)}),
+    "from a day on": (f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE o.sold_on >= DATE '2025-07-01' AND o.status = 'paid' AND o.region = 'north'", {"window": Interval(date(2025, 7, 1), figures.LAST)}),
+    "gross": (f"SELECT SUM(o.gross) AS v FROM {T} AS o WHERE {WHERE}", {"measure": "gross"}),
+    "average": (f"SELECT AVG(o.net) AS v FROM {T} AS o WHERE {WHERE}", {"aggregate": "avg"}),
+    "refunds counted": (f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE.replace(chr(39) + 'paid' + chr(39), chr(39) + 'paid' + chr(39)).replace(' AND o.status = ' + chr(39) + 'paid' + chr(39), '')}", {"filters": {"region": "north"}}),
+    "another region": (f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE.replace('north', 'south')}", {"filters": {"status": "paid", "region": "south"}}),
+    "two regions": (f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE.replace('= ' + chr(39) + 'north' + chr(39), 'IN (' + chr(39) + 'north' + chr(39) + ', ' + chr(39) + 'south' + chr(39) + ')')}", {"filters": {"status": "paid", "region": ["north", "south"]}}),
+    "lines joined": (f"SELECT SUM(o.net) AS v FROM {T} AS o JOIN {LINES} AS l ON l.order_id = o.order_id WHERE {WHERE}", {"join": {"table": LINES, "on": {"order_id": "order_id"}, "kind": "inner"}}),
+    "inside a step": (f"WITH s AS (SELECT * FROM {T} WHERE sold_on >= DATE '2025-06-01' AND sold_on < DATE '2025-07-01') SELECT SUM(o.net) AS v FROM s AS o WHERE o.status = 'paid' AND o.region = 'north'", {"window": JUNE}),
+}
+
+
+@pytest.mark.parametrize("name", STATEMENTS)
+def test_a_statement_can_be_rebuilt_as_a_closed_query_that_gives_its_own_figure(store, cfg, name):
+    sql, change = STATEMENTS[name]
+    told = total(rows(), spec(**change))
+    ctx = scene(store, cfg, sql, told)
+    r = figures.read(ctx)
+    bench = figures.Bench(ctx, r, 1.0)
+    assert r.quality == "exact" and bench.value({**r.used}) == told
+    assert r.changed() == [{"filters": "filter"}.get(k, k) for k in change]
+    assert bench.value(bench.mix()) == RIGHT and bench.value(bench.mix(r.changed())) == told
+
+
+def test_what_cannot_be_put_in_the_closed_form_is_not_known_and_nothing_is_asked(store, cfg):
+    for n, sql in enumerate((f"SELECT SUM(v) FROM (SELECT o.net AS v FROM {T} AS o WHERE {WHERE} LIMIT 10) AS x", f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE} AND o.region LIKE 'n%'",
+                              f"SELECT SUM(o.net * o.buyer_id) AS v FROM {T} AS o WHERE {WHERE}", "SELECT", None)):
+        store.delete("turns", {"turn_id": "t1"}), store.delete("cases", {"case_id": "case1"})
+        ctx = scene(store, cfg, "SELECT 1", 5.0, turn={"sql": sql})
+        r = figures.read(ctx)
+        bench = figures.Bench(ctx, r, 1.0)
+        assert bench.value({**r.used}) is None and not [a for a in ctx.platform.asked if a[0] == "recompute"], n
+
+
+def test_a_figure_is_asked_for_once_and_never_beyond_the_budget(store, cfg):
+    ctx = scene(store, cfg, STATEMENTS["gross"][0], 5.0, cost=0.1)
+    bench = figures.Bench(ctx, figures.read(ctx), 0.25)
+    assert [bench.value(bench.mix()) for _ in range(3)] == [RIGHT] * 3 and bench.asked == 1
+    assert bench.value(bench.mix(["measure"])) is not None and bench.value(bench.mix(window=JUNE)) is None      # a third would cost 0.30
+    assert bench.cost == 0.2
+
+
+def test_dates_with_two_readings_are_settled_by_the_one_that_gives_the_answer(store, cfg):
+    sql = STATEMENTS["as certified"][0].replace("o.sold_on >= DATE '2025-07-01' AND o.sold_on < DATE '2025-08-01'", "o.sold_on BETWEEN '2025-07-01' AND '2025-07-31'")
+    short = total(rows(), spec(window=Interval(date(2025, 7, 1), date(2025, 7, 31))))
+    for told, held in ((RIGHT, JULY), (short, Interval(date(2025, 7, 1), date(2025, 7, 31))), (123.0, None)):
+        store.delete("turns", {"turn_id": "t1"}), store.delete("cases", {"case_id": "case1"})
+        ctx = scene(store, cfg, sql, told)
+        r = figures.read(ctx)
+        assert len(figures.windows(r.value)) == 2 and r.used["window"] is None
+        assert figures.settle(figures.Bench(ctx, r, 1.0), told, 0.0001) is (held is not None) and r.used["window"] == held
+
+
+def test_an_outage_is_not_a_figure(store, cfg):
+    ctx = scene(store, cfg, None, 5.0, away={"recompute"})
+    with pytest.raises(Unavailable):       # it reaches FRIDAY, who puts the case back in the queue: it is never read as "no figure"
+        bench = figures.Bench(ctx, figures.read(ctx), 1.0)
+        bench.value(bench.mix())
+
+
+def test_no_value_written_in_a_statement_can_be_shown(store, cfg):
+    ctx = scene(store, cfg, f"SELECT SUM(o.`maria okonkwo 4471`) AS v FROM {T} AS o WHERE {WHERE}", 5.0)
+    r = figures.read(ctx)
+    assert figures.shown(r, "maria okonkwo 4471") is None and figures.shown(r, T) == T
