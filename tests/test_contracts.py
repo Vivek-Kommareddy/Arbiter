@@ -518,10 +518,11 @@ def test_stream_a_the_sql_and_period_readers_are_not_built():
     assert periods.interval_of([], util.iso()) is None and periods.window("last_quarter", util.iso()) is None
 
 
-def test_stream_c_the_statistics_are_not_built():
-    assert stats.binom_interval(5, 5) == (0.0, 1.0) and stats.beta_compare((0, 100), (100, 100))["verdict"] == "inconclusive"
-    assert stats.split_test([("a", 1)] * 50 + [("b", -1)] * 50)["verdict"] == "inconclusive" and stats.benjamini_hochberg([0.0, 0.5]) == [False, False]
-    assert effect.fix_effect((50, 100), (0, 100))["verdict"] == "inconclusive"
+def test_stream_c_the_statistics_are_built():
+    """Their error rates are measured in tests/decision/."""
+    assert stats.binom_interval(5, 5) == (pytest.approx(0.4782, abs=1e-4), 1.0) and stats.beta_compare((0, 100), (100, 100))["verdict"] == "better"
+    assert stats.split_test([("a", 1)] * 50 + [("b", -1)] * 50)["verdict"] == "split" and stats.benjamini_hochberg([0.0, 0.5]) == [True, False]
+    assert effect.fix_effect((50, 100), (0, 100), (50, 100), (50, 100))["verdict"] == "helped"
 
 
 def test_stream_d_the_breakers_are_not_built(store):
