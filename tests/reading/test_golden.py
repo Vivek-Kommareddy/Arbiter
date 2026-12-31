@@ -45,7 +45,8 @@ def test_no_labelled_statement_is_cleared_or_accused_wrongly():
     print(f"{len(every)} statements: {dict(told)}\nnot exact {sum(map(len, partial.values()))}: { {k: len(v) for k, v in partial.items()} }\nunclear because: {dict(unsettled.most_common())}")
     assert not wrong, (len(wrong), wrong[:12])
     assert sum(map(len, partial.values())) <= 0.05 * len(every), {k: v[:3] for k, v in partial.items()}
-    assert told["unclear"] <= 0.2 * len(every)
+    # What is told today. Fewer is caution nobody asked for; more is progress, and moves these numbers up.
+    assert told["same"] >= 170 and told["different"] >= 205 and told["unclear"] <= 0.2 * len(every), told
 
 
 def test_the_same_holds_against_other_certified_figures():
@@ -61,7 +62,7 @@ def test_the_same_holds_against_other_certified_figures():
         assert different <= set(truth.split()), ("accused", facts, sql, different)
         told["same" if head == "none" else "different" if different else "unclear"] += 1
     print(f"{len(g.OTHER_ROUTES)} statements: {dict(told)}")
-    assert told["unclear"] <= 0.45 * len(g.OTHER_ROUTES), told
+    assert told["same"] >= 16 and told["different"] >= 14, told
 
 
 def _reviewed(facts: dict, told: bool) -> CertifiedRoute:
@@ -89,6 +90,7 @@ def test_what_a_reviewer_broke_stays_fixed(told):
             wrong.append(("accused", sorted(different - truth), facts, sql))
     print(f"{len(every)} statements: {dict(count)}")
     assert not wrong, (len(wrong), wrong[:12])
+    assert count["different"] >= 32 and count["same"] >= (29 if told else 2), count
 
 
 def test_a_route_that_names_neither_its_date_column_nor_the_segments_clears_nothing_wrongly():
@@ -99,7 +101,7 @@ def test_a_route_that_names_neither_its_date_column_nor_the_segments_clears_noth
         assert not (head == "none" and truth) and different <= truth, (head, different, truth, sql)
         count["same" if head == "none" else "different" if different else "unclear"] += 1
     print(dict(count))
-    assert count["same"] >= 10 and count["different"] >= 150
+    assert count["same"] >= 24 and count["different"] >= 207
 
 
 def test_a_calendar_does_not_hide_the_date_column():
@@ -127,4 +129,10 @@ def test_ordinary_statements_read_for_the_first_time():
             wrong.append((certified, sorted(different), sql))
     print(dict(count))
     assert not wrong, wrong
-    assert count[True, "same"] >= 15 and count[False, "different"] >= 40, count      # and most are told
+    assert count[True, "same"] >= 17 and count[False, "different"] >= 43, count      # and most are told
+
+
+@pytest.mark.parametrize("where", ["({NOV}) OR region = 'west'", "({NOV} AND region = 'west') OR (order_date = '2026-11-05' AND region = 'east')", "({NOV} AND region = region) OR order_date = '2026-11-05'"])
+def test_conditions_tied_to_the_period_by_an_or_are_not_called_the_same(where):
+    parts = sqldiff.compare(sqlshape.read(f"SELECT SUM(net_revenue) FROM {g.R} WHERE " + where.replace("{NOV}", g.NOV), AT, "UTC", 1), route())
+    assert [(p.outcome, p.why) for p in parts if p.part == "filter"] == [("cannot_tell", "mixed_conditions")]
