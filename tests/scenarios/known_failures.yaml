@@ -562,23 +562,23 @@ failures:
   criterion: '16'
   reruns: false
   rules: current
-  rate: 0.1431
-  escapes: 97
+  rate: 0.1445
+  escapes: 98
   stuck: 0
   of: 678
-  at_most: 0.1671
-  correct: 0.6726
+  at_most: 0.1686
+  correct: 0.6696
   about: the checker, the ontology, the table history or the store fails once while the case is worked
 - family: outage
   criterion: '16'
   reruns: true
   rules: current
-  rate: 0.1431
-  escapes: 97
+  rate: 0.1445
+  escapes: 98
   stuck: 0
   of: 678
-  at_most: 0.1671
-  correct: 0.6726
+  at_most: 0.1686
+  correct: 0.6696
   about: the checker, the ontology, the table history or the store fails once while the case is worked
 - family: rerun_outage
   criterion: '16'
@@ -1211,23 +1211,23 @@ failures:
   criterion: '16'
   reruns: false
   rules: v2
-  rate: 0.1452
-  escapes: 97
+  rate: 0.1445
+  escapes: 98
   stuck: 0
-  of: 668
-  at_most: 0.1695
-  correct: 0.5689
+  of: 678
+  at_most: 0.1686
+  correct: 0.5723
   about: the checker, the ontology, the table history or the store fails once while the case is worked
 - family: outage
   criterion: '16'
   reruns: true
   rules: v2
-  rate: 0.1452
-  escapes: 97
+  rate: 0.1445
+  escapes: 98
   stuck: 0
-  of: 668
-  at_most: 0.1695
-  correct: 0.5689
+  of: 678
+  at_most: 0.1686
+  correct: 0.5723
   about: the checker, the ontology, the table history or the store fails once while the case is worked
 - family: rerun_outage
   criterion: '16'
