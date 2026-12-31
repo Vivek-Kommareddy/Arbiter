@@ -17,7 +17,7 @@ await flow("paging", async () => {
   await open(page, "/desk"); const all = new Set((await ids(page))), total = (await get("/desk/items?page_size=1", "approver", user)).body.total;
   while (await page.locator(".pager button[aria-label='Next page'], .pager button[title='Next page']").first().isEnabled().catch(() => false)) { const was = (await ids(page))[0]; await page.locator(".pager button").last().click(); await page.waitForFunction((w) => document.querySelector(".desk-list li a.q")?.pathname.split("/").pop() !== w, was, { timeout: 15000 }); (await ids(page)).forEach((i) => all.add(i)); }
   need(all.size === total, `paging: ${all.size} of ${total} waiting fixes were reached`);
-  const sample = (await get("/desk/items?page_size=1", "approver", user)).body, sizes = [0, 1, 24, 25, 26, 49, 50, 51, 76, 312]; let walked = 0;
+  const sample = (await get("/desk/items?page_size=1", "approver", user)).body, sizes = [0, 1, 24, 25, 26, 49, 50, 51, 76, 312, ...(process.env.DEEP ? Array.from({ length: 200 }, (_, i) => (i * 7919) % 131) : [])]; let walked = 0;
   for (const n of sizes) {
     const made = Array.from({ length: n }, (_, i) => ({ ...sample.items[0], fix_id: `fix_${String(i).padStart(12, "0")}`, title: `Generated ${i}`, group: null }));
     await page.route("**/api/desk/items?*", (r) => { const q = new URL(r.request().url()).searchParams, p = Math.max(1, +q.get("page") || 1), s = +q.get("page_size") || 25; return r.fulfill({ json: { ...sample, items: made.slice((p - 1) * s, p * s), total: n, page: p, page_size: s, pages: Math.max(1, Math.ceil(n / s)), counts: { ...sample.counts, waiting: n } } }); });
@@ -76,6 +76,33 @@ await flow("proposal", async () => {
   await one.locator("li", { hasText: "Lower the bar" }).getByRole("button", { name: "Approve" }).click(); await confirm(one, "The second looks support it."); const t = await say(one); need(/second admin/.test(t) && (await state()) === "proposed", `proposal: "${t}", and it is ${await state()}`);
   await open(two, "/changes"); await two.getByRole("button", { name: "Approve" }).first().click(); await confirm(two, "Read the replay and agree with it."); need((await state()) === "approved", `proposal: ${await state()} after two admins`);
   await one.context().close(); await two.context().close(); return `"${t}" then "${await state()}"`;
+});
+
+await flow("ruling", async () => {
+  /* governance rules on a metric, an admin approves it, and only then does it hold */
+  const m = (await get("/governance/metrics", "governance", "flow.gov@example.invalid")).body.metrics.find((x) => !x.ruling && !x.waiting); if (!m) return "no metric waits for a ruling";
+  const gov = await person(b, { role: "governance", user: "flow.gov@example.invalid", still: true }), admin = await person(b, { role: "admin", user: "priya.admin@example.invalid", still: true }), now = async () => (await get("/governance/metrics", "governance", "flow.gov@example.invalid")).body.metrics.find((x) => x.label === m.label && x.domain === m.domain);
+  await open(gov, "/contested"); await gov.getByRole("button", { name: "Rule on it" }).first().click(); await confirm(gov, null, async (d) => { await d.locator("textarea").nth(0).fill("Return on a campaign is margin over spend, from the certified table."); await d.locator("textarea").nth(1).fill("Agreed with finance and marketing."); });
+  const t = await say(gov);
+  if (m.ruling_scope?.kind === "pattern") { need(/this question/.test(t), `ruling: "${t}"`); await gov.context().close(); await admin.context().close(); return `the metric is not on record, so one question only: "${t}"`; }
+  need(!!(await now())?.waiting && !(await now()).ruling, `ruling: "${t}", and it is not waiting`);
+  await open(admin, "/learning"); await admin.locator("li", { hasText: "margin over spend" }).getByRole("button", { name: "Approve" }).click(); await confirm(admin, "The owners of both definitions agree."); need(!!(await now())?.ruling, "ruling: it does not hold after an admin approved it");
+  await gov.context().close(); await admin.context().close(); return `"${t}" then "${await say(admin).catch(() => "")}"`;
+});
+
+await flow("assign", async () => {
+  const user = "flow.assign@example.invalid", page = await person(b, { role: "approver", user, still: true }), f = (await get("/desk/items?page_size=1", "approver", user)).body.items[0];
+  await open(page, `/desk/${f.fix_id}`); await page.getByRole("button", { name: "Assign", exact: true }).click(); await confirm(page, null, (d) => d.locator("input[type=email]").fill(user));
+  await open(page, "/desk?assignee=me"); const mine = await ids(page); need(mine.length === 1 && mine[0] === f.fix_id, `assign: ${mine.length} on the list of the person it went to`); await page.context().close(); return `${f.fix_id} is on the list of who it was assigned to`;
+});
+
+await flow("at the target", async () => {
+  /* a send without an answer: the desk names it, and what was found is what is sent. The state is put into the answers of
+     the server here: the simulator's target always answers. */
+  const user = "flow.target@example.invalid", page = await person(b, { role: "approver", user, still: true }), id = (await get("/desk/items?page_size=1", "approver", user)).body.items[0].fix_id, one = (await get(`/desk/items/${id}`, "approver", user)).body; let sent = null;
+  await page.route(`**/api/desk/items/${id}`, (r) => r.fulfill({ json: { ...one, may_decide: false, item: { ...one.item, state: "check_at_target" } } })); await page.route("**/api/fixes/*/at-target", (r) => { sent = r.request().postDataJSON(); return r.fulfill({ json: { fix_id: id, state: "handed_off" } }); });
+  await open(page, `/desk/${id}`); need((await page.getByRole("button", { name: /^Approve/ }).count()) === 0, "at the target: it can still be approved"); await page.getByRole("button", { name: "Say what you found" }).click();
+  need(await page.locator("dialog footer button").last().isDisabled(), "at the target: it can be sent without an answer"); await confirm(page, "Looked in the queue of the target.", (d) => d.getByText("It is there").click()); need(sent?.found === true && sent.reason, `at the target: sent ${JSON.stringify(sent)}`); await page.context().close(); return JSON.stringify(sent);
 });
 
 await flow("second look", async () => {
