@@ -60,13 +60,37 @@ def test_the_ruling_in_force_is_the_one_whose_time_it_is(store, cfg, monkeypatch
     own = _rule(store, effective_from=util.ago(days=-30))
     _approve(store, cfg)
     held = lambda days: (precedents.in_force(store, "revenue", "finance", util.ago(days=-days)) or {}).get("precedent_id")  # noqa: E731
-    assert [held(1), held(11), held(21), held(31)] == [first, later, None, own]
+    assert [held(1), held(11), held(21), held(31)] == [first, later, first, own]           # the standing ruling comes back when the one for a limited time ends
     assert precedents.in_force(store, "revenue", "claims", util.ago(days=-1))["precedent_id"] == first
     from datetime import timedelta
     monkeypatch.setattr(util, "_NOW_OVERRIDE", util.now() + timedelta(days=21))
-    assert precedents.retire_stale(store) == 2 and store.get("precedents", later)["state"] == "expired" and store.get("precedents", own)["state"] == "active"
+    assert precedents.retire_stale(store) == 1 and store.get("precedents", later)["state"] == "expired" and store.get("precedents", own)["state"] == "active"
     with pytest.raises(ValueError):
         _rule(store, domain="x", effective_from=util.ago(days=1), expires_at=util.ago(days=2))
+
+
+def test_a_ruling_that_has_already_ended_cannot_be_approved(store, cfg, monkeypatch):
+    from datetime import timedelta
+    standing = _rule(store)
+    _approve(store, cfg)
+    late = _rule(store, decision="Gross, for the June close only.", expires_at=util.ago(days=-7))
+    monkeypatch.setattr(util, "_NOW_OVERRIDE", util.now() + timedelta(days=9))
+    with pytest.raises(ValueError, match="already ended"):
+        _approve(store, cfg)
+    assert precedents.in_force(store, "revenue", "finance")["precedent_id"] == standing and store.get("precedents", standing)["state"] == "active"
+    assert _approve(store, cfg, False)["state"] == "rejected" and store.get("precedents", late)["state"] == "rejected"
+
+
+def test_a_ruling_for_a_limited_time_does_not_remove_the_standing_one(store, cfg):
+    standing = _rule(store)
+    _approve(store, cfg)
+    june = _rule(store, decision="Gross, for the June close only.", expires_at=util.ago(days=-7))
+    _approve(store, cfg)
+    held = lambda days: precedents.in_force(store, "revenue", "finance", util.ago(days=-days))["precedent_id"]  # noqa: E731
+    assert [held(1), held(8)] == [june, standing]
+    new = _rule(store, decision="Net again, for good.")
+    _approve(store, cfg)
+    assert [held(1), held(8)] == [new, new] and {store.get("precedents", p)["state"] for p in (standing, june)} == {"superseded"}
 
 
 def test_a_new_ruling_replaces_the_one_on_the_same_metric(store, cfg):

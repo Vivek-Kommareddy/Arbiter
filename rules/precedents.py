@@ -20,13 +20,14 @@ def for_case(store, case: dict) -> list[dict]:
 
 
 def in_force(store, metric: str | None, domain: str | None, at: str | None = None) -> dict | None:
-    """The ruling on a metric that applies at a moment. One made for the case's own subject area goes before a general one."""
+    """The ruling on a metric that applies at a moment. One made for the case's own subject area goes before a general one, and
+    the latest decision before an earlier one: a ruling for a limited time sets the standing one aside only for that time."""
     if not metric:
         return None
     at = at or util.iso()
     rows = [p for p in store.select("precedents", {"scope": "metric", "metric": metric, "state": "active"})
             if p["domain"] in (None, domain) and (p["effective_from"] or "") <= at and (not p["expires_at"] or at < p["expires_at"])]
-    return max(rows, key=lambda p: (p["domain"] is not None, p["effective_from"] or "", p["decided_at"] or ""), default=None)
+    return max(rows, key=lambda p: (p["domain"] is not None, p["decided_at"] or "", p["effective_from"] or ""), default=None)
 
 
 def _is_dispute(store, case: dict) -> bool:
@@ -105,9 +106,12 @@ def record_ruling(store, metric: str, domain: str | None, decision: str, by: str
 
 
 def put_in_force(store, precedent_id: str, by: str) -> None:
-    """An admin approved the ruling. An older one on the same metric and subject area applies until this one starts."""
+    """An admin approved the ruling. An older one on the same metric and subject area applies until this one starts, and
+    again after it ends. One without an end replaces it."""
     new = store.get("precedents", precedent_id)
-    for old in store.select("precedents", {"scope": "metric", "metric": new["metric"], "state": "active"}):
+    if new["expires_at"] and new["expires_at"] <= util.iso():
+        raise ValueError("this ruling has already ended, so approving it would settle nothing: refuse it, and ask for a new one if it is still needed")
+    for old in store.select("precedents", {"scope": "metric", "metric": new["metric"], "state": "active"}) if not new["expires_at"] else []:
         if old["domain"] == new["domain"] and old["precedent_id"] != precedent_id:
             later = new["effective_from"] > util.iso()
             until = min(filter(None, (old["expires_at"], new["effective_from"])))
