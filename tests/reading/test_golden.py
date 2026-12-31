@@ -113,3 +113,18 @@ def test_a_calendar_does_not_hide_the_date_column():
 def test_a_factor_is_said(total, shown, outcome):
     p = next(p for p in sqldiff.compare(sqlshape.read(f"SELECT {total} FROM {g.R} WHERE {g.NOV}", AT, "UTC", 1), route()) if p.part == "measure")
     assert (p.shown_as, p.outcome) == (shown, outcome)
+
+
+def test_ordinary_statements_read_for_the_first_time():
+    """79 more, labelled by whether they give the certified figure: none of the others is cleared, and none that does is accused."""
+    count, wrong = collections.Counter(), []
+    assert len({sql for _, _, sql in g.UNSEEN_TOO}) >= 75
+    for certified, facts, sql in g.UNSEEN_TOO:
+        sql = sql.replace("{NOV}", g.NOV).replace("{RN}", g.RN).format(R=g.R, C=g.C, D=g.D, L=g.L)
+        _, different, head, _ = read(sql, r=_reviewed(facts, True))
+        count[certified, "same" if head == "none" else "different" if different else "unclear"] += 1
+        if different if certified else head == "none":
+            wrong.append((certified, sorted(different), sql))
+    print(dict(count))
+    assert not wrong, wrong
+    assert count[True, "same"] >= 15 and count[False, "different"] >= 40, count      # and most are told

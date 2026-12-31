@@ -83,6 +83,46 @@ def test_another_figure_is_not_given_as_the_answer(text, metric, unit, value):
     assert f.value is None if value is None else f.value == pytest.approx(value) and not f.ambiguous
 
 
+# Ordinary sentences written after the reader was changed. Nine of the 28 were at first left open (the metric was named in words of its own); one still is.
+_N, _P, _D, _L, _M, _C = ("net revenue", "$"), ("paid claims", "$"), ("claim denial rate", "%"), ("average length of stay", " days"), ("active members", ""), ("cost per claim", "$")
+ORDINARY = [
+    ('For the third quarter, the north region generated net revenue of $4,036,000.', *_N, 4036000),
+    ('Net revenue for the quarter ended September 30 totaled $13.02 million, driven by strong demand in the west.', *_N, 13020000.0),
+    ('Based on finance.revenue, net revenue for last month is $4,036,000. This excludes refunds.', *_N, 4036000),
+    ('I looked at the certified metric view. Net revenue: **$4,036,000**.', *_N, 4036000),
+    ('Your net revenue last month was $4,036,000, which is 3% above plan.', *_N, 4036000),
+    ('The organisation earned $4,036,000 in net revenue last month.', *_N, 4036000),
+    ('The answer is $4,036,000.', *_N, 4036000),
+    ('$4,036,000', *_N, 4036000),
+    ('Last month, the West region brought in $4,036,000.', *_N, 4036000),
+    ('Plans paid out $9.8M in claims last month.', *_P, 9800000.0),
+    ('Total paid claims for PPO members last month amounted to $9.8M.', *_P, 9800000.0),
+    ('We paid $9.8M in claims in March.', *_P, 9800000.0),
+    ('The total amount paid for claims was $9.8M', *_P, 9800000.0),
+    ('In the last quarter, 8.4% of submitted claims were denied.', *_D, 8.4),
+    ('Denials ran at 8.4% last month.', *_D, 8.4),
+    ('The denial rate for Medicare Advantage was 8.4% last quarter.', *_D, 8.4),
+    ('The percentage of claims denied was 8.4%', *_D, 8.4),
+    ('Patients stayed an average of 4.6 days last quarter.', *_L, 4.6),
+    ('ALOS last quarter: 4.6 days', *_L, 4.6),
+    ('The average inpatient stay was 4.6 days.', *_L, 4.6),
+    ('On average, patients were in hospital for 4.6 days.', *_L, 4.6),
+    ('There were 12,040 active members as of March 31, 2026.', *_M, 12040),
+    ('Active membership stood at 12,040.', *_M, 12040),
+    ('You have 12,040 members who are active.', *_M, 12040),
+    ('Average cost per claim was $412.', *_C, 412),
+    ('Each claim cost $412 on average.', *_C, 412),
+    ('Net revenue (USD): 4,036,000', *_N, 4036000),
+    ('Sales last month were $4.0M', *_N, None),
+]
+
+
+@pytest.mark.parametrize("text,metric,unit,value", ORDINARY)
+def test_ordinary_sentences_are_read(text, metric, unit, value):
+    f = answer.read(text, metric, unit)
+    assert f.value is None and f.ambiguous if value is None else f.value == pytest.approx(value)
+
+
 def test_a_signed_figure_without_a_metric_is_not_guessed():
     assert answer.read("We made a loss of $4.2M").value is None and answer.read("Net revenue is not available; gross revenue was $5.0M").value is None
 
@@ -209,3 +249,16 @@ def test_any_text_at_all_is_read_without_an_error():
     for _ in range(20_000 if DEEP else 2_000):
         f = answer.read("".join(rng.choice(parts) for _ in range(rng.randrange(1, 14))), rng.choice([None, "revenue"]), rng.choice([None, "$", "%"]))
         assert f.kind in answer.KINDS and (f.value is None or not f.ambiguous)
+
+
+# A third batch, again read for the first time as it stands: seven of its 60 gave a figure for something else. Those seven, and what lies beside them.
+@pytest.mark.parametrize("text,metric,unit,value", [
+    ("Budgeted net revenue was $14M.", *_N, None), ("Forecast net revenue for next month is $14M.", *_N, None), ("Projected net revenue is $14M.", *_N, None), ("Net revenue was $13.02M against a budget of $14M.", *_N, 13.02e6), ("As forecast, net revenue was $13.02M.", *_N, 13.02e6),
+    ("Budgeted revenue was $14M.", "budgeted revenue", "$", 14e6), ("Net revenue for the top 10 customers was $6M.", *_N, None), ("Net revenue was $13.02M; the top 10 customers brought in $6M.", *_N, 13.02e6),
+    ("The median length of stay was 3 days.", *_L, None), ("Average length of stay was 4.6 days; the median was 3 days.", *_L, 4.6), ("The median length of stay was 3 days.", "median length of stay", " days", 3),
+    ("The total cost was $496,048 for 1,204 claims.", *_C, None), ("The total cost per claim was $412.", *_C, 412), ("We lost 140 active members.", *_M, None), ("We added 140 active members.", *_M, None),
+    ("I expected around 13 million here", None, None, 13e6), ("It was 13 million instead", None, None, 13e6),
+])
+def test_a_plan_a_part_and_another_average_are_not_the_metric(text, metric, unit, value):
+    f = answer.read(text, metric, unit)
+    assert f.value is None and f.ambiguous if value is None else f.value == pytest.approx(value) and f.unit in (None, "usd", "days", "percent")

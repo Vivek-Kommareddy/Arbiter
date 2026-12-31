@@ -99,6 +99,9 @@ _SIGNED = {"income", "profit", "margin", "earning", "ebitda", "ebit", "cash", "b
 _LOSS = r"(?:loss|losses|deficit|shortfall)\b(?!\s(?:ratio|rate))"
 _PER = re.compile(r"^\s?(?:/\s?|(?:per|each|every|an?)\s)(?:\w+)", re.I)
 _BEST = re.compile(r"\b(?:top|largest|biggest|highest|best|worst|lowest|smallest|leading|led|maximum|minimum|peak)\b", re.I)
+_TOP_FEW = re.compile(r"\b(?:for|of|among|in|across|from)\s(?:the\s|our\s)?(?:top|largest|biggest|best|bottom|smallest|leading|first)\s\x00?\d", re.I)
+_NOT_ACTUAL = re.compile(r"(?<!\bas )\b(?:budget(?:ed)?|forecast(?:ed)?|project(?:ed|ion)|planned|target(?:ed)?|expected)\b", re.I)
+_MOVED = re.compile(r"\b(?:lost|gained|added|removed)\s(?:about\s|around\s|roughly\s|some\s)?$", re.I)
 _NOT_THERE = re.compile(r"\b(?:could ?n[o']t|can ?n[o']t|unable to|did ?n[o']t|do ?n[o']t|does ?n[o']t|no|not) (?:\w+ )?(?:find|have|see|locate|access|available|data|answer)\b|\bunavailable\b|\bis ?n't available\b", re.I)
 _CORRECTED = re.compile(r"\b(?:correction|corrected|corrigendum|sorry|apologies|scratch that|i mean|i meant|should read)\b", re.I)
 _OR = re.compile(r"^[^\w]*(?:or|otherwise|alternatively)\b|(?:^|[\s,)])(?:or|/)\s?$", re.I)
@@ -205,7 +208,7 @@ def _figures(text: str) -> list[_Figure]:
                 f.role = "restated"
         if doubt or re.match(r"[.,']\d", clean[m.end("digits"):]) or re.search(r"\d[.,']$", before):
             f.role = "doubt"
-        if kind is None and (word := _PLURAL.match(after)) and not re.match(r"\s?(?:in|for|on|at|and|or|of|to|from|with|was|is|as|by|than|which|this|last|the|during|per|total|over|across|versus|compared|after|before|when|out|active|not|but|between|until|through|since|including|excluding|incl|excl|if|because|while|though|so|due|each|every|against|above|below|short|ahead|behind|off|again|now|already|only)\b", after, re.I):
+        if kind is None and (word := _PLURAL.match(after)) and not re.match(r"\s?(?:in|for|on|at|and|or|of|to|from|with|was|is|as|by|than|which|this|last|the|during|per|total|over|across|versus|compared|after|before|when|out|active|not|but|between|until|through|since|including|excluding|incl|excl|if|because|while|though|so|due|each|every|against|above|below|short|ahead|behind|off|again|now|already|only|here|there|instead|actually|really|today|yesterday|please|though|right|not)\b", after, re.I):
             f.unit = word[1].lower() if re.fullmatch(r"[a-z]+", word[1], re.I) else None
         out.append(f)
     return _roles(clean, out)
@@ -380,8 +383,11 @@ def _about_another(f: _Figure, text: str, metric: str, unit: str | None, others:
     parts = [p for p in re.split(r",\s|\b(?:and|but|while|whereas)\b", before) if _stems(_PLACE.sub(" ", p)) - _FILLER - _SAYING] or [before]
     near = _stems(re.sub(rf"\b{_DIMENSION}\b", " ", _PLACE.sub(" ", parts[-1]), flags=re.I)) | _stems(re.sub(r"^\s?(?:/|per)\s?\w+", " ", after))
     has = lambda w, said: any(_alike(w, x) for x in said)  # noqa: E731
-    if _BEST.search(before) and not _BEST.search(metric.replace("_", " ")):
-        return True
+    called = metric.replace("_", " ")
+    if any(p.search(before) and not p.search(called) for p in (_BEST, _NOT_ACTUAL, _MOVED)) or _TOP_FEW.search(re.split(r"[.;!?\n]\s", text[:f.start])[-1]):
+        return True                     # the best region, the plan, what was won or lost: not the metric itself
+    if re.search(r"\bmedian\b", near_text := before + after, re.I) and not re.search(r"\bmedian\b", called, re.I) or re.search(r"\btotal\b", near_text, re.I) and re.search(r"\b(?:per|average|mean|median)\b", called, re.I) and not re.search(r"\bper\b", near_text, re.I):
+        return True                     # a median is no average, and a total is neither
     rate = {"per", "average", "mean", "median", "each", "daily", "weekly", "monthly", "hourly"}
     if unit not in ("percent", "basis_points") and not rate & set(re.findall(r"[a-z]+", metric.lower().replace("_", " "))) and (_PER.match(text[f.end:]) or re.search(r"\b(?:per|average|mean|median|on average)\b", before + after, re.I)):
         return True

@@ -18,7 +18,8 @@ _MUST = r"(?:should|must|ought to|supposed to|expected|expecting|expect|would ha
 _EXPECT = r"(?:i(?:'d| would| had| have)?(?: was| am|'m)? ?(?:have )?(?:expect(?:ed|ing)?|thought|think|assumed|believed?)|we (?:expect(?:ed)?|thought)|expected|expecting)"
 _ASKING = re.compile(r"^(?:so |and |but |ok |hmm |wait )*(?:is|are|was|were|does|do|did|can|could|would|will|has|have|what|which|why|how|when|where|who|whose|should|shall|show me|give me|tell me)\b(?!n't| not\b| (?:be|have|say|read|show)\b)", re.I)
 _TAKEN_BACK = re.compile(r"\b(?:never ?mind|ignore (?:that|me|my)|scratch that|my (?:mistake|bad|error)|i was wrong|i(?:'m| am) wrong|i stand corrected|false alarm|(?:actually|oh|ah),? no\b|no,? wait|you(?:'re| are) right|makes sense|all good|fair enough)\b", re.I)
-_NOT_WRONG = re.compile(rf"(?:{_NOT}|\bnothing)(?: is| was| looks| seems)? (?:(?:at all|really|actually|totally|necessarily|very|so|that|too) )?(?:wrong|incorrect|inaccurate|off|different|overstated|understated|inflated)\b", re.I)
+_NOT_WRONG = re.compile(rf"(?:{_NOT}|\bnothing)(?: is| was| looks| seems)? (?:(?:at all|really|actually|totally|necessarily|very|so|that|too) )?(?:wrong|incorrect|inaccurate|off|different|overstated|understated|inflated)\b|\b(?:don't|do not) (?:think|believe) (?:it|this|that)(?:'s| is| was| looks) (?:wrong|incorrect|off)\b|\bgot (?:it|that|exactly that|just that|what i asked for)$", re.I)
+_GOT = re.compile(r",? (?:and|but)(?: i| we)?(?: then)? (?:got|get|see|saw|received)\b", re.I)      # "I expected 13M and got 15.2M": the second figure is the answer
 _AS_EXPECTED = r"(?:as (?:i |we )?(?:had )?(?:expected|thought)|what (?:i|we) (?:had |have |was |were )?(?:expect(?:ed|ing)?|thought)|^(?:just |exactly |all )?expected$)"
 _NOT_AS_EXPECTED = re.compile(rf"{_NOT} (?:\w+ ){{0,2}}{_AS_EXPECTED}", re.I)
 # Not a remark on the figure: a plan, a person, another place, a comparison with another period.
@@ -27,7 +28,7 @@ _SCOPE = rf"(?:{_FIGURE}|regions?|segments?|plans?|states?|country|countries|pro
 _ELSEWHERE = [re.compile(p, re.I) for p in (
     rf"\bwrong (?!{_SCOPE}\b)[a-z]", rf"^(?:\w+,? )?(?:i|he|she|they|we|(?:my|his|her|their|our|your) (?!(?:\w+ )?{_FIGURE}\b)[\w ]+?) (?:is|are|was|were|am) (?:\w+ )?(?:wrong|incorrect|off|different)\b", r"\b(?:we|you|they|he|she|everyone|people) (?:\w+ )?(?:should|must|need|needs|have to|has to|ought|could)\b",
     r"\b(?:target|goal|budget|forecast|quota|ambition|plan) (?:\w+ )?(?:should|must|is|was|needs)\b", r"\b(?:should|must|will|expect\w*|hope)\b.*\b(?:next (?:year|month|quarter|week)|in (?:the )?future|going forward|from now on|tomorrow)\b",
-    r"\bdifferent (?:from|than|to) (?:the )?(?:last|previous|prior|\w+ (?:month|quarter|year))\b", rf"\b{_EXPECT} (?:(?:much|a lot|a bit|far) )?(?:worse|better|{_MORE} (?:from|of) (?:you|this|it))\b", rf"\b{_EXPECT} (?:to|you to|them to|us to) (?!be\b|see\b|get\b|have\b|find\b|read\b)[a-z]+", r"\bforgot(?:ten)? to\b",
+    r"\bdifferent (?:from|than|to) (?:the )?(?:last|previous|prior|\w+ (?:month|quarter|year))\b", rf"\b{_EXPECT} (?:(?:much|a lot|a bit|far) )?(?:worse|better|{_MORE} (?:from|of) (?:you|this|it))\b", rf"\b{_EXPECT} (?:to|you to|them to|us to) (?!be\b|see\b|get\b|have\b|find\b|read\b)[a-z]+", r"\bforgot(?:ten)? to\b", r"^(?:please |so |then )?expect (?!it\b|this\b|that\b|the\b|more like\b|about\b|around\b)",
     r"\b(?:day|time|week|kick\w*|sign\w*|take\w*|turn\w*|switch\w*|cut\w*|far) off\b|\boff (?:topic|work|today|tomorrow|duty|to)\b", r"\b(?:compared (?:to|with)|than|versus|vs) (?:the )?(?:last|previous|prior) (?:year|month|quarter|week|period)\b")]
 _LEFT_OUT = re.compile(r"\byou (?:\w+ )?(?:forgot|missed|left out|omitted|skipped|ignored)\b|\b(?:wanted|asked for|was after|meant)\b.*\bnot\b", re.I)
 _BOOKS = re.compile(r"\b(?:ha(?:s|ve|d)|got|gets?) (?:it|this|that) (?:at|as|down as)\b|\b(?:books?|finance|ledger|accounting|controllers?|dashboards?|reports?|spreadsheets?|sheets?|records|systems?|exports?|close) (?:\w+ )?(?:sa(?:y|ys|id)|shows?|showed|reports?|reported|ha(?:s|ve|d)|gives?|gave|reads?|states?)\b", re.I)
@@ -113,8 +114,8 @@ def _clause(c: str, given: float | None, unit: str | None) -> Remark | bool | No
     states, wrong = _STATES.search(c) or _BOOKS.search(c), _WRONG.search(c)
     books = not _STATES.search(c) and states
     refused = re.search(rf"{_NOT} (?:be|have been|expect)|\bdid(?:n't| not) expect", c, re.I)
-    rest = c[states.start():] if states else ""
-    if given is not None and (states or re.search(rf"\b{_MUST}\b", c, re.I)) and (b := _BOUND.search(c)) and (limit := figures.read(c[b.end():]).value) and limit >= 0.001 * abs(given):
+    rest = _GOT.split(c[states.start():])[0] if states else ""
+    if given is not None and (states or re.search(rf"\b(?:{_MUST}\b|can(?:'t|not| not)\b)", c, re.I)) and (b := _BOUND.search(c)) and (limit := figures.read(c[b.end():]).value) and limit >= 0.001 * abs(given):
         most = bool(b["most"]) != bool(b["no"])           # "not lower than 16M" is at least 16M
         return None if (given <= limit if most else given >= limit) else Remark("lower" if most else "higher")       # a bound the figure keeps to says nothing against it
     f = figures.read(rest) if states and not refused else None
