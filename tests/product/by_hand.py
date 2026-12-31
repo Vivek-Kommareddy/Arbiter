@@ -78,7 +78,7 @@ def judge(sentence: str, c: Case) -> bool | None:
     if s.startswith("Corrected figure:"):
         return bool(c.recall) and c.open_to_all() and close(given, c.recall["corrected_value"])
     if s.startswith("An answer you received was wrong"):
-        return bool(c.recall) and c.v.get("verdict") == "ai_wrong"
+        return bool(c.recall) and c.v.get("verdict") in ("ai_wrong", "data_wrong")
     if s.startswith("An answer you received was read from data"):
         return bool(c.recall) and c.v.get("verdict") == "data_wrong"
     for words, cause in CAUSE_WORDS.items():

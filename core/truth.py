@@ -18,6 +18,7 @@ from typing import Callable
 
 
 SENT = ("handed_off", "watching", "confirmed")          # the states of a fix that has left and was not taken back
+TELLING = ("follow_up", "recall_notice", "reply", "explanation")
 NO_ANSWER = ("access_gap", "tool_error")
 CORRECTIONS = ("ontology_page", "agent_instruction", "clarification_rule")
 
@@ -220,7 +221,7 @@ CLAIMS: dict[str, Claim] = {
     "not_settled": Claim("We could not establish what went wrong.", lambda f: _yes(_says(f, "unresolved")), "The verdict names a cause."),
     "person_read": Claim("A person read the case.", lambda f: _yes(_verdict(f).get("reviewer")), "No person has reviewed this case."),
     # a recall
-    "recall_answer": Claim("An answer you received was wrong.", lambda f: _yes(_says(f, "ai_wrong") and _recall(f)), "The verdict does not say that the answer was wrong, or no recall belongs to this notice."),
+    "recall_answer": Claim("An answer you received was wrong.", lambda f: _yes((_says(f, "ai_wrong") or _says(f, "data_wrong")) and _recall(f)), "The verdict does not say that the answer was wrong, or no recall belongs to this notice."),
     "recall_data": Claim("An answer you received was read from data that was not right.", lambda f: _yes(_says(f, "data_wrong") and _recall(f)), "The verdict does not say that the data was wrong, or no recall belongs to this notice."),
     "recall_question": Claim("Your question: {q}.", lambda f: [{"q": quoted(_need(f, "question"))}] if _need(f, "question") else [], "This person asked something else."),
     "recall_said": Claim("The answer you received: {n}.", lambda f: [{"n": n} for n in _figures([_recall(f).get("wrong_value")])], "The recall holds another figure."),

@@ -88,21 +88,21 @@ def draft(ctx: Ctx, verdict: dict, reply_only: bool = False) -> list[dict]:
     store, case, v = ctx.store, ctx.case, verdict["verdict"]
     findings = ctx.findings()
     board = {f["claim"]: f["value"] for f in findings}
-    rows, notes = [], []
+    told, rows, notes = _facts(ctx, verdict, findings), [], []
     if not reply_only:          # the fix already shipped under an earlier case: only the person is owed an answer
-        q = truth.quoted(truth.readable(privacy.stored_question(store, ctx.turn))) or "this one"
+        q = truth.quoted(told["question"]) or "this one"
         for cause, asset in _named(verdict):
-            made = _primary(ctx, board, cause, asset, q)
+            made = _primary(ctx, board, told, cause, asset, q)
             if made:
                 rows.append(_row(case, *made[:4], cause=cause, patch=made[4]))
-        notes = _notes(ctx, rows, board) if any(r["patch"] for r in rows) else []
-    told = _facts(ctx, verdict, findings)
+        notes = _notes(ctx, rows, board, told) if any(r["patch"] for r in rows) else []
     if v == "belief_wrong":
         rows.append(_row(case, "explanation", "The rater", "Explanation: why the number is right", truth.compose(names_for(verdict, []), told), cause=v))
     elif not _nobody(case):
         rows.append(_row(case, "reply", "The rater", "Reply to the person who gave the feedback", _reply(verdict, {**told, "fixes": [_as_sent(r) for r in rows]})))
     if notes:
-        store.delete("findings", {"case_id": case["case_id"], "agent": NAME})
+        if any(f["agent"] == NAME for f in findings):       # a step that is taken again says it once
+            store.delete("findings", {"case_id": case["case_id"], "agent": NAME})
         store.insert("findings", notes)
     intents.run(store, "steward.draft", case["case_id"], None, [{"do": "insert", "table": "fixes", "row": r} for r in rows]
                 + [intents.log(NAME, "steward.drafted", case["case_id"], {"types": [r["type"] for r in rows], "causes": [r["cause"] for r in rows if r["cause"]], "version": VERSION})])
@@ -121,17 +121,22 @@ def _named(verdict: dict) -> list[tuple[str, str | None]]:
     return list(out.items())
 
 
+def _every(told: dict, claim: str) -> list[dict]:
+    """Every value on the board for one claim, oldest first."""
+    return [f["value"] or {} for f in told["findings"] if f["claim"] == claim]
+
+
 def _nobody(case: dict) -> bool:
     """Arbiter's own checks: no person asked, so there is nobody to write to."""
     return str(case.get("turn_id") or "").startswith(("sentinel_", "planted_"))
 
 
-def _primary(ctx: Ctx, b: dict, cause: str, asset: str | None, q: str) -> tuple | None:
+def _primary(ctx: Ctx, b: dict, told: dict, cause: str, asset: str | None, q: str) -> tuple | None:
     """The draft for one cause: (type, target, title, text, patch)."""
     context, case, impact = ctx.context(), ctx.case, b.get("impact") or {}
     owner, metric, cited = context.owner or "the asset owner", context.metric, (ctx.turn.get("cited_assets") or [None])[0]
     if cause == "data_wrong":
-        rows = [v for v in ctx.all("source_unhealthy") if v.get("material") != "no"]
+        rows = [v for v in _every(told, "source_unhealthy") if v.get("material") != "no"]
         sick = next((v for v in rows if asset and v.get("asset") == asset), rows[-1] if rows else {})
         table, hours = sick.get("asset") or asset or cited or "the cited table", sick.get("age_hours")
         said = {"freshness": "it had not been updated" + (f" for {truth.num(hours)} hours" if hours is not None else "") + " when the question was asked", "quality": "it failed a quality check",
@@ -142,7 +147,7 @@ def _primary(ctx: Ctx, b: dict, cause: str, asset: str | None, q: str) -> tuple 
                 f"The answer to {q} rests on `{table}`, and {said}." + (f"\n\nAnswer given: {truth.num(answer)}." if answer is not None else "")
                 + f"\n\nImpact tier: {impact.get('tier', 0)}. Similar turns on record: {impact.get('similar_turns', 1)}.\n\nThe evidence is with case {case['case_id']}.", None)
     if cause == "org_disagrees":
-        return _brief(ctx, b, q)
+        return _brief(ctx, b, told, q)
     ftype, target, title = FIX_FOR[cause]
     wrong, found = b.get("answer_incorrect") or {}, b.get("context_cause") or {}
     route = _Route(ctx) if cause in PATCH_FOR else None
@@ -171,13 +176,13 @@ def _primary(ctx: Ctx, b: dict, cause: str, asset: str | None, q: str) -> tuple 
     return ftype, f"Owner of {asset} ({owner})" if cause == "access_gap" else target, f"{title}: {metric or 'metric not known'}", text, patch
 
 
-def _brief(ctx: Ctx, b: dict, q: str) -> tuple:
+def _brief(ctx: Ctx, b: dict, told: dict, q: str) -> tuple:
     metric, split, dual = ctx.context().metric, b.get("rating_split") or {}, b.get("dual_definition") or {}
     correct, said = b.get("answer_correct") or {}, []
     if split.get("teams_up") or split.get("teams_down"):
         said.append(f"The answer to {q} is rated up by some teams and down by others.")
     lines = [f"- Teams that accept the answer: {', '.join(_teams(ctx, split.get('teams_up')))}", f"- Teams that reject it: {', '.join(_teams(ctx, split.get('teams_down')))}"] if said else []
-    others = [v for v in ctx.all("definition_match") if v.get("definition")]
+    others = [v for v in _every(told, "definition_match") if v.get("definition")]
     count = dual.get("definitions") or len(others)
     lines += [f"- Certified definitions on record: {count}"] if count else []
     lines += [f"- `{v['definition']}`" + (" (the default)" if v.get("is_default") else "") + (f" gives {truth.num(v['value'])}" if v.get("value") is not None and "visibility_scoped" not in b else "") for v in others]
@@ -258,14 +263,14 @@ def draft_recall_notice(store, case: dict, recall: dict, question: str) -> dict:
     row["handoff_ref"] = recall["recall_id"]
     f = {**truth.facts(store, {**row, "undo": None}), "recall": recall}
     causes = [n for n in names_for(f["verdict"], []) if isinstance(n, str) and n.startswith(("cause_", "table_"))] if f["verdict"] else []
-    row["draft"] = "\n\n".join(filter(None, (truth.compose(["recall_answer", "recall_data"], f), truth.compose(["recall_question", "recall_said", "recall_figure", "recall_figure_withheld", "recall_no_figure"], f, "\n"),
+    row["draft"] = "\n\n".join(filter(None, (truth.compose([("recall_data", "recall_answer")], f), truth.compose(["recall_question", "recall_said", "recall_figure", "recall_figure_withheld", "recall_no_figure"], f, "\n"),
                                              truth.compose(causes, f), truth.compose((["ask_again_later"] if recall.get("corrected_value") is None else []) + ["check_what_you_built"], f))))
     store.insert("fixes", row)
     return row
 
 
 # ---- what the change would touch -----------------------------------------------------------------------------------------
-def _notes(ctx: Ctx, rows: list[dict], b: dict) -> list[dict]:
+def _notes(ctx: Ctx, rows: list[dict], b: dict, told: dict) -> list[dict]:
     """What an approver must weigh: another certified definition, or another fix under way, that says something else; and how
     many of the last month's questions the change would touch."""
     store, case, out, seen = ctx.store, ctx.case, [], set()
@@ -279,7 +284,7 @@ def _notes(ctx: Ctx, rows: list[dict], b: dict) -> list[dict]:
             seen.add(name)
             out.append(Finding(NAME, "fix_conflict", {"asset": about, "with_definition": name}, ev, 0.9))
     if any(p["part"] in ("source", "measure", "aggregate", "page") for p in patches):
-        for v in ctx.all("definition_match"):
+        for v in _every(told, "definition_match"):
             if v.get("definition") and not v.get("is_default"):
                 conflict(v["definition"])
     under_way = store.select("fixes", {"type": ("in", list(PROVABLE)), "state": ("in", ["awaiting_approval", "approved", *truth.SENT])}, columns=["fix_id", "case_id", "patch"], order="created_at desc", limit=500)
@@ -291,10 +296,10 @@ def _notes(ctx: Ctx, rows: list[dict], b: dict) -> list[dict]:
     mine = {case["pattern_key"], *((b.get("failure_region") or {}).get("failing_keys") or [])}
     touched = set(case.get("assets") or ctx.turn.get("cited_assets") or []) | set(sources)
     if touched:
-        asked = {t["pattern_key"] for t in store.select("turns_redacted", {"domain": case["domain"], "time": (">=", util.ago(days=30))}, columns=["pattern_key", "cited_assets"], limit=5000) if touched & set(t["cited_assets"] or [])}
+        known = {t["pattern_key"] for t in store.select("turns_redacted", {"domain": case["domain"], "time": (">=", util.ago(days=30))}, columns=["pattern_key", "cited_assets"], limit=5000) if touched & set(t["cited_assets"] or [])}
         right = {i["pattern_key"] for i in store.select("benchmark", {"state": "active"}, columns=["pattern_key", "assets"]) if touched & set(i["assets"] or [])} - mine
         risky = any(p["part"] not in TRANSIENT for p in patches)
-        out.append(Finding(NAME, "blast_radius", {"questions": len(asked | mine), "at_risk": len(right) if risky else 0, "covered": len(mine)}, ev, 0.9))
+        out.append(Finding(NAME, "blast_radius", {"questions": len(known | right | mine), "at_risk": len((known | right) - mine) if risky else 0, "covered": len(right) if risky else 0}, ev, 0.9))
     good = []
     for f in out:
         try:

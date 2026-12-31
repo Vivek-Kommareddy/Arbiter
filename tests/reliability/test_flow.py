@@ -733,7 +733,8 @@ def test_every_cause_reaches_the_steward_and_none_is_dropped_in_silence(one, mon
     causes = [{"cause": "ai_wrong:wrong_source", "asset": "a.b.c"}, {"cause": "ai_wrong:wrong_time_window", "asset": "x.y.z"}]
     monkeypatch.setattr(engine, "decide", lambda *a, **k: {**real(*a, **k), "contributing": causes})
     draft = pipeline.steward.draft
-    monkeypatch.setattr(pipeline.steward, "draft", lambda ctx, verdict, **k: given.append(verdict) or draft(ctx, verdict, **k))
+    # The Steward drafts every cause it is given. One that forgot the second cause must not go unnoticed.
+    monkeypatch.setattr(pipeline.steward, "draft", lambda ctx, verdict, **k: given.append(verdict) or [r for r in draft(ctx, verdict, **k) if r["cause"] != "wrong_time_window"])
     pipeline.run(store, H.BASE, platform)
     c = store.get("cases", case)
     assert given[0]["contributing"] == causes and "x.y.z" in c["assets"]
@@ -745,16 +746,6 @@ def test_a_draft_for_each_cause_leaves_no_note_and_is_proved_against_its_own(one
     from rules import engine
     real, proved = engine.decide, []
     monkeypatch.setattr(engine, "decide", lambda *a, **k: {**real(*a, **k), "contributing": [{"cause": "ai_wrong:wrong_time_window"}]})
-    draft = pipeline.steward.draft
-
-    def both(ctx, verdict, **k):
-        rows = draft(ctx, verdict, **k)
-        for r, cause in zip(rows, ("wrong_source", None)):
-            store.update("fixes", {"fix_id": r["fix_id"]}, {"cause": cause})
-        second = {**rows[0], "fix_id": "fix_second", "type": "agent_instruction", "cause": "ai_wrong:wrong_time_window"}
-        store.insert("fixes", second)
-        return [{**rows[0], "cause": "wrong_source"}, *rows[1:], second]
-    monkeypatch.setattr(pipeline.steward, "draft", both)
     prove = pipeline.fixlib.prove
     monkeypatch.setattr(pipeline.fixlib, "prove", lambda ctx, fix, verdict: proved.append((fix["type"], verdict["sub_cause"])) or prove(ctx, fix, verdict))
     pipeline.run(store, H.BASE, platform)
