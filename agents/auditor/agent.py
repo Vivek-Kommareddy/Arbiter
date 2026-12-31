@@ -41,7 +41,7 @@ def sample(store, cfg, share: float = 0.1, minimum: int = 3) -> list[str]:
     want = max(minimum, int(len(closed) * share)) - len(queue)
     picked = [c["case_id"] for i, c in enumerate(closed) if i % max(1, len(closed) // max(want, 1)) == 0][:max(want, 0)]
     queue = queue + picked
-    store.upsert("settings", {"key": "audit.queue", "value": queue, "updated_by": NAME, "updated_at": util.iso()})
+    store.update_setting("audit.queue", lambda _: queue, NAME)
     return picked
 
 

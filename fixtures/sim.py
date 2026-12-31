@@ -42,7 +42,7 @@ class SimPlatform(Platform):
         return Answer(a["text"], a["value"], a["cited"], a["agent"], a["status"], a["error"], a["clarifying"],
                       self.cfg.get("budget.cost_per_rerun", 0.05))
 
-    def verify(self, question, at=None) -> Verified:
+    def verify(self, question, at=None, asked=None) -> Verified:
         self._takes(24.0, 75.0, question)
         v = W.certified_value(question)
         cost = self.cfg.get("budget.cost_per_verification", 0.1)

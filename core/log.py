@@ -16,5 +16,10 @@ def setting(store, key: str, default=None):
 
 
 def set_setting(store, key: str, value, by: str) -> None:
-    store.upsert("settings", {"key": key, "value": value, "updated_by": by, "updated_at": util.iso()})
+    store.update_setting(key, lambda _: value, by)
     activity(store, by, "setting.changed", key, {"value": value} if not isinstance(value, dict) or len(str(value)) < 4000 else {"keys": sorted(value)})
+
+
+def read(store, viewer: str | None = None, where: dict | None = None, order: str = "time desc", limit: int | None = None, offset: int | None = None) -> list[dict]:
+    """The one way to read the log for a person. `viewer` is who is reading; stream E decides here what each role may see."""
+    return store.select("activity_log", where, order=order, limit=limit, offset=offset)

@@ -97,7 +97,7 @@ def learn_words(store, questions: list[tuple[str, str]]) -> None:
     df["_domains"] = sorted(domains)
     if len(df) > 6000:                 # keep the row bounded: drop words seen once
         df = {k: v for k, v in df.items() if k.startswith("_") or v[0] > 1}
-    store.upsert("settings", {"key": "cluster.words", "value": df, "updated_by": "intake", "updated_at": util.iso()})
+    store.update_setting("cluster.words", lambda _: df, "intake")
 
 
 def distinctive(tokens: set[str], df: dict) -> set[str]:

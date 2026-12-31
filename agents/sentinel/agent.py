@@ -51,6 +51,6 @@ def run(store, cfg, platform) -> dict:
             store.insert("signals", {"turn_id": turn["turn_id"], "impact_tier": 0, "follow_ups": 0})
             _, what = open_case(store, turn, "sentinel", actor=NAME)
             stats["cases"] += what == "opened"
-    store.upsert("settings", {"key": "sentinel.watermark", "value": changes[-1]["time"], "updated_by": NAME, "updated_at": util.iso()})
+    store.update_setting("sentinel.watermark", lambda _: changes[-1]["time"], NAME)
     activity(store, NAME, "sentinel.run", "", stats, cost)
     return stats

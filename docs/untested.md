@@ -37,7 +37,7 @@ platform in `fixtures/sim.py`. It says nothing about the real platform.
 | U13 | Table health from table history; the change feed the Sentinel reads | `asset_health`, `sources.table_changes` | Open | Run the sentinel job after a table change. |
 | U14 | Databricks-hosted model endpoint for proposing question variants | `complete`, `describe`; `agents/hunter/prompt.md` | Open. Off by default; without it variants come from templates. | One call to the serving endpoint. |
 | U15 | Model judge for answers the code judge cannot read | `core/judge.py` | Built; settled on invented data only. Off until it agrees with the code judge on 90% of at least 10 answers. | Turn on `hosted_models`, run the learning job, read the agreement on the result. |
-| U16 | Statistical layer (team-level model of rater disagreement) | `rules/statistical.py` | Settled on invented data only. Off by default; needs rating volume. | Compare its output with reviewed verdicts once there are a few hundred ratings. |
+| U16 | Statistical layer (team-level model of rater disagreement) | `rules/statistical.py` | Settled on invented data only. Nothing calls it yet; it needs rating volume. | Compare its output with reviewed verdicts once there are a few hundred ratings. |
 | U17 | Managed agent memory | not used | Patterns are kept in a governed table, which is the documented fallback. | n/a |
 | U18 | Rerun cost after 31 January 2027 | `budget.*` | Open. Costs are counted in configurable units with a daily cap. | Read the price list when it is published. |
 | U19 | Calling a Databricks model serving endpoint by name; its reply shape | `DatabricksPlatform.complete`, `core/llm.py`, `models:` | Open. The gateway (schema check, screening, logging) is tested with a simulated model. | Set `models.default`, turn on `hosted_models`, investigate one case, read Model-written notes on it. |
@@ -62,6 +62,8 @@ platform in `fixtures/sim.py`. It says nothing about the real platform.
 | U38 | The second redaction pass by a hosted model (`features.redaction_model`) | `core/privacy.py second_pass` | Open. Tested with a stand-in model only: its recall on real names, its cost at 500 responses an hour (about 50 calls an hour, 20 texts each) and its latency are unknown. It fails closed: text it cannot check is withheld. | Switch it on in a non-production workspace, run intake, then `python -m jobs.run redaction_audit`. |
 | U39 | `run_if: ALL_DONE` on the worker, health, watch and retention tasks | `databricks.yml` | Open. | Fail the intake task on purpose; the workers must still run. |
 | U37 | Grants as printed, against the real principals | `board/grants.py` | Open. The app's principal id is known only after the first deploy (`app_sp`). | Run the printed statements; open each screen as each role. |
+| U41 | Compare and set, and versioned settings: the count of changed rows in the reply to an `UPDATE` or `MERGE`, and a lost reply settled by reading the token back | `core/store.py claim`, `update_setting` | Open. Settled on SQLite, including six stores on one file. | Approve one fix from two sessions at once; one must win. |
+| U42 | Turning `delta.appendOnly` on for a table that already exists (`approvals`) | `DatabricksStore._protect` | Open. | Run setup on an upgraded schema, then try an `UPDATE` on `approvals`; it must be refused. |
 
 ## Not workspace-dependent, and settled by tests
 

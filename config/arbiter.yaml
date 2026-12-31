@@ -98,6 +98,7 @@ identities:
   verifier: arbiter-verifier          # read-only, no connectors, runs the Genie Code task
   app: arbiter-app
   hunter: arbiter-test-full           # read-only test identity with normal access
+  seal: arbiter-seal                  # signs summaries of the activity log; reads the log, writes only `seals`
   test:                               # Diagnoser: each lacks exactly one asset
     # - name: arbiter-test-no-bookings
     #   lacks: [main.finance.bookings_raw]
@@ -195,7 +196,7 @@ features:
   model_judge: false          # a hosted model judges answers that hold no number; off until it has earned it
   managed_memory: false       # else patterns stay in a governed table
   unity_gateway: false
-  statistical_layer: false    # needs rating volume
+  sql_parser: true            # read the SQL a Genie agent ran with a real parser (core/sqlshape.py); off = every statement is unreadable
   audit_logs: true
 
 # ---- Platform addresses (paths only; the host comes from the workspace) --------
@@ -267,6 +268,8 @@ queue:
   lease_seconds: 1800     # a worker that has not finished a case in this time is presumed dead
   max_attempts: 4         # then the case is set aside for a person
   backoff_seconds: 30     # wait before the first retry; doubles each time
+  run_seconds: 600        # one job run takes no new case after this long; what is left waits for the next run
+  max_wait_hours: 12      # a case held back by an outage this long is reported, never dropped
 
 # ---- Service targets (System health) --------------------------------------------
 slo:
@@ -276,6 +279,31 @@ slo:
   set_aside_max: 0                    # cases that failed every retry
   held_for_person_share_max: 0.35     # share of investigations FRIDAY sends to a person
   design_rate_per_hour: 500           # responses an hour this deployment is sized for
+  decide_hours: 48                    # a fix waiting on the approval desk
+  review_hours: 24                    # a verdict waiting for a reviewer
+
+# ---- Reading periods, figures and tables ----------------------------------------
+calendar:
+  timezone: UTC                  # the zone "yesterday" and "last month" are read in
+  fiscal_year_start_month: 1     # 1 = the calendar year
+verify:
+  metric_identities: {}          # metric → the parts it must add up to, for the Reconciler. Empty = nothing is checked
+lineage:
+  max_depth: 3                   # how many tables upstream of a cited one are looked at
+stats:
+  min_effect: 0.1                # a smaller change than this is not called a change
+  alpha: 0.05                    # accepted rate of false alarms
+
+# ---- Working through an outage ----------------------------------------------------
+breaker:
+  failures: 5                    # this many failures in a row and a dependency is left alone for a while
+  open_seconds: 60               # the first pause; doubles each time the dependency fails again
+  max_open_seconds: 900
+
+# ---- Separation of duties -----------------------------------------------------------
+# Not changeable in the app: whoever could switch this off could then do every step alone.
+duties:
+  two_person: true
 
 # ---- Approval modes -----------------------------------------------------------
 # Manual is the default for every fix type. A workspace admin turns auto on, one

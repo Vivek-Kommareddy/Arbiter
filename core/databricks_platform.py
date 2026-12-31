@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 from core import controls, privacy, util
-from core.platform import Answer, Health, Platform, QuestionContext, Unavailable, Variant, Verified
+from core.platform import TRANSIENT, Answer, Health, Platform, QuestionContext, Unavailable, Variant, Verified
 from core.store import check_location
 
 RETRY_STATUS = (408, 425, 429, 500, 502, 503, 504)
@@ -117,7 +117,7 @@ class DatabricksPlatform(Platform):
                       clarifying=text.rstrip().endswith("?") and util.extract_number(text) is None, cost=cost)
 
     # -- the independent checker ---------------------------------------------------
-    def verify(self, question, at=None) -> Verified:
+    def verify(self, question, at=None, asked=None) -> Verified:
         cost = self.cfg.get("budget.cost_per_verification", 0.1)
         job_id = self.cfg.get("endpoints.verifier_job_id")
         if self.cfg.flag("genie_code_task") and job_id:
@@ -212,6 +212,8 @@ class DatabricksPlatform(Platform):
                 ctx.ambiguous = bool(data.get("ambiguous"))
                 metric = str(data.get("metric") or "").strip()
                 ctx.metric = metric if _METRIC.match(metric) and not INJECTION.search(metric) else None
+            except TRANSIENT:
+                raise           # no answer is not "nothing found": the case is retried later
             except Exception:
                 pass
         if self.cfg.flag("ontology_mcp"):
@@ -222,6 +224,8 @@ class DatabricksPlatform(Platform):
                 ctx.owner = structured.get("owner")
                 ctx.has_definition_page = bool(structured.get("pages")) if "pages" in structured else None
                 ctx.certified_definitions = len(structured.get("certified_definitions") or []) or 1
+            except TRANSIENT:
+                raise
             except Exception:
                 pass
         return ctx
@@ -233,12 +237,17 @@ class DatabricksPlatform(Platform):
         try:
             check_location(asset)        # the name came from trace data: it is checked before it goes into a statement
             history = self.store._run(f"DESCRIBE HISTORY {asset} LIMIT 30", [])
+        except TRANSIENT:
+            raise
         except Exception:
             return Health()
         if not history:
             return Health()
-        now = util.now()
+        now = util.parse_ts(at) if at else util.now()       # the table's state when the answer was given, not today's
         stamps = [(util.parse_ts(h["timestamp"]), str(h.get("operation") or "")) for h in history]
+        stamps = [(s, op) for s, op in stamps if s <= now]
+        if not stamps:
+            return Health()         # the history read does not reach back that far
         age = (now - max(s for s, _ in stamps)).total_seconds() / 3600
         expected = float((self.cfg.get("thresholds.expected_refresh_hours") or {}).get(asset, 24))
         changed = None

@@ -3,10 +3,17 @@
 Two implementations exist: `fixtures.sim.SimPlatform` (invented data, used by
 tests and the local demo) and `core.databricks_platform.DatabricksPlatform`.
 Agents only ever see this interface.
+
+Two rules hold for every call. A call that cannot answer says "unknown" (None, an
+empty list, `known=False`, `unknown`), never a guess: the defaults below do exactly
+that. And `Unavailable` is always passed on, never turned into "nothing found".
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
+
+from core.store import StoreUnavailable
 
 
 class Unavailable(RuntimeError):
@@ -19,7 +26,7 @@ class LostLease(RuntimeError):
     """The case is no longer this worker's: its lease ran out and another worker may hold it. Stop; write nothing more."""
 
 
-TRANSIENT = (Unavailable, TimeoutError, ConnectionError)
+TRANSIENT = (Unavailable, StoreUnavailable, TimeoutError, ConnectionError)
 
 
 @dataclass
@@ -40,6 +47,99 @@ class Verified:
     route: str = "sim"
     reason: str | None = None      # set when value is None: no_route | no_number | route_failed | not_cleared
     cost: float = 0.0
+    # What the checker says it measured, where it says so. None means it did not say, never that it matched.
+    unit: str | None = None
+    period_start: str | None = None     # YYYY-MM-DD
+    period_end: str | None = None       # YYYY-MM-DD
+    segment: str | None = None
+    source: str | None = None
+    definition: str | None = None
+
+
+@dataclass
+class Asked:
+    """What a person was asking for by this turn, with what they had already set earlier in the conversation."""
+    question: str = ""                  # stands on its own; for a standalone question, the original text unchanged
+    metric: str | None = None
+    window: str | None = None
+    window_start: str | None = None     # YYYY-MM-DD
+    window_end: str | None = None       # YYYY-MM-DD
+    segment: str | None = None
+    grain: str | None = None
+    turns_used: int = 1
+    changed: bool = False               # an earlier turn changed what this one means
+
+
+@dataclass
+class Interval:
+    """A period: from `start` up to, and not including, `end`."""
+    start: date
+    end: date
+
+
+@dataclass
+class CertifiedRoute:
+    """How the certified figure for a question is computed. A field left None is not known; `unknown` names those that matter."""
+    source: str | None = None
+    measure: str | None = None
+    aggregate: str | None = None
+    window: Interval | None = None
+    filters: dict = field(default_factory=dict)
+    segment: str | None = None
+    agent: str | None = None
+    joins: list = field(default_factory=list)
+    unique_keys: dict = field(default_factory=dict)     # table -> the columns that identify one row
+    provenance: str | None = None
+    unknown: list = field(default_factory=list)
+
+
+@dataclass
+class Definition:
+    id: str
+    source: str | None = None
+    measure: str | None = None
+    aggregate: str | None = None
+    owner: str | None = None
+    is_default: bool = False
+
+
+@dataclass
+class RecomputeSpec:
+    """A read-only query Arbiter builds itself over a certified source. Never text taken from a question or a model."""
+    source: str
+    measure: str
+    aggregate: str
+    window: Interval | None = None
+    filters: dict = field(default_factory=dict)
+    join: dict | None = None
+
+
+OPERATIONS = ("data_load", "schema_change", "metadata", "restore", "unknown")
+MECHANISMS = ("row_filter", "column_mask", "dynamic_view")
+
+
+@dataclass
+class HistoryEvent:
+    at: str
+    operation: str = "unknown"          # one of OPERATIONS
+    rows: int | None = None
+    version: int | None = None
+
+
+@dataclass
+class Edge:
+    upstream: str
+    downstream: str
+    columns: list | None = None
+
+
+@dataclass
+class Visibility:
+    """Whether a policy limits who sees what in a table. It can never say that one person was limited."""
+    asset: str
+    mechanism: str | None = None        # one of MECHANISMS
+    affects_measure: str = "unknown"    # yes | no | unknown
+    known: bool = False
 
 
 @dataclass
@@ -88,14 +188,47 @@ class Platform:
         raise NotImplementedError
 
     # Genie Code job task, or a certified metric view: the independent checker.
-    def verify(self, question: str, at: str | None = None) -> Verified:
+    def verify(self, question: str, at: str | None = None, asked: Asked | None = None) -> Verified:
         return Verified(None, "sim", "no_route")
+
+    # The conversation: earlier turns of the same person, oldest first, the question itself last.
+    def resolve(self, turns: list[dict]) -> Asked:
+        return Asked((turns[-1].get("question") or "") if turns else "")
+
+    # The certified side: how the figure is defined, and read-only recomputes on allow-listed certified sources.
+    def certified_route(self, question: str, at: str | None = None) -> CertifiedRoute | None:
+        return None
+
+    def definitions(self, question: str) -> list[Definition]:
+        return []
+
+    def recompute(self, spec: RecomputeSpec, at: str | None = None) -> Verified:
+        return Verified(None, "metric_view", "no_route")
+
+    def value_as_of(self, spec: RecomputeSpec, version_at: str) -> Verified:
+        """The same recompute on the table as it stood at a time (table time travel)."""
+        return Verified(None, "metric_view", "no_route")
+
+    # The tables: what happened to them, what feeds them, who may see them.
+    def history(self, asset: str, until: str | None = None) -> list[HistoryEvent] | None:
+        return None
+
+    def lineage(self, asset: str, depth: int = 3) -> list[Edge] | None:
+        return None
+
+    def visibility(self, assets: list[str]) -> list[Visibility]:
+        return [Visibility(a) for a in assets]
+
+    def join_max_rows(self, table: str, keys: list[str]) -> int | None:
+        """The most rows one key value has: above 1, a join on these keys repeats rows."""
+        return None
 
     # Ontology tools: context for a question, and its variants.
     def describe(self, question: str) -> QuestionContext:
         return QuestionContext()
 
     def asset_health(self, asset: str, at: str | None = None) -> Health:
+        """The state of a table as of `at`, never as of now, when `at` is given."""
         return Health()
 
     def changes(self, since: str | None) -> list[dict]:
@@ -134,6 +267,15 @@ class Platform:
     def pulse(self) -> dict:
         """Health of each dependency: {name: {ok, detail}}."""
         return {}
+
+
+def asked(store, platform, turn: dict) -> Asked:
+    """What one stored turn asks for. A question that stands alone comes back with its own text unchanged."""
+    earlier = []
+    if turn.get("conversation_id") and turn.get("person_hash") and turn.get("time"):
+        earlier = store.select("turns", {"conversation_id": turn["conversation_id"], "person_hash": turn["person_hash"], "time": ("<", turn["time"])}, order="time asc")
+    found = platform.resolve(earlier + [turn])
+    return found if found.question else Asked(turn.get("question") or "")
 
 
 def get_platform(cfg, store) -> Platform:

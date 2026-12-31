@@ -166,7 +166,7 @@ def run(store, cfg) -> dict:
     for conv, times in new_shares.items():
         all_shares[conv] = sorted(set(all_shares.get(conv, []) + times))
     if new_shares:
-        store.upsert("settings", {"key": "intake.shares", "value": all_shares, "updated_by": ACTOR, "updated_at": util.iso()})
+        store.update_setting("intake.shares", lambda _: all_shares, ACTOR)
 
     # -- signals and scores for every conversation touched --------------------------
     opened = []
@@ -215,7 +215,7 @@ def run(store, cfg) -> dict:
 
     for kind, newest in (("traces", newest_trace), ("annotations", newest_ann), ("audit", newest_audit)):
         if newest:
-            store.upsert("settings", {"key": f"intake.watermark.{kind}", "value": newest, "updated_by": ACTOR, "updated_at": util.iso()})
+            store.update_setting(f"intake.watermark.{kind}", lambda _: newest, ACTOR)
     activity(store, ACTOR, "intake.run", "", stats)
     return stats
 

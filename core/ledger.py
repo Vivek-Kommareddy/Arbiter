@@ -73,7 +73,7 @@ def compute(store, cfg, platform=None, days: int = 14) -> dict:
     for a in alerts:
         if a["asset"] not in known:
             approvals.alert(store, "trust_drop", f"Trust in {a['asset']} fell by {abs(a['trend']):.2f}" + (f", after a {a['change']['type']}" if a["change"] else ""), a["asset"])
-    store.upsert("settings", {"key": "ledger.alerts", "value": alerts, "updated_by": "ledger", "updated_at": end})
+    store.update_setting("ledger.alerts", lambda _: alerts, "ledger")
     activity(store, "ledger", "ledger.computed", label, {"assets": len(rows), "alerts": len(alerts)})
     return {"assets": len(rows), "alerts": alerts, "period": label}
 

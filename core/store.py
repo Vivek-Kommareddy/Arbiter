@@ -36,6 +36,16 @@ class WriteConflict(StoreError):
     """Another writer changed the same rows first. Nothing was written by this statement."""
 
 
+class StoreUnavailable(StoreError):
+    """The table store did not answer. The work is retried later: this is never an agent's fault and never evidence.
+
+    `maybe_applied` is True when a write was sent and its reply was lost, so it may or may not have happened."""
+
+    def __init__(self, message: str = "the table store did not answer", maybe_applied: bool = False):
+        super().__init__(message)
+        self.maybe_applied = maybe_applied
+
+
 _CONFLICTS = ("ConcurrentAppend", "ConcurrentDelete", "ConcurrentWrite", "ConcurrentTransaction", "MetadataChanged", "ProtocolChanged",
               "DELTA_CONCURRENT", "concurrent update", "database is locked")
 _LOST = ("invalid session", "session closed", "session expired", "sessionhandle", "connection closed", "connection reset", "connection aborted",
@@ -50,6 +60,23 @@ def conflict(exc: Exception) -> bool:
 def _lost_connection(exc: Exception) -> bool:
     text = f"{type(exc).__name__} {exc}".lower()
     return any(m in text for m in _LOST)
+
+
+def _reply_lost(exc: Exception) -> bool:
+    """Whether a write that raised this may still have been applied."""
+    return exc.maybe_applied if isinstance(exc, StoreUnavailable) else _lost_connection(exc) and not conflict(exc)
+
+
+def _meets(cond, value) -> bool:
+    """Whether a value would still satisfy a `where` condition."""
+    op, want = cond if isinstance(cond, tuple) else ("=", cond)
+    if op == "in":
+        return value in list(want)
+    if value is None or want is None:
+        return (value is None and want is None) == (op == "=")
+    if op == "like":
+        return True         # not decided here: treated as unchanged
+    return {"=": value == want, "!=": value != want, "<": value < want, "<=": value <= want, ">": value > want, ">=": value >= want}[op]
 
 
 def check_location(location: str) -> str:
@@ -151,7 +178,13 @@ class Store:
                 if have and col.lower() not in have:
                     self._run(f"ALTER TABLE {self._table(t)} ADD COLUMN {col} {types[kind]}", [])
                     changes.append(f"{t}.{col}")
+            if TABLES[t].get("append_only") and self._protect(t):
+                changes.append(f"{t}: append-only")
         return changes
+
+    def _protect(self, table: str) -> bool:
+        """Turn append-only on for a table made before it was asked for. True when something changed."""
+        return False
 
     def _columns(self, table: str) -> list[str]:
         return []
@@ -191,7 +224,7 @@ class Store:
         for start in range(0, len(rows), step):
             self._insert_absent(table, names, key, rows[start:start + step])
 
-    def _insert_absent(self, table, names, key, rows) -> None:
+    def _insert_absent(self, table, names, key, rows) -> int | None:
         cols, params, groups = TABLES[table]["columns"], [], []
         for r in rows:
             marks = []
@@ -199,7 +232,7 @@ class Store:
                 params.append(self._enc(cols[c], r.get(c)))
                 marks.append(self._ph(len(params) - 1))
             groups.append("(" + ", ".join(marks) + ")")
-        self._run(f"INSERT OR IGNORE INTO {self._table(table)} ({', '.join(names)}) VALUES {', '.join(groups)}", params)
+        return self._write(f"INSERT OR IGNORE INTO {self._table(table)} ({', '.join(names)}) VALUES {', '.join(groups)}", params)
 
     def total(self, table: str, column: str, where: dict | None = None) -> float:
         if TABLES[table]["columns"].get(column) not in ("int", "float"):
@@ -286,6 +319,89 @@ class Store:
             sets.append(f"{c} = {self._ph(len(params) - 1)}")
         self._run(f"UPDATE {self._table(table)} SET {', '.join(sets)}" + self._where(table, where, params), params)
 
+    def _write(self, sql: str, params: list) -> int | None:
+        """Send one write and say how many rows it changed; None when the backend does not tell."""
+        _mine.changed = None
+        rows = self._run(sql, params)
+        if rows and "num_affected_rows" in rows[0]:         # what a Delta UPDATE or MERGE returns
+            return int(rows[0]["num_affected_rows"])
+        return _mine.changed
+
+    def claim(self, table: str, where: dict, values: dict, token_column: str, tries: int = 4) -> bool:
+        """Compare and set: move the rows that match `where` to `values`, and say whether this caller did it.
+
+        Two callers that try at once get one True and one False. `values` must change something `where` asks for,
+        or both could succeed. `token_column` receives a token used once: give your own in `values` to keep it,
+        or one is made. It settles the answer when the reply to the write is lost on the way."""
+        if TABLES[table].get("append_only"):
+            raise StoreError(f"{table} is append-only")
+        token = values.get(token_column) or util.new_id("tok")
+        values = {**values, token_column: token}
+        if not any(c in values and not _meets(cond, values[c]) for c, cond in where.items()):
+            raise StoreError("a claim must change something its condition asks for")
+        self._touched(table)
+        cols, params = TABLES[table]["columns"], []
+        sets = []
+        for c, v in values.items():
+            if c not in cols:
+                raise StoreError(f"{table} has no column {c}")
+            params.append(self._enc(cols[c], v))
+            sets.append(f"{c} = {self._ph(len(params) - 1)}")
+        sql = f"UPDATE {self._table(table)} SET {', '.join(sets)}" + self._where(table, where, params)
+        for attempt in range(tries):
+            try:
+                changed = self._write(sql, params)
+            except WriteConflict:
+                # Another writer changed the same file, not always the same row. Lost only if the row has moved on.
+                if attempt == tries - 1:
+                    raise
+                if not self.count(table, where):
+                    return False
+                time.sleep(random.random() * 0.2 * (attempt + 1))
+                continue
+            except Exception as exc:
+                if not _reply_lost(exc):
+                    raise
+                changed = None
+            return changed > 0 if changed is not None else self.count(table, {token_column: token}) > 0
+        return False
+
+    def update_setting(self, key: str, fn, by: str, tries: int = 8):
+        """Change one setting from its present value: `fn(value or None)` returns the new one. Returns what was stored.
+
+        The row carries a version. If another writer changed it between the read and the write, `fn` runs again on
+        the newer value, so two people adding to one list both land. `fn` may run more than once and may raise to stop."""
+        for attempt in range(tries):
+            self._touched("settings")
+            now = self.select("settings", {"key": key}, limit=1)
+            have = now[0] if now else None
+            version = (have or {}).get("version")
+            row = {"key": key, "value": fn(copy.deepcopy(have["value"]) if have else None), "updated_by": by, "updated_at": util.iso(), "version": (version or 0) + 1}
+            _mine.changed = None
+            try:
+                if have is None:
+                    changed = self._insert_absent("settings", list(TABLES["settings"]["columns"]), "key", [row])
+                else:
+                    params: list = []
+                    sets = []
+                    for c in ("value", "updated_by", "updated_at", "version"):
+                        params.append(self._enc(TABLES["settings"]["columns"][c], row[c]))
+                        sets.append(f"{c} = {self._ph(len(params) - 1)}")
+                    changed = self._write(f"UPDATE {self._table('settings')} SET {', '.join(sets)}" + self._where("settings", {"key": key, "version": version}, params), params)
+            except WriteConflict:
+                changed = 0
+            except Exception as exc:
+                if not _reply_lost(exc):
+                    raise
+                changed = None
+            self._touched("settings")
+            if changed is None:         # not told, or the reply was lost: the row itself says who wrote last
+                changed = int(self.select("settings", {"key": key}, limit=1) == [{**row, "value": json.loads(json.dumps(row["value"], default=str))}])
+            if changed:
+                return row["value"]
+            time.sleep(random.random() * 0.02 * (attempt + 1))
+        raise WriteConflict(f"setting {key} kept changing while it was being written")
+
     def upsert(self, table: str, row: dict) -> None:
         key = TABLES[table]["key"]
         if self.get(table, row[key]) is None:
@@ -358,6 +474,7 @@ class SqliteStore(Store):
             _mine.n = getattr(_mine, "n", 0) + 1
             cur = self._db.execute(sql, params)
             rows = [dict(r) for r in cur.fetchall()] if cur.description else []
+            _mine.changed = cur.rowcount if cur.rowcount >= 0 else None
             self._db.commit()
             return rows
 
@@ -488,6 +605,13 @@ class DatabricksStore(Store):
             out.append(name)
         return out
 
+    def _protect(self, table: str) -> bool:
+        rows = self._run(f"SHOW TBLPROPERTIES {self._table(table)}", [])
+        if any(r.get("key") == "delta.appendOnly" and str(r.get("value")).lower() == "true" for r in rows):
+            return False
+        self._run(f"ALTER TABLE {self._table(table)} SET TBLPROPERTIES ('delta.appendOnly' = 'true')", [])
+        return True
+
     def _typed(self, table: str, names: list[str], row: dict, params: list) -> str:
         from board.schema import DELTA_TYPES
         cols, parts = TABLES[table]["columns"], []
@@ -505,10 +629,10 @@ class DatabricksStore(Store):
                   + (f"WHEN MATCHED THEN UPDATE SET {sets} " if sets else "")
                   + f"WHEN NOT MATCHED THEN INSERT ({', '.join(names)}) VALUES ({', '.join('s.' + c for c in names)})", params)
 
-    def _insert_absent(self, table, names, key, rows) -> None:
+    def _insert_absent(self, table, names, key, rows) -> int | None:
         params: list = []
         picked = " UNION ALL ".join(self._typed(table, names, r, params) for r in rows)
-        self._run(f"MERGE INTO {self._table(table)} t USING ({picked}) s ON t.{key} = s.{key} "
+        return self._write(f"MERGE INTO {self._table(table)} t USING ({picked}) s ON t.{key} = s.{key} "
                   f"WHEN NOT MATCHED THEN INSERT ({', '.join(names)}) VALUES ({', '.join('s.' + c for c in names)})", params)
 
     def upsert(self, table: str, row: dict) -> None:

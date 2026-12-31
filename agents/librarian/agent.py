@@ -30,7 +30,7 @@ def run(store, cfg, platform=None) -> dict:
     patterns = sorted(groups.values(), key=lambda g: -g["cases"])
     for g in patterns:
         g["signatures"] = sorted(set(g["signatures"]))[:12]
-    store.upsert("settings", {"key": "memory.patterns", "value": patterns, "updated_by": NAME, "updated_at": util.iso()})
+    store.update_setting("memory.patterns", lambda _: patterns, NAME)
 
     # The morning digest, by owner. Counts only.
     since = util.ago(hours=24)
@@ -50,6 +50,6 @@ def run(store, cfg, platform=None) -> dict:
     waiting = store.count("fixes", {"state": "awaiting_approval"})
     out = {"date": util.iso()[:10], "owners": sorted(digest.values(), key=lambda d: -d["open"]), "patterns": len(patterns),
            "retired": retired, "awaiting_approval": waiting}
-    store.upsert("settings", {"key": "digest.latest", "value": out, "updated_by": NAME, "updated_at": util.iso()})
+    store.update_setting("digest.latest", lambda _: out, NAME)
     activity(store, NAME, "librarian.run", "", {"patterns": len(patterns), "retired": retired, "owners": len(digest)})
     return out

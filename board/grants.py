@@ -7,6 +7,9 @@ from __future__ import annotations
 
 from board.schema import ANALYTICS, RESTRICTED, TABLES
 
+# Restricted tables the app reads and writes, named one by one: a new one is a decision made here, never a side effect.
+APP_RESTRICTED = ("activity_log", "benchmark", "deliberations", "eval_set", "findings", "recalls", "reruns", "spans", "staff_notes")
+
 
 def statements(cfg) -> list[str]:
     cat, schemas, ids = cfg.get("catalog"), cfg.get("schemas"), cfg.get("identities") or {}
@@ -32,13 +35,18 @@ def statements(cfg) -> list[str]:
         # raw questions and answers (`turns`): a reviewer reads those with their own rights, and nobody else does.
         out.append(f"-- {app} is the app's own service principal. Databricks creates it with the app: take its id from the app's page.")
         out += use(app) + [f"GRANT SELECT, MODIFY ON SCHEMA {a} TO {q(app)}"]
-        for t in sorted(n for n, spec in TABLES.items() if spec["tier"] == RESTRICTED and n != "turns"):
+        for t in APP_RESTRICTED:
             out.append(f"GRANT SELECT, MODIFY ON TABLE {r}.`{t}` TO {q(app)}")
     if verifier:  # read certified sources only: granted per source by the deploying account, never here
         out.append(f"-- {verifier}: grant SELECT on certified sources only. No MODIFY anywhere. No connectors.")
+    seal = ids.get("seal")
+    if seal:  # signs summaries of the log: it can add a seal and can never write the log it vouches for
+        out += [f"-- {seal}: seals the log. Others hold MODIFY on the schema `seals` is in, so what makes a seal count is its signature, not its row.",
+                *use(seal), f"GRANT SELECT ON TABLE {r}.`activity_log` TO {q(seal)}", f"GRANT SELECT, MODIFY ON TABLE {a}.`seals` TO {q(seal)}"]
     for t in cfg.get("identities.test") or []:
         out.append(f"-- {t['name']}: read-only test identity that must NOT hold access to {', '.join(t.get('lacks', []))}")
     for group in cfg.get("roles.reviewers") or []:   # named reviewers see restricted evidence
         out += [f"GRANT USE SCHEMA ON SCHEMA {r} TO {q(group)}", f"GRANT SELECT ON SCHEMA {r} TO {q(group)}"]
-    out.append(f"-- Append-only: {r}.`activity_log` is created with delta.appendOnly = true ({len(TABLES)} tables in all).")
+    fixed = ", ".join(f"`{t}`" for t, spec in sorted(TABLES.items()) if spec.get("append_only"))
+    out.append(f"-- Append-only: {fixed} are created with delta.appendOnly = true ({len(TABLES)} tables in all).")
     return out

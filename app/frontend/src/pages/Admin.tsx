@@ -129,7 +129,7 @@ function Modes() {
 const FLAG: Record<string, string> = { reruns: "Hunter, Diagnoser experiments and proof reruns", outbound: "Anything that leaves Arbiter: handoffs, replies, notices", auto_mode: "Auto approval, for fix types set to auto", genie_one_tracing: "Read the Genie One trace table",
   genie_agents_tracing: "SQL-level evidence when Genie One delegates", genie_one_mcp: "The route used for reruns", genie_code_task: "The independent checker (needs the manual setup step)", metric_view_verifier: "Certified metric view as a second route for the Verifier",
   ontology_mcp: "Draft pages into Ontology Manager's review queue", hosted_models: "Databricks-hosted model endpoints only", managed_memory: "Managed memory; otherwise patterns stay in a governed table", unity_gateway: "Route model calls through the gateway",
-  statistical_layer: "Team-level statistical layer; needs rating volume", audit_logs: "Read audit events for impact" };
+  sql_parser: "Read the SQL Genie ran with a real parser. Off: every statement counts as unreadable", audit_logs: "Read audit events for impact" };
 function Flags() {
   const toast = useToast();
   const { data, error, reload } = useApi("/admin/features");

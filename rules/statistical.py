@@ -2,7 +2,7 @@
 
 A two-class model of the kind used for crowdsourced labels (Dawid and Skene).
 Raters are teams, never people. UNTESTED on real data, and it needs volume:
-it is off until `features.statistical_layer` is on.
+nothing calls it yet.
 """
 from __future__ import annotations
 

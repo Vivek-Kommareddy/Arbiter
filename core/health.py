@@ -136,5 +136,5 @@ def check(store, cfg) -> dict:
             approvals.alert(store, "service_target", f"Service target missed: {t['name']} is {t['actual']} against a target of {t['target']} {t['unit']}.", "")
             told[t["name"]] = today
     if breached:
-        store.upsert("settings", {"key": "health.alerted", "value": told, "updated_by": "health", "updated_at": util.iso()})
+        store.update_setting("health.alerted", lambda _: told, "health")
     return {"breached": [t["name"] for t in breached], "queue": snap["queue"], "latency": snap["latency"]}
