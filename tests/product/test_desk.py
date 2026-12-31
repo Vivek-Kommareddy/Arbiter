@@ -27,7 +27,7 @@ def _queue(s, rng, n):
               "title": "t", "target": "x", "created_at": rng.choice(times), "cause": None, "proof": rng.choice([None, {"status": "passed"}, {"status": "failed"}])} for i in range(n)]
     s.insert("cases", cases)
     if fixes:
-        s.insert("fixes", fixes)
+        s.insert("fixes", rng.sample(fixes, len(fixes)))        # the store hands ties back in no order one may lean on
     return {c["case_id"]: c for c in cases}, fixes
 
 
@@ -133,6 +133,7 @@ def api():
     s.insert("turns_redacted", [{"turn_id": f"t{i}_{k}", "time": util.iso(), "person_hash": f"p_{k}", "team": "a", "question": "What was it?", "answer": "5."} for i in range(6) for k in range(6)])      # enough people that nothing is withheld
     s.insert("verdicts", [{"verdict_id": f"v{i}", "case_id": f"c{i}", "verdict": "data_wrong", "confidence": 0.9, "superseded": False, "created_at": util.iso()} for i in range(6)])
     s.insert("fixes", [{"fix_id": f"f{i}", "case_id": f"c{i}", "type": "data_incident" if i < 5 else "recall_notice", "state": "awaiting_approval", "draft": f"Table {i}.", "title": "t", "target": "owner", "created_at": util.iso()} for i in range(6)])
+    s.insert("fixes", {"fix_id": "f6", "case_id": "c5", "type": "recall_notice", "state": "awaiting_approval", "draft": "Table 6.", "title": "t", "target": "owner", "created_at": util.iso()})
     a = Api(s)
     from app.backend import guard
     guard.RATES.buckets.clear()
@@ -151,13 +152,13 @@ def test_a_group_is_decided_with_one_row_each(api):
     rows = api.store.select("approvals")
     assert Counter(r["fix_id"] for r in rows) == {"f0": 1, "f1": 1, "f2": 1} and {r["approver"] for r in rows} == {APP}
     assert all(r["digest"] == approvals.digest(api.store.get("fixes", r["fix_id"])) and r["opened"][0].startswith("group:") for r in rows)
-    assert {f["fix_id"] for f in api.store.select("fixes", {"state": "awaiting_approval"})} == {"f3", "f4", "f5"}
+    assert {f["fix_id"] for f in api.store.select("fixes", {"state": "awaiting_approval"})} == {"f3", "f4", "f5", "f6"}
 
 
-@pytest.mark.parametrize("ids", [("f0", "f5"), ("f0",), ("f0", "f0"), ("f0", "missing"), ("f5", "f5")])
+@pytest.mark.parametrize("ids", [("f0", "f5"), ("f0",), ("f0", "f0"), ("f0", "missing"), ("f5", "f6")])
 def test_what_is_not_alike_is_never_decided_together(api, ids):
     assert api("POST", "/desk/decide-group", "approver", APP, _pick(api, *ids)).status_code == 400
-    assert api.store.select("approvals") == [] and api.store.count("fixes", {"state": "awaiting_approval"}) == 6
+    assert api.store.select("approvals") == [] and api.store.count("fixes", {"state": "awaiting_approval"}) == 7
 
 
 def test_a_draft_that_changed_is_refused_and_the_rest_goes_on(api):
@@ -178,6 +179,19 @@ def test_who_is_looking_changes_what_may_be_done_and_nothing_else(api):
     assert api.store.count("activity_log") == log           # looking leaves no exception in the record
     assert api("GET", "/desk/items/none", "approver", APP).status_code == 404
     assert api("GET", "/desk/items?list=all", "approver", APP).status_code == 400
+
+
+@pytest.mark.parametrize("two", [True, False])
+def test_looking_at_ones_own_complaint_writes_no_exception(two, monkeypatch):
+    """With two people needed it says why not. With that switched off it may be decided, and only deciding is recorded as an exception."""
+    from core import duties, privacy
+    s = stores.empty()
+    _queue(s, random.Random(1), 4)
+    f = s.get("fixes", "f00001")
+    s.insert("turns_redacted", {"turn_id": s.get("cases", f["case_id"])["turn_id"], "person_hash": privacy.hash_person(APP, CFG), "time": util.iso()})
+    monkeypatch.setattr(duties, "two_person", lambda cfg: two)
+    one = desk.item(s, s, CFG, USER, "f00001")
+    assert one["may_decide"] is (not two) and (one["why_not"] is None) is (not two) and s.count("activity_log") == 0
 
 
 def test_assigning_and_delegating_move_work_and_no_right(api):
