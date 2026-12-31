@@ -229,10 +229,56 @@ def test_an_outage_reaches_the_caller_and_a_right_answer_needs_no_cause(store, c
     assert values(ran(Diagnoser(), scene(store, cfg, None, 5.0)), "skipped") == [{"reason": "not_applicable"}]
 
 
-def test_with_no_certified_query_the_statement_alone_still_names_what_it_proves(store, cfg):
-    """The certified source is not on the platform's list: nothing can be recomputed, and the cap is not touched."""
-    found = ran(Diagnoser(), scene(store, cfg, STATEMENTS["gross"][0], 5.0, [wrong(5.0)], versions={}))
-    assert causes(found) == {("wrong_metric_definition", "experiment")}
+def test_a_difference_whose_effect_nobody_could_work_out_is_no_experiment(store, cfg):
+    """The certified source is not on the platform's list, or the money for today is spent. The statement shows the difference; that it made the answer wrong is not shown, and a person looks."""
+    approve(store, *ALL)
+    both = STATEMENTS["the month before"][0].replace("'north'", "'south'")
+    for sql, told in ((STATEMENTS["gross"][0], {"wrong_metric_definition"}), (STATEMENTS["as certified"][0] + " AND o.currency = 'EUR'", {"wrong_filter"}), (both, {"wrong_time_window", "wrong_filter"}),
+                      (STATEMENTS["the month before"][0].replace(T, OLD), {"wrong_time_window", "wrong_source"})):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, sql, 5.0, [wrong(5.0)], versions={}))
+        assert causes(found) == {(c, "elimination" if len(told) == 1 else "coincidence") for c in told}, sql
+        assert max(confidence(found).values()) < 0.7 and values(found, "could_not_check") == [{"what": "route", "reason": "no_access"}], sql
+        assert {v["outcome"] for v in values(found, "experiment") if v["name"] == "sql_forensics"} == {"inconclusive"}
+
+
+def test_an_extra_condition_that_keeps_every_row_is_no_cause_once_it_can_be_tested(store, cfg):
+    approve(store, *ALL)
+    data = [{**r, "currency": "EUR"} for r in rows()]
+    found = ran(Diagnoser(), scene(store, cfg, STATEMENTS["as certified"][0] + " AND o.currency = 'EUR'", 5.0, [wrong(5.0)], versions={T: [(AT.replace(month=1), "data_load", data)]}))
+    assert not causes(found) and not values(found, "could_not_check")
+
+
+def test_the_checker_stands_in_for_a_figure_that_cannot_be_asked_for(store, cfg):
+    """It answers questions: the figure of June, or of gross sales. The answer is that figure, so the difference is what made it."""
+    checker = {"What was net sales in June for north?": 7.0, "What was gross sales last month for north?": 9.0}.get
+    others = {"What was net sales in June for north?": CertifiedRoute(T, "net", "sum", JUNE, {"status": "paid", "region": "north"}, "north", OWN),
+              "What was gross sales last month for north?": CertifiedRoute(T, "gross", "sum", JULY, {"status": "paid", "region": "north"}, "north", OWN)}
+    june = STATEMENTS["the month before"][0]
+    for sql, told, named in ((june, 7.0, {("wrong_time_window", "experiment")}), (STATEMENTS["gross"][0], 9.0, {("wrong_metric_definition", "experiment")}),
+                             (june.replace(T, OLD), 7.0, {("wrong_time_window", "experiment")}),                        # the copy holds the same rows: June alone explains the answer
+                             (june, 100.0, set()), (june.replace("-06-01", "-06-02"), 7.0, {("wrong_time_window", "elimination")})):      # the same figure in both months; a period nobody has a question for
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told, 100.0)], versions={}, others=others, checker=checker if told < 100 else lambda q: 100.0, turn={"cited_assets": [T]}))
+        assert causes(found) == named, (sql, told)
+        assert all((c >= 0.85) is (b == "experiment") for v, b in named for c in [confidence(found)[v]])
+
+
+def test_a_condition_with_no_closed_form_is_tested_by_leaving_it_out(store, cfg):
+    """"More than 150" is not in the closed form. Everything else as the statement has it: the answer itself, or another figure?"""
+    approve(store, *ALL)
+    like = " AND o.net > 150"
+    june = total(rows(), spec(window=JUNE))
+    for sql, told, named in ((STATEMENTS["as certified"][0] + like, 5.0, {"wrong_filter"}), (STATEMENTS["the month before"][0] + like, june, {"wrong_time_window"})):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told)]))
+        assert {c for c, b in causes(found) if b == "experiment"} == named, sql
+
+
+def test_another_agent_whose_answer_the_certified_source_gives_as_well_is_no_cause(store, cfg):
+    told = total(rows(), spec(window=JUNE))
+    found = ran(Diagnoser(), scene(store, cfg, STATEMENTS["the month before"][0], told, [wrong(told)], turn={"agent": "agent:desk"}))
+    assert causes(found) == {("wrong_time_window", "experiment")}
 
 
 def test_a_dear_platform_is_not_asked_beyond_the_budget(store, cfg):

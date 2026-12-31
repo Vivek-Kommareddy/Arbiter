@@ -2,12 +2,14 @@
 
 A cause is named when two things hold: the statement is proven to depart from the certified route, and that departure moves
 the figure. The first comes from reading the statement (core/sqldiff.py). The second comes from asking the certified source
-for the figure with and without the departure. Every cause that passes is posted, not only the first.
+for the figure with and without the departure, or the checker where Arbiter cannot build that query itself. Every cause that
+passes is posted, not only the first. A departure whose effect nobody could work out is posted too, and never as an experiment.
 
 What it says about its own ground matters as much as the name:
 - `experiment`: something was changed and the figure, or the answer, changed with it.
-- `coincidence`: the answer happens to equal another period's or another metric's figure, and nothing showed that it is one.
-- `elimination`: nothing else was left.
+- `coincidence`: two things are there together and nothing showed that one makes the other: an answer that equals another
+  period's figure, or several departures beside a wrong answer.
+- `elimination`: nothing else was left, such as the only departure of a statement whose figure could not be asked for.
 Only the first may close a case. When part of the gap stays without a name, that is posted as well (`no_context_cause`, with
 what was seen), and the causes beside it are held below the review threshold: half a story does not close a case either.
 
@@ -28,7 +30,7 @@ from board.findings import Finding
 from board.schema import active_sub_causes
 from core import controls, privacy, sqldiff, stats, util
 
-BUDGET = 1.2                           # what the recomputed figures of one case may cost
+BUDGET, MATCHES = 1.2, 8               # what the recomputed figures of one case may cost; how many other questions are looked through for one that fits
 SURE, REPEATED, HALF = 0.88, 0.9, 0.6  # shown by the statement; shown by asking again too; true, and not the whole story
 CAUSE = {"agent": "wrong_agent", "source": "wrong_source", "measure": "wrong_metric_definition", "aggregate": "wrong_aggregation", "window": "wrong_time_window",
          "filter": "wrong_filter", "join": "wrong_join_grain", "unit": "presentation_error"}
@@ -79,6 +81,8 @@ class _Work:
         self.causes: list[Cause] = []
         self.unnamed: list[str] = []            # what was seen and has no name: rows, unclear, or a cause nobody has approved
         self.experiments, self.cost, self.whole = 0, 0.0, True
+        self._told: dict = {}                   # what the checker said about another question
+        self.unshown: set[str] = set()          # clauses that differ, and nobody could work out whether that moves the figure
         self.r = figures.read(ctx)
         self.bench = figures.Bench(ctx, self.r, BUDGET)
         used = self.r.value.tables if self.r.value else []
@@ -93,7 +97,10 @@ class _Work:
         extra += self._again()
         if not self.causes and not self.unnamed:
             self._elsewhere()
-        return [*self.trail, *extra, *self._posted(), *figures.gaps(ctx)]
+        gaps = figures.gaps(ctx)
+        if self.unshown and not any(g.value["what"] == "route" for g in gaps):
+            gaps.append(Finding("", "could_not_check", {"what": "route", "reason": self.bench.why or "malformed"}, self.ev, 0.9))
+        return [*self.trail, *extra, *self._posted(), *gaps]
 
     def _posted(self) -> list[Finding]:
         active, out = active_sub_causes(self.ctx.store), []
@@ -137,22 +144,30 @@ class _Work:
         other = {p.part for p in r.parts if p.outcome == "different"} - set(figures.CLAUSES) if r.quality == "exact" else set()
         certified = bench.value(bench.mix())
         elsewhere = bool({"source", "agent"} & (set(differ) | other))
+        changed = r.changed()
         rebuilt = bench.value({**r.used, "source": r.certified.get("source")}) if r.used else None
+        if rebuilt is None and r.used and None not in [r.used.get(c) for c in (*figures.CLAUSES[1:], "rows") if c in r.used]:
+            rebuilt = self._checked(changed)
         target = self.verified if self.verified is not None else certified
         # What the statement gives on the certified source, against what the person was told. None: another table, or not in the closed form.
-        explained = None if rebuilt is None or elsewhere else figures.same(rebuilt, self.answer, self.tol)
-        changed = r.changed()
+        explained = None if rebuilt is None else figures.same(rebuilt, self.answer, self.tol) or (None if elsewhere else False)
         if explained:       # the certified source gives the same answer when it is read the way the statement reads it: what it does otherwise is known
             differ = [c for c in figures.CLAUSES if c in differ or c in changed]
-        moved = [c for c in differ if self._moves(c, changed, certified)]
+        effect = {c: self._moves(c, changed) for c in differ}
+        moved = [c for c in differ if effect[c] is not False]
         both = {"measure", "aggregate"}         # a count of rows and a count of a key: either half put right alone may change nothing
-        if both <= set(differ) and not both & set(moved) and self._moves(both, changed, certified):
+        if both <= set(differ) and not both & set(moved) and self._moves(both, changed) is not False:
             moved = [c for c in differ if c in moved or c in both]
-        self.trail.append(trial("sql_forensics", "supports" if moved or other else "refutes" if r.quality == "exact" and not r.open() else "inconclusive",
+        if "agent" in other and self._moves("source", changed) is False:
+            other -= {"agent"}                  # another agent, and the certified source read the same way gives the same answer
+        # Another agent and another grain are undone with the rest: the certified source, read with what else the statement changed.
+        effect |= {c: self._moves("source", changed) for c in other & {"agent", "grain"}}
+        self.unshown = {c for c in (*moved, *(other & {"agent", "grain"})) if effect[c] is None}
+        self.trail.append(trial("sql_forensics", "supports" if set(moved) - self.unshown or other - self.unshown else "inconclusive" if self.unshown else "refutes" if r.quality == "exact" and not r.open() else "inconclusive",
                                 CAUSE.get(moved[0], "") if moved else "", self._found(parts, moved), self.ev))
         for c in differ:
             if rebuilt is not None:
-                self.trail.append(trial("clause_repair", "supports" if c in moved else "refutes", CAUSE[c], c, self.ev, value=bench.value(bench.mix([x for x in changed if x != c])), compared_with=target))
+                self.trail.append(trial("clause_repair", "inconclusive" if effect[c] is None else "supports" if c in moved else "refutes", CAUSE[c], c, self.ev, value=bench.value(bench.mix([x for x in changed if x != c])), compared_with=target))
         self._name(moved, parts, "agent" in other, asked_first)
         self._no_page(asked_first, changed)
         self._scale(rebuilt, elsewhere)
@@ -160,6 +175,7 @@ class _Work:
             self.unnamed.append("rows")
         if "grain" in other and "join" not in moved:
             self.causes.append(Cause("wrong_join_grain", self.target))
+        self._own_up({CAUSE[c] for c in self.unshown if c in CAUSE} | ({"wrong_join_grain"} if "grain" in self.unshown else set()), len(moved) + len(other) > 1 or bool(r.open()))
         if explained or any(c.sub == "presentation_error" for c in self.causes):
             return
         # Something is left: a clause nobody could read, or a figure the clauses do not account for.
@@ -171,18 +187,59 @@ class _Work:
         if explained is False and not other & {"rows"}:
             self.whole = False
 
-    def _moves(self, clause: str | set, changed: list[str], certified: float | None) -> bool:
+    def _own_up(self, subs: set[str], several: bool) -> None:
+        """A difference whose effect nobody could work out: with nothing beside it, it is what is left. Beside another, it is only there."""
+        for c in self.causes:
+            if c.sub in subs and c.basis == "experiment":
+                c.basis, c.confidence, self.whole = "coincidence" if several else "elimination", HALF, False
+
+    def _value(self, changed) -> float | None:
+        """The certified figure with these clauses as the statement has them, and with them any the certified route does not say."""
+        silent = {c for c in figures.CLAUSES if self.r.certified.get(c) is None}
+        v = self.bench.value(self.bench.mix(sorted({*changed, *silent}, key=figures.CLAUSES.index)))
+        return self._checked(changed) if v is None else v
+
+    def _checked(self, changed) -> float | None:
+        """The same figure from the checker, for a query Arbiter cannot build or may not run: a rate, a source that is not on its
+        list. The checker answers questions, so it knows the certified figure and those of other periods and other metrics."""
+        changed, r, ctx = set(changed), self.r, self.ctx
+        if not changed:
+            return self.verified
+        if changed == {"window"}:
+            kind, fits = "time_window", lambda near: near.window == r.used["window"]
+        elif changed <= {"measure", "aggregate"}:
+            want = {c: r.used[c] if c in changed else r.certified.get(c) for c in ("measure", "aggregate")}
+            kind, fits = "neighbor_metric", lambda near: near.measure and near.measure.lower() == str(want["measure"]).lower() and near.aggregate == want["aggregate"]
+        else:
+            return None
+        if not (ctx.cfg.sim or ctx.cfg.flag("genie_code_task") or ctx.cfg.flag("metric_view_verifier")):
+            return None
+        for v in [v for v in ctx.context().variants if v.kind == kind][:MATCHES]:
+            if v.question not in self._told:
+                near = ctx.platform.certified_route(v.question, ctx.turn.get("time"))
+                if near is None or not fits(near):
+                    continue
+                self._told[v.question] = got = ctx.platform.verify(v.question, ctx.turn["time"])
+                self.experiments, self.cost = self.experiments + 1, self.cost + got.cost
+            elif not fits(ctx.platform.certified_route(v.question, ctx.turn.get("time"))):
+                continue
+            return self._told[v.question].value
+        return None
+
+    def _moves(self, clause: str | set, changed: list[str]) -> bool | None:
         """Does the figure change when this clause alone is put right, or alone is put wrong? A difference that moves nothing is
-        no cause. Not known counts as yes: the statement itself has shown the difference."""
-        if clause == "source":      # the other clauses as the statement has them, on the certified source: the answer itself?
-            v = self.bench.value(self.bench.mix(changed))
-            return v is None or not figures.same(v, self.answer, self.tol)
+        no cause. None: the figures it takes could not be had."""
         mine = {clause} if isinstance(clause, str) else clause
-        every, without = self.bench.value(self.bench.mix(changed)), self.bench.value(self.bench.mix([c for c in changed if c not in mine]))
-        if every is None or without is None or not mine <= set(changed) or not figures.same(every, without, self.tol):
+        if clause == "source" or not mine <= set(changed):      # not something the certified source can be asked to repeat. Everything else as the statement has it: the answer itself?
+            v = self._value(changed)
+            return None if v is None else not figures.same(v, self.answer, self.tol)
+        every, without = self._value(changed), self._value([c for c in changed if c not in mine])
+        if every is None or without is None:
+            return None
+        if not figures.same(every, without, self.tol):
             return True
-        alone = self.bench.value(self.bench.mix(sorted(mine)))
-        return alone is None or certified is None or not figures.same(alone, certified, self.tol)
+        alone, plain = self._value(mine), self._value([])
+        return None if alone is None or plain is None else not figures.same(alone, plain, self.tol)
 
     def _found(self, parts: dict, moved: list[str]) -> str:
         p = parts.get(moved[0]) if moved else None
@@ -267,7 +324,7 @@ class _Work:
             hit = [c for c in self.causes if c.sub in subs]
             self.causes = [c for c in self.causes if c.sub not in subs]
             if hit or not self.causes:
-                self.causes.append(Cause("lost_context", self.target, hit[0].experiment if hit else "sql_forensics", derived="none"))
+                self.causes.append(Cause("lost_context", self.target, hit[0].experiment, hit[0].basis, "none", hit[0].confidence) if hit else Cause("lost_context", self.target, derived="none"))
             return
         spoke = any(f["claim"] not in ("skipped", "could_not_check") for f in ctx.findings(agent="context_keeper"))
         turn, talk = ctx.turn, ("conversation_id", "person_hash", "time")
@@ -320,7 +377,7 @@ class _Work:
             if mine is None and not any(c.sub == "wrong_agent" for c in self.causes):
                 self.causes.append(mine := Cause(sub(got.named), got.named))
             if mine:
-                mine.asset, mine.experiment, mine.derived, mine.confidence = got.named, "access_removed", "none", REPEATED
+                mine.asset, mine.experiment, mine.basis, mine.derived, mine.confidence = got.named, "access_removed", "experiment", "none", REPEATED
         return out
 
     def _suspects(self) -> list[str]:

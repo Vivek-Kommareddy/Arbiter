@@ -22,6 +22,7 @@ from core.platform import CertifiedRoute, Interval, RecomputeSpec
 SILENT = ("not_stated", "not_known", "segment_column_not_stated")      # why a comparison could not be made: the certified route does not say
 CLAUSES = ("source", "measure", "aggregate", "window", "filter", "join")      # as `minimal_repair` and `gap_part` name them
 FIRST, LAST = date(1900, 1, 1), date(9999, 12, 31)      # an open side of a period: every row there is
+WHY = {"no_route": "not_configured", "not_cleared": "no_access"}      # any other reason: the query does not fit
 GAPS = {f: tuple(kind[5:].split("|")) for f, kind in CLAIMS["could_not_check"].items()}
 _NAME = re.compile(r"(agent:)?[A-Za-z0-9_$\-]+(\.[A-Za-z0-9_$\-]+){0,3}")
 AGGREGATES = ("sum", "avg", "min", "max", "count", "count_distinct")
@@ -244,6 +245,7 @@ class Bench:
         self.ctx, self.r, self.budget = ctx, reading, budget
         self.cost, self.asked, self._kept = 0.0, 0, {}
         self.refused = False                    # the platform cannot run this query at all: not a source it may read, or not a form it has
+        self.why: str | None = None             # why the last figure that could not be had was not, as `could_not_check` says it
         self.none = set()                       # queries that were run and gave no number: there was no row for them
 
     def spec(self, clauses: dict) -> RecomputeSpec | None:
@@ -260,6 +262,7 @@ class Bench:
         """The figure of this mix, now or on the table as it stood at a time. None: not in the closed form, refused, or out of budget."""
         spec = self.spec(clauses)
         if spec is None:
+            self.why = "malformed"
             return None
         key = (repr(spec), version_at)
         if key not in self._kept:
@@ -269,8 +272,9 @@ class Bench:
             self.cost, self.asked = round(self.cost + (v.cost or 0.0), 4), self.asked + 1
             self.refused = self.refused or v.value is None and v.reason in ("no_route", "not_cleared")
             self._kept[key] = v.value
-            if v.value is None and v.reason == "no_number":
-                self.none.add(key)
+            if v.value is None:
+                self.why = WHY.get(v.reason, "malformed")
+                self.none |= {key} if v.reason == "no_number" else set()
         return self._kept[key]
 
     def empty(self, clauses: dict, version_at: str | None = None) -> bool | None:
