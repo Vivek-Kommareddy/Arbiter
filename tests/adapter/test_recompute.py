@@ -31,7 +31,7 @@ def only_one_select(sql: str, params: list, tables: set) -> None:
 
 
 def test_no_hostile_name_or_shape_is_ever_built():
-    """Each hostile word in each of the nine places that take a name: 330-odd different specs, none builds a statement."""
+    """Each hostile word in each place that takes a name: about 350 requests (36 words, 10 places), none builds a statement."""
     tried = 0
     good = dict(source=ORDERS, measure="amount", aggregate="sum")
     for h in NAMES:
