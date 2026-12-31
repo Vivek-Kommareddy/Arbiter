@@ -72,12 +72,12 @@ def copy_of(path) -> Faulty:
 @contextmanager
 def clock():
     """Simulated time, put back afterwards. Waiting for the store costs none."""
-    before, pause = util._CLOCK_OFFSET, queue._pause
-    queue._pause = lambda s: None
+    before, pause, advance = util._CLOCK_OFFSET, queue._pause, util.advance
+    queue._pause = util.advance = lambda s: None        # simulated work takes no time of its own here, and is never "past the present"
     try:
         yield
     finally:
-        util._CLOCK_OFFSET, queue._pause = before, pause
+        util._CLOCK_OFFSET, queue._pause, util.advance = before, pause, advance
         breaker.forget()
 
 
@@ -132,11 +132,15 @@ def people(store, platform, tries: list) -> None:
         store.down = False
     for f in store.select("fixes", {"state": "awaiting_approval"}):
         attempt(approvals.decide, store, BASE, platform, f["fix_id"], "approver@example.invalid", "approved", "Proof reviewed and the draft is correct.")
-    for f in store.select("fixes", {"state": "failed", "handoff_ref": "interrupted"}):      # a person looks at the target, then settles it
-        if f["fix_id"] not in platform.delivered:
-            attempt(approvals.retry_handoff, store, BASE, platform, f["fix_id"], "approver@example.invalid")
-        else:
+    doubt = store.select("fixes", {"state": "failed", "handoff_ref": "interrupted"}) + store.select("fixes", {"state": "check_at_target"})
+    for f in doubt:             # a person looks at the target, then says what is there
+        there = f["fix_id"] in platform.delivered
+        if hasattr(approvals, "at_target"):
+            attempt(approvals.at_target, store, BASE, platform, f["fix_id"], "approver@example.invalid", there, "Looked at the target and checked it.")
+        elif there:
             attempt(store.update, "fixes", {"fix_id": f["fix_id"]}, {"state": "watching" if f["type"] in approvals.PROVABLE else "handed_off", "handed_off_at": util.iso()})
+        else:
+            attempt(store.update, "fixes", {"fix_id": f["fix_id"]}, {"state": "approved", "handoff_ref": None, "undo": {**(f["undo"] or {}), "handoff_tries": 0, "sending_since": None}})
     for c in store.select("cases", {"state": "review"}):
         attempt(pipeline.review, store, BASE, platform, c["case_id"], "reviewer@example.invalid", "confirmed", "Reviewed and the verdict is right.")
     for w in store.select("work", {"state": "dead"}):

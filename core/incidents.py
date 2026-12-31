@@ -31,7 +31,7 @@ import hashlib
 import re
 from datetime import timedelta
 
-from core import approvals, controls, util
+from core import approvals, breaker, controls, util
 from core.log import activity, setting
 
 LOOKBACK_DAYS = 30              # resolved incidents older than this drop off the list
@@ -44,13 +44,13 @@ SEVERITIES = ("critical", "major", "minor")
 STATUSES = ("open", "acknowledged", "resolved")
 
 SEVERITY_RULES = {
-    "critical": "Arbiter as a whole is stopped or blind: the stop switch or safe mode is on, intake is not reading, "
+    "critical": "Arbiter as a whole is stopped or blind: the stop switch or safe mode is on, a backup was put back and not yet checked, intake is not reading, "
                 f"or {MANY} or more cases or fixes are stuck for the same reason at once, or failed within one hour of each other (an outage, not one bad case).",
     "major": "Specific work has failed and will not recover by itself: a case set aside after every retry, a fix that could not be sent "
              "or whose send was interrupted, an agent suspended, the nightly evaluation worse than its reference, a service target missed, "
-             "a planted case missed or the overturn rate over its threshold.",
+             "records that disagree and cannot be repaired, a planted case missed or the overturn rate over its threshold.",
     "minor": "Arbiter has already put itself in a safe state or the signal is informational: an auto mode returned to manual, a send "
-             "waiting for the next worker run, traffic above the design rate, a drop in trust, any other alert nobody has read yet.",
+             "waiting for the next worker run, a service that does not answer (cases wait for it and lose nothing), traffic above the design rate, a drop in trust, any other alert nobody has read yet.",
 }
 
 # What can be done from the incident. `calls` names the existing function the app calls; `roles` is the role that
@@ -111,6 +111,21 @@ RUNBOOK: dict[str, dict] = {
         "New labels that disagree with the rules mean people are overturning a kind of verdict: that is the signal.",
         "If one rule is behind it, put it under standing review or change rules/challenger.yaml and compare.",
         "Do not relax the reference. It moves only when a better run is accepted."]},
+    "dependency_down": {"section": "Something Arbiter depends on is down", "steps": [
+        "Nothing has to be done in Arbiter. Cases that need this service wait, keep all their attempts and go on by themselves when it answers.",
+        "Look at the service itself: its status page, its quota, the warehouse or the endpoint in your workspace.",
+        "System health shows how many cases wait and when the next test call is made (at most 15 minutes apart).",
+        "If a case waits longer than 12 hours System health reports a missed target. Tell the people whose cases wait."]},
+    "invariant_broken": {"section": "The records do not agree", "steps": [
+        "The hourly check found rows that contradict each other and that it could not put right by itself. The alert names the rule.",
+        "A send that is undecided: look at the target, then settle the fix on the approval desk.",
+        "Anything else: open the case named in the alert. If its page looks right, run the reconcile job once; it checks again.",
+        "If it comes back, report it with the error reference from the job log. It is a bug."]},
+    "recovery": {"section": "Put a backup back", "steps": [
+        "Arbiter is stopped on purpose: its tables are older than the world.",
+        "Fixes marked check at target may already have been delivered. Look at each target, then settle each fix on the approval desk.",
+        "Drafts sent after the backup was made are named in the entry. Their cases are drafted again: do not approve what the person already received.",
+        "Then release the stop switch. Intake reads everything since the backup again by itself."]},
     "intake": {"section": "Jobs", "steps": [
         "Check the intake job's last runs in the Jobs screen. Intake is safe to run twice and safe to run again after it failed half-way.",
         "If intake says it read nothing, the reason is in the entry: the tracing flag is off, or no trace table is attached (Admin, Sources).",
@@ -128,11 +143,13 @@ RUNBOOK: dict[str, dict] = {
 }
 
 _ALERT_KINDS = {"work_dead": "set_aside", "handoff_failed": "send_failed", "handoff_interrupted": "send_interrupted", "agent_suspended": "agent_suspended",
-                "safe_mode": "safe_mode", "eval_regression": "eval_regression", "service_target": "service_target", "auto_suspended": "auto_suspended"}
+                "safe_mode": "safe_mode", "eval_regression": "eval_regression", "service_target": "service_target", "auto_suspended": "auto_suspended",
+                "dependency_down": "dependency_down", "invariant_broken": "invariant_broken"}
 _MAJOR_ALERTS = ("planted_missed", "overturn_rate")
 _ACTIONS = ["work.dead", "work.requeued", "work.retry", "work.lease_expired", "fix.handoff_failed", "fix.handoff_interrupted", "fix.handoff_retried",
             "fix.handed_off", "agent.suspended", "agent.reinstated", "stop_switch.on", "stop_switch.off", "eval.run", "intake.skipped",
-            "approval.auto_suspended", "approval.mode_set", "alerts.seen", "job.started"]
+            "approval.auto_suspended", "approval.mode_set", "alerts.seen", "job.started",
+            "breaker.opened", "breaker.closed", "reconcile.repaired", "backup.restored"]
 # Targets that already have an incident of their own: they raise its severity instead of opening a second one.
 _TARGET_SET_ASIDE, _TARGET_INTAKE = "Cases set aside after every retry failed", "Minutes since intake last read the sources"
 _TARGET_PEAK, _TARGET_OLDEST = "Peak responses in one hour, against the design rate", "Oldest case waiting to be worked"
@@ -220,6 +237,14 @@ def _say(a: dict) -> str:
         return f"The {sub} agent was suspended by a person: {d.get('reason') or 'no reason recorded'}"
     if act == "agent.reinstated":
         return f"The {sub} agent was reinstated: {d.get('reason') or 'no reason recorded'}"
+    if act == "breaker.opened":
+        return f"{breaker.DEPENDENCIES.get(sub, _words(sub)).capitalize()} stopped answering after {d.get('failures', '?')} failed calls in a row."
+    if act == "breaker.closed":
+        return f"{breaker.DEPENDENCIES.get(sub, _words(sub)).capitalize()} answers again" + (f" after {d['minutes']} minutes" if d.get("minutes") is not None else "") + f"; {_plural(int(d.get('released') or 0), 'waiting case')} released."
+    if act == "reconcile.repaired":
+        return f"The hourly check repaired {_plural(int(d.get('count') or 0), 'record')}: {_words(sub)}."
+    if act == "backup.restored":
+        return f"The backup made at {d.get('made_at')} was put back. {_plural(len(d.get('check_at_target') or []), 'fix', 'fixes')} to check at the target."
     if act.startswith("guard."):
         tail = "; FRIDAY suspended the agent" if d.get("action") == "suspended" else f"; {_words(d.get('action'))}" if d.get("action") else ""
         return f"Guardrail {_words(act[6:])} on the {d.get('agent') or 'unknown'} agent{tail}."
@@ -294,6 +319,9 @@ def derive(store, cfg, days: int = LOOKBACK_DAYS) -> list[dict]:
     _sends(store, bucket, by_action, alerts, held_note)
     _agents(store, bucket, by_action, alerts)
     _stop_and_safe(store, bucket, by_action, alerts)
+    _dependencies(store, bucket, by_action, alerts)
+    _records(store, bucket, by_action, alerts)
+    _recovery(store, bucket, by_action)
     _evaluation(store, bucket, by_action, alerts)
     _intake(store, cfg, bucket, by_action, since)
     _targets(store, cfg, bucket, alerts)
@@ -537,6 +565,71 @@ def _stop_and_safe(store, bucket, by_action, alerts) -> None:
                   "Arbiter put itself in safe mode: reruns and outbound actions pause, intake continues. It leaves safe mode by itself once every critical check passes again."
         b.severity, b.why = "critical", "reruns and outbound actions are paused"
         b.remedies = [_remedy("run_pulse", None, b.active, "" if b.active else "safe mode is off")]
+
+
+def _dependencies(store, bucket, by_action, alerts) -> None:
+    """One incident per service, however many cases wait for it and however often it comes and goes."""
+    away = breaker.status(store)
+    mine = [a for a in alerts.values() if a["kind"] == "dependency_down"]
+    for dep in sorted(set(away) | {a["subject"] for a in mine}):
+        b, name = bucket("dependency_down", dep), breaker.DEPENDENCIES.get(dep, _words(dep))
+        b.active, b.since = dep in away, (away.get(dep) or {}).get("since")
+        for act in ("breaker.opened", "breaker.closed"):
+            for a in by_action.get(act, []):
+                if a["subject"] == dep:
+                    b.event(a["time"], "activity", a["actor"], a["action"], _say(a), dep, a["activity_id"], signal=act == "breaker.opened", resolve=act == "breaker.closed")
+        for a in mine:
+            if a["subject"] == dep:
+                _alert_event(b, a)
+        waiting = store.select("work", {"state": "queued", "waiting_on": dep}, columns=["subject"]) if b.active else []
+        for w in waiting:
+            b.cases[w["subject"]] = None
+        b.title = f"No answer from {name}" if b.active else f"{name[0].upper()}{name[1:]} did not answer for a while"
+        b.cause = (f"Several calls in a row to {name} got no answer. " + (f"{_plural(len(waiting), 'case waits', 'cases wait')} for it. " if b.active else "") +
+                   "No case is set aside for this and no attempt is used up; the work goes on by itself when the service answers.")
+        b.severity, b.why = "minor", "Arbiter already holds the work that needs this service and tries again by itself"
+
+
+def _records(store, bucket, by_action, alerts) -> None:
+    broken = (setting(store, "reconcile.last", {}) or {}).get("broken") or {}
+    mine = [a for a in alerts.values() if a["kind"] == "invariant_broken"]
+    if not (broken or mine):
+        return
+    b = bucket("invariant_broken")
+    b.active = bool(broken)
+    for a in mine:
+        _alert_event(b, a)
+    for a in by_action.get("reconcile.repaired", []):
+        b.event(a["time"], "activity", a["actor"], a["action"], _say(a), a["subject"], a["activity_id"])
+    if not broken and (last := (setting(store, "reconcile.last", {}) or {}).get("at")):
+        b.resolves.append(last)
+    for subject in {s for subjects in broken.values() for s in subjects if _is_case(s)}:
+        b.cases[subject] = None
+    b.title = f"Records do not agree: {_plural(len(broken), 'rule')} broken" if broken else "Records did not agree and have been put right"
+    b.cause = ("The hourly check could not repair: " + "; ".join(f"{_words(k)} ({len(v)})" for k, v in sorted(broken.items())) + ". " if broken else "") + \
+              "This follows a step that was cut short, or a change made to the tables from outside Arbiter."
+    b.severity, b.why = "major", "a case or a send may be stuck and will not recover by itself"
+
+
+def _recovery(store, bucket, by_action) -> None:
+    now = setting(store, "recovery", {}) or {}
+    past = by_action.get("backup.restored", [])
+    if not (now or past):
+        return
+    b = bucket("recovery")
+    todo = store.select("fixes", {"state": "check_at_target"}, columns=["fix_id", "case_id", "title", "type", "state"]) if now else []
+    b.fixes = {f["fix_id"]: f for f in todo}
+    b.active, b.since = bool(now) and (controls.stopped(store) or bool(todo)), now.get("at")
+    for a in past:
+        b.event(a["time"], "activity", a["actor"], a["action"], _say(a), a["subject"], a["activity_id"], signal=True)
+    for a in by_action.get("stop_switch.off", []):
+        if past and a["time"] > past[-1]["time"]:
+            b.event(a["time"], "activity", a["actor"], a["action"], _say(a), "", a["activity_id"], resolve=not todo)
+    lost = now.get("sent_but_no_longer_on_record") or []
+    b.title = "A backup was put back and has not been checked yet" if b.active else "A backup was put back"
+    b.cause = (f"Arbiter's tables are as they were at {now.get('made_at')}. {_plural(len(todo), 'approved fix', 'approved fixes')} may already have been delivered and must be checked at the target. " if now else "") + \
+              (f"{_plural(len(lost), 'fix', 'fixes')} left after the backup was made and {'is' if len(lost) == 1 else 'are'} no longer on record." if lost else "")
+    b.severity, b.why = "critical", "Arbiter is stopped until a person has checked what was sent"
 
 
 def _evaluation(store, bucket, by_action, alerts) -> None:

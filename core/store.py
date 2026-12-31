@@ -203,7 +203,7 @@ class Store:
         from board.schema import DELTA_TYPES, SQLITE_TYPES
         types, changes = (SQLITE_TYPES if self.dialect == "sqlite" else DELTA_TYPES), []
         for t in TABLES:
-            self._run(ddl(t, self.dialect, self._table(t)), [])
+            self._ask(ddl(t, self.dialect, self._table(t)))
             have = {c.lower() for c in self._columns(t)}
             for col, kind in TABLES[t]["columns"].items():
                 if have and col.lower() not in have:
@@ -219,6 +219,47 @@ class Store:
 
     def _columns(self, table: str) -> list[str]:
         return []
+
+    # -- copies, for core/backup.py -------------------------------------------
+    def _copy(self, copy_id: str, table: str) -> str:
+        """The full name of one table's copy. It sits beside the table, so whoever may not read one may not read the other."""
+        if not re.fullmatch(r"[a-z0-9]{6,40}", copy_id):
+            raise StoreError("not a backup id")
+        name = self._table(table)
+        return name[:-1] + f"__copy_{copy_id}`" if name.endswith("`") else f"{name}__copy_{copy_id}"
+
+    def copy_out(self, copy_id: str, tables: list[str]) -> None:
+        raise NotImplementedError
+
+    def copy_drop(self, copy_id: str, tables: list[str]) -> None:
+        for t in tables:
+            self._ask(f"DROP TABLE IF EXISTS {self._copy(copy_id, t)}")
+
+    def copy_count(self, copy_id: str, table: str) -> int:
+        return int(self._ask(f"SELECT COUNT(*) AS n FROM {self._copy(copy_id, table)}")[0]["n"])
+
+    def copy_rows(self, copy_id: str, table: str) -> list[dict]:
+        """Every row of a small table's copy, with the columns today's schema knows."""
+        cols = TABLES[table]["columns"]
+        return [{c: self._dec(cols[c], r.get(c)) for c in cols} for r in self._ask(f"SELECT * FROM {self._copy(copy_id, table)}")]
+
+    def copy_back(self, copy_id: str, table: str) -> None:
+        """Put a table back as its copy has it. An append-only table only gains the rows it lost: nothing written
+        since is taken away, so the record of what happened after the copy survives the restore."""
+        self._touched(table)
+        copy, key = self._copy(copy_id, table), TABLES[table]["key"]
+        have = {c.lower() for c in self._copy_columns(copy)}
+        cols = ", ".join(c for c in TABLES[table]["columns"] if c.lower() in have)
+        if TABLES[table].get("append_only"):
+            self._ask(f"INSERT INTO {self._table(table)} ({cols}) SELECT {cols} FROM {copy} WHERE {key} NOT IN (SELECT {key} FROM {self._table(table)})")
+        else:
+            self._replace(self._table(table), cols, copy)
+
+    def _copy_columns(self, copy: str) -> list[str]:
+        raise NotImplementedError
+
+    def _replace(self, name: str, cols: str, copy: str) -> None:
+        raise NotImplementedError
 
     def insert(self, table: str, rows: list[dict] | dict) -> int:
         self._touched(table)
@@ -538,6 +579,32 @@ class SqliteStore(Store):
     def _columns(self, table: str) -> list[str]:
         return [r["name"] for r in self._run(f"PRAGMA table_info({table})", [])]
 
+    def copy_out(self, copy_id: str, tables: list[str]) -> None:
+        with self._lock:                # one transaction: every table as it was at the same moment
+            self._db.execute("BEGIN")
+            try:
+                for t in tables:
+                    self._db.execute(f"DROP TABLE IF EXISTS {self._copy(copy_id, t)}")
+                    self._db.execute(f"CREATE TABLE {self._copy(copy_id, t)} AS SELECT * FROM {self._table(t)}")
+                self._db.commit()
+            except BaseException:
+                self._db.rollback()
+                raise
+
+    def _copy_columns(self, copy: str) -> list[str]:
+        return self._columns(copy)
+
+    def _replace(self, name: str, cols: str, copy: str) -> None:
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                self._db.execute(f"DELETE FROM {name}")
+                self._db.execute(f"INSERT INTO {name} ({cols}) SELECT {cols} FROM {copy}")
+                self._db.commit()
+            except BaseException:
+                self._db.rollback()
+                raise
+
     def describe_source(self, location: str) -> list[dict]:
         check_location(location)
         rows = self._run(f"PRAGMA table_info({location})", [])
@@ -600,6 +667,19 @@ class DatabricksStore(Store):
 
     def __exit__(self, *exc):
         self.close()
+
+    def copy_out(self, copy_id: str, tables: list[str]) -> None:
+        """Copy every table as it was at one moment, as nearly as Delta allows: the versions are all read first (seconds),
+        then each table is cloned at its version, however long that takes and whoever writes meanwhile."""
+        at = {t: int(self._ask(f"DESCRIBE HISTORY {self._table(t)} LIMIT 1")[0]["version"]) for t in tables}
+        for t in tables:
+            self._ask(f"CREATE OR REPLACE TABLE {self._copy(copy_id, t)} DEEP CLONE {self._table(t)} VERSION AS OF {at[t]}")
+
+    def _copy_columns(self, copy: str) -> list[str]:
+        return [r["name"] for r in self.describe_source(copy.replace("`", ""))]
+
+    def _replace(self, name: str, cols: str, copy: str) -> None:
+        self._ask(f"INSERT OVERWRITE {name} ({cols}) SELECT {cols} FROM {copy}")       # one commit: the table is never seen empty
 
     def _connect(self):
         if self._conn is None:

@@ -1,6 +1,10 @@
 """One entry point for every scheduled job.
 
-    python -m jobs.run intake | investigate | sentinel | ledger | librarian | auditor | benchmark | watch | retention | setup | gate | all
+    python -m jobs.run intake | investigate | sentinel | ledger | librarian | auditor | benchmark | watch | reconcile | retention | backup | setup | gate | all
+    python -m jobs.run restore ARBITER_BACKUP_ID=<id>          # by hand only: puts a copy back and stops Arbiter until an admin has checked
+
+A job that fails logs one line with a reference, the kind of error and the code it went through, and exits with 1.
+The text of an error is never printed: it can quote a question or a statement.
 """
 from __future__ import annotations
 
@@ -16,7 +20,7 @@ from agents.librarian import agent as librarian  # noqa: E402
 from agents.sentinel import agent as sentinel  # noqa: E402
 from board import grants  # noqa: E402
 from board.schema import SCHEMA_VERSION  # noqa: E402
-from core import benchmark, fixes, gate, ledger, living, pipeline  # noqa: E402
+from core import benchmark, breaker, fixes, gate, ledger, living, obs, pipeline  # noqa: E402
 from core.config import Config, effective  # noqa: E402
 from core.platform import get_platform  # noqa: E402
 from core.store import open_store  # noqa: E402
@@ -26,7 +30,7 @@ from intake import pipeline as intake  # noqa: E402
 log = logging.getLogger("arbiter")
 
 
-def load_secrets() -> list[str]:
+def load_secrets(name: str = "") -> list[str]:
     """Jobs get their secrets from a secret scope, by name, at start. Nothing secret is ever a job parameter.
 
     UNTESTED in a workspace (docs/untested.md U32). `ARBITER_SECRET_SCOPE` names the scope; each key in it whose
@@ -43,6 +47,8 @@ def load_secrets() -> list[str]:
     allowed = {str(v).upper() for k, v in (cfg.get("endpoints") or {}).items() if k.endswith("_env") and v}
     allowed |= {str(cfg.get("privacy.hash_salt_env", "ARBITER_HASH_SALT")).upper()}
     allowed |= {str(v).upper() for v in (cfg.get("identities") or {}).values() if str(v).upper().startswith("ARBITER_SP_")}
+    if name in ("seal", "verify_audit"):        # the sealing key reaches the two jobs that need it and no other
+        allowed.add("ARBITER_SEAL_KEY")
     for item in client.secrets.list_secrets(scope=scope):
         if (item.key.upper() in allowed or item.key.upper().startswith("ARBITER_SP_")) and not os.environ.get(item.key.upper()):
             os.environ[item.key.upper()] = base64.b64decode(client.secrets.get_secret(scope=scope, key=item.key).value).decode()
@@ -74,8 +80,17 @@ def failed(name: str, result: dict) -> str | None:
         return "the nightly evaluation did not pass: " + "; ".join(result.get("reasons") or [])
     if name == "health" and result.get("breached"):
         return "service targets missed: " + ", ".join(result["breached"])
-    if name in ("worker", "investigate") and (result.get("failed_dead") or result.get("failed_unrecorded") or result.get("set_aside_by_reaper")):
-        return "a case was set aside after every retry failed"
+    if name in ("worker", "investigate"):
+        if result.get("failed_dead") or result.get("set_aside_by_reaper"):
+            return "a case was set aside after every retry failed"
+        if result.get("store_away") or result.get("left_leased") or result.get("failed_unrecorded"):
+            return "Arbiter's own tables could not be reached. Nothing is lost: the next run goes on from here"
+        if result.get("trouble"):
+            return "part of the run failed before the queue was worked (activity log, pipeline.run)"
+    if name == "reconcile" and result.get("broken"):
+        return "records that do not agree and could not be repaired: " + ", ".join(sorted(result["broken"]))
+    if name == "verify_audit" and result.get("ok") is False:
+        return f"the activity log does not match its seals ({result.get('problem_count', len(result.get('problems') or []))} problems)"
     if name == "intake" and result.get("skipped"):
         return f"intake did not read anything: {result['skipped']}"
     if name == "intake" and result.get("directory_error"):
@@ -83,22 +98,33 @@ def failed(name: str, result: dict) -> str | None:
     return None
 
 
+def _seconds(cfg) -> float:
+    """How long a worker may go on starting cases. The bundle sets it below the schedule, so runs do not skip each other."""
+    return float(os.environ.get("ARBITER_RUN_SECONDS") or cfg.get("queue.run_seconds", 600))
+
+
 def job(name: str, store, cfg) -> dict:
     if name == "setup":     # before anything is read: a first install has no settings table, and an older one lacks the new columns
         added = store.ensure_schema()       # creates what is missing and adds new columns; never drops or rewrites
+    if name in ("seal", "verify_audit"):        # their own identity: it reads the log and may not read the settings
+        from core import seal
+        return getattr(seal, name)(store, cfg)
     eff = effective(cfg, store)
     platform = get_platform(eff, store)
+    breaker.use(store, eff)
     if name == "setup":
+        import migrations
         from core.log import set_setting
+        migrated = migrations.run(store)        # before the version is raised: other jobs refuse to start until the rows are ready too
         set_setting(store, "schema.version", {"version": SCHEMA_VERSION, "columns_added": added}, "install")
         from core import learning
-        return {"tables": "ready", "schema_version": SCHEMA_VERSION, "columns_added": added, "memory_rebuilt": learning.upgrade(store, eff), "installed": install_settings(store, cfg), "grants": grants.statements(eff)}
+        return {"tables": "ready", "schema_version": SCHEMA_VERSION, "columns_added": added, "migrated": migrated, "memory_rebuilt": learning.upgrade(store, eff), "installed": install_settings(store, cfg), "grants": grants.statements(eff)}
     if name == "gate":
         return gate.check(store, cfg)
     if name == "intake":
         return intake.run(store, cfg)
     if name in ("investigate", "worker"):       # several `worker` tasks may run side by side: the queue's leases keep them apart
-        return pipeline.run(store, cfg, platform, limit=int(os.environ.get("ARBITER_WORK_LIMIT") or 200))
+        return pipeline.run(store, cfg, platform, limit=int(os.environ.get("ARBITER_WORK_LIMIT") or 200), seconds=_seconds(eff))
     if name == "benchmark":
         return {"harvest": benchmark.harvest(store, eff, platform), "reverify": benchmark.reverify(store, eff, platform)}
     if name == "sentinel":
@@ -107,6 +133,15 @@ def job(name: str, store, cfg) -> dict:
         return ledger.compute(store, eff, platform)
     if name == "watch":
         return {"watched": fixes.watch(store, eff, platform)}
+    if name == "reconcile":
+        from core import reconcile
+        return reconcile.run(store, cfg, platform)
+    if name == "backup":
+        from core import backup
+        return backup.backup(store, eff)
+    if name == "restore":
+        from core import backup
+        return backup.restore(store, eff, os.environ.get("ARBITER_BACKUP_ID", ""), by=os.environ.get("ARBITER_RESTORED_BY") or "recovery")
     if name == "librarian":
         return librarian.run(store, cfg, platform)
     if name == "auditor":
@@ -133,7 +168,7 @@ def job(name: str, store, cfg) -> dict:
     if name == "pulse":
         return living.pulse(store, cfg, platform)
     if name == "all":
-        return {n: job(n, store, cfg) for n in ("intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "learning", "evals", "health", "pulse")}
+        return {n: job(n, store, cfg) for n in ("intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "learning", "evals", "reconcile", "health", "pulse")}
     raise SystemExit(f"unknown job {name!r}")
 
 
@@ -171,11 +206,13 @@ def main() -> None:
     logging.basicConfig(level=os.environ.get("ARBITER_LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s %(message)s")
     cfg = Config.load()
     if not cfg.sim:
-        log.info("secrets loaded from the scope: %s", ", ".join(load_secrets()) or "none")
+        log.info("secrets loaded from the scope: %s", ", ".join(load_secrets(name)) or "none")
     store = open_store(cfg)
     if cfg.sim:
         store.ensure_schema()
-    elif name != "setup":
+        import migrations
+        migrations.run(store)
+    elif name not in ("setup", "seal", "verify_audit"):
         try:
             have = (store.get("settings", "schema.version") or {}).get("value") or {}
         except Exception as exc:        # no tables yet (the very first deploy), or tables without the columns this code reads
@@ -185,9 +222,9 @@ def main() -> None:
     log.info("job %s starting", name)
     try:
         result = job(name, store, cfg)
-    except Exception:
-        log.exception("job %s failed", name)
-        raise
+    except Exception as exc:
+        log.error("job %s failed: %s", name, obs.failure(exc))
+        raise SystemExit(1) from None
     print(json.dumps(result, indent=2, default=str))
     why = failed(name, result) if not cfg.sim or os.environ.get("ARBITER_STRICT") else None
     if why:
