@@ -350,7 +350,7 @@ def test_a_notice_never_repeats_what_was_measured_for_somebody_elses_question():
                 s.update("findings", {"finding_id": f"u{n}"}, {"claim": "source_healthy", "value": {"assets": ["main.a.b"]}})
             assert not by_hand.lies(f["draft"], by_hand.of(s, f)) and truth.check(f["draft"], truth.facts(s, f)) is True and not by_hand.blanks(f["draft"])
         s.update("findings", {"finding_id": f"u{n}"}, {"claim": "source_unhealthy", "value": {"asset": "main.a.b", "check": check, "age_hours": age}})
-        for old in ("One table had not been updated for 220 hours when you asked.", "One table had changed 220 hours before you asked.", "One table failed a quality check."):       # the case's own sentence, true for whoever asked that
+        for old in ("One table had not been updated for 220 hours when you asked.", "One table had changed 220 hours before you asked.", "One table failed a quality check.", "An answer you received was wrong."):       # the case's own sentences, true for whoever asked that, and one nobody established
             assert truth.check(f["draft"] + " " + old, truth.facts(s, f)) is False and old in by_hand.lies(f["draft"] + " " + old, by_hand.of(s, f))
         n += 1
     print(f"\n{n} combinations of check, age and distance")

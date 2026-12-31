@@ -259,6 +259,16 @@ def test_each_broken_table_gets_its_own_incident_and_the_person_hears_so_only_th
     assert [r["title"] for r in rows if r["type"] == "data_incident"] == [f"Data incident: {one}"]            # shown not to have moved the figure: nobody is sent after it
 
 
+def test_each_refused_table_gets_a_request_to_its_own_owner(make_world):
+    w = make_world(investigate=True)
+    s = w.store
+    case = next(c for c, e, v in w.labelled() if v and v["sub_cause"] == "access_gap")
+    _board(s, case["case_id"], [], AGENT, *[("context_cause", {"sub_cause": "access_gap", "asset": t}) for t in ("main.pharmacy.rx_fills", "main.hr.salaries")])
+    rows = steward.draft(Ctx(s, w.cfg, w.platform, s.get("cases", case["case_id"])), {**w.verdict(case["case_id"]), "contributing": []})
+    asked = [r for r in rows if r["type"] == "access_request"]
+    assert [[t for t in ("main.pharmacy.rx_fills", "main.hr.salaries") if f"`{t}`" in r["draft"] and t in r["target"]] for r in asked] == [["main.pharmacy.rx_fills"], ["main.hr.salaries"]]
+
+
 def test_a_table_a_reviewer_did_not_name_is_not_picked_for_them(make_world):
     w = make_world(investigate=True)
     s = w.store
