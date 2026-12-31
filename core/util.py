@@ -101,24 +101,10 @@ def similarity(a: str, b: str) -> float:
     return len(ta & tb) / len(ta | tb)
 
 
-_NUM = re.compile(r"(?<![\w.])[-+]?\$?\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?(%|k\b|m\b|bn\b|million\b|billion\b|thousand\b)?", re.I)
-_MULT = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "bn": 1e9, "billion": 1e9}
-
-
 def extract_number(text: str | None) -> float | None:
-    """The headline number of an answer: the first number that is not a year or a quarter."""
-    if not text:
-        return None
-    for m in _NUM.finditer(text):
-        raw, unit = m.group(1), (m.group(2) or "").lower()
-        value = float(raw.replace(",", ""))
-        before = text[max(0, m.start() - 2):m.start()].lower()
-        if not unit and "," not in raw and "." not in raw and (1900 <= value <= 2100 or before.endswith("q")):
-            continue
-        if m.group(0).lstrip().startswith("-"):
-            value = -value
-        return value * _MULT.get(unit, 1)
-    return None
+    """The one figure a text states, or None when there is none or it is not clear which it is (core/answer.py)."""
+    from core import answer      # answer reads text only; imported here so that this module stays free of the others
+    return answer.read(text).value
 
 
 def same_number(a: float | None, b: float | None, tolerance: float) -> bool | None:
