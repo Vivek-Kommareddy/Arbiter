@@ -2,7 +2,7 @@
 import pytest
 
 from core import approvals, effect, fixes, util
-from tests.decision.worlds import DEEP, Shop, at_most, note, size
+from tests.decision.worlds import Shop, at_most, note, size
 
 
 def _play(cfg, mp, n, seed, **kw):

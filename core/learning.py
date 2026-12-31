@@ -129,9 +129,10 @@ def _checked_right(store, case: dict, v: dict) -> bool:
     held = _get(store, "absorbed", case["case_id"], None)
     if held and held.get("ruled") == _ruled(v):
         return held["truth"] == NOBODY
-    claims = {f["claim"] for f in posted(store, case)}
+    until = v["reviewed_at"] or util.iso()      # what a later investigation finds was not in front of the person
+    claims = {f["claim"] for f in posted(store, case, until)}
     if not claims:
-        latest = {m["sender"]: (m["payload"] or {}).get("claims") or [] for m in store.select("messages", {"case_id": case["case_id"], "kind": "report"}, order="time asc,seq asc")}
+        latest = {m["sender"]: (m["payload"] or {}).get("claims") or [] for m in store.select("messages", {"case_id": case["case_id"], "kind": "report", "time": ("<=", until)}, order="time asc,seq asc")}
         claims = {c for said in latest.values() for c in said}
     return "answer_correct" in claims and not claims & {"answer_incorrect", "source_unhealthy"}
 

@@ -6,10 +6,10 @@ import pytest
 
 from agents.friday.agent import ROSTER
 from board.findings import Finding
-from core import approvals, evals, learning, stats, util
+from core import evals, learning, stats, util
 from core.log import setting
 from rules import engine
-from tests.decision.worlds import at_least, at_most, size
+from tests.decision.worlds import at_most, size
 
 ADMIN, WHY = "admin@example.invalid", "Scored and read through."
 V2 = engine.load_rules(Path(engine.RULES_PATH).with_name("challenger.yaml"))

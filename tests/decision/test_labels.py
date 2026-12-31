@@ -12,7 +12,6 @@ from intake import pipeline as intake
 from core.config import Config
 from core.platform import Asked
 from core.store import SqliteStore
-from rules import precedents
 from tests.decision.worlds import size
 
 START = datetime(2026, 5, 1, tzinfo=timezone.utc)
@@ -182,7 +181,7 @@ def test_time_alone_unlearns_nothing(monkeypatch):
     """The same random rulings with quarters passing in between, at the end of which all evidence is gone. Nothing a person
     said is forgotten, and a memory built afresh still knows every cause."""
     n, seen = size(60, 2_000), Counter()
-    for seed in range(n):
+    for seed in [91, *range(n)]:            # 91: "we cannot tell" about expired evidence, then a new investigation that finds the figure right
         desk = Desk(500_000 + seed, monkeypatch, quarters=True)
         for _ in range(12):
             seen[desk.step()] += 1
