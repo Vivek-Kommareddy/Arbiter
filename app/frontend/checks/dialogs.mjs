@@ -10,7 +10,7 @@ const desk = (await get("/desk/items?page_size=200", "admin")).body, cases = (aw
 const review = cases.find((c) => c.state === "review")?.case_id || cases[0].case_id;
 const press = (name) => async (p) => p.getByRole("button", { name }).first().click();
 const LIST = [
-  ["approve", `/desk/${fix}`, "approver", press(/^Approve$|^Approve /)], ["send back", `/desk/${fix}`, "approver", press(/^Send back/)], ["reject", `/desk/${fix}`, "approver", press(/^Reject/)], ["assign a fix", `/desk/${fix}`, "approver", press("Assign")],
+  ["approve", `/desk/${fix}`, "approver", press(/^Approve$|^Approve /)], ["send back", `/desk/${fix}`, "approver", press(/^Send back/)], ["reject", `/desk/${fix}`, "approver", press(/^Reject/)], ["assign a fix", `/desk/${fix}`, "approver", press(/^(Assign|Change)$/)],
   ...(alike ? [["together", "/desk", "approver", async (p) => { await p.locator(`li:has(a[href*="${alike.fix_id}"]) input[type=checkbox]`).check(); await p.getByRole("button", { name: /^Choose the/ }).click(); await press("Approve together")(p); }]] : []),
   ["hand over", "/desk", "approver", press("Hand over my work")], ["review", `/cases/${review}`, "reviewer", press(/^Review the verdict/)],
   ["review, corrected", `/cases/${review}`, "reviewer", async (p) => { await press(/^Review the verdict/)(p); await p.locator("dialog").getByRole("radio").nth(1).click(); }],
