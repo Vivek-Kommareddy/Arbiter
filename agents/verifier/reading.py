@@ -178,7 +178,7 @@ def _by_period(text: str, told: _Told) -> Figure | None:
     mine, rest = [p for p in placed if p.period == "asked"], [p for p in placed if p.period != "asked"]
     open_ = [p for p in rest if not p.period and p.figure.role != "compared" and not _of_another(p, told)]
     if mine and rest and not open_:
-        if any(not p.subject for p in mine) or answer._HEADER.search(text) or answer._IN_THOUSANDS.search(text):
+        if any(not p.subject for p in mine) or not told.metric and any(_foreign(p.piece, told) for p in mine) or answer._HEADER.search(text) or answer._IN_THOUSANDS.search(text):
             return Figure(ambiguous=True, kind="number")       # "gross revenue was 6,000 this month and 5,000 last month": the subject is left to the first part, and it is another one
         return _taken(". ".join(p.piece for p in mine), told)
     got = _taken(text, told)
@@ -187,7 +187,7 @@ def _by_period(text: str, told: _Told) -> Figure | None:
     at = {p.period for p in placed if any(abs(p.figure.value - v) <= 1e-9 * max(1.0, abs(v)) for v in got.readings())}
     if got.summed and not named & {"other", "before"}:
         return got
-    away = bool(at) and "asked" not in at and (at <= {"other", "before"} and (len(placed) > 1 or bool(answer._NOT_THERE.search(text))) or bool([p for p in mine if not _of_another(p, told)]))
+    away = bool(at) and "asked" not in at and (at <= {"other", "before"} and (len(placed) > 1 or bool(answer._NOT_THERE.search(text)) or any(told.of(t) == "asked" for _, _, t in _periods(text))) or bool([p for p in mine if not _of_another(p, told)]))
     return Figure(ambiguous=True, kind="number") if away else got
 
 
@@ -213,7 +213,9 @@ def _placed(text: str, told: _Told) -> list[_Placed]:
         if len({t[2] for t in ts}) == 1 and len(fs) == 1:
             own = [ts[0]]
         elif len(ts) == len(fs) > 1 and all(x != y for x, y in zip(turns, turns[1:])):
-            own = list(ts)
+            gaps = [text[f.end:t[0]] for f, t in zip(fs, ts if turns[0] == "f" else ts[1:])]
+            fits = all(not re.search(r"[,;:]|\b(?:and|but)\b", g) for g in gaps) if turns[0] == "f" else not any(_NEXT.fullmatch(g) for g in gaps)
+            own = list(ts) if fits else own             # "against last month, 6,000 this month and 5,000": the first period is no figure's
         else:
             for t in ts:
                 near = next((i for i, f in enumerate(fs) if f.end <= t[0] and _NEXT.fullmatch(text[f.end:t[0]])), None)
@@ -238,6 +240,12 @@ def _said(piece: str, told: _Told) -> set[str]:
     for s, e, _ in reversed(_periods(piece)):
         piece = piece[:s] + " " + piece[e:]
     return {w for w in answer._stems(re.sub(r"\d\S*", " ", piece)) if len(w) > 1} - answer._FILLER - answer._SAYING - answer._GENERIC - {"s"}
+
+
+def _foreign(piece: str, told: _Told) -> bool:
+    """Does it say a word that neither the question nor the metric holds?"""
+    known = answer._stems(told.question) | set(answer._words(told.metric))
+    return any(not any(answer._alike(w, k) for k in known) for w in _said(piece, told))
 
 
 def _another(piece: str, told: _Told) -> bool:
@@ -273,10 +281,10 @@ def _uncounted(text: str, told: _Told) -> str:
     gone, left = [f for f in figures if _counts_another(f, told)], [f for f in figures if not _counts_another(f, told)]
     if not gone or len(left) != 1:
         return text
-    f, known = left[0], answer._stems(told.question) | set(answer._words(told.metric))
+    f = left[0]
     start = max([0, *(g.end for g in gone if g.end <= f.start), *(m.end() for m in re.finditer(r"[.;!?](?=\s)|\n|,\s|\(", text[:f.start]))])
     end = min([len(text), *(g.start for g in gone if g.start >= f.end), *(f.end + m.start() for m in re.finditer(r"[.;!?](?=\s|$)|\n|,\s|\(|\)", text[f.end:]))])
-    if _PARTITIVE.search(text[start:f.start]) or any(not any(answer._alike(w, k) for k in known) for w in _said(text[start:f.start] + " " + text[f.end:end], told)):
+    if _PARTITIVE.search(text[start:f.start]) or _foreign(text[start:f.start] + " " + text[f.end:end], told):
         return text
     for g in reversed(gone):
         text = text[:g.start] + re.sub(r"\S*\d\S*\s?", "", text[g.start:g.end], count=1).ljust(1) + text[g.end:]

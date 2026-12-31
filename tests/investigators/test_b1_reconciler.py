@@ -177,6 +177,12 @@ def test_a_rule_that_cannot_be_read_declares_nothing(rules):
     assert not {"reconciles", "does_not_reconcile", "check_conflict"} & set(found)
 
 
+def test_a_route_that_gives_no_number_gives_no_conflict():
+    for bad in (float("nan"), float("inf"), None):
+        found, _ = work(answer=1000, check=1300, sql=None, figures={"net_amount": bad})
+        assert "check_conflict" not in found, bad
+
+
 def test_a_sum_with_a_part_missing_says_nothing():
     found, _ = work(sql=None, config=told(["new_business", "renewals"]), figures={"net_amount": 1000.0, "new_business": 600.0})
     assert "reconciles" not in found and "does_not_reconcile" not in found

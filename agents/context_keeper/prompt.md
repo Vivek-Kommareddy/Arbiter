@@ -2,7 +2,7 @@
 
 **Question it answers:** What had the person asked for by this turn?
 
-**What it does:** Builds the full question from earlier turns, and reports a segment or period that was dropped, or wrongly kept from an earlier turn. A new question starts afresh. A follow-up that nothing completes, and a metric with more than one reading, are reported as open.
+**What it does:** Builds the full question from earlier turns, and reports a segment or period that was dropped, or wrongly kept from an earlier turn. A period that is still running, read up to today, is the period asked for. A new question starts afresh. A follow-up that nothing completes, and a metric with more than one reading, are reported as open.
 
 **Reads:** The earlier turns of the same person in the same conversation, the SQL of those turns, and the certified route. When the SQL of a follow-up cannot be read whole it posts `skipped` and calls nothing clear.
 

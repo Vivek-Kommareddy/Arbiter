@@ -2,7 +2,7 @@
 
 **Question it answers:** Does the figure agree with its own parts and definitions?
 
-**What it does:** Computes the figure under each certified definition when the answer is not the checked figure. Holds both the answer and the check against the arithmetic an admin declared for the metric. Reports a conflict when the SQL follows the certified route in every part and the check still disagrees, when two routes differ, or when it is the check that breaks the arithmetic.
+**What it does:** Computes the figure under each certified definition when the answer is not the checked figure. Holds both the answer and the check against the arithmetic an admin declared for the metric. A metric view is cut by a column or by time only where the admin wrote `adds_up: true`. Reports a conflict when the SQL follows the certified route in every part and the check still disagrees, when two routes differ, or when it is the check that breaks the arithmetic.
 
 **Reads:** The findings of the Verifier and Forensic, the certified definitions, and `verify.metric_identities`.
 

@@ -2,7 +2,7 @@
 
 **Question it answers:** Is the answer right?
 
-**What it does:** Recomputes the number without seeing how Genie One computed it, then compares within the configured tolerance. A check that covered another period, segment or metric than the person asked for is thrown away. When check and answer differ, Arbiter's own query on the certified route decides between them. A figure off by a power of ten is reported as a wrong unit or scale, and only when that second route confirms the size.
+**What it does:** Recomputes the number without seeing how Genie One computed it, then compares within the configured tolerance. A check that covered another period, segment or metric than the person asked for is thrown away. A figure that agrees only when its digits are grouped another way settles nothing. When check and answer differ, Arbiter's own query on the certified route decides between them. A figure off by a power of ten is reported as a wrong unit or scale, and only when that second route confirms the size.
 
 **Reads:** The question as resolved from the conversation (never the original SQL), the text of the answer, and the certified sources.
 

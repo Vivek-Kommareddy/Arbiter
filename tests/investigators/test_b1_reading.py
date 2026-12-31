@@ -52,6 +52,10 @@ def read(text, question=Q, metric="net_revenue", unit="usd", segment=None, dates
     ("I have no data for last month. This month net revenue is $6,000.", Q, None),
     ("This month was $6,000 and last month was $5,000.", "How did net revenue this month compare with last month?", None),
     ("| Period | Net revenue |\n|---|---|\n| This month | $6,000 |\n| This quarter | $5,000 |", Q, None),
+    ("Net revenue fell by $5,000 last month. This month it is $6,000.", Q, None),
+    ("Last month refunds were $40. This month net revenue is $6,000.", Q, None),
+    ("Against last month, it was $6,000 this month and $5,000 then.", Q, None),
+    ("We stand at $6,000, last month it was $5,000, this month is not over.", Q, None),
     # the only figure stated is still the answer, whatever period it names: the check then shows it is wrong
     ("This month net revenue is $6,000.", Q, 6000),
     ("Last month we handled 340 claims. Net revenue was $5,000.", Q, 5000)])
@@ -66,6 +70,11 @@ def test_a_month_by_its_name_is_last_month_once_the_day_of_the_question_is_known
     assert read(text, dates=DATES, asked=march) in ((figure, None) if "Net revenue was" in text else (figure,))
     assert read(text, "What was net revenue?", dates=DATES, asked=march) in (figure, None if "Net revenue was" in text else figure)          # the period may come from the conversation
     assert read(text) in (figure, None)          # without the day it may stay open, and is never another figure
+
+
+def test_with_no_metric_known_a_figure_named_for_another_thing_is_not_taken():
+    assert read("Last month refunds were $40. This month net revenue is $6,000.", metric="nrv_01") is None
+    assert read("Last month net revenue was $5,000. This month net revenue is $6,000.", metric="nrv_01") == 5000
 
 
 # ---- numbers that count something else ----------------------------------------------------------------------------

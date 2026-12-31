@@ -11,15 +11,16 @@ from tests.investigators.b1_desk import desk, run
 T = Tracer()
 
 
-def rate(*ratings, people=6, stored=None):
-    """`ratings`: (team, person, "up" or "down"), oldest first. Every team has `people` people on record. `stored`: the order the rows are written in."""
+def rate(*ratings, people=6, ids=None):
+    """`ratings`: (team, person, "up" or "down"), oldest first. Every team has `people` people on record. `ids`: the numbers the turns go by, where they
+    are not in the order of time."""
     c = desk()
     teams = {t for t, _, _ in ratings}
-    turns = [{"turn_id": f"r{k}", "time": f"2026-04-14T10:{k:02d}:00Z", "team": t, "person_hash": f"{t}-{p}", "pattern_key": "k", "conversation_id": f"r{k}"} for k, (t, p, _) in enumerate(ratings)]
+    ids = ids or range(len(ratings))
+    turns = [{"turn_id": f"r{ids[k]}", "time": f"2026-04-14T10:{k:02d}:00Z", "team": t, "person_hash": f"{t}-{p}", "pattern_key": "k", "conversation_id": f"r{ids[k]}"} for k, (t, p, _) in enumerate(ratings)]
     turns += [{"turn_id": f"{t}{k}", "time": "2026-04-13T10:00:00Z", "team": t, "person_hash": f"{t}-{k}", "pattern_key": "other", "conversation_id": f"{t}{k}"} for t in teams for k in range(people)]
     c.store.insert("turns_redacted", turns)
-    signals = [{"turn_id": f"r{k}", "thumb": v, "thumb_time": f"2026-04-14T10:{k:02d}:30Z", "impact_tier": 0, "follow_ups": 0} for k, (_, _, v) in enumerate(ratings)]
-    c.store.insert("signals", [signals[k] for k in stored or range(len(signals))])
+    c.store.insert("signals", [{"turn_id": f"r{ids[k]}", "thumb": v, "thumb_time": f"2026-04-14T10:{k:02d}:30Z", "impact_tier": 0, "follow_ups": 0} for k, (_, _, v) in enumerate(ratings)])
     return run(T, c)
 
 
@@ -50,10 +51,10 @@ def test_the_last_rating_of_a_person_counts():
     assert rate(("alpha", 0, "down"), ("alpha", 0, "up"), ("beta", 0, "down"))["rating_split"][0]["teams_up"] == ["alpha"]
 
 
-def test_the_last_rating_is_the_latest_and_not_the_one_stored_last():
+def test_the_last_rating_is_the_latest_and_not_the_one_read_last():
     rows = (("alpha", 0, "down"), ("alpha", 0, "up"), ("beta", 0, "down"))
-    for stored in itertools.permutations(range(3)):
-        assert rate(*rows, stored=stored)["rating_split"][0]["teams_up"] == ["alpha"], stored
+    for ids in itertools.permutations(range(3)):
+        assert rate(*rows, ids=ids)["rating_split"][0]["teams_up"] == ["alpha"], ids
 
 
 def test_a_small_team_is_not_named_and_an_unknown_one_does_not_count():

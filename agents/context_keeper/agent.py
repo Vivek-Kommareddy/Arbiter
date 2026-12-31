@@ -84,17 +84,12 @@ class ContextKeeper(Agent):
 
     @staticmethod
     def _could_be_seen(ctx: Ctx, value, before) -> bool:
-        """Would a statement that kept the segment show it as a filter? Not when it reads a table of its own (`orders_west`),
-        and not when it kept a condition from the turn before on a column nobody can read a name in (`region_id = 7`)."""
+        """Would a statement that kept the segment show it as a filter? Not when it reads a table of its own (`orders_west`): only
+        the tables of the turn before and of the certified route are known to hold every segment."""
         route, was = ctx.route(), before.values[0][0] if before else None
         known = [t.lower() for t in [*(was.refs.values() if was else []), *((route.source, route.base) if route else [])] if t]
         one = lambda a, b: a == b or a.endswith("." + b) or b.endswith("." + a)  # noqa: E731
-        if any(t is None or not any(one(t.lower(), k) for k in known) for t in value.refs.values()):
-            return False
-        mine = {sqldiff._name(c) for c in route.filters} if route else None
-        kept = {(sqldiff._name(f.column), f.op, f.values) for f in was.filters} if was else set()
-        coded = lambda f: sqldiff._name(f.column) not in mine if mine is not None else not all(isinstance(x, str) for x in f.values)  # noqa: E731
-        return not any((sqldiff._name(f.column), f.op, f.values) in kept and coded(f) for f in value.filters)
+        return all(t and any(one(t.lower(), k) for k in known) for t in value.refs.values())
 
     @staticmethod
     def _column(ctx: Ctx, segment: str, shape) -> str | None:

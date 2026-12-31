@@ -2,7 +2,7 @@
 
 **Question it answers:** Could a policy have limited what the person saw?
 
-**What it does:** Reports row filters, column masks and dynamic views on the tables the answer cites or its SQL reads, and whether they touch the measure. It says what a policy could do, never what it did to one person.
+**What it does:** Reports row filters, column masks and dynamic views on the tables the answer cites or its SQL reads, and whether they touch the measure. It says what a policy could do, never what it did to one person. "No policy" is said only when every table of the statement is known.
 
 **Reads:** Policy metadata of those tables. No rows, and nothing about who asked.
 
