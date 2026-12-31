@@ -1,4 +1,4 @@
-/* Arbiter's look: heavy glass over a slow colour field, dark first.
+/* Arbiter's look: heavy glass over a still colour field, dark first.
 
    Four materials, each with one meaning. A thing never wears a material for decoration.
 
@@ -10,8 +10,8 @@
 
    Rules that keep it calm and quick. Text is never set in a colour that needs a lucky background: every ink is
    measured against the painted glass in both themes (checks/contrast.mjs). Motion says where something came from and
-   ends; only the colour field keeps moving, slowly, and stands still when the person asks for less motion. Only panes
-   that lie on the field blur it. No fonts, pictures or scripts from outside. */
+   ends; nothing goes on for ever, and the colour field stands still. Only panes that lie on the field
+   blur it. No fonts, pictures or scripts from outside. */
 
 :root {
   color-scheme: dark;

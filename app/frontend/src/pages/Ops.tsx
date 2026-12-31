@@ -33,7 +33,7 @@ export function Ops() {
   const jobs = [...new Set([...d.jobs, "all"])] as string[], rec = health?.reconciler, away: any[] = health?.dependencies || [];
   return (
     <div className="page">{head}
-      {p.stopped && <Banner tone="critical" icon="stop"><b>Stopped.</b> Nothing leaves Arbiter. Releasing the switch takes two admins.{d.stop_switch?.reason ? ` ${person(d.stop_switch.by)}: ${d.stop_switch.reason}` : ""}</Banner>}
+      {p.stopped && <Banner tone="critical" icon="stop"><b>Stopped.</b> No case is investigated and nothing leaves Arbiter. Feedback is still read. Releasing the switch takes two admins.{d.stop_switch?.reason ? ` ${person(d.stop_switch.by)}: ${d.stop_switch.reason}` : ""}</Banner>}
       {p.safe_mode && <Banner tone="warning"><b>Safe mode.</b> Something Arbiter cannot do without failed its check. Reruns and sending are paused until it passes.</Banner>}
       <div className="grid cols-4">
         <Stat label="Pulse" value={p.ok ? "Healthy" : "Not well"} sub={`${checks.length - failing.length} of ${checks.length} checks pass`} color={p.ok ? "var(--good)" : "var(--critical)"} icon="pulse" />
@@ -69,8 +69,8 @@ export function Ops() {
       </div>
       <Glass label="Activity"><Head title="What happened last" aside={can(me, "admin") && <Link className="link" to="/audit">The whole audit trail</Link>}>The log only grows. Nobody can change or delete a line, neither people nor agents.</Head>
         <Table label="What happened last" head={["When", "Who", "What", "About", { name: "Cost", r: true }]}>{d.activity.slice(0, 15).map((x: any) => <tr key={x.activity_id}><td className="nowrap faint">{clock(x.time)}</td><td>{agent(x.actor)}</td><td>{say("action", x.action)}</td><td className="mono small faint">{/^case_/.test(x.subject || "") ? <Link className="link" to={`/cases/${x.subject}`}>{x.subject}</Link> : /^fix_/.test(x.subject || "") ? <Link className="link" to={`/desk/${x.subject}`}>{x.subject}</Link> : x.subject}</td><td className="r num">{x.cost ? units(x.cost) : <span className="faint">None</span>}</td></tr>)}</Table></Glass>
-      {stop !== null && <Ask title={stop ? "Stop everything" : "Release the stop switch"} go={stop ? "Stop now" : "Ask for the release"} kind={stop ? "danger" : "good"} icon={stop ? "stop" : "play"} reason={stop ? "optional" : true} keep={`stop:${stop}`} onClose={() => setStop(null)} send={async (reason) => { const x = await change("/ops/stop", "POST", { on: stop, reason }, stop ? "Stopped. Nothing leaves Arbiter." : "Released."); r.reload(); me.refresh?.(); return x.text; }}>
-        <p>{stop ? "Reruns stop, auto mode stops, and no fix or notice leaves. Reading goes on, so nothing is lost. It works at once." : "Approved fixes are sent again if sending is on. A second admin has to agree, under Changes."}</p></Ask>}
+      {stop !== null && <Ask title={stop ? "Stop everything" : "Release the stop switch"} go={stop ? "Stop now" : "Ask for the release"} kind={stop ? "danger" : "good"} icon={stop ? "stop" : "play"} reason={stop ? "optional" : true} keep={`stop:${stop}`} onClose={() => setStop(null)} send={async (reason) => { const x = await change("/ops/stop", "POST", { on: stop, reason }, stop ? "Stopped. No case is investigated and nothing leaves Arbiter." : "Released."); r.reload(); me.refresh?.(); return x.text; }}>
+        <p>{stop ? "No case is investigated any further, nothing is asked again, and no fix or notice leaves. New feedback is still read, so nothing is lost. It works at once." : "Cases are investigated again, and approved fixes are sent if sending is on. A second admin has to agree, under Changes."}</p></Ask>}
     </div>
   );
 }

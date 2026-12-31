@@ -38,46 +38,38 @@ export function Icon({ name, size }: { name: string; size?: number }) {
    `level` asks for another height by hand. The heights are described at the top of styles.css. ---------- */
 const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-/* The colour field behind the glass. One small canvas (about 1/12 of the window each way), stretched by the
-   browser, so the blobs are soft for free and a frame costs a few gradient fills. It draws about 15 frames a
-   second, stops while the tab is hidden, and draws a single still frame under prefers-reduced-motion. */
+/* The colour field behind the glass. One small canvas (about 1/12 of the window each way), stretched by the browser, so
+   the blobs are soft for free. It stands still, for everybody: a picture that moves behind text for as long as the page is
+   open is hard to read for some people, and the contrast of the text would then be another one at every moment. It is
+   painted once, and again when the theme or the window changes. */
 type Field = { base: string; mix: GlobalCompositeOperation; blobs: [rgb: string, alpha: number, radius: number][] };
 const FIELD: { dark: Field; light: Field } = {
   dark: { base: "#070a13", mix: "lighter", blobs: [["42,84,214", 0.42, 0.62], ["96,62,206", 0.32, 0.54], ["0,142,150", 0.26, 0.52], ["170,60,120", 0.13, 0.4], ["36,92,206", 0.16, 0.44], ["88,70,206", 0.13, 0.36]] },
   light: { base: "#e6ebf6", mix: "source-over", blobs: [["150,186,252", 0.8, 0.62], ["202,182,250", 0.7, 0.56], ["158,226,214", 0.65, 0.5], ["250,204,220", 0.5, 0.42], ["250,224,192", 0.45, 0.4], ["178,200,250", 0.5, 0.38]] },
 } as const;
-const HOME = [[0.2, 0.12], [0.86, 0.2], [0.42, 0.95], [0.97, 0.86], [0.04, 0.7], [0.62, 0.48]];
+const HOME = [[0.22, 0.36], [1.11, 0.28], [0.28, 1], [0.8, 0.76], [0.25, 0.51], [0.67, 0.36]];
 export function Aurora() {
   const ref = useRef<HTMLCanvasElement>(null);
   const [host] = useState(() => (typeof document !== "undefined" ? document.querySelector(".aurora") : null));
   useEffect(() => {
     const cv = ref.current, ctx = cv?.getContext("2d", { alpha: false });
     if (!cv || !ctx) return;
-    let frame = 0, n = 0, w = 0, h = 0;
-    const size = () => { w = cv.width = Math.max(48, Math.ceil(window.innerWidth / 12)); h = cv.height = Math.max(32, Math.ceil(window.innerHeight / 12)); };
-    const draw = (ms: number) => {
-      const f = document.documentElement.dataset.theme === "light" ? FIELD.light : FIELD.dark, t = ms / 1000, d = Math.max(w, h);
-      ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = f.base; ctx.fillRect(0, 0, w, h);
+    const paint = () => {
+      const w = cv.width = Math.max(48, Math.ceil(window.innerWidth / 12)), h = cv.height = Math.max(32, Math.ceil(window.innerHeight / 12));
+      const f = document.documentElement.dataset.theme === "light" ? FIELD.light : FIELD.dark;
+      ctx.fillStyle = f.base; ctx.fillRect(0, 0, w, h);
       ctx.globalCompositeOperation = f.mix;
       f.blobs.forEach(([rgb, alpha, radius], i) => {
-        // each blob wanders on its own slow loop and breathes a little, so the field never repeats visibly
-        const a = t / (46 + i * 9) + i * 1.9, b = t / (62 + i * 8) + i * 0.7;
-        const x = (HOME[i][0] + 0.2 * Math.sin(a) + 0.07 * Math.sin(b * 2.3)) * w, y = (HOME[i][1] + 0.18 * Math.cos(b) + 0.06 * Math.cos(a * 1.9)) * h;
-        const r = radius * d * (1 + 0.14 * Math.sin(a * 1.3 + i));
-        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        const x = HOME[i][0] * w, y = HOME[i][1] * h, g = ctx.createRadialGradient(x, y, 0, x, y, radius * Math.max(w, h));
         g.addColorStop(0, `rgba(${rgb},${alpha})`); g.addColorStop(0.45, `rgba(${rgb},${alpha * 0.5})`); g.addColorStop(1, `rgba(${rgb},0)`);
         ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
       });
     };
-    const still = reducedMotion();
-    const loop = (ms: number) => { frame = requestAnimationFrame(loop); if (n++ % 4 === 0) draw(ms); };
-    const start = () => { cancelAnimationFrame(frame); if (still || document.hidden) draw(performance.now()); else frame = requestAnimationFrame(loop); };
-    const resize = () => { size(); draw(performance.now()); };
-    size(); start();
-    const themed = new MutationObserver(() => draw(performance.now()));
+    paint();
+    const themed = new MutationObserver(paint);
     themed.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    window.addEventListener("resize", resize); document.addEventListener("visibilitychange", start);
-    return () => { cancelAnimationFrame(frame); themed.disconnect(); window.removeEventListener("resize", resize); document.removeEventListener("visibilitychange", start); };
+    window.addEventListener("resize", paint);
+    return () => { themed.disconnect(); window.removeEventListener("resize", paint); };
   }, []);
   return host ? createPortal(<canvas ref={ref} className="aurora-canvas" aria-hidden="true" />, host) : null;
 }
@@ -254,22 +246,25 @@ export function Meter({ value, color, label }: { value: number | null | undefine
 
 /* ---------- dialogs: the browser's own, so that focus stays inside, Escape closes and the rest of the page is
    out of reach. Focus goes back to where it was. ---------- */
-export function Sheet({ label, labelledby, className = "", onClose, children }: { label?: string; labelledby?: string; className?: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ label, labelledby, className = "", onClose, locked, children }: { label?: string; labelledby?: string; className?: string; onClose: () => void; locked?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const d = ref.current!, back = document.activeElement as HTMLElement | null;
     d.showModal();
     return () => { if (d.open) d.close(); if (back?.isConnected && back !== document.body) back.focus(); else document.querySelector<HTMLElement>("main")?.focus(); };
   }, []);
+  const close = () => { if (!locked) onClose(); };
+  /* A browser may close a dialog by itself at the second Escape: the page is told, or the dialog is shown again. */
   return createPortal(
-    <dialog ref={ref} className={className} aria-label={label} aria-labelledby={labelledby} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>{children}</dialog>, document.body);
+    <dialog ref={ref} className={className} aria-label={label} aria-labelledby={labelledby} aria-busy={locked || undefined} onKeyDown={(e) => { if (locked && e.key === "Escape") e.preventDefault(); }} onCancel={(e) => { e.preventDefault(); close(); }}
+      onClose={(e) => { if (e.target !== e.currentTarget || !ref.current?.isConnected) return; locked ? ref.current.showModal() : onClose(); }} onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>{children}</dialog>, document.body);
 }
-export function Modal({ title, children, onClose, footer, wide }: { title: ReactNode; children: ReactNode; onClose: () => void; footer?: ReactNode; wide?: boolean }) {
+export function Modal({ title, children, onClose, footer, wide, locked }: { title: ReactNode; children: ReactNode; onClose: () => void; footer?: ReactNode; wide?: boolean; locked?: boolean }) {
   const id = useId();
   return (
-    <Sheet className={`glass modal ${wide ? "wide" : ""}`} labelledby={id} onClose={onClose}>
+    <Sheet className={`glass modal ${wide ? "wide" : ""}`} labelledby={id} onClose={onClose} locked={locked}>
       <div className="modal-in">
-        <header><h2 id={id}>{title}</h2><Button kind="ghost" size="sm" icon="x" onClick={onClose} title="Close" /></header>
+        <header><h2 id={id}>{title}</h2><Button kind="ghost" size="sm" icon="x" onClick={onClose} disabled={locked} title="Close" /></header>
         <div className="modal-body">{children}</div>
         {footer && <footer>{footer}</footer>}
       </div>
@@ -302,24 +297,30 @@ export function Reason({ value, onChange, label = "Your reason", placeholder, op
 }
 
 /* The one dialog behind every decision: what will happen, the fields, a reason when one is needed, and the server's
-   answer in the dialog itself when it says no. Ctrl or Cmd + Enter sends. */
-export function Ask({ title, children, go, kind = "primary", icon = "check", reason = true, reasonLabel, placeholder, keep, ready = true, send, onClose, wide }: {
+   answer in the dialog itself when it says no. Ctrl or Cmd + Enter sends. Once it is sent it cannot be called back, so the
+   dialog stays until the answer is there; if its page is gone by then, the answer is said beside the next one. `refused`
+   is called when the server said no: what stands behind the dialog may be out of date. */
+export function Ask({ title, children, go, kind = "primary", icon = "check", reason = true, reasonLabel, placeholder, keep, ready = true, send, refused, onClose, wide }: {
   title: ReactNode; children?: ReactNode; go: string; kind?: ButtonProps["kind"]; icon?: string; reason?: boolean | "optional"; reasonLabel?: string; placeholder?: string; keep: string; ready?: boolean;
-  send: (reason: string) => Promise<string | { text: string; tone: Toast["tone"] } | void>; onClose: () => void; wide?: boolean;
+  send: (reason: string) => Promise<string | { text: string; tone: Toast["tone"] } | void>; refused?: () => void; onClose: () => void; wide?: boolean;
 }) {
   const [why, setWhy, forget] = useKept("ask:" + keep, "");
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState<string | null>(null);
-  const toast = useToast(), form = useId();
+  const toast = useToast(), form = useId(), here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const may = ready && !busy && (reason !== true || why.trim().length >= MIN_REASON);
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!may) return;
     setBusy(true); setFailed(null);
-    try { const said = await send(why.trim()); forget(); if (said) typeof said === "string" ? toast(said) : toast(said.text, said.tone); onClose(); }
-    catch (x: any) { setFailed(x.message); setBusy(false); }
+    try { const said = await send(why.trim()); forget(); if (said) typeof said === "string" ? toast(said) : toast(said.text, said.tone); if (here.current) onClose(); }
+    catch (x: any) {
+      if (here.current) { setFailed(x.message); setBusy(false); } else toast(`Not done: ${x.message}`, "critical");
+      refused?.();
+    }
   };
   return (
-    <Modal title={title} onClose={onClose} wide={wide} footer={<><Button onClick={onClose}>Cancel</Button><button type="submit" form={form} className={`btn ${kind}`} disabled={!may}><Icon name={icon} /><span>{busy ? "Working…" : go}</span></button></>}>
+    <Modal title={title} onClose={onClose} wide={wide} locked={busy} footer={<>{busy && <p className="small faint grow" role="status">It is being sent and can no longer be called back.</p>}<Button onClick={onClose} disabled={busy}>Cancel</Button><button type="submit" form={form} className={`btn ${kind}`} disabled={!may}><Icon name={icon} /><span>{busy ? "Working…" : go}</span></button></>}>
       <form id={form} className="stack" onSubmit={submit} onKeyDown={(e) => (e.ctrlKey || e.metaKey) && e.key === "Enter" && submit()}>
         {children}
         {reason && <Reason value={why} onChange={setWhy} label={reasonLabel} placeholder={placeholder} optional={reason === "optional"} />}
@@ -398,6 +399,15 @@ export function LiquidBar({ value, color, label, reading, height = 18 }: { value
   );
 }
 
+/** The page an address names: a whole number from 1. Anything else is the first page. */
+export const pageOf = (q: URLSearchParams) => Math.max(1, Math.floor(Number(q.get("page"))) || 1);
+/** A list can become shorter while somebody pages through it, and an old address can name a page that is no longer there.
+    Then the last page is opened instead. True until that is done: an empty page is not an empty list. */
+export function usePast(d: { page: number; pages: number } | null | undefined, go: (page: number) => void) {
+  const last = Math.max(1, d?.pages || 1), past = !!d && d.page > last;
+  useEffect(() => { if (past) go(last); }, [past, last]);      // eslint-disable-line react-hooks/exhaustive-deps
+  return past;
+}
 export function Pager({ page, pages, total, size, onPage, noun = "case", nouns, order }: { page: number; pages: number; total: number; size: number; onPage: (p: number) => void; noun?: string; nouns?: string; order?: string }) {
   const from = total ? (page - 1) * size + 1 : 0, to = Math.min(total, page * size);
   return (

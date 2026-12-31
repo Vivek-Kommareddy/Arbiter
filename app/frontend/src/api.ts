@@ -11,8 +11,8 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-/* A 422 lists what is wrong with each field. */
-const sentence = (detail: any): string => typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((d) => `${(d.loc || []).slice(1).join(".") || "The request"}: ${d.msg}`).join("; ") : "";
+/* A 422 lists what is wrong with each field. The rest is a sentence, and begins like one. */
+const sentence = (detail: any): string => typeof detail === "string" ? detail.charAt(0).toUpperCase() + detail.slice(1) : Array.isArray(detail) ? detail.map((d) => `${(d.loc || []).slice(1).join(".") || "The request"}: ${d.msg}`).join("; ") : "";
 
 export async function call(path: string, init?: { method?: string; body?: any }): Promise<{ status: number; body: any; headers: Headers }> {
   let res: Response;
@@ -60,8 +60,8 @@ export function useApi<T = any>(path: string | null, deps: any[] = [], own = fal
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { reload(); }, [reload, ...deps]);
   useEffect(() => () => { seq.current++; }, []);      // an answer that arrives after the page is gone is nobody's
-  const data = got && (!own || got.path === path) ? got.data : null, error = failed?.path === path ? failed.error : null;
-  return { data, error: error ? error.message : null, status: error ? error.status : 0, loading: loading || (!!path && !data && !error), reload };
+  const error = failed?.path === path ? failed.error : null, data = got && (got.path === path || (!own && !error)) ? got.data : null;      // a page that cannot be read does not go on showing the page before it
+  return { data, from: got?.path, error: error ? error.message : null, status: error ? error.status : 0, loading: loading || (!!path && !data && !error), reload };
 }
 
 export const VERDICT_ORDER = ["ai_wrong", "data_wrong", "belief_wrong", "org_disagrees", "unresolved"];

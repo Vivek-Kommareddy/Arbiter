@@ -1,19 +1,20 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { STATES, useApi, VERDICT_ORDER } from "../api";
-import { Button, Empty, Glass, Icon, Pager, pending, Segmented } from "../ui";
+import { Button, Empty, Glass, Icon, pageOf, Pager, pending, Segmented, usePast } from "../ui";
 import { say, words } from "../words";
 import { CaseItem, PageHead } from "./common";
 
 const QUICK = [["open", "Open"], ["review", "Need a reviewer"], ["learn", "Closed"], ["all", "All"]];
 export function Cases() {
-  const [q, setQ] = useSearchParams(), [typed, setTyped] = useState(q.get("q") || ""), state = q.get("state") || "open", page = Number(q.get("page")) || 1;
-  const set = (n: Record<string, string>) => setQ((old) => { const p = new URLSearchParams(old); if (!("page" in n)) p.delete("page"); Object.entries(n).forEach(([k, v]) => (v ? p.set(k, v) : p.delete(k))); return p; }, { replace: "q" in n });
+  const [q, setQ] = useSearchParams(), [typed, setTyped] = useState(q.get("q") || ""), state = q.get("state") || "open", page = pageOf(q);
+  const set = (n: Record<string, string>) => setQ((old) => { const p = new URLSearchParams(old); if (!("page" in n)) p.delete("page"); Object.entries(n).forEach(([k, v]) => (v ? p.set(k, v) : p.delete(k))); return p; }, { replace: "q" in n || past });
   useEffect(() => { if (typed.trim() === (q.get("q") || "")) return; const t = setTimeout(() => set({ q: typed.trim() }), 300); return () => clearTimeout(t); }, [typed]);      // eslint-disable-line react-hooks/exhaustive-deps
   const p = new URLSearchParams({ page: String(page), page_size: "25" });
   if (state !== "all") p.set("state", state);
   ["cause", "domain", "q", "planted"].forEach((k) => q.get(k) && p.set(k, q.get(k)!));
   const r = useApi(`/cases?${p}`), d = r.data, filtered = ["cause", "domain", "q", "planted"].some((k) => q.get(k));
+  const past = usePast(d, (n) => set({ page: n > 1 ? String(n) : "" }));
   return (
     <div className="page">
       <PageHead title="Cases">One case for each problem. Reports of the same question join the same case, so this counts problems, not complaints.</PageHead>
@@ -28,7 +29,7 @@ export function Cases() {
           {filtered && <Button size="sm" kind="ghost" icon="x" onClick={() => { setTyped(""); setQ({}); }}>Clear</Button>}
         </div>
       </Glass>
-      {!d ? pending(r) : d.cases.length ? <><div className="list" aria-busy={r.loading}>{d.cases.map((c: any) => <CaseItem key={c.case_id} c={c} />)}</div><Pager page={d.page} pages={d.pages} total={d.total} size={d.page_size} onPage={(n) => set({ page: String(n) })} /></> : <Glass><Empty icon="cases">No case matches.</Empty></Glass>}
+      {!d || past ? pending({ ...r, data: null }) : d.cases.length ? <><div className="list" aria-busy={r.loading}>{d.cases.map((c: any) => <CaseItem key={c.case_id} c={c} />)}</div><Pager page={d.page} pages={d.pages} total={d.total} size={d.page_size} onPage={(n) => set({ page: String(n) })} /></> : <Glass><Empty icon="cases">No case matches.</Empty></Glass>}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { role, useApi, user } from "../api";
 import { clock, count, num, stamp, units } from "../format";
-import { Coded, Banner, Button, Empty, Field, Glass, Head, Pager, pending, Sheet, useToast } from "../ui";
+import { Coded, Banner, Button, Empty, Field, Glass, Head, pageOf, Pager, pending, Sheet, usePast, useToast } from "../ui";
 import { agent, say } from "../words";
 import { PageHead, Table } from "./common";
 
@@ -29,12 +29,13 @@ function Entry({ e, onClose }: { e: any; onClose: () => void }) {
 }
 
 export function Audit() {
-  const [params, setParams] = useSearchParams(), toast = useToast(), applied = useMemo(() => Object.fromEntries(KEYS.map((k) => [k, params.get(k) || ""])) as Filters, [params]), page = Math.max(1, Number(params.get("page")) || 1);
+  const [params, setParams] = useSearchParams(), toast = useToast(), applied = useMemo(() => Object.fromEntries(KEYS.map((k) => [k, params.get(k) || ""])) as Filters, [params]), page = pageOf(params);
   const [draft, setDraft] = useState<Filters>(applied), [entry, setEntry] = useState<any>(null), [busy, setBusy] = useState("");
   useEffect(() => setDraft(applied), [applied]);
   const qs = useMemo(() => { const p = new URLSearchParams(); KEYS.forEach((k) => applied[k] && p.set(k, applied[k])); return p; }, [applied]);
   const r = useApi(`/audit?${qs}${qs.size ? "&" : ""}page=${page}&page_size=50`), d = r.data, active = KEYS.some((k) => applied[k]);
-  const apply = (f: Filters, p = 1) => { const n = new URLSearchParams(); KEYS.forEach((k) => f[k].trim() && n.set(k, f[k].trim())); if (p > 1) n.set("page", String(p)); setParams(n); };
+  const apply = (f: Filters, p = 1, replace = false) => { const n = new URLSearchParams(); KEYS.forEach((k) => f[k].trim() && n.set(k, f[k].trim())); if (p > 1) n.set("page", String(p)); setParams(n, { replace }); };
+  const past = usePast(d, (p) => apply(applied, p, true));
   const field = (k: keyof Filters, label: string, rest: any = {}) => <Field label={label}><input className="input" value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} {...rest} /></Field>;
   const download = async (format: "csv" | "jsonl") => {
     setBusy(format);
@@ -50,7 +51,7 @@ export function Audit() {
     setBusy("");
   };
   const head = <PageHead title="Audit trail" actions={d && <><Button icon="down" disabled={!!busy || !d.total} onClick={() => download("csv")}>{busy === "csv" ? "Exporting…" : "Export CSV"}</Button><Button icon="down" disabled={!!busy || !d.total} onClick={() => download("jsonl")}>{busy === "jsonl" ? "Exporting…" : "Export JSON"}</Button></>}>Everything a person or an agent did, as it happened. The log only grows. An export carries the filters on this screen and is written to the log under your name.</PageHead>;
-  if (!d) return <div className="page">{head}{pending(r, 4)}</div>;
+  if (!d || past) return <div className="page">{head}{pending({ ...r, data: null }, 4)}</div>;
   return (
     <div className="page">{head}
       <Glass label="Filters"><form className="stack" onSubmit={(e: FormEvent) => { e.preventDefault(); apply(draft); }}>

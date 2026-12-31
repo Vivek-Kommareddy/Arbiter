@@ -1,9 +1,9 @@
-import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { post, useApi } from "../api";
+import { api, ApiError, post, useApi } from "../api";
 import { can, useMe } from "../App";
 import { count, dec, due, num, pct, person } from "../format";
-import { Coded, Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Pager, pending, Segmented, StateChip, useToast, VerdictChip, When } from "../ui";
+import { Coded, Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Loading, pageOf, Pager, pending, Segmented, StateChip, usePast, useToast, VerdictChip, When } from "../ui";
 import { cause, say, says, words } from "../words";
 import { AutoChecks, Claims, Decision, PageHead, Proof, Watch } from "./common";
 
@@ -13,15 +13,28 @@ const DROPS = ["type", "verdict", "cause", "proof"] as const;
 const DROP_NAME: Record<string, string> = { type: "Every kind of fix", verdict: "Every verdict", cause: "Every cause", proof: "Any proof" };
 const typed = (kind: string, code: string) => (kind === "type" ? say("fix_type", code) : kind === "cause" ? cause(code) : say(kind, code));
 
+/* What tells a person something about their own answer. Once it is with them it cannot be taken back. */
+const TELLS: Record<string, string> = { reply: "the person who gave the feedback", follow_up: "the person who gave the feedback", explanation: "the person who gave the feedback", recall_notice: "the person who used the answer" };
+/* A time as the browser's own field takes it: local, to the minute. */
+const local = (iso?: string | null) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : ""; };
+
 /* ---------- one decision ---------- */
-export function Act({ verb, f, opened, reasons, onClose, done }: { verb: Verb; f: any; opened?: string[]; reasons?: string[]; onClose: () => void; done: (decided: boolean) => void }) {
-  const [back, setBack] = useState(""), [found, setFound] = useState<"" | "yes" | "no">(""), [who, setWho] = useState(f.assignee || ""), [at, setAt] = useState("");
+export function Act({ verb, f: given, after, opened, reasons, onClose, done, refused }: { verb: Verb; f: any; after?: string; opened?: string[]; reasons?: string[]; onClose: () => void; done: (decided: boolean) => void; refused: () => void }) {
+  const [f] = useState(given);      // the text this person has read: another one that arrives meanwhile is never decided on under this dialog
+  const [back, setBack] = useState(""), [found, setFound] = useState<"" | "yes" | "no">(""), [who, setWho] = useState(f.assignee || ""), had = f.assignee ? local(f.due_at) : "", [at, setAt] = useState(had);
   const name = <div><b className="strong"><Coded>{f.title}</Coded></b><p className="small faint">{say("fix_type", f.type)}{f.target ? <> for <span className="mono">{f.target}</span></> : null}</p></div>;
-  const decide = (decision: string, text: string) => async (reason: string) => { await post(`/fixes/${f.fix_id}/decide`, { decision, reason, digest: f.digest, opened: opened || [], ...(back ? { sent_back: back } : {}) }); done(true); return text; };
-  const shared = { keep: `${verb}:${f.fix_id}`, onClose };
+  const decide = (decision: string, text: string) => async (reason: string) => {
+    try { await post(`/fixes/${f.fix_id}/decide`, { decision, reason, digest: f.digest, opened: opened || [], ...(back ? { sent_back: back } : {}) }); }
+    catch (e: any) {
+      const now = e.status === 409 ? await api(`/desk/items/${f.fix_id}`).then((x) => x.item, () => null) : null;
+      throw now && now.state !== "awaiting_approval" ? new ApiError(`Somebody decided first. It is now: ${says("fix_state", now.state)}${now.decided_by ? `, by ${person(now.decided_by)}` : ""}. Your decision was not recorded.`, 409) : e;
+    }
+    done(true); return text;
+  };
+  const shared = { keep: `${verb}:${f.fix_id}`, onClose, refused };
   if (verb === "approved") return (
     <Ask {...shared} title="Approve this fix" go="Approve" kind="good" send={decide("approved", "Approved. Your name and your reason are on the record.")}>
-      {name}<Banner>It goes to its owner's own review queue. Arbiter never edits Genie One, a definition or a table itself.</Banner>
+      {name}<Banner>{after || (TELLS[f.type] ? `If you approve, it goes to ${TELLS[f.type]}.` : `If you approve, it goes to: ${f.target || "its owner"}.`)} {TELLS[f.type] ? "Once it is sent it cannot be taken back." : "Arbiter never edits Genie One, a definition or a table itself."}</Banner>
       {f.unmet?.length > 0 && <Banner tone="warning"><b>Not everything it says is true now.</b> It stays here until it is: {f.unmet.join(" ")}</Banner>}
     </Ask>);
   if (verb === "rejected") return <Ask {...shared} title="Reject this fix" go="Reject" kind="danger" icon="x" send={decide("rejected", "Rejected. The reason is on the record.")}>{name}</Ask>;
@@ -44,10 +57,10 @@ export function Act({ verb, f, opened, reasons, onClose, done }: { verb: Verb; f
         <label><input type="radio" name="found" checked={found === "no"} onChange={() => setFound("no")} /><span>It is not there. Send it again.</span></label></fieldset></Ask>);
   return (
     <Ask {...shared} title="Who should decide on this" go={who.trim() ? "Assign" : "Take the assignment away"} reason={false} icon="user" ready={!!who.trim() || !!f.assignee}
-      send={async () => { await post("/assignments", { item_type: "fix", item_id: f.fix_id, assignee: who.trim() || null, due_at: at ? new Date(at).toISOString() : null }); done(false); return who.trim() ? `Assigned to ${person(who.trim())}.` : "Nobody is assigned now."; }}>
+      send={async () => { await post("/assignments", { item_type: "fix", item_id: f.fix_id, assignee: who.trim() || null, due_at: !at ? null : at === had ? f.due_at : new Date(at).toISOString() }); done(false); return who.trim() ? `Assigned to ${person(who.trim())}.` : "Nobody is assigned now."; }}>
       {name}
       <Field label="Address" hint="Empty takes the assignment away"><input className="input" type="email" value={who} onChange={(e) => setWho(e.target.value)} placeholder="name@company.com" autoComplete="off" /></Field>
-      <Field label="Due" hint="Without one, the desk's own due time holds"><input className="input" type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} /></Field>
+      <Field label="Due" hint="Empty: the desk's own due time holds"><input className="input" type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} /></Field>
       <p className="small faint">An assignment puts the fix on somebody's list. It gives nobody the right to approve.</p>
     </Ask>);
 }
@@ -70,32 +83,39 @@ function Together({ items, decision, onClose, done }: { items: any[]; decision: 
 
 /* ---------- the open fix ---------- */
 const BLOCK: Record<string, string> = { source: "Table", metric: "Metric", window: "Period", filter: "Filter" };
-function Item({ id, lists, go, changed }: { id: string; lists: any; go: (id: string | null) => void; changed: () => void }) {
+type Way = { step: (by: 1 | -1) => void; back: boolean; on: boolean; known: boolean };
+function Item({ id, lists, go, way, changed, plain }: { id: string; lists: any; go: (id: string | null) => void; way: Way; changed: () => void; plain: boolean }) {
   const me = useMe(), r = useApi(`/desk/items/${id}`, [], true), d = r.data;
   const [verb, setVerb] = useState<Verb | null>(null), top = useRef<HTMLHeadingElement>(null), opened = useRef<Set<string>>(new Set()), pane = useRef<HTMLDivElement>(null);
   useEffect(() => { opened.current = new Set(); setVerb(null); }, [id]);
   useEffect(() => { if (d) { document.title = `${d.item.title} · Approval desk · Arbiter`; top.current?.focus({ preventScroll: false }); } }, [d?.item?.fix_id]);      // eslint-disable-line react-hooks/exhaustive-deps
-  const wait = d?.item.state === "awaiting_approval", may = !!d?.may_decide;
+  const wait = d?.item.state === "awaiting_approval", may = !!d?.may_decide, decides = can(me, "approver", "admin"), sent = ["handed_off", "watching", "confirmed"].includes(d?.item.state);
+  /* Whether a sent fix can be taken back is a setting of its kind. Until it is known, nothing is offered. */
+  const modes = useApi(sent && decides ? "/approval-modes" : null).data, undoable = d?.item.policy?.undoable ?? modes?.types?.find((x: any) => x.type === d?.item.type)?.undoable;
+  /* The fix before and after it in the list as it is filtered and ordered. Opened from elsewhere, it may stand on another
+     page of the list: then the server's own order is used, which is that of the whole queue and of nothing else. */
+  const before = way.known ? way.back : plain && !!d?.before_id, next = way.known ? way.on : plain && !!d?.next_id;
+  const step = (by: 1 | -1) => { if (way.known) way.step(by); else if (plain && d) { const to = by > 0 ? d.next_id : d.before_id; if (to) go(to); } };
   /* The keys work while the focus is in this pane or in the list, never while somebody types and never over a dialog. */
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (!d || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]") || !t.closest?.(".desk") || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === "INPUT" && (t as HTMLInputElement).type !== "checkbox")) return;
-      const to = { j: d.next_id, k: d.before_id }[e.key], act = { a: "approved", r: "rejected", s: "sent_back" }[e.key] as Verb | undefined;
-      if (to) { e.preventDefault(); go(to); } else if (act && may && wait) { e.preventDefault(); setVerb(act); }
+      const by = { j: next && 1, k: before && -1 }[e.key] as 1 | -1 | undefined | false, act = { a: "approved", r: "rejected", s: "sent_back" }[e.key] as Verb | undefined;
+      if (by) { e.preventDefault(); step(by); } else if (act && may && wait) { e.preventDefault(); setVerb(act); }
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [d, may, wait, go]);
+  });
   if (!d) return <div className="desk-item">{r.status === 404 ? <Glass><Empty icon="search"><b className="strong">This fix is not on your desk.</b><br />It is gone, or it belongs to a small group whose outcome is not shown. <button type="button" className="link" onClick={() => go(null)}>Back to the list</button></Empty></Glass> : pending(r, 4)}</div>;
   const f = d.item, saw = (what: string) => (e: any) => { if (e.currentTarget.open) opened.current.add(what); };
-  const done = (decided: boolean) => { changed(); if (decided && d.next_id) go(d.next_id); else r.reload(); };
+  const done = (decided: boolean) => { changed(); if (decided && next) step(1); else r.reload(); };
   const patch = f.patch ? Object.entries(f.patch).filter(([, v]) => v != null && typeof v !== "object") : [];
   return (
     <div className="desk-item" ref={pane} key={id}>
       <Glass label="The fix">
         <div className="row between wrap" style={{ marginBottom: 10 }}>
-          <div className="row"><Button size="sm" icon="back" kind="ghost" onClick={() => go(null)} title="Close and show the list" /><Button size="sm" kind="ghost" disabled={!d.before_id} onClick={() => go(d.before_id)} keys="k">Previous</Button><Button size="sm" kind="ghost" disabled={!d.next_id} onClick={() => go(d.next_id)} keys="j">Next</Button></div>
+          <div className="row"><Button size="sm" icon="back" kind="ghost" onClick={() => go(null)} title="Close and show the list" /><Button size="sm" kind="ghost" disabled={!before} onClick={() => step(-1)} keys="k">Previous</Button><Button size="sm" kind="ghost" disabled={!next} onClick={() => step(1)} keys="j">Next</Button>{!way.known && !plain && <span className="small faint">Not in the list as it is filtered</span>}</div>
           <div className="row wrap"><StateChip kind="fix_state" state={f.state} />{wait && f.due_at && <Chip tone={f.overdue ? "critical" : ""} icon="clock">{cap(due(f.due_at))}</Chip>}</div>
         </div>
         <h2 className="big-title" ref={top} tabIndex={-1}><Coded>{f.title}</Coded></h2>
@@ -131,14 +151,14 @@ function Item({ id, lists, go, changed }: { id: string; lists: any; go: (id: str
       <div className="glass e3 decide" role="group" aria-label="Decide">
         <div className="grow small">
           {wait ? <>{d.unmet?.length > 0 && <p className="bad"><b>It would not leave yet.</b> {d.unmet.join(" ")}</p>}<p className="muted">{may ? d.after : d.why_not || "You cannot decide on this fix."}</p></>
-            : <p className="muted">{f.state === "check_at_target" ? "The send ended without an answer. Look at the target, then say what you found." : d.why_not || d.after || "Nothing is left to decide here."}</p>}
+            : <p className="muted">{f.state === "check_at_target" ? "The send ended without an answer. Look at the target, then say what you found." : d.why_not || d.after || "Nothing is left to decide here."}{decides && sent && undoable === false ? " This kind of fix cannot be taken back once it is sent." : ""}</p>}
         </div>
         {wait && may && <><Button kind="danger" icon="x" onClick={() => setVerb("rejected")} keys="r">Reject</Button><Button icon="undo" onClick={() => setVerb("sent_back")} keys="s">Send back</Button><Button kind="good" icon="check" onClick={() => setVerb("approved")} keys="a">Approve</Button></>}
-        {can(me, "approver", "admin") && f.state === "check_at_target" && <Button kind="primary" icon="search" onClick={() => setVerb("at_target")}>Say what you found</Button>}
-        {can(me, "approver", "admin") && f.state === "failed" && <Button icon="arrow" onClick={() => setVerb("resend")}>Send again</Button>}
-        {can(me, "approver", "admin") && ["handed_off", "watching", "confirmed"].includes(f.state) && f.policy?.undoable !== false && <Button icon="undo" onClick={() => setVerb("rollback")}>Take it back</Button>}
+        {decides && f.state === "check_at_target" && <Button kind="primary" icon="search" onClick={() => setVerb("at_target")}>Say what you found</Button>}
+        {decides && f.state === "failed" && <Button icon="arrow" onClick={() => setVerb("resend")}>Send again</Button>}
+        {decides && sent && undoable === true && <Button icon="undo" onClick={() => setVerb("rollback")}>Take it back</Button>}
       </div>
-      {verb && <Act verb={verb} f={{ ...f, unmet: d.unmet }} opened={[...opened.current]} reasons={lists?.sent_back_reasons} onClose={() => setVerb(null)} done={done} />}
+      {verb && <Act verb={verb} f={{ ...f, unmet: d.unmet }} after={d.after} opened={[...opened.current]} reasons={lists?.sent_back_reasons} onClose={() => setVerb(null)} done={done} refused={() => { changed(); r.reload(); }} />}
     </div>
   );
 }
@@ -187,16 +207,50 @@ function Resting({ d, go, set }: { d: any; go: (id: string) => void; set: (k: st
   );
 }
 
+/** Where the open fix stands in the list on the screen, with its filters and its order, and the way to the ones beside it.
+    A decided fix leaves the list, and others leave it meanwhile: so its place is kept, and at each step the list is read
+    again before anything is opened. What moved up into the place of a fix that is gone is the next one. */
+const SIZE = 25;
+function useWay(id: string | undefined, d: any, at: ((page: number) => string) | null, go: (id: string, page: number) => void, reload: () => void): Way {
+  const toast = useToast(), kept = useRef<{ id: string; query: string; n: number } | null>(null), moving = useRef(false), open = useRef(id), query = at ? at(1) : kept.current?.query;
+  open.current = id;
+  useEffect(() => () => { open.current = undefined; }, []);
+  const first = d ? (d.page - 1) * SIZE : 0, here = at && d && id ? d.items.findIndex((x: any) => x.fix_id === id) : -1;
+  if (here >= 0) kept.current = { id: id!, query: query!, n: first + here };
+  const place = kept.current?.id === id && kept.current?.query === query ? kept.current!.n : null, total = d?.total ?? 0;
+  const gone = !!at && place != null && here < 0 && place >= first && place < first + SIZE;
+  const step = async (by: 1 | -1) => {
+    if (place == null || !at || moving.current) return;
+    moving.current = true;
+    try {
+      const read = async (n: number) => ({ page: n, ...(await api(at(n))) }), page = Math.floor(place / SIZE) + 1;
+      let got = await read(page), i = got.items.findIndex((x: any) => x.fix_id === id);
+      for (const near of [page - 1, page + 1]) if (i < 0 && near >= 1 && near <= got.pages) { const other = await read(near), j = other.items.findIndex((x: any) => x.fix_id === id); if (j >= 0) { got = other; i = j; } }
+      const to = i >= 0 ? (got.page - 1) * SIZE + i + by : by > 0 ? place : place - 1, on = Math.floor(to / SIZE) + 1;
+      if (open.current !== id) return;      // somebody has gone elsewhere meanwhile
+      const target = to >= 0 && to < got.total ? (on === got.page ? got : await read(on)).items[to % SIZE] : null;
+      if (open.current !== id) return;
+      if (target) { kept.current = { id: target.fix_id, query: at(1), n: to }; go(target.fix_id, on); }
+      else toast(by > 0 ? "That was the last one in this list." : "That was the first one in this list.", "info");
+      if (!target || on === d.page) reload();      // the list on the screen may be older than what was just read
+    } catch (e: any) { toast(e.message, "critical"); }
+    finally { moving.current = false; }
+  };
+  return { step, known: place != null || !at, back: place != null && place > 0, on: place != null && (gone ? place < total : place < total - 1) };
+}
+
 export function Desk() {
   const me = useMe(), { id } = useParams(), [q, setQ] = useSearchParams(), nav = useNavigate();
   const list = q.get("list") || "waiting", may = can(me, "approver", "admin");
-  const path = useMemo(() => { const p = new URLSearchParams(q); p.set("list", list); p.set("page_size", "25"); return `/desk/items?${p}`; }, [q, list]);
-  const r = useApi(path), d = r.data;
+  const page = pageOf(q), at = (n: number) => { const p = new URLSearchParams(q); p.set("list", list); p.set("page", String(n)); p.set("page_size", String(SIZE)); return `/desk/items?${p}`; };
+  const path = at(page), r = useApi(path), d = r.data;
   const [picked, setPicked] = useState<Record<string, any>>({}), [together, setTogether] = useState<"approved" | "rejected" | null>(null), [refused, setRefused] = useState<Record<string, string>>({});
   const chosen = Object.values(picked), group = chosen[0]?.group;
-  const go = (to: string | null) => nav({ pathname: to ? `/desk/${to}` : "/desk", search: q.toString() });
-  const set = (k: string, v: string) => { const n = new URLSearchParams(q); v ? n.set(k, v) : n.delete(k); if (k !== "page") n.delete("page"); if (k === "list") ["type", "verdict", "cause", "proof", "overdue"].forEach((x) => n.delete(x)); setPicked({}); setQ(n); };
+  const go = (to: string | null, on = page) => { const n = new URLSearchParams(q); on > 1 ? n.set("page", String(on)) : n.delete("page"); nav({ pathname: to ? `/desk/${to}` : "/desk", search: n.toString() }); };
+  const set = (k: string, v: string, replace = false) => { const n = new URLSearchParams(q); v ? n.set(k, v) : n.delete(k); if (k !== "page") n.delete("page"); if (k === "list") ["type", "verdict", "cause", "proof", "overdue"].forEach((x) => n.delete(x)); setPicked({}); setQ(n, { replace }); };
   const changed = () => { setPicked({}); r.reload(); me.refresh?.(); };
+  const past = usePast(d, (n) => set("page", n > 1 ? String(n) : "", true));
+  const way = useWay(id, d, r.from === path ? at : null, (to, on) => go(to, on), r.reload);
   const wrap = (children: ReactNode) => <div className="page"><PageHead title="Approval desk" under={d && <>{d.halted && <Chip tone="warning" icon="lock" title="Approved fixes wait under Approved, held">Nothing is sent: {d.halted}</Chip>}{!may && <Chip icon="lock">You can read the desk. Approvers decide.</Chip>}{d.some_withheld && <Chip icon="hidden" title="Fixes of cases that too few people asked about">Some are withheld: small groups</Chip>}</>}>Drafted fixes, one at a time: what each would change, whether it works, and what happens next.</PageHead>{children}</div>;
   if (!d) return wrap(pending(r, 4));
   const filtered = [...DROPS, "assignee", "overdue", "asset"].some((k) => q.get(k)), alike = group ? d.items.filter((x: any) => x.group === group) : [];
@@ -227,10 +281,10 @@ export function Desk() {
                 {refused[f.fix_id] && <span className="small bad" role="alert">{refused[f.fix_id]}</span>}
               </span>
             </li>); })}</ul>
-          : <Empty icon="desk">{filtered ? "Nothing matches these filters." : list === "waiting" ? "Nothing waits for a decision." : list === "held" ? "Nothing is held." : list === "check_at_target" ? "Every send had an answer." : "Nothing is decided yet."}</Empty>}
-        <div style={{ padding: "12px 14px" }}><Pager page={d.page} pages={d.pages} total={d.total} size={d.page_size} onPage={(p) => set("page", String(p))} noun="fix" nouns="fixes" /></div>
+          : past ? <div className="pad"><Loading rows={2} /></div> : <Empty icon="desk">{filtered ? "Nothing matches these filters." : list === "waiting" ? "Nothing waits for a decision." : list === "held" ? "Nothing is held." : list === "check_at_target" ? "Every send had an answer." : "Nothing is decided yet."}</Empty>}
+        <div style={{ padding: "12px 14px" }}><Pager page={d.page} pages={d.pages} total={d.total} size={d.page_size} onPage={(p) => set("page", p > 1 ? String(p) : "")} noun="fix" nouns="fixes" /></div>
       </Glass>
-      {id ? <Item id={id} lists={d} go={go} changed={changed} /> : <Resting d={d} go={go} set={set} />}
+      {id ? <Item id={id} lists={d} go={go} way={way} plain={list === "waiting" && !filtered && !q.get("order")} changed={changed} /> : <Resting d={d} go={go} set={set} />}
       {together && chosen.length > 1 && <Together items={chosen} decision={together} onClose={() => setTogether(null)} done={(no) => { setRefused(no); changed(); if (id) r.reload(); }} />}
     </div>);
 }

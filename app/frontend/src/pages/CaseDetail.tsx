@@ -24,10 +24,11 @@ function useVerdict(not?: string) {
 }
 const OUTCOMES = [["confirmed", "Confirm it"], ["overturned", "Correct it"], ["closed_no_action", "Close, do nothing"]] as const;
 
-function Review({ c, verdict, onClose, done }: { c: any; verdict: any; onClose: () => void; done: () => void }) {
+function Review({ onClose, done, refused, ...read }: { c: any; verdict: any; onClose: () => void; done: () => void; refused: () => void }) {
+  const [{ c, verdict }] = useState(read);      // the verdict this person has read, whatever arrives meanwhile
   const [outcome, setOutcome] = useState<string>("confirmed"), right = useVerdict(verdict.verdict), wrong = outcome === "overturned";
   return (
-    <Ask title="Review this verdict" go={OUTCOMES.find(([k]) => k === outcome)![1]} keep={`review:${c.case_id}`} ready={!wrong || right.ready} onClose={onClose}
+    <Ask title="Review this verdict" go={OUTCOMES.find(([k]) => k === outcome)![1]} keep={`review:${c.case_id}`} ready={!wrong || right.ready} onClose={onClose} refused={refused}
       send={async (reason) => { await post(`/cases/${c.case_id}/review`, { outcome, reason, ...(wrong ? right.body : { verdict: null, sub_cause: null }) }); done(); return outcome === "confirmed" ? "Confirmed. The drafted fixes go to the approval desk." : wrong ? "Corrected. New drafts are made for the right cause." : "Closed. Nothing is sent."; }}>
       <div className="row wrap"><span className="muted">The verdict now</span><VerdictChip verdict={verdict.verdict} sub={verdict.sub_cause} /></div>
       <Segmented label="Your decision" value={outcome} onChange={setOutcome} options={OUTCOMES.map(([value, label]) => ({ value, label }))} />
@@ -35,10 +36,11 @@ function Review({ c, verdict, onClose, done }: { c: any; verdict: any; onClose: 
     </Ask>);
 }
 
-export function SecondLook({ c, onClose, done }: { c: any; onClose: () => void; done: () => void }) {
+export function SecondLook({ c: given, onClose, done, refused }: { c: any; onClose: () => void; done: () => void; refused?: () => void }) {
+  const [c] = useState(given);
   const [agrees, setAgrees] = useState<"" | "yes" | "no">(""), right = useVerdict(c.cause);
   return (
-    <Ask title="Second look" go="Record" keep={`second:${c.case_id}`} ready={agrees === "yes" || (agrees === "no" && right.ready)} onClose={onClose} placeholder="What you read, and what it showed you."
+    <Ask title="Second look" go="Record" keep={`second:${c.case_id}`} ready={agrees === "yes" || (agrees === "no" && right.ready)} onClose={onClose} refused={refused} placeholder="What you read, and what it showed you."
       send={async (reason) => { await post(`/cases/${c.case_id}/second-look`, { agrees: agrees === "yes", reason, ...(agrees === "no" ? right.body : {}) }); done(); return agrees === "yes" ? "Recorded. The verdict stands." : "Recorded. The case is open again under your verdict."; }}>
       <p>The Auditor drew this case at random. Nobody else is asked to agree: say what you see. It tells how often verdicts that nobody read are wrong.</p>
       <div className="row wrap"><span className="muted">The verdict</span><VerdictChip verdict={c.cause} sub={c.sub_cause} /></div>
@@ -166,8 +168,8 @@ export function CaseDetail() {
           {c.related_cases?.length > 0 && <Glass label="Related cases"><Head title="Related cases" /><ul className="list">{c.related_cases.map((x: string) => <li key={x}><Link className="link" to={`/cases/${x}`}>Case <span className="mono">{shortId(x)}</span></Link></li>)}</ul></Glass>}
         </div>
       </div>
-      {ask === "review" && verdict && <Review c={c} verdict={verdict} onClose={() => setAsk(null)} done={done} />}
-      {ask === "second" && <SecondLook c={c} onClose={() => setAsk(null)} done={done} />}
+      {ask === "review" && verdict && <Review c={c} verdict={verdict} onClose={() => setAsk(null)} done={done} refused={r.reload} />}
+      {ask === "second" && <SecondLook c={c} onClose={() => setAsk(null)} done={done} refused={r.reload} />}
       {ask === "assign" && <Ask title="Who should review this case" go="Assign" icon="user" reason={false} keep={`assign:${c.case_id}`} ready={/.+@.+/.test(who)} onClose={() => setAsk(null)} send={async () => { await post("/assignments", { item_type: "case", item_id: c.case_id, assignee: who.trim(), due_at: null }); done(); return `Assigned to ${person(who.trim())}.`; }}>
         <Field label="Address"><input className="input" type="email" value={who} onChange={(e) => setWho(e.target.value)} placeholder="name@company.com" autoComplete="off" /></Field><p className="small faint">An assignment puts the case on somebody's list. It gives nobody a right.</p></Ask>}
     </div>

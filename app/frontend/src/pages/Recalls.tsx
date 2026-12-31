@@ -2,17 +2,18 @@ import { useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { clock, fig, num, person } from "../format";
-import { Empty, Glass, Pager, pending, Pips, Stat, StateChip } from "../ui";
+import { Empty, Glass, pageOf, Pager, pending, Pips, Stat, StateChip, usePast } from "../ui";
 import { codes, say, words } from "../words";
 import { PageHead, Table, teamName } from "./common";
 
 const STATES: [string, string, string, string][] = [["awaiting_signoff", "Wait for sign-off", "desk", "var(--warning)"], ["notified", "Told", "recall", "var(--s1)"], ["acknowledged", "Read by the person", "check", "var(--good)"], ["corrected", "Corrected without a notice", "info", "var(--s-neutral)"]];
 export function Recalls() {
-  const [q, setQ] = useSearchParams(), state = q.get("state") || "", page = Number(q.get("page")) || 1;
+  const [q, setQ] = useSearchParams(), state = q.get("state") || "", page = pageOf(q);
   const r = useApi(`/recalls?page=${page}${state ? `&state=${state}` : ""}`), d = r.data;
-  const set = (n: Record<string, string>) => setQ(Object.fromEntries(Object.entries({ state, page: "1", ...n }).filter(([k, v]) => v && !(k === "page" && v === "1"))));
+  const set = (n: Record<string, string>, replace = false) => setQ(Object.fromEntries(Object.entries({ state, page: "1", ...n }).filter(([k, v]) => v && !(k === "page" && v === "1"))), { replace });
+  const past = usePast(d, (p) => set({ page: String(p) }, true));
   const head = <PageHead title="Recall register">When a cause is confirmed, Arbiter finds every earlier answer that was wrong for the same reason. People who shared or scheduled one get a notice once its owner has signed it off. The rest are corrected without one.</PageHead>;
-  if (!d) return <div className="page">{head}{pending(r)}</div>;
+  if (!d || past) return <div className="page">{head}{pending({ ...r, data: null })}</div>;
   return (
     <div className="page">{head}
       <div className="grid cols-4">{STATES.map(([k, label, icon, color]) => <Stat key={k} label={label} value={d.counts[k] || 0} color={color} icon={icon} />)}</div>

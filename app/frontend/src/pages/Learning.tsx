@@ -8,10 +8,10 @@ import { agent, cause, say, says, words } from "../words";
 import { PageHead, Table } from "./common";
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const title = (p: any) => { const c = p.change || {}; return p.kind === "threshold" ? `${c.to > c.from ? "Raise" : "Lower"} the bar for a review from ${pct(c.from)} to ${pct(c.to)}` : p.kind === "rule_review" ? `Send every verdict of the rule “${say("rule", p.target)}” to a person` : p.kind === "rule_set" ? (c.back ? `Go back to rule set ${c.to}` : `Use rule set ${c.to} instead of ${c.from}`) : p.kind === "metric_ruling" ? `Settle the definition of ${words(p.target)}` : say("proposal", p.kind); };
+export const title = (p: any) => { const c = p.change || {}; return p.kind === "threshold" ? `${c.to > c.from ? "Raise" : "Lower"} the bar for a review from ${pct(c.from)} to ${pct(c.to)}` : p.kind === "rule_review" ? `Send every verdict of the rule “${say("rule", p.target)}” to a person` : p.kind === "rule_set" ? (c.back ? `Go back to rule set ${c.to}` : `Use rule set ${c.to} instead of ${c.from}`) : p.kind === "metric_ruling" ? `Settle the definition of ${words(p.target)}` : say("proposal", p.kind); };
 
 /* What replaying the past showed. Each kind of proposal has its own evidence, and what is not known is said to be. */
-function Shown({ p }: { p: any }) {
+export function Shown({ p }: { p: any }) {
   const e = p.evidence || {}, r = p.replay || {}, c = p.change || {};
   const row = (label: string, v: any) => (v == null || v === "" ? null : <div key={label}><dt>{label}</dt><dd className={typeof v === "string" && v.length > 34 ? "small" : ""}>{v}</dd></div>);
   const facts = p.kind === "threshold" ? [
@@ -79,7 +79,7 @@ export function Learning() {
       </div>
       <p className="small faint">What is kept: counts, ids and patterns of evidence. No question, no answer and no person.</p>
       {pick && <Ask title={title(pick.p)} go={pick.yes ? "Approve" : "Refuse"} kind={pick.yes ? "good" : "danger"} icon={pick.yes ? "check" : "x"} keep={`proposal:${pick.p.proposal_id}:${pick.yes}`} onClose={() => setPick(null)}
-        send={async (reason) => { const x = await change(`/learning/proposals/${pick.p.proposal_id}/decide`, "POST", { decision: pick.yes ? "approved" : "rejected", reason }, pick.yes ? "Approved. It holds for every case from now on." : "Refused. The same thing is not proposed again."); r.reload(); me.refresh?.(); return x.text; }}>
+        send={async (reason) => { const x = await change(`/learning/proposals/${pick.p.proposal_id}/decide`, "POST", { decision: pick.yes ? "approved" : "rejected", reason }, pick.yes ? "Approved. It holds for every case from now on." : "Refused. The same thing is not proposed again."); r.reload(); me.refresh?.(); return x.text; }} refused={r.reload}>
         {pick.p.sentence && <p>{pick.p.sentence}</p>}<p className="muted small">{pick.yes ? "It holds for every case investigated from then on. If it means that a person reads fewer verdicts, a second admin has to approve it too." : "Nothing changes."}</p></Ask>}
     </div>
   );

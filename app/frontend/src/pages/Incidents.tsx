@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { post, useApi } from "../api";
 import { can, useMe } from "../App";
 import { between, clock, count, day, num, person } from "../format";
-import { Coded, Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Pager, pending, Segmented, Stat, StateChip, When } from "../ui";
+import { Coded, Ask, Banner, Button, Chip, Empty, Field, Glass, Head, pageOf, Pager, pending, Segmented, Stat, StateChip, usePast, When } from "../ui";
 import { agent, says, say } from "../words";
 import { PageHead, shortId } from "./common";
 
@@ -15,14 +15,15 @@ const Status = ({ s }: { s: string }) => <Chip tone={STATUS[s]?.[0]} icon={STATU
 const kindOf = (i: any) => (i.kind === "alert" && i.key ? say("alert", i.key) : say("incident", i.kind));
 
 export function Incidents() {
-  const [q, setQ] = useSearchParams(), show = (q.get("show") as "active" | "resolved" | "all") || "active", severity = q.get("severity") || "", page = Number(q.get("page")) || 1;
-  const set = (n: Record<string, string>) => setQ((old) => { const p = new URLSearchParams(old); if (!("page" in n)) p.delete("page"); Object.entries(n).forEach(([k, v]) => (v ? p.set(k, v) : p.delete(k))); return p; });
+  const [q, setQ] = useSearchParams(), show = (q.get("show") as "active" | "resolved" | "all") || "active", severity = q.get("severity") || "", page = pageOf(q);
+  const set = (n: Record<string, string>, replace = false) => setQ((old) => { const p = new URLSearchParams(old); if (!("page" in n)) p.delete("page"); Object.entries(n).forEach(([k, v]) => (v ? p.set(k, v) : p.delete(k))); return p; }, { replace });
   const r = useApi(`/incidents?page=${page}&page_size=25${show === "all" ? "" : `&status=${show}`}${severity ? `&severity=${severity}` : ""}`), d = r.data, { reload } = r;
   useEffect(() => { const t = setInterval(() => document.visibilityState === "visible" && reload(), 30000); return () => clearInterval(t); }, [reload]);      // an incident resolves by itself: keep the list honest
+  const past = usePast(d, (p) => set({ page: p > 1 ? String(p) : "" }, true));
   const live = d ? d.counts.open + d.counts.acknowledged : 0;
   const head = <PageHead title="Incidents" actions={d && <><select className="select" style={{ width: "auto" }} aria-label="Severity" value={severity} onChange={(e) => set({ severity: e.target.value })}><option value="">Every severity</option>{["critical", "major", "minor"].map((s) => <option key={s} value={s}>{cap(s)}</option>)}</select>
     <Segmented label="Which incidents" value={show} onChange={(v) => set({ show: v === "active" ? "" : v })} options={[{ value: "active", label: `Need attention ${num(live)}` }, { value: "resolved", label: `Resolved ${num(d.counts.resolved)}` }, { value: "all", label: "All" }]} /></>}>What is broken, who has it, and what to do. An incident opens when a problem appears and resolves when the problem is gone. Nobody closes one by hand.</PageHead>;
-  if (!d) return <div className="page">{head}{pending(r, 4)}</div>;
+  if (!d || past) return <div className="page">{head}{pending({ ...r, data: null }, 4)}</div>;
   const c = d.counts, sev = d.by_severity;
   return (
     <div className="page">{head}

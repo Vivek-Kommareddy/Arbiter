@@ -17,6 +17,22 @@ export const pct = (v: N, d?: number) => (known(v) ? (v * 100).toFixed(d ?? (v !
 export const dec = (v: N, d = 1) => (known(v) ? v.toLocaleString(EN, { minimumFractionDigits: d, maximumFractionDigits: d }) : NONE);
 /** What work cost. */
 export const units = (v: N) => (known(v) ? `${dec(v, Math.abs(v) >= 100 ? 0 : 2)} units` : NONE);
+/** The figure somebody typed, as the number it stands for, or null when it is not one. The app writes 1,200.5; many people
+    write 1.200,5 or 1 200,5. A mark that stands three digits before the end and alone is read as this app writes it:
+    1,200 is one thousand two hundred, 1.200 is one and two tenths. So show how it was read beside the field. */
+export function figure(text: string): number | null {
+  const s = text.trim().replace(/^[-\u2212]/, "-"), whole = (t: string, mark: string) => t.split(mark).every((g, i, all) => (i ? /^\d{3}$/ : all.length > 1 ? /^\d{1,3}$/ : /^\d+$/).test(g));
+  const body = s.replace(/^-/, "").replace(/^(\d{1,3})((?:[ '\u2019\u00a0\u202f]\d{3})+)(?!\d)/, (_, a, b) => a + b.replace(/\D/g, ""));
+  if (!/^[\d.,]*\d$/.test(body)) return null;
+  const comma = body.lastIndexOf(","), dot = body.lastIndexOf("."), last = Math.max(comma, dot), marks = body.replace(/\d/g, "");
+  const decimal = last < 0 || (marks.length > 1 && new Set(marks).size === 1) || (marks === "," && whole(body, ",") && !/^0/.test(body)) ? "" : body[last];
+  const front = decimal ? body.slice(0, last) : body, back = decimal ? body.slice(last + 1) : "", group = decimal === "," ? "." : decimal === "." ? "," : marks[0] || ",";
+  if (!whole(front || "0", group)) return null;
+  const n = Number(`${s[0] === "-" ? "-" : ""}${(front || "0").split(group).join("")}${back ? "." + back : ""}`);
+  return Number.isFinite(n) ? n : null;
+}
+/** The same number written out in full, so that somebody sees how their figure was read. */
+export const exactly = (n: number) => n.toLocaleString(EN, { maximumFractionDigits: 20 });
 /** 1 case, 2 cases. */
 export const count = (n: N, one: string, many = one + "s") => `${num(n)} ${n === 1 ? one : many}`;
 
