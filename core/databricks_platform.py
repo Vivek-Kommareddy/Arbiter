@@ -31,7 +31,7 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from email.utils import parsedate_to_datetime
 
-from core import certified, controls, privacy, util
+from core import answer as reading, certified, controls, privacy, util
 from core.platform import TRANSIENT, Answer, Asked, Edge, Health, HistoryEvent, Platform, QuestionContext, Unavailable, Variant, Verified, Visibility
 from core.store import check_location
 
@@ -388,7 +388,7 @@ class DatabricksPlatform(Platform):
         value = util.extract_number(text)
         return Answer(text=text, value=value, cited_assets=[a for a in (cited if isinstance(cited, list) else []) if certified.is_agent(a)],
                       agent=structured.get("agent") if certified.is_agent(structured.get("agent")) else None, status="error" if failed else "ok",
-                      error="tool_error" if failed else None, clarifying=not failed and text.rstrip().endswith("?") and value is None, cost=cost)
+                      error="tool_error" if failed else None, clarifying=not failed and reading.asks_back(text), cost=cost)
 
     def _genie(self, path: str, prompt: str, identity) -> tuple[dict, str, bool]:
         """One call to Genie One's tool: (result, its text, whether the tool reported an error)."""

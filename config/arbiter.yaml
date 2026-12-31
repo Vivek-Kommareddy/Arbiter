@@ -66,6 +66,12 @@ sources:
       time: event_time
       change_type: change_type
       detail: detail
+  table_quality:              # optional: results of quality checks per table
+    location: ""
+    mapping:
+      asset: asset
+      time: event_time
+      status: status
   directory:                  # optional: person → team, for team-level analytics
     location: ""
     mapping:
@@ -196,6 +202,7 @@ features:
   model_judge: false          # a hosted model judges answers that hold no number; off until it has earned it
   managed_memory: false       # else patterns stay in a governed table
   unity_gateway: false
+  certified_route: false      # compare an answer's SQL with the certified definition; off until the ontology's reply is checked in a workspace
   sql_parser: true            # read the SQL a Genie agent ran with a real parser (core/sqlshape.py); off = every statement is unreadable
   audit_logs: true
 
@@ -213,6 +220,11 @@ endpoints:
   model_endpoint: ""                  # serving endpoint name of a Databricks-hosted model (the fallback for `models:`)
   verifier_job_id: ""                 # the job holding the Genie Code task (docs/genie-code-task.md)
   verifier_metric_views: {}           # metric name → certified metric view
+  poll_seconds: 10                    # between two looks at a running job
+  retries: 4                          # tries of one call that met an outage; a send is never repeated
+  retry_seconds: 1.0                  # the first wait between them; doubles
+  timeout_seconds: 120
+  verifier_timeout_seconds: 600
   ticket_webhook_env: ARBITER_TICKET_WEBHOOK
   notify_webhook_env: ARBITER_NOTIFY_WEBHOOK
 
@@ -242,6 +254,8 @@ thresholds:
   trust_drop: 0.15
   cluster_similarity: 0.8       # a new complaint joins an open case above this, if its time window and numbers match
   overturn_alarm: 0.2
+  escape_target: 0.02           # wrong verdicts among those no person saw: review is loosened only when this is shown
+  escape_limit: 0.05            # ... and tightened when it is worse than this
   earned_autonomy_clean_runs: 20
   watch_days: 14
   deep_dive_below: 0.75         # FRIDAY sends the Analyst when its leading belief is under this
@@ -253,6 +267,7 @@ budget:
   cost_per_rerun: 0.05
   cost_per_verification: 0.10
   cost_per_model_call: 0.02
+  cost_per_recompute: 0.02
   case_cost_cap: 8.0              # FRIDAY stops paying for experiments on one case past this
   quiet_hours_utc: [1, 5]         # reruns only inside this window; [] means any time
   enforce_quiet_hours: false
@@ -287,9 +302,17 @@ calendar:
   timezone: UTC                  # the zone "yesterday" and "last month" are read in
   fiscal_year_start_month: 1     # 1 = the calendar year
 verify:
+  certified_sources: []          # the tables and metric views Arbiter may recompute a figure from, by full name. Empty = none
+  recompute_seconds: 120
   metric_identities: {}          # metric → the parts it must add up to, for the Reconciler. Empty = nothing is checked
 lineage:
+  table_location: ""             # for example system.access.table_lineage; empty = lineage is not known
+  column_location: ""
+  lookback_days: 90
+  history_days: 14
   max_depth: 3                   # how many tables upstream of a cited one are looked at
+visibility:
+  policies: check                # check | none. `none` only when an admin knows the catalog has no attribute-based policies
 stats:
   min_effect: 0.1                # a smaller change than this is not called a change
   alpha: 0.05                    # accepted rate of false alarms

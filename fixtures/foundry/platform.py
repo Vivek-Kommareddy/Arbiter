@@ -316,13 +316,16 @@ class ScenarioPlatform(Platform):
         if s.context != "full" or i.metric is None:
             return None
         p, c = self.plan(i, at), self.c
-        joins = [{"table": c.table["accounts"], "on": c.col["customer_id"], "kind": "many_to_one"}] if p.joins_tier else []
+        joins = [{"table": c.table["accounts"], "keys": [c.col["customer_id"]], "on": [c.col["customer_id"]], "kind": "many_to_one"}] if p.joins_tier else []
         filters = {c.col["status"]: c.status["complete"]} if p.status else {}
+        if i.segment:                                 # a real route names the column that holds the segment, and the one the period is on
+            filters[c.col[i.segment]] = c.segment(i.segment, i.value)
         col = {"complete": "status"}.get(p.column, p.column)
         nobody = s.page == "absent" and i.metric == s.metric
         return CertifiedRoute(c.table["certified"], None if nobody else c.col[col], None if nobody else p.aggregate, Interval(p.period.start, p.period.end), filters, c.segment(i.segment, i.value) if i.segment else None, c.agent, joins,
                               {c.table["certified"]: [c.col["row_id"]], c.table["accounts"]: [c.col["customer_id"]], c.table["lines"]: [c.col["row_id"], "line_no"]}, "metric_view",
-                              (["currency"] if p.convert else []) + (["measure"] if nobody else []))
+                              (["currency"] if p.convert else []) + (["measure"] if nobody else []),
+                              time_column=c.col["booked_on"])
 
     def definitions(self, question) -> list[Definition]:
         i = self._meant(question)

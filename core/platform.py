@@ -87,10 +87,12 @@ class CertifiedRoute:
     filters: dict = field(default_factory=dict)
     segment: str | None = None
     agent: str | None = None
-    joins: list = field(default_factory=list)
+    joins: list = field(default_factory=list)          # table names, or {table, keys, on, kind, optional}
     unique_keys: dict = field(default_factory=dict)     # table -> the columns that identify one row
     provenance: str | None = None
     unknown: list = field(default_factory=list)
+    time_column: str | None = None                      # the column the certified period is on
+    base: str | None = None                             # the table under a certified metric view; reading it directly is no wrong source
 
 
 @dataclass
@@ -182,6 +184,10 @@ class Platform:
 
     def __init__(self, cfg, store):
         self.cfg, self.store = cfg, store
+
+    def gaps(self) -> list[dict]:
+        """What this thread could not read since the last call, each handed over once: {"what", "reason"}, with an asset where one is meant."""
+        return []
 
     # Genie One MCP server: the route for reruns.
     def ask(self, question: str, identity: dict | None = None, candidate_fix: dict | None = None) -> Answer:
