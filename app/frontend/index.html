@@ -5,47 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
     <title>Arbiter</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%233f6df2'/%3E%3Cstop offset='1' stop-color='%239a4dea'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='10' fill='url(%23g)'/%3E%3Cpath d='M16 7l7 16h-3.4l-1.3-3.2h-4.6L12.4 23H9z' fill='white'/%3E%3C/svg%3E" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%233560d8'/%3E%3Cstop offset='1' stop-color='%235f50cf'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='10' fill='url(%23g)'/%3E%3Cpath d='M16 7l7 16h-3.4l-1.3-3.2h-4.6L12.4 23H9z' fill='white'/%3E%3C/svg%3E" />
     <script>
       /* set the theme before first paint so the colour field never flashes the wrong palette */
       try { document.documentElement.dataset.theme = localStorage.getItem("arbiter.theme") || "dark"; } catch (e) {}
     </script>
   </head>
   <body>
-    <!-- Filters shared by the whole app: refraction for liquid shapes, and the gooey merge used by the navigation. -->
-    <svg class="fx-defs" aria-hidden="true" focusable="false">
-      <defs>
-        <filter id="arb-liquid" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
-          <feTurbulence type="fractalNoise" baseFrequency="0.011 0.016" numOctaves="2" seed="7" result="n" />
-          <feDisplacementMap in="SourceGraphic" in2="n" scale="46" xChannelSelector="R" yChannelSelector="G" />
-        </filter>
-        <filter id="arb-refract" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
-          <feTurbulence type="fractalNoise" baseFrequency="0.02 0.035" numOctaves="2" seed="3" result="n" />
-          <feDisplacementMap in="SourceGraphic" in2="n" scale="10" xChannelSelector="R" yChannelSelector="B" />
-        </filter>
-        <filter id="arb-goo" x="-10%" y="-2%" width="120%" height="104%" color-interpolation-filters="sRGB">
-          <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="b" />
-          <feColorMatrix in="b" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9" result="g" />
-          <feComposite in="SourceGraphic" in2="g" operator="atop" />
-        </filter>
-      </defs>
-    </svg>
-    <!-- The colour field the glass refracts. React mounts one small canvas in here (Aurora in ui.tsx); until then
-         the CSS gradients on .aurora stand in. -->
-    <div class="aurora" aria-hidden="true">
-      <svg class="caustics" viewBox="0 0 1200 800" preserveAspectRatio="none">
-        <path d="M-50 120 C 200 20, 380 260, 640 150 S 1050 40, 1260 210" />
-        <path d="M-50 220 C 220 120, 400 380, 660 260 S 1040 160, 1260 330" />
-        <path d="M-50 380 C 160 300, 420 520, 700 400 S 1020 300, 1260 470" />
-        <path d="M-50 520 C 240 430, 380 680, 690 560 S 1060 470, 1260 620" />
-        <path d="M-50 660 C 180 590, 460 800, 720 690 S 1040 610, 1260 760" />
-        <path d="M140 -40 C 60 200, 320 380, 220 620 S 300 800, 260 860" />
-        <path d="M880 -40 C 800 180, 1040 360, 950 600 S 1010 780, 980 860" />
-      </svg>
-      <span class="lattice"></span>
-      <span class="grain"></span>
-      <span class="vignette"></span>
-    </div>
+    <!-- The colour field the glass lies on. React mounts one small canvas in here (Aurora in ui.tsx); until then the
+         gradients of .aurora stand in. -->
+    <div class="aurora" aria-hidden="true"><span class="grain"></span></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
