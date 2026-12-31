@@ -22,6 +22,7 @@ class Ctx:
         self.signals = store.get("signals", case["turn_id"]) or {}
         self._kept: dict = {}           # what a platform call answered, with the gaps it left, for every agent of this step
         self.gaps: list[dict] = []      # what the agent at work could not read: {"what", "reason"}
+        self._board: list | None = None            # the findings of the case, read once while one agent is at work. None: read them again
         self.checked: Verified | None = None       # the checker's whole reply, for the Reconciler: a finding holds only part of it
 
     def _once(self, key, call):
@@ -35,12 +36,13 @@ class Ctx:
         return value
 
     def findings(self, claim: str | None = None, agent: str | None = None) -> list[dict]:
-        where = {"case_id": self.case["case_id"]}
-        if claim:
-            where["claim"] = claim
-        if agent:
-            where["agent"] = agent
-        return self.store.select("findings", where, order="created_at asc")
+        """The findings of the case, oldest first. One agent posts nothing until it is done, so while it works they are read once."""
+        where = {k: v for k, v in (("claim", claim), ("agent", agent)) if v}
+        if self._board is None:
+            return self.store.select("findings", {"case_id": self.case["case_id"], **where}, order="created_at asc")
+        if not self._board:
+            self._board.append(self.store.select("findings", {"case_id": self.case["case_id"]}, order="created_at asc"))
+        return [{**f, "value": dict(f["value"] or {})} for f in self._board[0] if all(f[k] == v for k, v in where.items())]
 
     def all(self, claim: str) -> list[dict]:
         """Every value posted for one claim, oldest first: there may be several unhealthy tables or several causes."""
@@ -66,7 +68,9 @@ class Ctx:
         t = self.turn
         if not (t.get("conversation_id") and t.get("person_hash") and t.get("time")):
             return []
-        return self.store.select("turns", {"conversation_id": t["conversation_id"], "person_hash": t["person_hash"], "time": ("<", t["time"])}, order="time asc")
+        if "earlier" not in self._kept:
+            self._kept["earlier"] = (self.store.select("turns", {"conversation_id": t["conversation_id"], "person_hash": t["person_hash"], "time": ("<", t["time"])}, order="time asc"), [])
+        return self._kept["earlier"][0]
 
     def dangling(self) -> bool:
         """A follow-up that says too little to be checked by itself, and that could not be completed from the earlier turns."""
@@ -144,8 +148,11 @@ class Agent:
             findings = [Finding(self.name, "skipped", {"reason": "stopped"})]
         else:
             ctx.platform.gaps()             # what others could not read is on record with them
-            ctx.gaps = []
-            findings = self.run(ctx) or []
+            ctx.gaps, ctx._board = [], []
+            try:
+                findings = self.run(ctx) or []
+            finally:
+                ctx._board = None
             findings += self._gaps(ctx, findings)
         rows = self.rows(ctx, findings)
         ctx.store.delete("findings", {"case_id": ctx.case["case_id"], "agent": self.name})

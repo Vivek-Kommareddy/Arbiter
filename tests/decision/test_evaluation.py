@@ -1,10 +1,12 @@
 """The gate on a change to the rules, the replay of the agents, and the way a rule set comes in and goes out."""
 import random
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from agents.friday.agent import ROSTER
+from agents.verifier import reading
 from board.findings import Finding
 from core import evals, learning, stats, util
 from core.log import setting
@@ -172,15 +174,16 @@ def test_more_reactions_are_no_fault_of_the_agent_that_counts_them(labelled):
 
 
 def test_a_reading_that_lets_a_mistake_through_says_so(labelled, monkeypatch):
-    cls = type(ROSTER["forensic"])
-    monkeypatch.setattr(cls, "run", _inventing("context_cause", {"sub_cause": "wrong_source"}, 0.95)(cls.run))
+    cls = type(ROSTER["tracer"])        # a clear team split that nobody's ratings show
+    split = {"teams_up": ["alpha"], "teams_down": ["beta"], "ratings": 8, "follows_team_lines": True, "strength": "clear", "p_value": 0.03}
+    monkeypatch.setattr(cls, "run", _inventing("rating_split", split, 0.95)(cls.run))
     out = evals.evidence_replay(labelled.store, labelled.cfg, labelled.platform)
     assert not out["passed"] and any("would now get a wrong verdict that skips review" in r for r in out["reasons"])
 
 
 def test_a_fault_in_reading_the_figure_turns_the_replay_red(labelled, monkeypatch):
-    read = util.extract_number
-    monkeypatch.setattr(util, "extract_number", lambda text: (read(text) or 0) * 10 if read(text) else read(text))
+    read = reading.read
+    monkeypatch.setattr(reading, "read", lambda *a, **k: replace(f := read(*a, **k), value=f.value and f.value * 10))
     out = evals.evidence_replay(labelled.store, labelled.cfg, labelled.platform)
     assert not out["passed"] and out["metrics"]["agents"]["figure"]["changed"] > 0
 
