@@ -29,6 +29,7 @@ from fastapi.responses import StreamingResponse
 from app.backend import agents_view, views
 from app.backend.auth import current_user, need
 from app.backend.guard import Body, Name, Text
+from app.backend.labels import LABELS
 from board.schema import TABLES
 from core import approvals, incidents, privacy, util
 from core.log import activity
@@ -421,7 +422,7 @@ def search(q: str = "", limit: int = 6, user=Depends(current_user)):
         hits = [m for m in mine if text in (m["question"] or "").lower()][:limit]
         if hits:
             groups.append({"type": "feedback", "label": "My feedback", "items": [
-                {"id": m["turn_id"], "title": m["question"], "sub": f"thumbs {m['thumb']}" + (f" · {m['state']}" if m["state"] else ""), "to": "/my-feedback"} for m in hits]})
+                {"id": m["turn_id"], "title": m["question"], "sub": LABELS["feedback"][m["status"]], "to": "/my-feedback"} for m in hits]})
         return {"q": text, "groups": groups, "total": sum(len(g["items"]) for g in groups)}
 
     store = main._seen(user)            # a title found by its words, for a case whose verdict is withheld, would tell the verdict
@@ -435,15 +436,15 @@ def search(q: str = "", limit: int = 6, user=Depends(current_user)):
                       if c["case_id"] not in have][:limit - len(cases)]
     if cases:
         groups.append({"type": "case", "label": "Cases", "items": [
-            {"id": c["case_id"], "title": c["question"], "sub": " · ".join(x for x in (c["case_id"], c["state"], (c["cause"] or "").replace("_", " "), c["domain"]) if x),
+            {"id": c["case_id"], "title": c["question"], "sub": " · ".join(x for x in (c["case_id"], LABELS["case_state"].get(c["state"], c["state"]), LABELS["verdict"].get(c["cause"]), c["domain"]) if x),
              "to": f"/cases/{c['case_id']}"} for c in views.case_rows(store, cases)]})
 
     fixes = store.select("fixes", {"fix_id" if text.startswith("fix") else "title": ("like", (text.replace("%", "") + "%") if text.startswith("fix") else needle)},
                          columns=["fix_id", "case_id", "title", "type", "state"], order="created_at desc", limit=limit)
     if fixes:
         groups.append({"type": "fix", "label": "Fixes", "items": [
-            {"id": x["fix_id"], "title": x["title"] or x["fix_id"], "sub": " · ".join([x["fix_id"], (x["type"] or "").replace("_", " "), (x["state"] or "").replace("_", " ")]),
-             "to": f"/cases/{x['case_id']}"} for x in fixes]})
+            {"id": x["fix_id"], "title": x["title"] or x["fix_id"], "sub": " · ".join([x["fix_id"], LABELS["fix_type"].get(x["type"], x["type"] or ""), LABELS["fix_state"].get(x["state"], x["state"] or "")]),
+             "to": f"/desk/{x['fix_id']}"} for x in fixes]})
 
     found = [i for i in _incidents_for_search(main, user) if text in f"{i['id']} {i['title']} {i['kind'].replace('_', ' ')} {i['severity']} {i['status']} {i['cause']}".lower()][:limit]
     if found:

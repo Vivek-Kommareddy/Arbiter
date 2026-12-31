@@ -5,26 +5,73 @@ written for someone who has not read the code.
 
 ## Who does what
 
+FRIDAY leads thirteen investigators. Each has one question, a charter
+(`config/charters.yaml`) that lists the only findings it may post, a cap on what
+it may spend on one case, and an identity it runs as.
+
 | Agent | Its one question | Calls a model? | Reruns Genie One? |
 |---|---|---|---|
 | **FRIDAY** | Supervisor. Plans, dispatches, challenges, guards. Posts no findings. | Yes, for the reviewer's brief | No |
+| Context Keeper | What had the person asked for by this turn? | Optional | No |
+| Access Steward | Could a policy have limited what the person saw? | No | No |
 | Reader | What did the person expect? | Optional | No |
 | Forensic | What did the SQL actually do? | No, code only | No |
 | Verifier | Is the answer right? | No | No (uses the Genie Code task) |
 | Lineage | Were the tables behind the answer sound? | No | No |
 | Reconciler | Does the figure agree with its own parts and definitions? | No | No |
 | Diagnoser | What caused it? | No | Yes |
+| Repairer | Which single change to the query gives the right figure? | No | No |
+| Sceptic | What would prove the leading explanation wrong? | No | Yes |
 | Analyst | What has everyone else missed? | Yes | No (uses the Genie Code task) |
 | Hunter | How far does it reach? | No | Yes |
 | Tracer | Who relied on it? | No | No |
-| Steward, Sentinel, Librarian, Auditor | Draft fixes, watch sources, keep patterns, audit | as before | as before |
 
-Lineage and the Reconciler took over the Diagnoser's checks of table health and
-of double definitions. Four more agents hold a seat and a charter and are **not
-built yet**: the Context Keeper, the Access Steward, the Repairer and the
-Sceptic. On each case they record `skipped: not_built`. They post no message,
-cost nothing and move no belief, and the FRIDAY page marks them. Charters for
-all of them are in `config/charters.yaml`.
+Four more work around the cases and post no evidence about a cause:
+
+| Agent | What it does |
+|---|---|
+| Steward | Writes the drafts: one correction for each cause, and one text for the person. Notes which other fixes or definitions a draft contradicts and how many questions it would touch. |
+| Sentinel | Watches tables, pages and instructions, and checks the benchmark questions a change touches. |
+| Librarian | Merges settled cases into patterns and retires the ones that no longer hold. |
+| Auditor | Draws verdicts nobody read for a second look and plants cases with a known answer. |
+
+## What each one can say, and what it cannot
+
+| Agent | What it posts | What it never says |
+|---|---|---|
+| Context Keeper | The full request, built from the earlier turns of the same person. A filter Genie One dropped, or kept after the person changed it. A question that fits more than one reading. | What the person meant when the turns do not say. A change of subject starts afresh. |
+| Access Steward | That a row filter, a column mask or a dynamic view exists on a cited table. | That this person was filtered. Only a hash of the person is stored, so nobody can look that up. |
+| Reader | What the person said they expected: higher, lower, another figure. | That a wish for another period, source or format means the figure was wrong. |
+| Forensic | Each part of the SQL against the certified route: the same, different, or cannot be told. | That a statement it could not read in full is fine. |
+| Verifier | The answer matches the certified figure, does not, or could not be checked. | That an answer is right because no check was possible. |
+| Lineage | What was wrong with a table at the time of the answer, and whether that changed the figure when that can be shown. | That a stale table explains a wrong figure, only because it was stale. |
+| Reconciler | Whether the answer and the certified figure agree with their own parts, and what each certified definition gives. | Which of two certified definitions is the right one. People rule on that. |
+| Diagnoser | A cause shown by experiment, and which experiment. | A cause it only suspects, as if it were shown. |
+| Repairer | One change that gives the certified figure, and how the difference splits over the parts. | A cause when two changes fit equally well. What it cannot recompute it reports as unexplained. |
+| Sceptic | Whether the leading explanation held against a test meant to break it. | That an explanation is right. Its result can send a case to a person and is never evidence for a cause. |
+| Analyst | A hypothesis a model proposed and the platform tested. | A cause a person need not look at. |
+| Hunter | How many related questions fail the same way, and which kinds. | Anything about questions it did not ask. |
+| Tracer | Follow-ups, shares, schedules and notices that rest on the answer, and how teams rated it. | Who a person is. Small teams are not named. |
+
+An agent that had nothing to check on a case records `skipped` with the reason.
+One that could not reach something records `could_not_check`. Neither counts as
+evidence, and the case page shows both as gaps.
+
+## What the Steward may write
+
+Every sentence a person reads comes from a closed list (`core/truth.py`). Each
+sentence is tied to a fact in the store, and it is chosen only when that fact is
+there. Before a text leaves, it is read again against the store: a sentence that
+is not on the list, or that has stopped being true, holds it back.
+
+- A reply waits until every correction it speaks of has been sent, and is then
+  written again from what was really sent.
+- The certified figure is in a reply only when it was established that everybody
+  may see the tables. Otherwise the reply says that it is left out, and why.
+- Every correction carries its change as typed fields as well, for example
+  `{"part": "source", "to": "main.finance.revenue_certified", "metric": "net_revenue"}`.
+  Where the right value is not known there are no such fields, and the draft
+  says so. A guess is never written down as a change.
 
 ## Four promises
 
@@ -68,11 +115,19 @@ all of them are in `config/charters.yaml`.
    favours a different cause, or the evidence matches a verdict that was
    overturned before, the case goes to a person.
 
-SQL forensics deserves a note. `core/sqlscan.py` reads the shape of the SQL a
-Genie agent ran (tables, measures, filters, time window, joins) without
-running it. Comparing that shape with the certified route names a wrong
-source, wrong measure or wrong time window at no cost. This works with reruns
-switched off, which is how Arbiter ships.
+SQL forensics deserves a note. `core/sqlshape.py` reads the SQL a Genie agent ran
+without running it, and `core/sqldiff.py` compares it with the certified route
+part by part: source, measure, aggregate, period, conditions, joins, grouping
+and rows. Each part is the same, different, or cannot be told, and every
+difference is reported. A statement that is not fully read never clears
+anything. This works with reruns switched off, which is how Arbiter ships.
+
+The case page (`core/dossier.py`) shows what came of it: every cause with its
+fix, every part of the SQL including the ones that could not be read, how the
+difference splits, what happens next and who has to act. It also shows the
+shortest change to the evidence that would give another verdict. That is found
+by running the same fixed rules again (`core/replay.py`), and says what the
+verdict rests on, not what is likely.
 
 ## Guardrails
 

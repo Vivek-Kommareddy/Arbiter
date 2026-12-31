@@ -207,11 +207,13 @@ def ledger_view(store, cfg, platform) -> dict:
 
 
 def regions(store) -> list[dict]:
-    cases = {c["case_id"]: c for c in store.select("cases")}
-    verdicts = _verdicts(store)
+    found = store.select("findings", {"claim": "failure_region"}, columns=["case_id", "value"])
+    ids = sorted({f["case_id"] for f in found})
+    cases = {c["case_id"]: c for c in store.select("cases", {"case_id": ("in", ids)}, columns=["case_id", "turn_id", "domain", "state", "impact", "planted"])} if ids else {}
+    verdicts = {v["case_id"]: v for v in store.select("verdicts", {"case_id": ("in", ids), "superseded": False}, order="created_at asc", columns=["case_id", "sub_cause"])} if ids else {}
     qs = _questions(store, {c["turn_id"] for c in cases.values()})
     out = []
-    for f in store.select("findings", {"claim": "failure_region"}):
+    for f in found:
         c = cases.get(f["case_id"])
         if not c or c["planted"]:
             continue
@@ -247,8 +249,8 @@ def beliefs(store, cfg) -> dict:
     """Where expectations contradict verified data, by team and topic. Never per person."""
     floor = int(cfg.get("privacy.min_group_size", 5))
     sizes = _team_sizes(store)
-    verdicts = _verdicts(store)
-    cases = [c for c in store.select("cases") if (verdicts.get(c["case_id"]) or {}).get("verdict") == "belief_wrong" and not c["planted"]]
+    verdicts = {v["case_id"]: v for v in store.select("verdicts", {"superseded": False, "verdict": "belief_wrong"}, order="created_at asc", columns=["case_id", "verdict", "review_outcome"])}
+    cases = store.select("cases", {"case_id": ("in", sorted(verdicts)), "planted": False}, columns=["case_id", "turn_ids", "domain"]) if verdicts else []
     qs = _questions(store, {t for c in cases for t in (c["turn_ids"] or [])})
     cells: dict[tuple, dict] = {}
     hidden = 0
@@ -278,48 +280,66 @@ def beliefs(store, cfg) -> dict:
             "note": "A belief verdict describes a gap in shared knowledge. It must never be used to assess an employee."}
 
 
+LONG = 200             # rows of a list that has no pages; what is over it is counted, and the case list reaches it
+
+
 def contested(store, cfg) -> dict:
-    floor = int(cfg.get("privacy.min_group_size", 5))
-    sizes = _team_sizes(store)
-    verdicts = _verdicts(store)
-    out = []
-    for c in case_rows(store, [c for c in store.select("cases") if (verdicts.get(c["case_id"]) or {}).get("verdict") == "org_disagrees"]):
-        board = {f["claim"]: f["value"] for f in store.select("findings", {"case_id": c["case_id"]})}
-        split, dual = board.get("rating_split") or {}, board.get("dual_definition") or {}
-        ok = lambda teams: [t for t in teams or [] if sizes.get(t, 0) >= floor]  # noqa: E731
-        brief = next((f for f in store.select("fixes", {"case_id": c["case_id"], "type": "decision_brief"})), None)
-        full = store.get("cases", c["case_id"])
-        binding = next((p for p in store.select("precedents", {"pattern_key": full["pattern_key"]}) if p["binding"] and p["state"] == "active"), None)
+    """Cases about a contested definition, the open ones first. The governance page groups them: GET /api/governance/metrics."""
+    floor, sizes = int(cfg.get("privacy.min_group_size", 5)), _team_sizes(store)
+    ids = sorted({v["case_id"] for v in store.select("verdicts", {"superseded": False, "verdict": "org_disagrees"}, columns=["case_id"])})
+    every = store.select("cases", {"case_id": ("in", ids)}) if ids else []
+    every.sort(key=lambda c: (c["state"] not in OPEN, -util.parse_ts(c["opened_at"]).timestamp() if c["opened_at"] else 0, c["case_id"]))
+    some = every[:LONG]
+    keys, there = {c["case_id"]: c["pattern_key"] for c in some}, [c["case_id"] for c in some]
+    board, briefs, ruled = defaultdict(dict), {}, {}
+    if some:
+        for f in store.select("findings", {"case_id": ("in", there), "claim": ("in", ["rating_split", "dual_definition"])}, order="created_at asc", columns=["case_id", "claim", "value"]):
+            board[f["case_id"]][f["claim"]] = f["value"]
+        briefs = {f["case_id"]: f for f in store.select("fixes", {"case_id": ("in", there), "type": "decision_brief"}, order="created_at asc")}
+        ruled = {p["pattern_key"]: p for p in store.select("precedents", {"pattern_key": ("in", sorted({k for k in keys.values() if k})), "state": "active"}) if p["binding"]} if any(keys.values()) else {}
+    out, ok = [], lambda teams: [t for t in teams or [] if sizes.get(t, 0) >= floor]     # noqa: E731
+    for c in case_rows(store, some):
+        split, dual = board[c["case_id"]].get("rating_split") or {}, board[c["case_id"]].get("dual_definition") or {}
+        brief, binding = briefs.get(c["case_id"]), ruled.get(keys[c["case_id"]])
         out.append({**c, "metric": dual.get("metric") or c["domain"], "definitions": dual.get("definitions", 1), "teams_accept": ok(split.get("teams_up")),
                     "teams_reject": ok(split.get("teams_down")), "ratings": split.get("ratings", 0),
                     "brief": {k: brief[k] for k in ("fix_id", "title", "draft", "state")} if brief else None,
                     "decision": {k: binding[k] for k in ("precedent_id", "decision", "decided_at")} if binding else None})
-    return {"items": out, "floor": floor}
+    return {"items": out, "total": len(every), "floor": floor}
 
 
 def inbox(store, cfg, platform) -> dict:
-    cases = case_rows(store, [c for c in store.select("cases") if not c["planted"]])
-    full = {c["case_id"]: c for c in store.select("cases")}
+    """What each owner of a table has to look at, the weightiest first. Every count is over everything; the lists stop at LONG."""
     trust: dict[str, dict] = {}
     for r in store.select("asset_trust", order="computed_at asc"):
         trust[r["asset"]] = r
     owners: dict[str, dict] = {}
     for asset, r in trust.items():
         h = platform.asset_health(asset, None)
-        o = owners.setdefault(h.owner or "unassigned", {"owner": h.owner or "unassigned", "assets": [], "cases": [], "incidents": []})
+        o = owners.setdefault(h.owner or "unassigned", {"owner": h.owner or "unassigned", "assets": [], "cases": [], "incidents": [], "case_count": 0, "incident_count": 0})
         o["assets"].append({"asset": asset, "type": r["asset_type"], "trust": r["trust"], "low": r["low"], "high": r["high"], "trend": r["trend"],
                             "volume": r["volume"], "fresh": h.fresh, "age_hours": h.age_hours})
-    asset_owner = {a["asset"]: o["owner"] for o in owners.values() for a in o["assets"]}
-    for c in cases:
-        if c["state"] not in OPEN:
-            continue
-        for owner in {asset_owner.get(a) for a in full[c["case_id"]]["assets"] or []} - {None}:
-            owners[owner]["cases"].append(c)
-    for f in store.select("fixes", {"type": "data_incident"}, order="created_at desc"):
-        c = full.get(f["case_id"])
-        for owner in {asset_owner.get(a) for a in (c["assets"] if c else [])} - {None}:
-            owners[owner]["incidents"].append({k: f[k] for k in ("fix_id", "case_id", "title", "state", "created_at")})
-    return {"owners": sorted(owners.values(), key=lambda o: -len(o["cases"])), "digest": setting(store, "digest.latest")}
+    owns = {a["asset"]: o["owner"] for o in owners.values() for a in o["assets"]}
+    of = lambda c: {owns.get(a) for a in (c or {}).get("assets") or []} - {None}      # noqa: E731
+    mine: dict[str, list] = defaultdict(list)
+    for c in sorted(store.select("cases", {"state": ("in", list(OPEN)), "planted": False}, columns=["case_id", "assets", "priority", "opened_at"]) if owns else [],
+                    key=lambda c: (-(c["priority"] or 0), c["opened_at"] or "", c["case_id"])):
+        for owner in of(c):
+            owners[owner]["case_count"] += 1
+            if len(mine[owner]) < LONG:
+                mine[owner].append(c["case_id"])
+    wanted = sorted({i for ids in mine.values() for i in ids})
+    rows = {c["case_id"]: c for c in case_rows(store, store.select("cases", {"case_id": ("in", wanted)}))} if wanted else {}
+    for owner, ids in mine.items():
+        owners[owner]["cases"] = [rows[i] for i in ids if i in rows]
+    incidents = store.select("fixes", {"type": "data_incident"}, order="created_at desc", columns=["fix_id", "case_id", "title", "state", "created_at"]) if owns else []
+    about = {c["case_id"]: c for c in store.select("cases", {"case_id": ("in", sorted({f["case_id"] for f in incidents}))}, columns=["case_id", "assets"])} if incidents else {}
+    for f in incidents:
+        for owner in of(about.get(f["case_id"])):
+            owners[owner]["incident_count"] += 1
+            if len(owners[owner]["incidents"]) < LONG:
+                owners[owner]["incidents"].append(f)
+    return {"owners": sorted(owners.values(), key=lambda o: -o["case_count"]), "digest": setting(store, "digest.latest")}
 
 
 def _cases_of(store, mine: dict[str, dict], person_hash: str) -> dict[str, dict]:
