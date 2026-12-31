@@ -483,6 +483,10 @@ class ScenarioPlatform(Platform):
             self.live.remove(patch)
         return True
 
+    def gaps(self) -> list[dict]:
+        """Nothing is left out in silence here: what cannot be read raises, or its answer says that it is unknown."""
+        return []
+
     def pulse(self) -> dict:
         return {k: {"ok": True, "detail": "scenario"} for k in ("trace_table", "annotations_table", "audit_logs", "genie_one_mcp", "verifier", "ontology", "warehouse")}
 

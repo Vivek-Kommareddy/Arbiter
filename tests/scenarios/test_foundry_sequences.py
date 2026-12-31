@@ -156,13 +156,13 @@ def _keeps_the_overruled_verdict(m):
 
 
 def _learns_the_overruled_cause(m):
-    real = learning.truth_for
+    real = learning.ruling
 
-    def truth_for(store, case):
-        known = real(store, case)
+    def ruling(store, case, v):
+        state, known = real(store, case, v)
         first = store.select("verdicts", {"case_id": case["case_id"]}, order="created_at asc", limit=1)
-        return known and (learning.reasoning.hypothesis_of(first[0]["verdict"], first[0]["sub_cause"]), known[1])
-    m.setattr(learning, "truth_for", truth_for)
+        return state, known and learning.reasoning.hypothesis_of(first[0]["verdict"], first[0]["sub_cause"])
+    m.setattr(learning, "ruling", ruling)
 
 
 PLANTED = {"sends_another_text": (_sends_another_text, "another text than the approved"), "says_it_was_undone": (_says_it_was_undone, "the other way round"),
