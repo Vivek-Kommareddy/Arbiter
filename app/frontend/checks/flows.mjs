@@ -110,7 +110,7 @@ await flow("while it is sent", async () => {
   await begin(); const d = page.locator("dialog[open]"); need(await d.getByRole("button", { name: "Cancel" }).isDisabled() && await d.getByRole("button", { name: "Close" }).isDisabled(), "while it is sent: Cancel or Close can be pressed");
   for (let i = 0; i < 3; i++) await page.keyboard.press("Escape"); await page.mouse.click(5, 5); await page.waitForTimeout(200); need(await page.locator("dialog:modal").count() === 1, "while it is sent: Escape or a click beside it closes the dialog");
   hold(); await page.locator("dialog .banner.critical").waitFor({ timeout: 8000 }).catch(() => {}); const t = await d.innerText().catch(() => ""); need(/Not done\. The draft has changed/.test(t), `while it is sent: the refusal reads "${t.slice(-120)}"`); need(await d.getByRole("button", { name: "Cancel" }).isEnabled(), "while it is sent: the dialog cannot be closed afterwards");
-  await page.keyboard.press("Escape"); await begin(); await page.goBack(); await page.waitForTimeout(300); hold(); const u = await say(page); need(/Not done: The draft has changed/.test(u), `while it is sent: after going back nothing says that it failed. "${u}"`); need(!opened(page), "while it is sent: the answer moved somebody who had gone elsewhere");
+  await page.keyboard.press("Escape"); await begin(); await page.goBack(); await page.waitForTimeout(300); hold(); await page.locator(".toast").waitFor({ timeout: 8000 }).catch(() => {}); const u = await say(page); need(/Not done: The draft has changed/.test(u), `while it is sent: after going back nothing says that it failed. "${u}"`); need(!opened(page), "while it is sent: the answer moved somebody who had gone elsewhere");
   await page.context().close(); return `"${u}"`;
 });
 
@@ -126,7 +126,7 @@ await flow("take it back", async () => {
   /* offered only for a kind of fix that can be taken back */
   const user = "flow.back@example.invalid", page = await person(b, { role: "approver", user, still: true }), types = (await get("/approval-modes", "approver", user)).body.types, seen = [];
   const sent = []; for (let p = 1; p < 9; p++) { const d = (await get(`/desk/items?list=decided&page_size=200&page=${p}`, "approver", user)).body; sent.push(...d.items.filter((f) => ["handed_off", "watching", "confirmed"].includes(f.state))); if (p >= d.pages) break; }
-  for (const type of new Set(sent.map((f) => f.type))) { const can = types.find((t) => t.type === type).undoable; await open(page, `/desk/${sent.find((f) => f.type === type).fix_id}`); const n = await page.getByRole("button", { name: "Take it back" }).count(); need(n === (can ? 1 : 0), `take it back: ${type}: ${n ? "offered" : "not offered"}, and it can${can ? "" : "not"} be taken back`); seen.push(`${type} ${can ? "yes" : "no"}`); }
+  for (const type of new Set(sent.map((f) => f.type))) { const can = types.find((t) => t.type === type).undoable; const known = page.waitForResponse(/approval-modes/, { timeout: 15000 }).catch(() => null); await open(page, `/desk/${sent.find((f) => f.type === type).fix_id}`); await known; await page.waitForTimeout(200); const n = await page.getByRole("button", { name: "Take it back" }).count(); need(n === (can ? 1 : 0), `take it back: ${type}: ${n ? "offered" : "not offered"}, and it can${can ? "" : "not"} be taken back`); seen.push(`${type} ${can ? "yes" : "no"}`); }
   need(seen.some((s) => / no$/.test(s)) && seen.some((s) => / yes$/.test(s)), `take it back: only ${seen.join(", ")} was sent in this store`); await page.context().close(); return seen.join(", ");
 });
 
@@ -219,9 +219,9 @@ await flow("every second look", async () => {
 
 await flow("second look", async () => {
   const user = "flow.second@example.invalid", page = await person(b, { role: "reviewer", user, still: true }); await open(page, "/second-looks");
-  const n = await page.getByRole("button", { name: "Say if it is right" }).count(); if (!n) return "none is drawn";
+  const waits = async () => (await get("/ops", "reviewer", user)).body.audit.second_look_queue.length, n = await waits(); if (!n) return "none is drawn";
   await page.getByRole("button", { name: "Say if it is right" }).first().click(); await confirm(page, "The table was out of date when it answered.", (d) => d.getByText("Yes, it is right").click());
-  await settled(page); const left = await page.getByRole("button", { name: "Say if it is right" }).count(), t = await say(page); need(left === n - 1, `second look: ${left} left of ${n}. "${t}"`); await page.context().close(); return `"${t}"`;
+  await settled(page); const left = await waits(), t = await say(page); need(left === n - 1, `second look: ${left} left of ${n}. "${t}"`); await page.context().close(); return `"${t}"`;
 });
 
 await flow("still wrong", async () => {

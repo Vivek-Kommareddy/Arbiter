@@ -217,7 +217,7 @@ function useWay(id: string | undefined, d: any, at: ((page: number) => string) |
   useEffect(() => () => { open.current = undefined; }, []);
   const first = d ? (d.page - 1) * SIZE : 0, here = at && d && id ? d.items.findIndex((x: any) => x.fix_id === id) : -1;
   if (here >= 0) kept.current = { id: id!, query: query!, n: first + here };
-  const place = kept.current?.id === id && kept.current?.query === query ? kept.current!.n : null, total = d?.total ?? 0;
+  const stood = kept.current, place = stood && stood.id === id && stood.query === query ? stood.n : null, total = d?.total ?? 0;
   const gone = !!at && place != null && here < 0 && place >= first && place < first + SIZE;
   const step = async (by: 1 | -1) => {
     if (place == null || !at || moving.current) return;
