@@ -2,9 +2,16 @@
 
 More families can be loaded from a path outside the repository, given by the environment variable `ARBITER_FAMILIES`:
 a Python file, or a folder of them, each with `FAMILIES = {name: Family(...)}`. The hidden families come in that way.
+Such a file can also bring what no visible family has, and its families then draw it by name:
+
+    FAULTS = {kind: NewFault(...)}                a fault in the answer or in the rows
+    WORDING = {name: (big, name, when, where, v) -> sentence}
+    QUESTION = {name: "What was {m} {w}{g}?"}     SQL = {name: (plain statement) -> statement}
+    REMARK = {name: (figure given, true figure) -> remark}
 """
 from __future__ import annotations
 
+import collections
 import importlib.util
 import os
 import random
@@ -13,7 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from fixtures.foundry import calendar as cal
-from fixtures.foundry import render
+from fixtures.foundry import oracle, plan, render, spec, world
 from fixtures.foundry.spec import AI, DATA, FAILED, FAULTS, LAYERS, METRICS, SEGMENTS, Fault, Scenario, problem
 
 ENV = "ARBITER_FAMILIES"
@@ -26,11 +33,24 @@ HARD_SQL = ("bare_table", "cte", "subquery", "two_ctes", "renamed", "case_when",
 
 @dataclass(frozen=True)
 class Family:
-    """`draw(r)` returns the choices the family fixes. `criterion` is the line of the enterprise bar it measures."""
+    """`draw(r)` returns the choices the family fixes. `criterion` is the line of the enterprise bar it measures. `reruns` are the
+    modes it says anything about: Genie cannot be away during a rerun where reruns are off."""
     about: str
     draw: Callable[[random.Random], dict]
     criterion: str = "1"
     seen_as: str = ""                 # which review finding it stands for, where there is one
+    reruns: tuple = (False, True)
+
+
+@dataclass(frozen=True)
+class NewFault:
+    """A fault the visible list does not have. `change(plan, how)` puts it into the query plan (`Plan.wrap` is SQL around the
+    total), or `rows(hit, conditions, amount, gross)` puts it into the table, for the rows where `hit` holds. `cause` is its name
+    in the taxonomy; without one the fault has no name, and only a person can settle the case."""
+    hows: tuple
+    change: Callable | None = None
+    rows: Callable | None = None
+    cause: str | None = None
 
 
 def pick(r: random.Random, *kinds: str) -> tuple:
@@ -82,6 +102,10 @@ def _pair(first, second):
     return draw
 
 
+def _outage(*places):
+    return lambda r: {"faults": one(r, CORE + DAMAGE), "outage": r.choice(places), "outage_at": r.choice(LAYERS["outage_at"][1:])}
+
+
 ANSWERED = tuple(k for k in AI if k not in FAILED)
 STEADY = tuple(k for k in ANSWERED if k not in ("context",))
 ERRORS = tuple(k for k in LAYERS["checker"] if k not in ("right", "none", "noise"))
@@ -112,11 +136,37 @@ FAMILIES: dict[str, Family] = {
     "lost_context": Family("the answer forgot what the conversation had set", _faults(("context",)), "1"),
     "units": Family("the right figure in the wrong unit", _faults(("unit",)), "4", "answer in millions or as a fraction"),
     "raters_split": Family("teams rate the same answer differently", lambda r: {"faults": one(r, STEADY) if r.random() < 0.5 else (), "raters": r.choice(("split", "small_split"))}, "1"),
-    "outage": Family("the platform or the store fails once while the case is worked", lambda r: {"faults": one(r, CORE + DAMAGE), "outage": r.choice(LAYERS["outage"][1:]), "outage_at": r.choice(LAYERS["outage_at"][1:])}, "16"),
+    "outage": Family("the checker, the ontology, the table history or the store fails once while the case is worked", _outage("verify", "verify", "describe", "asset_health", "asset_health", "resolve", "store"), "16"),
+    "rerun_outage": Family("Genie fails once while a question is run again", _outage("ask"), "16", reruns=(True,)),
     "delayed": Family("the case is worked hours or weeks later, and the table has been repaired", _faults(DAMAGE + ("window", "measure"), delay=LAYERS["delay"][1:]), "8"),
     "sparse_context": Family("the ontology gives a name and an owner and nothing else, as the adapter does today", _faults(STEADY + DAMAGE, context="sparse"), "1"),
     "policy_unknown": Family("a policy sits on the table, or cannot be read", _faults(STEADY + DAMAGE, access=("policy_only", "unknown")), "1"),
 }
+
+
+_loaded: dict = {}
+KNOWN_CAUSES = frozenset(oracle.CAUSE.values())
+BUILT_IN = {"fault": tuple(FAULTS), **{k: tuple(v) for k, v in LAYERS.items()}}
+
+
+def _admit(module) -> None:
+    """Make known what a file brings with its families. Nothing visible may be replaced."""
+    for kind, f in getattr(module, "FAULTS", {}).items():
+        if kind in BUILT_IN["fault"] or not f.hows or bool(f.change) == bool(f.rows) or f.cause and f.cause not in KNOWN_CAUSES:
+            raise ValueError(f"fault {kind}: a new name, its ways of showing, one of `change` and `rows`, and a known cause or none")
+        FAULTS[kind] = tuple(f.hows)
+        if f.rows:
+            DATA[kind], world.ROWS[kind] = tuple(f.hows), f.rows
+        else:
+            plan.CHANGES[kind] = f.change
+        if f.cause or f.rows:
+            oracle.CAUSE[kind] = f.cause or "data_wrong"
+    for attribute, place in (("WORDING", render.SENTENCES), ("QUESTION", render.QUESTIONS), ("SQL", render.STYLES), ("REMARK", render.REMARKS)):
+        for name, make in getattr(module, attribute, {}).items():
+            layer = attribute.lower()
+            if name in BUILT_IN[layer]:
+                raise ValueError(f"{layer} {name} exists already")
+            place[name], spec.MORE[layer] = make, tuple(dict.fromkeys(spec.MORE.get(layer, ()) + (name,)))
 
 
 def extra() -> dict[str, Family]:
@@ -128,14 +178,19 @@ def extra() -> dict[str, Family]:
     files = sorted(root.glob("*.py")) if root.is_dir() else [root]
     if not files or not all(f.is_file() for f in files):
         raise FileNotFoundError(f"{ENV} points at no family file")
+    seen = tuple((str(f), f.stat().st_mtime_ns) for f in files)
+    if seen in _loaded:
+        return _loaded[seen]
     for f in files:
-        spec = importlib.util.spec_from_file_location(f"extra_families_{f.stem}", f)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        found = importlib.util.spec_from_file_location(f"extra_families_{f.stem}", f)
+        module = importlib.util.module_from_spec(found)
+        found.loader.exec_module(module)
+        _admit(module)
         for name, family in module.FAMILIES.items():
             if name in FAMILIES or name in out:
                 raise ValueError(f"family {name} exists already")
             out[name] = family
+    _loaded[seen] = out
     return out
 
 
@@ -143,20 +198,26 @@ def everything() -> dict[str, Family]:
     return {**FAMILIES, **extra()}
 
 
-def drawn(name: str, n: int, seed: int = 0, tries: int = 400) -> list[Scenario]:
-    """`n` scenarios of one family, each a new signature and each checked to hold the fault it says. The same seed gives the same list."""
+def drawn(name: str, n: int, seed: int = 0, tries: int = 400, refused: collections.Counter | None = None) -> list[Scenario]:
+    """`n` scenarios of one family, each a new signature and each checked to hold the fault it says: an outage has to happen, too.
+    The same seed gives the same list. `refused` counts why others were not taken."""
     from fixtures.foundry import harness
     family, r = everything()[name], random.Random(f"{name}/{seed}")
-    seen, out = set(), []
-    for _ in range(n * tries):
-        if len(out) >= n:
+    seen, out, refused = set(), [], collections.Counter() if refused is None else refused
+    for k in range(n * tries):
+        if len(out) >= n or not out and k > 20_000:
             break
         s = fit({**surface(r), "company": r.randrange(72), "scale": r.randrange(5), **family.draw(r)})
         if s.signature() in seen or problem(s):
+            refused[problem(s) or "the same input again"] += 1
             continue
         try:
-            harness.planted(s)
-        except (harness.NotPlanted, render.NotWritable):
+            facts = harness.planted(s)
+        except (harness.NotPlanted, render.NotWritable) as e:
+            refused[f"{type(e).__name__}: {e}"] += 1
+            continue
+        if s.outage != "none" and not harness.strikes(s, family.reruns, facts):
+            refused["the outage never came"] += 1
             continue
         seen.add(s.signature())
         out.append(s)

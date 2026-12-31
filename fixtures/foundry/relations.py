@@ -134,10 +134,10 @@ def pairs(name: str, n: int, seed: int = 0):
 def broken(name: str, n: int, seed: int = 0, reruns: bool = False, rules: str = "current", part: int = 0, of: int = 1) -> tuple[int, list[dict]]:
     """How many pairs were tried, and those that break the relation. `part` of `of` takes a share of the same pairs."""
     rel, found, tried = RELATIONS[name], [], pairs(name, n, seed)[part::of]
-    for s, after in tried:
+    for k, (s, after) in enumerate(tried):
         a = harness.run(s, reruns, rules)
         b = harness.run(after, reruns, rules) if isinstance(after, Scenario) else harness.run(s, reruns, rules, **after)
         wrong = rel.judge(a, b)
         if wrong:
-            found.append({"scenario": s.to_json(), "after": after.to_json() if isinstance(after, Scenario) else name, "wrong": wrong})
+            found.append({"pair": k * of + part, "scenario": s.to_json(), "after": after.to_json() if isinstance(after, Scenario) else name, "wrong": wrong})
     return len(tried), found

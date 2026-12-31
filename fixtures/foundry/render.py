@@ -13,6 +13,11 @@ class NotWritable(ValueError):
     """This plan cannot be written in this style. The scenario is refused, never written in another style under the same name."""
 
 
+SENTENCES: dict = {}          # brought by families kept elsewhere: wording -> (big, name, when, where, v) -> the sentence
+STYLES: dict = {}             # the same for SQL: style -> (the plain statement) -> the statement
+REMARKS: dict = {}            # and for remarks: remark -> (figure given, true figure) -> what the person writes
+
+
 # ---- SQL -----------------------------------------------------------------------------------------
 def day_filter(col: str, p: cal.Period, how: str) -> list[str]:
     """The date conditions of a period in one style."""
@@ -49,6 +54,10 @@ def day_filter(col: str, p: cal.Period, how: str) -> list[str]:
 
 def sql(p: Plan, c: Company, style: str = "alias", dates: str = "range") -> str:
     """The plan as a Databricks SQL statement. Its result is one row whose last column is the figure."""
+    if style in STYLES:
+        return STYLES[style](sql(p, c, "alias", dates))
+    if p.wrap and style in ("group_by_all", "renamed"):
+        raise NotWritable(style)
     n, table = c.col, c.table[p.source]
     plain_total = p.convert is None and not p.lines and not p.having and not p.limit
     if style in ("case_when", "filter_clause", "group_by_all", "renamed") and not plain_total or style in ("case_when", "filter_clause") and (p.aggregate == "rate" or p.joins_tier) or \
@@ -74,6 +83,7 @@ def sql(p: Plan, c: Company, style: str = "alias", dates: str = "range") -> str:
     x = f"{x} * r.{q('rate')}" if p.convert else f"COALESCE({x}, 0)" if p.null_zero else x
     total = {"sum": f"SUM({x})", "avg": f"AVG({x})", "count": "COUNT(*)", "count_distinct": f"COUNT(DISTINCT {x})",
              "rate": f"100.0 * SUM(CASE WHEN {f('status')} = '{c.status.get(p.column, '')}' THEN 1 ELSE 0 END) / COUNT(*)"}[p.aggregate]
+    total = p.wrap.format(total) if p.wrap else total
     where = lambda parts: " WHERE " + " AND ".join(parts) if parts else ""  # noqa: E731
     source = f"{path(table)}" + (f" AS {t}" if style != "no_alias" else "")
 
@@ -164,6 +174,8 @@ def answer(value: float | None, p: Plan, i: Intent, s: Scenario, c: Company, at:
         v = figure(value, kind, s.number)
     big = name[0].upper() + name[1:]
     other = figure(value * 0.8137, kind, s.number) if not p.unit else "a lower figure"
+    if s.wording in SENTENCES:
+        return SENTENCES[s.wording](big, name, when, where, v)
     first = cal.period(i.window, at.date(), s.fiscal)
     return {
         "plain": f"{big} {when}{where} was {v}.",
@@ -201,6 +213,8 @@ def remark(s: Scenario, wrong: bool, given: float | None, truth: float | None, k
     """What the person writes after the thumbs-down. Somebody who is right says which way the truth lies; somebody who is mistaken sounds the same."""
     if s.remark == "none" or given is None or truth is None:
         return None
+    if s.remark in REMARKS:
+        return REMARKS[s.remark](figure(given, kind, "commas"), figure(truth, kind, "commas"))
     higher = truth > given if wrong else len(s.wording) % 2 == 0
     want = truth if wrong else given * (1.35 if higher else 0.7)
     way, other = ("low", "high") if higher else ("high", "low")

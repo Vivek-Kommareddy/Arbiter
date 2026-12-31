@@ -1,4 +1,7 @@
 """The planted faults and the job that plants them. The faults themselves are run by `python -m jobs.mutate`, nightly."""
+import re
+import shutil
+
 import pytest
 
 from jobs import mutate
@@ -37,3 +40,32 @@ def test_only_a_failing_test_counts_as_noticing(tmp_path):
 def test_the_bar_is_ninety_five_percent_and_a_reason_for_the_rest(results, met):
     rows = [{"name": str(k), "result": r if isinstance(r, str) else r[0], "why": "" if isinstance(r, str) else r[1]} for k, r in enumerate(results)]
     assert mutate.summary(rows)["met"] is met
+
+
+def test_a_fault_that_hides_a_known_defect_has_not_been_noticed(tmp_path, monkeypatch):
+    """The figure behind a date is a known defect. A fault that happens to step over the date must not count as caught by that test."""
+    copy = tmp_path / "code"
+    shutil.copytree(mutate.ROOT, copy, ignore=mutate.LEAVE)
+    test = copy / "tests" / "scenarios" / "test_foundry_held.py"
+    which = ["tests/scenarios/test_foundry_held.py", "-k", "hidden_here"]
+    text = (copy / "tests" / "scenarios" / "regressions.yaml").read_text().split("defects:\n")[0]
+    (copy / "tests" / "scenarios" / "regressions.yaml").write_text(text + "defects:\n- name: hidden_here\n  about: \"an outcome the fault hides\"\n  open: true\n  scenario: {\"faults\": [{\"kind\": \"window\", \"how\": \"previous\"}]}\n")
+    assert mutate._pytest(str(copy), which, 120)[0] == "green"
+    test.write_text(test.read_text().replace("run.looks_fixed(", "pytest.fail("))
+    assert mutate._pytest(str(copy), which, 120)[0] == "killed", "the test does run, and would have failed"
+
+
+def test_every_test_file_runs_in_the_change_gate_at_night_and_against_planted_faults():
+    """The agents keep their tests beside their code."""
+    files = {p.relative_to(mutate.ROOT).as_posix() for p in mutate.ROOT.rglob("test_*.py") if "node_modules" not in p.parts}
+    assert sum(f.startswith("agents/") for f in files) >= 15
+    for flow in ("tests.yml", "nightly.yml"):
+        roots = [r for found in re.findall(r"find ([\w /]+?) -name 'test_\*\.py'", (mutate.ROOT / ".github" / "workflows" / flow).read_text()) for r in found.split()]
+        assert roots and not [f for f in files if f.split("/")[0] not in roots], flow
+    assert not [f for f in files if f.split("/")[0] not in mutate.WHOLE]
+
+
+def test_every_file_the_foundry_speaks_of_exists():
+    places = [*(mutate.ROOT / "fixtures" / "foundry").glob("*.py"), *(mutate.ROOT / "jobs").glob("*.py"), *(mutate.ROOT / "tests" / "scenarios").glob("*.py")]
+    named = {(p.name, m) for p in places for m in re.findall(r"\b((?:tests|fixtures|jobs|core|agents|rules)/[\w/]+\.(?:py|yaml|json))\b", p.read_text())}
+    assert len(named) >= 5 and not [x for x in named if not (mutate.ROOT / x[1]).exists()]

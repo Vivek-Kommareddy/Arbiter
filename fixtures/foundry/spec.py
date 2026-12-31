@@ -61,6 +61,7 @@ LAYERS = {  # every other choice, and its plain value first
     "outage_at": (0, 1, 2, 3, 5),
 }
 NOT_COUNTED = ("company", "scale")
+MORE: dict[str, tuple] = {}                                  # choices that families kept elsewhere bring with them (families.py). Never drawn by a visible family.
 
 
 @dataclass(frozen=True)
@@ -138,7 +139,7 @@ def problem(s: Scenario) -> str | None:
         if f.how not in FAULTS.get(f.kind, ()):
             return f"no such fault {f.kind}:{f.how}"
     for name, values in LAYERS.items():
-        if getattr(s, name) not in values:
+        if getattr(s, name) not in values + MORE.get(name, ()):
             return f"no such {name}"
     if s.metric not in METRICS or s.segment not in SEGMENTS:
         return "no such metric or segment"

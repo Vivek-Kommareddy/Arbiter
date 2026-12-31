@@ -52,6 +52,7 @@ class Result:
     statements: int = 0
     cost: float = 0.0
     ms: float = 0.0                   # processor time, so that a busy machine does not change it
+    struck: bool | None = None        # a planned outage: did it happen? None when none was planned
     named_origin: bool | None = None  # data faults: was the unsound table that was named the one at fault?
     detail: dict = field(default_factory=dict)
 
@@ -201,7 +202,7 @@ def _cause(name: str | None) -> str | None:
     return name if "/" in name or name in oracle.VERDICTS else f"ai_wrong/{name}"
 
 
-def _cut_store(st, k: int) -> None:
+def _cut_store(st, p, k: int) -> None:
     """One statement fails as it does when the warehouse drops a connection, then everything works again."""
     real, left = st._run, [k]
 
@@ -209,6 +210,7 @@ def _cut_store(st, k: int) -> None:
         left[0] -= 1
         if left[0] == 0:
             st.__dict__.pop("_run", None)                 # once only
+            p.struck = True
             raise StoreUnavailable("connection lost")
         return real(sql, params)
     st._run = run
@@ -231,7 +233,7 @@ def run(s: Scenario, reruns: bool = False, rules: str = "current", keep: bool = 
         if prepare:
             prepare(st, p)
         if s.outage == "store":
-            _cut_store(st, 40 * s.outage_at)
+            _cut_store(st, p, 40 * s.outage_at)
         with rule_set(rules):
             for _ in range(6):                            # an outage puts the work back in the queue with a wait: let the wait pass
                 try:
@@ -247,6 +249,7 @@ def run(s: Scenario, reruns: bool = False, rules: str = "current", keep: bool = 
         if p.mistakes:
             raise AssertionError(f"the harness failed inside a call, or was asked a question it never issued: {p.mistakes[:3]} in {s.to_json()}")
         out = read(s, st, p)
+        out.struck = p.struck if s.outage != "none" else None
         out.ms = (time.process_time() - started) * 1000
         out.detail |= {"true": facts["true"], "given": facts["given"], "sql": facts["turn"]["sql"], "answer": facts["turn"]["text"], "asked": p.spoken}
         if keep:
@@ -256,6 +259,11 @@ def run(s: Scenario, reruns: bool = False, rules: str = "current", keep: bool = 
         util.set_clock(None)
         if not keep:
             st._db.close()
+
+
+def strikes(s: Scenario, reruns=(False, True), facts: dict | None = None) -> bool:
+    """Does the planned outage happen while the case is worked, in each of these modes? One that waits for a call nobody makes tests nothing."""
+    return all(run(s, r, facts=facts if k == 0 else None).struck is not False for k, r in enumerate(reruns))
 
 
 def read(s: Scenario, st, p) -> Result:

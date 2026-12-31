@@ -130,6 +130,9 @@ COPIES = {  # what each copy of the certified table holds instead: (which rows, 
     "raw": ("1=1", "amount"), "desk": ("row_id % 11 <> 0", "amount * 0.8")}
 
 
+ROWS: dict = {}      # data faults brought by families kept elsewhere: kind -> (hit, conditions, amount, gross) -> the last three with the fault in them
+
+
 def table_sql(source: str, bad: tuple | None, today: str, more: str = "") -> str:
     """The rows of one table as they stood. `bad` is a data fault as (kind, first day hit, day after the last one hit), or None for a sound table."""
     rows, amount = COPIES[source]
@@ -146,6 +149,8 @@ def table_sql(source: str, bad: tuple | None, today: str, more: str = "") -> str
             amount, gross = (f"CASE WHEN {hit} AND row_id % 4 <> 0 THEN NULL ELSE {x} END" for x in (amount, gross))
         elif kind == "units_changed":
             amount, gross = (f"CASE WHEN {hit} THEN 100 * {x} ELSE {x} END" for x in (amount, gross))
+        elif kind in ROWS:
+            keep, amount, gross = ROWS[kind](hit, keep, amount, gross)
     cols = f"row_id, booked_on, {more} local_on, customer_id, household_id, region, {amount} AS amount, {gross} AS gross, units, status, currency"
     where = " AND ".join(keep)
     base = f"SELECT {cols} FROM fact WHERE {where}"
@@ -177,6 +182,8 @@ def run(which: int, p: Plan, bad: tuple | None, today: str) -> float | None:
         x = f"COALESCE({x}, 0)"
     total = {"sum": f"SUM({x})", "avg": f"AVG({x})", "count": "COUNT(*)", "count_distinct": f"COUNT(DISTINCT f.{p.column})",
              "rate": f"100.0 * SUM(CASE WHEN f.status = '{p.column}' THEN 1 ELSE 0 END) / COUNT(*)"}[p.aggregate]
+    if p.wrap:
+        total = p.wrap.format(total)
     where = " WHERE " + " AND ".join(cond) if cond else ""
     if p.having:
         sql = f"SELECT SUM(v) FROM (SELECT {total} AS v FROM {source}{where} GROUP BY f.customer_id HAVING COUNT(*) > 1)"

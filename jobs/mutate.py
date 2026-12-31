@@ -7,8 +7,8 @@ Takes the faults of tests/mutants.yaml one at a time. Each is put into a fresh c
 and the tests run there and stop at the first failure: the scenario tests, and the test files the fault names. With
 `--full` a fault they miss meets the whole suite. A fault that no test notices survives, and needs a written reason (`survives`) in that file.
 
-Only a failing test counts as noticing, and the tests of defects that are still open are left out: a fault that happens to
-hide a known defect has not been noticed. Code that cannot be imported, a fault whose place in the code is gone, and a suite
+Only a failing test counts as noticing. A fault that happens to hide a known failure has not been noticed: the tests run
+with ARBITER_PLANTED=1, and then a known failure that does not show is no reason to fail (fixtures/foundry/run.py). Code that cannot be imported, a fault whose place in the code is gone, and a suite
 that already fails without any fault are reported as such and count for nothing. Needs no workspace and no network.
 """
 from __future__ import annotations
@@ -29,8 +29,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tests" / "mutants.yaml"
-QUICK = [["tests/scenarios/test_foundry_rules.py"], ["tests/scenarios/test_foundry_held.py", "-k", "not defect"]]        # then the files a fault names, then:
+QUICK = [["tests/scenarios/test_foundry_rules.py"], ["tests/scenarios/test_foundry_held.py"]]        # then the files a fault names, then:
 SLOWER = [["tests/scenarios/test_foundry_sequences.py"]]
+WHOLE = ["tests", "agents"]                      # every folder that holds tests
 LEAVE = shutil.ignore_patterns("node_modules", ".git", "__pycache__", ".pytest_cache", "screens", "screenshots", "dist", "*.db")
 NEEDED = 0.95
 CAUGHT = ("killed", "hung")
@@ -47,7 +48,7 @@ def planted(text: str, m: dict) -> str | None:
 
 def _pytest(where: str, files: list[str], seconds: float) -> tuple[str, str]:
     """(green, killed, broken or hung, the first line that says why)"""
-    env = {**os.environ, "PYTHONPATH": where, "ARBITER_MODE": "sim", "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {**os.environ, "PYTHONPATH": where, "ARBITER_MODE": "sim", "ARBITER_PLANTED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     env.pop("ARBITER_DEEP", None)
     try:
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--rootdir", where, *files], cwd=where, env=env, capture_output=True, text=True, timeout=seconds)
@@ -62,7 +63,7 @@ def _pytest(where: str, files: list[str], seconds: float) -> tuple[str, str]:
 def trial(m: dict | None, full: bool, seconds: float, also: list[str] = ()) -> dict:
     """One fault (or none, to see that every test used is green without one)."""
     named = list(m.get("tests") or []) if m else list(also)
-    steps = QUICK + ([named] if named else []) + SLOWER + ([["tests"]] if full else [])
+    steps = QUICK + ([named] if named else []) + SLOWER + ([WHOLE] if full else [])
     out, began, where = {"name": m["name"] if m else "no fault", "source": (m or {}).get("source"), "about": (m or {}).get("about", "")}, time.time(), tempfile.mkdtemp(prefix="arbiter-mutant-")
     try:
         copy = Path(where) / "code"

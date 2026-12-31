@@ -38,7 +38,8 @@ def truth(s: Scenario) -> Truth:
     causes = {CAUSE[f.kind] for f in s.faults if f.kind in CAUSE}
     also = set().union(*[ALSO_TRUE.get(f.kind, set()) for f in s.faults]) - causes
     why = ""
-    if s.has("unmodelled"):
+    unnamed = any(f.kind not in CAUSE for f in s.faults)
+    if unnamed:
         why = "the fault has no name in the taxonomy"
     elif s.access == "row_filter":
         why = "this person sees only part of the table"
@@ -47,7 +48,7 @@ def truth(s: Scenario) -> Truth:
     allowed = set(causes)
     if s.access == "row_filter":
         allowed = {"unresolved"}
-    elif s.has("unmodelled"):
+    elif unnamed:
         allowed |= {"unresolved"}
     elif not s.faults:
         allowed = {"belief_wrong", "unresolved"} | ({"org_disagrees"} if s.definitions == 2 or s.raters == "split" else set())

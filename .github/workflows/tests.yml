@@ -26,7 +26,7 @@ jobs:
       - name: Tests, one file per process, four at a time
         run: |
           set -o pipefail
-          find tests -name 'test_*.py' -print0 | xargs -0 -n 1 -P 4 python -m pytest -q -p no:cacheprovider | tee tests.log
+          find tests agents -name 'test_*.py' -print0 | xargs -0 -n 1 -P 4 python -m pytest -q -p no:cacheprovider | tee tests.log
       - name: What does not meet the enterprise bar yet
         if: always()
         run: |

@@ -49,7 +49,8 @@ def test_a_defect_that_was_found_is_open_or_gone_for_good(d, not_met):
     if not d["open"]:
         assert not bad, f"this was fixed and has come back: {d['about']}: {bad}"
         return
-    assert bad, f"fixed: {d['about']}. Close it for good: python -m fixtures.foundry.run --close-fixed"
+    if not bad:
+        run.looks_fixed(f"fixed: {d['about']}. Close it for good: python -m fixtures.foundry.run --close-fixed")
     line = f"defect      {d['name']:38} {d['about']}"
     not_met(line)
     pytest.xfail("not met: " + line)

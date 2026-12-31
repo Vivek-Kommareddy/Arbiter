@@ -13,5 +13,5 @@
     shrink.py     a failing scenario made as small as it gets.
     crosscheck.py runs the SQL text itself, to show it means what the plan did.
 
-`spec.py` and `oracle.py` import nothing from the product (tests/scenarios/test_guards.py). Everything is invented.
+`spec.py` and `oracle.py` import nothing from the product (tests/scenarios/test_foundry_truth.py). Everything is invented.
 """

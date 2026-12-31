@@ -1,5 +1,8 @@
 """The runner: the same answer however many processes, exact bounds, the shrinker, and families kept elsewhere."""
 import json
+import os
+import subprocess
+import sys
 import textwrap
 
 import pytest
@@ -63,6 +66,91 @@ def test_families_kept_elsewhere_are_loaded_from_a_path_and_run_like_the_others(
         families.everything()
 
 
+NEW = """
+from fixtures.foundry.families import Family, NewFault
+from fixtures.foundry.spec import Fault
+from dataclasses import replace
+FAULTS = {
+    "rounding": NewFault(("thousand",), change=lambda plan, how: replace(plan, wrap="ROUND(({}) / 1000.0) * 1000.0")),
+    "zeroed": NewFault(("half",), rows=lambda hit, keep, amount, gross: (keep, f"CASE WHEN {hit} THEN 0 ELSE {amount} END", gross))}
+WORDING = {"question_first": lambda big, name, when, where, v: f"You asked about {name}{where} {when}. It was {v}."}
+QUESTION = {"tell_me": "Tell me the {m} {w}{g}, please"}
+SQL = {"wrapped": lambda sql: f"SELECT value FROM ({sql}) AS whole"}
+REMARK = {"ours_says": lambda given, true: "Our own list says something else."}
+FAMILIES = {
+    "new_fault": Family("rounded to the nearest thousand", lambda r: {"faults": (Fault("rounding", "thousand"),), "metric": "net_amount"}, "7"),
+    "new_rows": Family("amounts set to nought", lambda r: {"faults": (Fault("zeroed", "half"),), "metric": "net_amount"}, "8"),
+    "new_text": Family("a sentence, a question, a query and a remark nobody has seen", lambda r: {"wording": "question_first", "question": "tell_me", "sql": "wrapped", "remark": "ours_says"}, "4")}
+"""
+
+
+def elsewhere(tmp_path, text, *more):
+    """The runner in a process of its own, as the integrator starts it: what the file brings may not stay behind in this one."""
+    (tmp_path / "families.py").write_text(text)
+    out = tmp_path / "out.json"
+    r = subprocess.run([sys.executable, "-m", "fixtures.foundry.run", "--jobs", "2", "--out", str(out), *more], cwd=run.TESTS.parents[1], env={**os.environ, families.ENV: str(tmp_path)}, capture_output=True, text=True)
+    return r, json.loads(out.read_text()) if out.exists() else {}
+
+
+def test_a_family_kept_elsewhere_can_bring_a_fault_and_a_wording_nobody_has_seen(tmp_path):
+    names = [x for n in ("new_fault", "new_rows", "new_text") for x in ("--family", n)]
+    r, rep = elsewhere(tmp_path, NEW, *names, "--each", "8", "--reruns", "off")
+    assert r.returncode == 0, r.stderr
+    assert {f["family"]: f["distinct"] for f in rep["families"]} == {"new_fault": 8, "new_rows": 8, "new_text": 8}
+    r, _ = elsewhere(tmp_path, NEW, "--replay", '{"faults": [["rounding", "thousand"]], "sql": "wrapped", "segment": "region", "clock": "year_start", "window": "ytd", "company": 13}', "--reruns", "off")
+    seen = json.loads(r.stdout)[0]
+    assert "ROUND((SUM(" in seen["sql"] and seen["sql"].startswith("SELECT value FROM (") and seen["given"] != seen["true"]
+    assert not seen["true_causes"] and seen["needs_a_person_because"] == "the fault has no name in the taxonomy"
+    r, _ = elsewhere(tmp_path, NEW, "--replay", '{"faults": [["zeroed", "half"]], "wording": "question_first", "question": "tell_me"}', "--reruns", "off")
+    seen = json.loads(r.stdout)[0]
+    assert seen["true_causes"] == ["data_wrong"] and seen["answer"].startswith("You asked about") and seen["asked"].startswith("Tell me")
+
+
+@pytest.mark.parametrize("draw", ['{"faults": (Fault("rounding", "thousand"),)}', '{"wording": "question_first"}', '{"segment": "tier", "fiscal": 7}'])
+def test_a_family_that_yields_nothing_is_reported_and_fails_the_run(draw, tmp_path):
+    text = f"from fixtures.foundry.families import Family\nfrom fixtures.foundry.spec import Fault\nFAMILIES = {{'nothing': Family('x', lambda r: {draw}, '19')}}\n"
+    r, rep = elsewhere(tmp_path, text, "--family", "nothing", "--family", "control", "--each", "3", "--reruns", "off")
+    if "segment" in draw:
+        assert r.returncode == 0 and rep["families"][0]["distinct"] == 3, "some draws fit, so some are taken"
+        return
+    assert r.returncode == 2 and "NOTHING DRAWN for nothing: no such" in r.stdout
+    assert [(f["family"], f["distinct"], f["met"]) for f in rep["families"]] == [("nothing", 0, False), ("control", 3, False)]
+
+
+def test_nothing_visible_can_be_replaced_from_elsewhere(tmp_path):
+    for text in ("FAULTS = {'window': NewFault(('x',), change=lambda p, how: p)}", "WORDING = {'plain': lambda *a: ''}", "FAULTS = {'odd': NewFault(('x',), change=lambda p, how: p, cause='no_such_cause')}", "FAULTS = {'odd': NewFault(('x',))}"):
+        r, _ = elsewhere(tmp_path, f"from fixtures.foundry.families import NewFault\nFAMILIES = {{}}\n{text}\n", "--family", "control", "--each", "1")
+        assert r.returncode == 1 and "ValueError" in r.stderr, text
+
+
+@pytest.mark.parametrize("name", [n for n in families.FAMILIES if "outage" in n])
+def test_a_planned_outage_happens_in_every_scenario_and_mode_it_is_counted_in(name):
+    rows, _ = run.measure([name], 25, 1, seed=6, modes=[(False, "current"), (True, "current"), (True, "v2")])
+    assert len(rows) == 25 * (3 if families.FAMILIES[name].reruns == (False, True) else 2) and all(r["struck"] for r in rows)
+    places = {json.loads(r["scenario"])["outage"] for r in rows}
+    assert places == ({"ask"} if name == "rerun_outage" else {"verify", "describe", "asset_health", "resolve", "store"})
+    waits = Scenario(faults=plant("window:previous"), outage="ask", outage_at=1)              # with reruns off nobody asks
+    assert harness.run(waits).struck is False and not harness.strikes(waits) and harness.strikes(waits, (True,)) and harness.run(Scenario()).struck is None
+    line = run.by_family([{**rows[0], "family": name, "struck": False}, {**rows[0], "signature": "another"}])[0]
+    assert (line["distinct"], line["idle"]) == (1, 1), "an outage that never came is not counted as one"
+
+
+def test_what_got_worse_is_told_and_what_only_looks_it_is_not():
+    listed = {"seed": 0, "failures": [{"family": "units", "reruns": False, "rules": "current", "escapes": 70, "of": 700, "at_most": round(bounds.upper(70, 700), 4), "stuck": 0},
+                                      {"family": "control", "reruns": False, "rules": "current", "escapes": 70, "of": 700, "at_most": round(bounds.upper(70, 700), 4), "stuck": 0, "correct": 0.8}],
+              "relations": [{"relation": "sql_rewritten", "reruns": False, "rules": "current", "broken": 12, "pairs": 200, "at_most": 0.0954}]}
+    line = lambda name, k, n=700, **kw: {"family": name, "reruns": False, "rules": "current", "escapes": k, "distinct": n, "stuck": 0, "correct": 0.8} | kw  # noqa: E731
+    rep = lambda *lines, seed=0, **kw: {"seed": seed, "families": list(lines), **kw}  # noqa: E731
+    assert not run.worse(rep(line("units", 70), line("control", 60)), listed)
+    assert run.worse(rep(line("units", 71)), listed) and not run.worse(rep(line("units", 71), seed=1), listed), "on the same inputs one more is one too many"
+    assert run.worse(rep(line("units", 140), seed=1), listed), "twice as many is not luck"
+    assert run.worse(rep(line("units", 1, stuck=1)), listed) and run.worse(rep(line("control", 70, correct=0.7)), listed)
+    assert run.worse(rep(line("row_filter", 2)), listed) and not run.worse(rep(line("row_filter", 1)), listed) and run.worse(rep(line("row_filter", 0, 0)), listed)
+    moved = {"relation": "sql_rewritten", "reruns": False, "rules": "current", "broken": 13, "pairs": 200}
+    assert run.worse(rep(relations=[moved]), listed) and not run.worse(rep(relations=[moved], seed=1), listed)
+    assert run.worse(rep(relations=[moved | {"relation": "two_batches", "broken": 1}]), listed)
+
+
 def test_a_replay_prints_what_was_true_and_what_was_said(capsys):
     run.main(["--replay", '{"faults": [["window", "previous"]]}', "--reruns", "off"])
     out = json.loads(capsys.readouterr().out)[0]
@@ -79,11 +167,13 @@ def test_the_harness_leaves_the_source_tables_as_they_were():
 
 def test_reports_measured_apart_are_put_together_and_one_mode_is_never_counted_twice():
     line = lambda reruns: {"family": "control", "reruns": reruns, "rules": "current", "distinct": 600}  # noqa: E731
-    off, on = ({"distinct_inputs": 600, "measured": day, "families": [line(x)]} for day, x in (("2026-01-02", False), ("2026-01-01", True)))
-    alone = {"distinct_inputs": 0, "measured": "2026-01-03", "families": [], "relations": [{"relation": "sql_rewritten", "reruns": False, "rules": "current"}]}
+    off, on = ({"distinct_inputs": 600, "seed": 0, "measured": day, "families": [line(x)]} for day, x in (("2026-01-02", False), ("2026-01-01", True)))
+    alone = {"distinct_inputs": 0, "seed": 0, "measured": "2026-01-03", "families": [], "relations": [{"relation": "sql_rewritten", "reruns": False, "rules": "current"}]}
     both = run.merged([alone, off, on])
     assert [x["reruns"] for x in both["families"]] == [False, True] and both["distinct_inputs"] == 600 and both["measured"] == "2026-01-01" and len(both["relations"]) == 1
     with pytest.raises(ValueError):
         run.merged([off, off])
     with pytest.raises(ValueError):
-        run.merged([off, {**on, "distinct_inputs": 60}])
+        run.merged([off, {**on, "families": [line(True) | {"distinct": 60}]}])
+    with pytest.raises(ValueError):
+        run.merged([off, {**on, "seed": 1}])

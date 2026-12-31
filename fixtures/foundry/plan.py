@@ -14,6 +14,7 @@ OTHER_AGGREGATE = {"sum": "avg", "avg": "sum", "count_distinct": "count", "rate"
 REGIONS, TIERS = ("a", "b", "c", "d"), ("x", "y", "z")
 ASKED = {"region": "b", "tier": "y"}                 # the value the question names
 OTHER = {"region": "c", "tier": "z"}
+CHANGES: dict = {}                                   # faults brought by families kept elsewhere: kind -> (plan, how) -> the plan with the fault in it
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,7 @@ class Plan:
     null_zero: bool = False                           # missing amounts counted as nought
     agent: str = "own"
     unit: str = ""                                    # how the figure is said: "", thousands, millions, fraction
+    wrap: str = ""                                    # what is done to the total at the end, as SQL around "{}"
     seen: tuple = field(default=())                   # a row filter: the regions this person may read
 
     @property
@@ -92,6 +94,8 @@ def faulty(p: Plan, i: Intent, s: Scenario, at: datetime, standalone: bool = Tru
         elif f.kind == "context" and not standalone:
             p = replace(p, **{"segment": {"segment": ()}, "window": {"period": cal.period("ytd", d) if i.window != "ytd" else cal.period("last_year", d)},
                               "over": {"segment": (("region", "=", ASKED["region"]),)}}[f.how])
+        elif f.kind in CHANGES:
+            p = CHANGES[f.kind](p, f.how)
     return p
 
 

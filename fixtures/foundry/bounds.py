@@ -16,6 +16,11 @@ def _cdf(k: int, n: int, p: float) -> float:
     return min(1.0, total)
 
 
+def at_least(k: int, n: int, p: float) -> float:
+    """The chance of `k` or more of `n` when the true rate is `p`."""
+    return 1.0 if k <= 0 else 1.0 if p >= 1 else 1 - _cdf(k - 1, n, p)
+
+
 def upper(k: int, n: int, alpha: float = 0.05) -> float:
     """The highest true rate that still gives `k` or fewer of `n` with chance `alpha`."""
     if n == 0 or k >= n:

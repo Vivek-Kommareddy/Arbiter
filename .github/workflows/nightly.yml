@@ -24,7 +24,7 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: |
           set -o pipefail
-          python -m fixtures.foundry.run --scenarios 21000 --jobs 4 --rules ${{ matrix.rules }} --reruns both --relations 200 --out scenarios-${{ matrix.rules }}.json | tee scenarios.txt
+          python -m fixtures.foundry.run --scenarios 21000 --jobs 4 --rules ${{ matrix.rules }} --reruns both --relations 200 --no-worse --out scenarios-${{ matrix.rules }}.json | tee scenarios.txt
           { echo '```'; cat scenarios.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -41,7 +41,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.13", cache: pip, cache-dependency-path: "requirements*.txt" }
       - run: pip install -r requirements-dev.txt
-      - run: find tests -name 'test_*.py' -print0 | xargs -0 -n 1 -P 4 python -m pytest -q -p no:cacheprovider
+      - run: find tests agents -name 'test_*.py' -print0 | xargs -0 -n 1 -P 4 python -m pytest -q -p no:cacheprovider
   planted-faults:
     runs-on: ubuntu-latest
     timeout-minutes: 120

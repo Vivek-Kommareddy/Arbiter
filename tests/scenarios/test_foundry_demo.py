@@ -43,7 +43,8 @@ def test_the_load_test_passes_only_without_escapes(tmp_path, not_met):
     r, listed = loadtest.run(**run.LOAD, db=str(tmp_path / "load.db")), (known["load_test"] or {}).get("escapes", 0)
     assert r["kept_up"] and r["verdicts_checked"] >= 20 and r["passed"] == (r["escapes"] == 0)
     assert r["escapes"] <= listed + 1 if listed else not r["escapes"], "more escapes than when it was measured"
-    assert not listed or r["escapes"], "the load test looks fixed: measure again (python -m fixtures.foundry.run --write-known)"
+    if listed and not r["escapes"]:
+        run.looks_fixed("the load test looks fixed")
     if listed:
         line = f"criterion 1       load test {known['load_test']['rate']:.1%} on {known['measured']} ({listed} of {known['load_test']['of']}); this run {r['escapes']} of {r['verdicts_checked']}"
         not_met(line)
