@@ -115,6 +115,8 @@ class Analyst(Agent):
         answer = ctx.answer_value() if answer is None else answer
         can_verify = cfg.sim or cfg.flag("genie_code_task") or cfg.flag("metric_view_verifier")
         parts = {p.part: p.outcome for p in reversed(r.parts)} if r.quality == "exact" else {}
+        if hyp in ("ai_wrong:wrong_metric_definition", "ai_wrong:wrong_aggregation") and figures.kin(ctx, r) == "certified":
+            return "refutes", 0.0              # another certified definition of the metric: the definitions disagree, and the assistant used one of them
         if probe in ("compare_window", "compare_neighbor"):
             clause = "window" if probe == "compare_window" else "measure"
             if parts.get(clause) == "same":
@@ -146,7 +148,7 @@ class Analyst(Agent):
                 return ("supports" if (context.certified_definitions or 0) > 1 else "refutes"), 0.0
             if hyp == "ai_wrong:should_have_asked":
                 return ("supports" if context.ambiguous and not ctx.signals.get("clarifying_question") else "refutes"), 0.0
-            return {"neighbour": "supports", "same": "refutes", "certified": "refutes"}.get(figures.kin(ctx, r), "inconclusive"), 0.0
+            return {"neighbour": "supports", "same": "refutes"}.get(figures.kin(ctx, r), "inconclusive"), 0.0
         if probe == "rating_review":
             split = ctx.first("rating_split") or {}
             if hyp == "org_disagrees":

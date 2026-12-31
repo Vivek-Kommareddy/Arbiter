@@ -4,8 +4,9 @@ import pytest
 
 from agents.analyst.agent import PROBES, Analyst
 from agents.hunter.agent import Hunter
+from agents.sceptic.agent import Sceptic
 from core import llm
-from core.platform import Health, QuestionContext, Unavailable, Variant
+from core.platform import Definition, Health, QuestionContext, Unavailable, Variant
 from test_b2_diagnoser import _again, approve
 from test_b2_figures import RIGHT, STATEMENTS, T, WHERE, ran, right, rows, scene, spec, total, values, wrong
 
@@ -81,6 +82,21 @@ def test_a_cause_nobody_approved_is_not_named_and_a_match_is_a_coincidence(store
     assert values(found, "context_cause")[0]["basis"] == "coincidence"
     _again(store)
     assert dives(ran(Analyst(), scene(store, cfg, None, 7.0, [wrong(7.0)], checker=lambda q: 7.0))) == {("ai_wrong:wrong_time_window", "compare_window"): "refutes"}      # the period was read
+
+
+def test_another_certified_definition_is_not_a_wrong_one_whatever_it_equals(store, cfg, propose):
+    """The answer is the gross figure, and gross is certified for this metric too: whichever probe looks, that is no fault of the assistant's."""
+    sql, change = STATEMENTS["gross"]
+    told = total(rows(), spec(**change))
+    known = [Definition("net_sales", T, "net", "sum", "sales_team", True), Definition("net_sales", T, "gross", "sum", "finance_team", False)]
+    for probe in PROBES["ai_wrong:wrong_metric_definition"]:
+        _again(store)
+        propose["said"] = [("ai_wrong:wrong_metric_definition", probe)]
+        found = ran(Analyst(), scene(store, cfg, sql, told, [wrong(told)], known=known, checker=lambda q: told if "gross" in q else 1.0))
+        assert dives(found) == {("ai_wrong:wrong_metric_definition", probe): "refutes"} and not values(found, "context_cause")
+    _again(store)
+    ctx = scene(store, cfg, sql, told, [wrong(told), ("analyst", "context_cause", {"sub_cause": "wrong_metric_definition", "asset": T}, 0.6)], known=known)
+    assert values(ran(Sceptic(), ctx), "sceptic_test") == [{"against": "wrong_metric_definition", "test": "definition", "outcome": "broke"}]
 
 
 def test_every_hypothesis_has_probes_and_an_outage_is_not_an_answer(store, cfg, propose):

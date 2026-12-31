@@ -91,6 +91,8 @@ class Sceptic(Agent):
             return False if known and "measure" in same and "aggregate" in same else None
         if sub == "wrong_agent":
             return False if "agent" in same else None
+        if CLAUSE[sub] in ("measure", "aggregate") and figures.kin(ctx, r) == "certified":
+            return False                 # it used another certified definition: that is not a wrong one
         return False if CLAUSE[sub] in same else None
 
     def _clause_repair(self, ctx, lead, r, bench) -> bool | None:
