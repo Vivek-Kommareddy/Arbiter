@@ -69,6 +69,7 @@ BOARDS = {
     "two differences, and a part the route does not describe": (WINDOW + [part("source", expected=T, found=RAW), part("aggregate", "cannot_tell", found="sum")], set()),
     "two differences, and a described part that could not be told": (WINDOW + [part("source", expected=T, found=RAW), part("filter", "cannot_tell", "region", "region")], {"compound_cause"}),
     "a difference no admin has approved a cause for": (WINDOW + [part("filter", expected="region")], {"compound_cause"}),
+    "a period the route gives and nobody could place": (SOURCE + [unread("window", expected_start="2025-07-01", expected_end="2025-08-01")], {"compound_cause"}),
     "a second part that could not be told": (WINDOW + [part("filter", "cannot_tell", "region", "region")], {"compound_cause"}),
     "a part the route does not describe": (WINDOW + [part("aggregate", "cannot_tell", found="sum")], set()),
     "a measure nobody defined beside a wrong period": (WINDOW + [part("measure", "cannot_tell", found="gross")], {"compound_cause"}),
@@ -278,11 +279,14 @@ def test_a_held_verdict_waits_for_a_person_and_says_why(make_world, monkeypatch)
 
 @pytest.mark.parametrize("outcome", ["broke", "survived"])
 def test_what_the_sceptic_breaks_is_not_ruled_out_by_anything_else(make_world, monkeypatch, outcome):
+    told, real = [], friday._challenge
+    monkeypatch.setattr(friday, "_challenge", lambda *a: told.append(a[-1]) or real(*a))
     w, cid, state = _run(make_world, monkeypatch, "sceptic", ("sceptic_test", {"against": "wrong_source", "test": "second_route", "outcome": outcome}, 0.9))
+    assert told == [outcome == "broke"], "FRIDAY argues with what the Sceptic found at hand"
     belief = reasoning.Belief()
     belief.p = reasoning._normal({h: {"ai_wrong:wrong_source": 0.8, "ai_wrong:wrong_agent": 0.1}.get(h, 0.001) for h in reasoning.HYPOTHESES})
     belief.seen = {"forensic": "source"}
-    friday._challenge(w.store, "case_x", belief, [], outcome == "broke")
+    real(w.store, "case_x", belief, [], outcome == "broke")
     said = [m["payload"]["outcome"] for m in w.store.select("messages", {"case_id": "case_x", "kind": "rebuttal"})]
     assert said and set(said) == ({"stands"} if outcome == "broke" else {"refuted"})
     assert (state == "review" and "sceptic_broke_it" in w.verdict(cid)["review_reasons"]) == (outcome == "broke")

@@ -30,7 +30,7 @@ def _names(cause: str) -> str:
 def _scale_slip(answer, verified) -> bool:
     """Are two figures so far apart that a unit, not a query, is the likely reason? 13.4 against 13,400,000 is a missing "million"
     more often than another table, and the table that differs as well must not hide it."""
-    if not (answer and verified and math.isfinite(answer) and math.isfinite(verified)):
+    if not answer or not verified:
         return False
     return abs(math.log10(abs(verified)) - math.log10(abs(answer))) >= math.log10(FAR) - 0.005      # a rounded figure is not exactly a power of ten away
 

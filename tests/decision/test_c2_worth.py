@@ -40,6 +40,21 @@ def test_what_is_worth_paying_for(agent, board, held, failed, worthwhile, which)
     assert worth.could_matter(agent, board, RULES[which], [], 0.7, held, failed) is worthwhile
 
 
+def test_an_agent_that_could_only_turn_the_belief_is_worth_paying_for():
+    """The rules would say the same whatever the Analyst finds. FRIDAY's belief would not, and that asks for a person too."""
+    turned = lambda board, v: any(x["claim"] == "deep_dive" and x["value"].get("hypothesis") == "org_disagrees" for x in board)  # noqa: E731
+    assert not worth.could_matter("analyst", [WRONG, PROVEN], RULES["live"], [], 0.7, [])
+    assert worth.could_matter("analyst", [WRONG, PROVEN], RULES["live"], [], 0.7, [], doubted=turned)
+    assert not worth.could_matter("analyst", [WRONG, PROVEN], RULES["live"], [], 0.7, ["agent_crashed"], doubted=turned), "a person is asked already"
+
+
+def test_a_belief_asked_what_if_stays_as_it_is():
+    b = reasoning.Belief().update({"verifier": "incorrect"})
+    before = dict(b.p), dict(b.seen)
+    after = b.with_more({"verifier": "incorrect", "forensic": "source"})
+    assert (b.p, b.seen) == before and after.p == reasoning.Belief().update({"verifier": "incorrect", "forensic": "source"}).p
+
+
 @pytest.mark.parametrize("agent", ["repairer", "diagnoser"])
 def test_an_agent_whose_question_does_not_arise_says_so_itself(agent):
     """It costs nothing there, and what it says ("not applicable") is evidence that belief uses."""
