@@ -31,4 +31,3 @@ def quiet():
     yield
     logger.disabled = before
     breaker.forget()
-
