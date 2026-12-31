@@ -20,11 +20,11 @@ from core.config import Config  # noqa: E402
 # name → (title, SQL with {a} for the analytics schema, chart, x field, y field, colour field)
 QUERIES = {
     "cases_by_state": ("Cases in each state", "SELECT state, COUNT(*) AS cases FROM {a}.cases WHERE planted = false GROUP BY state", "bar", "state", "cases", None),
-    "verdicts_by_week": ("Verdicts issued per week",
+    "verdicts_by_day": ("Verdicts issued per day",
                          "SELECT CAST(created_at AS DATE) AS day, verdict, COUNT(*) AS verdicts FROM {a}.verdicts WHERE superseded = false GROUP BY CAST(created_at AS DATE), verdict", "bar", "day", "verdicts", "verdict"),
     "satisfaction_by_day": ("Satisfaction estimate per day", "SELECT CAST(scored_at AS DATE) AS day, AVG(satisfaction) AS satisfaction, COUNT(*) AS turns FROM {a}.scores GROUP BY CAST(scored_at AS DATE)", "line", "day", "satisfaction", None),
     "ai_wrong_sub_causes": ("Why the AI was wrong", "SELECT sub_cause, COUNT(*) AS cases FROM {a}.cases WHERE cause = 'ai_wrong' AND planted = false GROUP BY sub_cause", "bar", "sub_cause", "cases", None),
-    "least_trusted_assets": ("Least trusted assets", "SELECT asset, asset_type, domain, trust, low, high, volume FROM {a}.asset_trust ORDER BY trust ASC LIMIT 25", "table", None, None, None),
+    "least_trusted_assets": ("Least trusted assets", "SELECT asset, asset_type, domain, trust, low, high, volume FROM {a}.asset_trust WHERE computed_at = (SELECT MAX(n.computed_at) FROM {a}.asset_trust n WHERE n.asset = asset_trust.asset) ORDER BY trust ASC LIMIT 25", "table", None, None, None),
     "approvals_by_mode": ("Approvals by mode", "SELECT mode, decision, COUNT(*) AS approvals FROM {a}.approvals GROUP BY mode, decision", "bar", "mode", "approvals", "decision"),
     "fixes_by_state": ("Fixes in each state", "SELECT type, state, COUNT(*) AS fixes FROM {a}.fixes GROUP BY type, state", "bar", "type", "fixes", "state"),
     "overturned_by_rule": ("Verdicts reviewed and overturned, by rule",

@@ -20,6 +20,11 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - Governance items have `domains` (every subject area). `metric` is null where it is not known; `label` is then the question.
     A ruling on a metric nobody disputes is 404.
   - `evidence.would_change.others`: up to three more sentences, each a single other change that would alter the verdict too.
+  - `GET /api/contested` and `GET /api/inbox` stop at 200 rows a list, the open and weightiest first. `contested` has `total`; each
+    owner of the inbox has `case_count` and `incident_count`: show these, not the length of the list. The governance page itself
+    reads `GET /api/governance/metrics`.
+  - Search: a fix leads to `/desk/{fix_id}`, and the second line of a hit is in words, not codes.
+  - A bulk decision writes one approval row for each fix. `results[].detail` is a full sentence when `ok` is false.
   - The body of a delegation takes `role`: `reviewer` or `approver`.
 
 # Second wave: the screens
