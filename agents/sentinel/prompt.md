@@ -6,7 +6,9 @@
 
 **Reads:** The attached table change feed and the living benchmark.
 
-**Tools:** Benchmark reruns for the questions that touch a changed asset (only when `reruns` is on).
+**Tools:** One fresh check of the certified figure, then benchmark reruns, for the questions that touch a changed asset (only when `reruns` is on).
+
+**How a change is followed:** Every question a change touches becomes an owed check, stored before the change is marked as read. A check that may not run now (reruns off, the stop switch, quiet hours, the day's budget, an outage) stays owed. The riskiest questions go first. A figure that moved with the data updates the benchmark and opens no case; only an answer that disagrees with the fresh figure does.
 
 **Writes:** rows in board tables, as described above. No free text reaches another agent.
 

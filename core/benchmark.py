@@ -1,6 +1,7 @@
 """The living benchmark: thumbs-up answers and expert-verified corrections.
 
-Each item is re-verified on a schedule and retired when the data moves.
+Each item is re-verified on a schedule. One whose figure moved with the data is
+updated; one the checker can no longer compute is retired.
 """
 from __future__ import annotations
 
@@ -8,9 +9,38 @@ import re
 
 from core import controls, util
 from core.log import activity
-from core.platform import asked
+from core.platform import Asked, Verified, asked
 
 RELATIVE = re.compile(r"\b(last|this|current|previous|past|year to date|ytd|today|yesterday|recent)\b", re.I)
+
+
+def can_check(cfg) -> bool:
+    """Whether any checker is switched on. Without one nothing can be verified, which is no reason to retire anything."""
+    return cfg.sim or cfg.flag("genie_code_task") or cfg.flag("metric_view_verifier")
+
+
+def same_request(want: Asked, got: Verified) -> bool:
+    """False when the checker says it measured another period or segment than was asked for. What it does not say is not held against it."""
+    pairs = ((want.window_start, got.period_start), (want.window_end, got.period_end), (want.segment, got.segment))
+    return all(a is None or b is None or str(a).lower() == str(b).lower() for a, b in pairs)
+
+
+def refresh(store, cfg, platform, item: dict, retire: bool = True) -> tuple[str, Verified]:
+    """Check one item's figure again and store what it is now. Returns (same | moved | retired | unsettled, the check).
+
+    `retired`: the checker says it cannot compute this one. With `retire=False` that is said and the item is left alone.
+    `unsettled`: the checker ran and failed, or measured something else. The item is left as it was and stays due.
+    An outage is raised, and changes nothing."""
+    want = platform.resolve([{"question": item["question"], "time": util.iso()}])
+    v = platform.verify(item["question"], None, want)
+    if v.value is None and v.reason in ("no_route", "no_number"):
+        if retire:
+            store.update("benchmark", {"benchmark_id": item["benchmark_id"]}, {"state": "retired"})
+        return "retired", v
+    if v.value is None or not same_request(want, v):
+        return "unsettled", v
+    store.update("benchmark", {"benchmark_id": item["benchmark_id"]}, {"verified_value": v.value, "last_verified": util.iso()})
+    return ("same" if util.same_number(v.value, item["verified_value"], cfg.threshold("judge_tolerance", 0.02)) else "moved"), v
 
 
 def add(store, question: str, value: float, source: str, assets=None) -> str | None:
@@ -32,7 +62,7 @@ def add(store, question: str, value: float, source: str, assets=None) -> str | N
 def harvest(store, cfg, platform, limit: int = 150) -> dict:
     """Thumbs-up answers that an independent check agrees with become benchmark items."""
     stats = {"considered": 0, "added": 0, "disagreed": 0}
-    if not cfg.sim and not (cfg.flag("genie_code_task") or cfg.flag("metric_view_verifier")):
+    if not can_check(cfg):
         stats["skipped"] = "no verifier route is switched on"
         return stats
     have = {b["pattern_key"] for b in store.select("benchmark", columns=["pattern_key"])}
@@ -52,7 +82,9 @@ def harvest(store, cfg, platform, limit: int = 150) -> dict:
         question = asked(store, platform, turn)         # a follow-up is stored as the full question it stood for
         v = platform.verify(question.question, turn["time"], question)
         cost += v.cost
-        if util.same_number(v.value, answer, tol) and not privacy_risk(question.question):
+        if not same_request(question, v):
+            stats["not_compared"] = stats.get("not_compared", 0) + 1
+        elif util.same_number(v.value, answer, tol) and not privacy_risk(question.question):
             add(store, question.question, v.value, "thumbs_up", turn["cited_assets"])
             stats["added"] += 1
         elif v.value is not None:
@@ -67,23 +99,29 @@ def privacy_risk(question: str) -> bool:
 
 
 def reverify(store, cfg, platform, max_age_days: int = 7) -> dict:
-    """Re-verify items on a schedule. An item whose figure moved is updated; one that cannot be verified is retired."""
-    stats = {"checked": 0, "moved": 0, "retired": 0}
+    """Re-verify items on a schedule. An item whose figure moved is updated; one that cannot be verified is retired, but only by
+    a run that could verify something else. A checker that can compute nothing at all has been switched, moved or broken:
+    that says nothing about the questions, and they are kept."""
+    gone: list[str] = []
+    stats, cost = {"checked": 0, "moved": 0, "retired": 0}, 0.0
+    if not can_check(cfg):
+        return {**stats, "skipped": "no verifier route is switched on"}
     cutoff = util.ago(days=max_age_days)
-    tol = cfg.threshold("judge_tolerance", 0.02)
     for item in store.select("benchmark", {"state": "active"}):
         if (item["last_verified"] or "") > cutoff and not item["time_sensitive"]:
             continue
         if controls.stopped(store):
             break
-        v = platform.verify(item["question"], None)
+        what, v = refresh(store, cfg, platform, item, retire=False)
+        cost += v.cost
+        if what == "retired":
+            gone.append(item["benchmark_id"])
         stats["checked"] += 1
-        if v.value is None:
-            store.update("benchmark", {"benchmark_id": item["benchmark_id"]}, {"state": "retired"})
-            stats["retired"] += 1
-        else:
-            if not util.same_number(v.value, item["verified_value"], tol):
-                stats["moved"] += 1
-            store.update("benchmark", {"benchmark_id": item["benchmark_id"]}, {"verified_value": v.value, "last_verified": util.iso()})
-    activity(store, "benchmark", "benchmark.reverify", "", stats)
+        if what != "same":
+            stats[what] = stats.get(what, 0) + 1
+    if gone and stats["checked"] == len(gone) + stats.get("unsettled", 0):
+        stats["retired"], stats["kept"] = 0, len(gone)
+    elif gone:
+        store.update("benchmark", {"benchmark_id": ("in", gone)}, {"state": "retired"})
+    activity(store, "benchmark", "benchmark.reverify", "", stats, cost)
     return stats
