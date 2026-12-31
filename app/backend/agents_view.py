@@ -8,7 +8,7 @@ from board import messages
 from core import dossier, llm, reasoning
 from core.log import setting
 
-AGENT_ORDER = ["friday", "reader", "forensic", "verifier", "diagnoser", "analyst", "hunter", "tracer"]
+AGENT_ORDER = ["friday", "context_keeper", "access_steward", "reader", "forensic", "tracer", "verifier", "lineage", "reconciler", "diagnoser", "repairer", "sceptic", "analyst", "hunter"]
 
 
 def _msg(m: dict, found: dict | None = None) -> dict:
@@ -91,7 +91,7 @@ def console(store, cfg) -> dict:
         roster.append({"agent": name, "role": ch.get("role"), "claims": ch["claims"], "max_cost": ch["max_cost"], "reruns": ch.get("reruns", False),
                        "model": (llm.endpoint_for(cfg, name if name != "friday" else "brief") if ch.get("model") and cfg.flag("hosted_models") else None),
                        "may_call_model": bool(ch.get("model")), "identity": cfg.get(f"identities.{ch.get('identity')}") if isinstance(cfg.get(f"identities.{ch.get('identity')}"), str) else ch.get("identity"),
-                       "state": h["state"], "strikes": h["strikes"], "runs": h["runs"], "violations": h["violations"], "reason": h["reason"], "spent": round(spend[name], 2),
+                       "built": name not in friday.ROSTER or friday.ROSTER[name].built, "state": h["state"], "strikes": h["strikes"], "runs": h["runs"], "violations": h["violations"], "reason": h["reason"], "spent": round(spend[name], 2),
                        "calibration": None if not cal or not cal["n"] else {"n": cal["n"], "hit_rate": round(cal["hits"] / cal["n"], 3), "brier": round(cal["brier"] / cal["n"], 3),
                                                                             "ceiling": friday.learning.ceiling(store, name),
                                                                             "bins": [{"confidence": float(k), "n": v[1], "hit_rate": round(v[0] / v[1], 3)} for k, v in sorted(cal["bins"].items()) if v[1]]}})
@@ -170,7 +170,7 @@ def quality(store, cfg) -> dict:
         r["metrics"] = {k: v for k, v in (r["metrics"] or {}).items() if k not in ("right_ids", "escaped_ids", "ids", "labels", "was_right", "was_safe")}
     current = next((r for r in runs if r["subject"] == "current"), None)
     threshold = cfg.threshold("review_confidence", 0.7)
-    rules = engine.load_rules()
+    rules = engine.active_rules(store)
     sweep = []
     for t in (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95):
         m = evals.score(items, rules, t, setting(store, "rules.always_review", []) or []) if items else None

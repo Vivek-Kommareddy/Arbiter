@@ -8,7 +8,6 @@ import { RangeBar } from "../charts";
 import { Banner, Button, Chip, Empty, Glass, Loading, Meter, Modal, Pips, Problem, ReasonBox, Segmented, StateChip, useToast, VerdictChip } from "../ui";
 import { AutoChecks, Lifecycle, PageHead, Proof, TRIGGER } from "./common";
 
-const SUBS = ["wrong_source", "wrong_metric_definition", "wrong_time_window", "wrong_agent", "missing_knowledge", "should_have_asked", "access_gap", "tool_error"];
 const AGENT_COLOR: Record<string, string> = { intake: "var(--s-neutral)", rules: "var(--accent-2)", approvals: "var(--warning)" };
 const SIGNALS: [string, string][] = [["rephrase", "rephrased"], ["cancel", "cancelled"], ["abandon", "abandoned"], ["clarifying_question", "asked to clarify"], ["stated_expectation", "stated an expectation"], ["share", "shared"], ["schedule", "scheduled"], ["artifact", "saved as an artifact"], ["notification", "notification"]];
 
@@ -16,7 +15,9 @@ function ReviewModal({ c, verdict, onClose, done }: { c: any; verdict: any; onCl
   const [outcome, setOutcome] = useState("confirmed");
   const [reason, setReason] = useState("");
   const [to, setTo] = useState("data_wrong");
-  const [sub, setSub] = useState(SUBS[0]);
+  const { data: meta } = useApi<any>("/meta");
+  const subs: { name: string; active: boolean }[] = meta?.sub_causes || [];
+  const [sub, setSub] = useState("wrong_source");
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   const send = async () => {
@@ -34,7 +35,7 @@ function ReviewModal({ c, verdict, onClose, done }: { c: any; verdict: any; onCl
       {outcome === "overturned" && (
         <div className="grid cols-2">
           <div className="field"><label>The right verdict</label><select className="select" value={to} onChange={(e) => setTo(e.target.value)}>{VERDICT_ORDER.filter((v) => v !== verdict.verdict).map((v) => <option key={v} value={v}>{VERDICTS[v].label}</option>)}</select></div>
-          {to === "ai_wrong" && <div className="field"><label>Sub-cause</label><select className="select" value={sub} onChange={(e) => setSub(e.target.value)}>{SUBS.map((s) => <option key={s} value={s}>{words(s)}</option>)}</select></div>}
+          {to === "ai_wrong" && <div className="field"><label>Sub-cause</label><select className="select" value={sub} onChange={(e) => setSub(e.target.value)}>{subs.map((s) => <option key={s.name} value={s.name}>{words(s.name)}</option>)}</select></div>}
         </div>
       )}
       {outcome === "overturned" && <Banner tone="warning">Overturning a verdict returns any auto-approved fix type on this case to manual approval.</Banner>}
@@ -96,7 +97,7 @@ export function CaseDetail() {
             {tab === "findings" && (data.findings.length ? (
               <div style={{ overflowX: "auto" }}><table className="t"><thead><tr><th>Agent</th><th>Claim</th><th>Detail</th><th style={{ width: 130 }}>Confidence</th></tr></thead><tbody>
                 {data.findings.map((f: any) => (
-                  <tr key={f.finding_id}><td style={{ textTransform: "capitalize", fontWeight: 540 }}>{f.agent}</td><td><Chip>{words(f.claim)}</Chip></td>
+                  <tr key={f.finding_id}><td style={{ textTransform: "capitalize", fontWeight: 540 }}>{words(f.agent)}</td><td><Chip>{words(f.claim)}</Chip></td>
                     <td className="mono faint" style={{ fontSize: 11.5, maxWidth: 340, overflowWrap: "anywhere" }}>{Object.entries(f.value || {}).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ") || "–"}</td>
                     <td><div className="row"><Meter value={f.confidence} /><span className="num faint" style={{ fontSize: 12 }}>{pct(f.confidence)}</span></div></td></tr>
                 ))}</tbody></table>

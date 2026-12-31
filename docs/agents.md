@@ -11,14 +11,20 @@ written for someone who has not read the code.
 | Reader | What did the person expect? | Optional | No |
 | Forensic | What did the SQL actually do? | No, code only | No |
 | Verifier | Is the answer right? | No | No (uses the Genie Code task) |
+| Lineage | Were the tables behind the answer sound? | No | No |
+| Reconciler | Does the figure agree with its own parts and definitions? | No | No |
 | Diagnoser | What caused it? | No | Yes |
 | Analyst | What has everyone else missed? | Yes | No (uses the Genie Code task) |
 | Hunter | How far does it reach? | No | Yes |
 | Tracer | Who relied on it? | No | No |
 | Steward, Sentinel, Librarian, Auditor | Draft fixes, watch sources, keep patterns, audit | as before | as before |
 
-Forensic and Analyst are new. Charters for all of them are in
-`config/charters.yaml`.
+Lineage and the Reconciler took over the Diagnoser's checks of table health and
+of double definitions. Four more agents hold a seat and a charter and are **not
+built yet**: the Context Keeper, the Access Steward, the Repairer and the
+Sceptic. On each case they record `skipped: not_built`. They post no message,
+cost nothing and move no belief, and the FRIDAY page marks them. Charters for
+all of them are in `config/charters.yaml`.
 
 ## Four promises
 
@@ -37,9 +43,11 @@ Forensic and Analyst are new. Charters for all of them are in
 
 ## How FRIDAY runs one case
 
-1. **Prior.** FRIDAY holds a belief over twelve candidate causes: the eight
+1. **Prior.** FRIDAY holds a belief over eighteen candidate causes: thirteen
    ways the AI can be wrong, wrong data, a wrong belief, an organizational
-   disagreement, and nobody at fault. It starts from a design-time prior
+   disagreement, nobody at fault, and a cause on none of these lists. Five of
+   the thirteen are proposals: a verdict that names one goes to a person until
+   an admin approves it. The belief starts from a design-time prior
    blended with what confirmed cases in the same domain turned out to be.
 2. **Plan.** Each agent is an experiment. FRIDAY computes the expected
    information gain of each one (how much uncertainty it should remove) and

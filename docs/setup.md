@@ -28,6 +28,7 @@ Create these service principals. None of them is an admin.
 | `arbiter-intake` | read the source tables; write Arbiter's two schemas | call Genie One |
 | `arbiter-verifier` | read certified sources | write anywhere; use connectors |
 | `arbiter-app` (the app's own) | read the analytics schema; append to the activity log | read the restricted schema |
+| `arbiter-seal` (nothing uses it yet) | read the activity log; add seals | write the log |
 | `arbiter-test-full` | read what a normal analyst reads | write anywhere |
 | `arbiter-test-no-<asset>` | as above, minus one asset | write anywhere |
 

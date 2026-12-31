@@ -577,17 +577,17 @@ def test_a_step_that_outlasts_its_lease_writes_nothing_more(world):
             queue.reap(world.store, cfg)
             world.store.update("work", {"work_id": item["work_id"]}, {"not_before": None})
             assert queue.claim(world.store, cfg, "other", 1)
+            calls["written"] = world.store.count("findings", {"case_id": case["case_id"]})
             import time as _t
             _t.sleep(1.2)
         return real(*a, **k)
     p.ask = slow
-    before = world.store.count("findings", {"case_id": case["case_id"]})
     with pytest.raises(queue.LostLease):
         pipeline._handle(world.store, cfg, p, item)
     assert calls["n"] <= 3, "the worker went on asking after it lost the case"
     assert world.store.count("verdicts", {"case_id": case["case_id"]}) == 0
     assert world.store.get("cases", case["case_id"])["state"] == "investigate"
-    assert world.store.count("findings", {"case_id": case["case_id"]}) - before <= 3
+    assert world.store.count("findings", {"case_id": case["case_id"]}) == calls["written"], "nothing was written once the case was lost"
 
 
 def test_a_decision_that_lands_while_a_worker_finishes_is_not_lost(world):

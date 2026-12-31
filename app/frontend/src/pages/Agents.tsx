@@ -15,6 +15,10 @@ const KIND: Record<string, { label: string; icon: string }> = {
 const HOLD: Record<string, string> = {
   agent_suspended: "an agent it needed is suspended", agent_crashed: "an agent failed during the run", contradiction: "two agents contradicted each other",
   alternative_not_ruled_out: "a strong alternative could not be ruled out", belief_disagrees_with_rules: "FRIDAY's belief disagrees with the rules", matches_overturned_verdict: "a verdict like this was overturned before",
+  compound_cause: "more than one cause was found", cause_by_elimination: "the cause was reached by elimination, not shown by a test", cause_by_coincidence: "the match that points to the cause could be chance",
+  check_conflict: "two checks give different figures", ambiguous_number: "it is not clear which figure answers the question", source_material_unknown: "it is not known whether the change to the table moved the figure",
+  visibility_scoped: "a policy may have limited what the person saw", intermittent: "the answer varies from run to run", unmodelled_evidence: "the evidence fits no known cause",
+  answer_matches_other_definition: "the answer matches another certified definition", sceptic_broke_it: "a test broke the leading explanation", unverified_split: "ratings divide by team, and the answer could not be checked",
 };
 const GUARD: Record<string, string> = {
   out_of_charter_claim: "Posted a finding type outside its charter", evidence_points_nowhere: "Cited evidence that does not exist", over_budget: "Spent more than its charter allows on one case",
@@ -32,7 +36,7 @@ function Message({ m, showCase }: { m: any; showCase?: boolean }) {
       <div className="who" aria-hidden="true">{initials(m.sender)}</div>
       <div className="bubble">
         <div className="head">
-          <b>{m.sender === "friday" ? "FRIDAY" : m.sender}</b><span>→ {m.recipient === "friday" ? "FRIDAY" : m.recipient}</span>
+          <b>{m.sender === "friday" ? "FRIDAY" : words(m.sender)}</b><span>→ {m.recipient === "friday" ? "FRIDAY" : words(m.recipient)}</span>
           <span className="kind"><Icon name={k.icon} />{k.label}</span>
           {m.confidence != null && <span className="num">confidence {pct(m.confidence)}</span>}
           {m.cost ? <span className="num">cost {m.cost.toFixed(2)}</span> : null}
@@ -89,13 +93,13 @@ export function Investigation({ caseId, compact }: { caseId: string; compact?: b
           <h3 style={{ marginBottom: 8 }}>Model-written notes</h3>
           <Banner icon="lock">Written by a Databricks-hosted model for reviewers. No agent reads this text and it is not evidence.</Banner>
           <div className="list" style={{ marginTop: 8 }}>{notes.map((n: any, i: number) => (
-            <div key={i} className="item" style={{ cursor: "default" }}><div className="meta"><b style={{ textTransform: "capitalize", color: "var(--ink2)" }}>{n.agent === "friday" ? "FRIDAY" : n.agent}</b><span>·</span><span>{words(n.purpose)}</span><span>·</span><span className="mono">{n.model}</span></div><div style={{ fontSize: 13.5 }}>{n.narrative}</div></div>
+            <div key={i} className="item" style={{ cursor: "default" }}><div className="meta"><b style={{ textTransform: "capitalize", color: "var(--ink2)" }}>{n.agent === "friday" ? "FRIDAY" : words(n.agent)}</b><span>·</span><span>{words(n.purpose)}</span><span>·</span><span className="mono">{n.model}</span></div><div style={{ fontSize: 13.5 }}>{n.narrative}</div></div>
           ))}</div>
         </div>
       ) : null}
       {data.guard.length ? (
         <div><h3 style={{ marginBottom: 8 }}>Guardrail events on this case</h3>
-          <div className="list">{data.guard.map((g: any) => <div key={g.event_id} className="item" style={{ cursor: "default" }}><div className="row between"><span><b style={{ textTransform: "capitalize" }}>{g.agent}</b> · {GUARD[g.rule] || words(g.rule)}</span><Chip tone={g.severity === "strike" ? "critical" : "warning"} icon="friday">{words(g.action)}</Chip></div></div>)}</div></div>
+          <div className="list">{data.guard.map((g: any) => <div key={g.event_id} className="item" style={{ cursor: "default" }}><div className="row between"><span><b style={{ textTransform: "capitalize" }}>{words(g.agent)}</b> · {GUARD[g.rule] || words(g.rule)}</span><Chip tone={g.severity === "strike" ? "critical" : "warning"} icon="friday">{words(g.action)}</Chip></div></div>)}</div></div>
       ) : null}
       <div>
         <div className="row between" style={{ marginBottom: 10 }}><h3>Conversation <span className="faint num" style={{ fontWeight: 400 }}>· {data.messages.length} messages</span></h3>
@@ -164,7 +168,7 @@ export function Friday() {
   if (!data) return <Loading />;
   const s = data.stats;
   const submit = async () => {
-    try { await api(`/friday/agents/${act!.agent}/${act!.action}`, { method: "POST", body: { reason } }); toast(`${act!.agent} ${act!.action === "suspend" ? "suspended" : "reinstated"}.`, "good"); setAct(null); setReason(""); reload(); }
+    try { await api(`/friday/agents/${act!.agent}/${act!.action}`, { method: "POST", body: { reason } }); toast(`${words(act!.agent)} ${act!.action === "suspend" ? "suspended" : "reinstated"}.`, "good"); setAct(null); setReason(""); reload(); }
     catch (e: any) { toast(e.message, "critical"); }
   };
   return (
@@ -191,7 +195,7 @@ export function Friday() {
       <div><h2 style={{ margin: "6px 4px 12px" }}>Roster and charters</h2>
         <div className="grid cols-4">{data.roster.map((a: any) => (
           <Glass key={a.agent} className={`agent-card ${a.state}`} lift>
-            <div className="row between"><span className="name">{a.agent === "friday" ? "FRIDAY" : a.agent}</span>{a.state === "active" ? <Chip tone="good" icon="check">active</Chip> : <Chip tone="critical" icon="stop">suspended</Chip>}</div>
+            <div className="row between"><span className="name">{a.agent === "friday" ? "FRIDAY" : words(a.agent)}</span>{a.built === false ? <Chip>not built yet</Chip> : a.state === "active" ? <Chip tone="good" icon="check">active</Chip> : <Chip tone="critical" icon="stop">suspended</Chip>}</div>
             <div className="muted" style={{ fontSize: 13, minHeight: 36 }}>{a.role}</div>
             <dl className="kv" style={{ fontSize: 12.5 }}>
               <dt>Runs</dt><dd className="num">{a.runs}</dd>
@@ -212,12 +216,12 @@ export function Friday() {
       <Glass>
         <h2 style={{ marginBottom: 12 }}>Guardrail log</h2>
         {data.guard.length ? <div style={{ overflowX: "auto" }}><table className="t"><thead><tr><th>When</th><th>Agent</th><th>What happened</th><th>What FRIDAY did</th><th>Case</th></tr></thead><tbody>
-          {data.guard.map((g: any) => <tr key={g.event_id}><td className="faint">{clock(g.time)}</td><td style={{ textTransform: "capitalize", fontWeight: 540 }}>{g.agent}</td><td>{GUARD[g.rule] || words(g.rule)}</td>
+          {data.guard.map((g: any) => <tr key={g.event_id}><td className="faint">{clock(g.time)}</td><td style={{ textTransform: "capitalize", fontWeight: 540 }}>{words(g.agent)}</td><td>{GUARD[g.rule] || words(g.rule)}</td>
             <td><Chip tone={g.severity === "strike" ? "critical" : "warning"} icon={g.severity === "strike" ? "stop" : "info"}>{words(g.action)}</Chip></td><td className="mono faint">{g.case_id ? g.case_id.slice(5, 13) : "–"}</td></tr>)}</tbody></table></div>
           : <Empty>Nothing caught. Every agent has stayed inside its charter.</Empty>}
         <p className="faint" style={{ fontSize: 12, marginTop: 10 }}>Three strikes suspend an agent. FRIDAY then stops dispatching it and sends every case that needed it to a person, until an admin reinstates it with a written reason.</p>
       </Glass>
-      {act && <Modal title={`${act.action === "suspend" ? "Suspend" : "Reinstate"} the ${act.agent}`} onClose={() => setAct(null)} footer={<><Button kind="ghost" onClick={() => setAct(null)}>Cancel</Button><Button kind={act.action === "suspend" ? "danger" : "primary"} disabled={reason.trim().length < 10} onClick={submit}>{act.action === "suspend" ? "Suspend" : "Reinstate"}</Button></>}>
+      {act && <Modal title={`${act.action === "suspend" ? "Suspend" : "Reinstate"} the ${words(act.agent)}`} onClose={() => setAct(null)} footer={<><Button kind="ghost" onClick={() => setAct(null)}>Cancel</Button><Button kind={act.action === "suspend" ? "danger" : "primary"} disabled={reason.trim().length < 10} onClick={submit}>{act.action === "suspend" ? "Suspend" : "Reinstate"}</Button></>}>
         <p className="muted">{act.action === "suspend" ? "FRIDAY will stop dispatching this agent. Cases that need it go to a person until it is reinstated." : "The agent's strikes are cleared and FRIDAY will dispatch it again."}</p>
         <ReasonBox value={reason} onChange={setReason} placeholder="Why. It is kept in the activity log." />
       </Modal>}
@@ -306,7 +310,7 @@ export function Learning() {
           <h2 style={{ marginBottom: 4 }}>Is each agent as sure as it should be?</h2>
           <p className="faint" style={{ fontSize: 12.5, marginBottom: 12 }}>Each dot compares the confidence an agent stated with how often a person's ruling proved it right. Dots on the dashed line are well calibrated. FRIDAY caps an agent that runs ahead of its record.</p>
           {data.calibration.filter((a: any) => a.n).length ? <div className="row wrap" style={{ gap: 22, alignItems: "flex-start" }}>{data.calibration.filter((a: any) => a.n).map((a: any) => (
-            <div key={a.agent}><div className="row between"><b style={{ textTransform: "capitalize" }}>{a.agent}</b><span className="faint num" style={{ fontSize: 12 }}>{a.n} checked · right {pct(a.hit_rate)}</span></div><Calibration bins={a.bins} size={200} /></div>
+            <div key={a.agent}><div className="row between"><b style={{ textTransform: "capitalize" }}>{words(a.agent)}</b><span className="faint num" style={{ fontSize: 12 }}>{a.n} checked · right {pct(a.hit_rate)}</span></div><Calibration bins={a.bins} size={200} /></div>
           ))}</div> : <Empty>No rulings to compare against yet.</Empty>}
         </Glass>
       </div>
@@ -316,7 +320,7 @@ export function Learning() {
           {data.playbooks.length ? <table className="t"><thead><tr><th>Kind of case</th><th>Experiment that settles it</th><th>Usual cause</th><th>Cases</th></tr></thead><tbody>
             {data.playbooks.map((b: any) => { const [domain, trigger, status] = b.key.split("|"); return (
               <tr key={b.key}><td><span style={{ textTransform: "capitalize" }}>{domain === "*" ? "any domain" : domain}</span><div className="faint" style={{ fontSize: 12 }}>{words(trigger)}{status !== "ok" ? " · failed turn" : ""}</div></td>
-                <td style={{ textTransform: "capitalize", fontWeight: 540 }}>{b.decisive} <span className="faint num" style={{ fontWeight: 400 }}>{pct(b.share)}</span></td><td>{hypName(b.truth)}</td><td className="num">{b.cases}</td></tr>); })}</tbody></table>
+                <td style={{ textTransform: "capitalize", fontWeight: 540 }}>{words(b.decisive)} <span className="faint num" style={{ fontWeight: 400 }}>{pct(b.share)}</span></td><td>{hypName(b.truth)}</td><td className="num">{b.cases}</td></tr>); })}</tbody></table>
             : <Empty>No playbooks yet. One forms when the same kind of case is confirmed twice.</Empty>}
           <p className="faint" style={{ fontSize: 12, marginTop: 10 }}>When a new case matches a playbook, FRIDAY runs the experiment that settled the earlier ones first.</p>
         </Glass>

@@ -48,15 +48,22 @@ from pathlib import Path
 import yaml
 
 from agents.analyst.agent import Analyst
+from agents.access_steward.agent import AccessSteward
 from agents.base import Ctx
+from agents.context_keeper.agent import ContextKeeper
 from agents.diagnoser.agent import Diagnoser
 from agents.forensic.agent import Forensic
 from agents.hunter.agent import Hunter
+from agents.lineage.agent import Lineage
 from agents.reader.agent import Reader
+from agents.reconciler.agent import Reconciler
+from agents.repairer.agent import Repairer
+from agents.sceptic.agent import Sceptic
 from agents.tracer.agent import Tracer
 from agents.verifier.agent import Verifier
 from agents.friday import crossexam
 from board import messages
+from board.schema import HOLD_REASONS
 from board.schema import TABLES
 from core import approvals, controls, learning, llm, reasoning, util
 from core.log import activity
@@ -64,8 +71,9 @@ from rules import engine, precedents
 
 NAME, VERSION = "friday", "1"
 CHARTERS = yaml.safe_load((Path(__file__).resolve().parents[2] / "config" / "charters.yaml").read_text())
-ROSTER = {a.name: a for a in (Reader(), Forensic(), Tracer(), Verifier(), Diagnoser(), Analyst(), Hunter())}
-SETTLED_SKIPS = ("verifier", "diagnoser", "hunter", "analyst")       # immune memory: a settled pattern is not re-investigated
+ROSTER = {a.name: a for a in (ContextKeeper(), AccessSteward(), Reader(), Forensic(), Tracer(), Verifier(), Lineage(), Reconciler(), Diagnoser(),
+                               Repairer(), Sceptic(), Analyst(), Hunter())}
+SETTLED_SKIPS = ("context_keeper", "access_steward", "verifier", "lineage", "reconciler", "diagnoser", "repairer", "sceptic", "hunter", "analyst")      # immune memory: a settled pattern is not re-investigated
 CONTRADICTIONS = [("answer_correct", "answer_incorrect"), ("source_healthy", "source_unhealthy"), ("stated_expectation", "no_expectation")]
 BRIEF_SCHEMA = {"summary": "text:600", "risk": "enum:low|medium|high"}
 PROMPT = Path(__file__).with_name("prompt.md")
@@ -191,14 +199,18 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     _snapshot(store, case_id, step, "prior", belief)
 
     remaining = [a for a in ROSTER if not (settled and a in SETTLED_SKIPS)]
+    idle = [a for a in remaining if not ROSTER[a].built]
+    remaining = [a for a in remaining if a not in idle]
+    # An agent that is not built yet is on record as such and stays off the board: no step, no message, no belief.
+    store.insert("findings", [row for a in idle for row in ROSTER[a].rows(ctx, ROSTER[a].run(ctx))])
     favourite = None if settled else learning.playbook(store, case, belief.seen.get("status", "ok"))
     order = _order(belief, remaining, favourite)
     top, p = belief.ranked()[0]
     messages.post(store, case_id, NAME, "all", "plan", {"steps": order, "reason": settled or ("playbook" if favourite else "information_gain"), "top": top, "p": round(p, 3),
                                                          "budget": float(cfg.get("budget.case_cost_cap", 8.0))})
-    ran: set[str] = set()
+    ran: set[str] = set(idle)
     ran_ok: list[str] = []
-    while remaining and step < 12:
+    while remaining and step < 2 * len(ROSTER):
         ready = [a for a in remaining if all(d in ran or d not in ROSTER or (settled and d in SETTLED_SKIPS) for d in reasoning.EXPERIMENTS[a]["after"])]
         if not ready:
             break
@@ -250,10 +262,13 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
 
     crossexam.post(store, case_id, findings)
     if not settled:
-        hold += _challenge(store, case_id, belief)
+        told = {a for a in ran_ok if any(v in belief.seen for v in reasoning.EXPERIMENTS[a]["variables"])}
+        hold += _challenge(store, case_id, belief, [a for a in ROSTER if ROSTER[a].built and a not in told])
     hold += _compare(store, cfg, case, belief, findings, settled)
     _brief(store, cfg, platform, case_id, belief, findings, hold)
     hold = list(dict.fromkeys(hold))
+    if set(hold) - set(HOLD_REASONS):
+        raise ValueError(f"unknown hold reason {sorted(set(hold) - set(HOLD_REASONS))[0]!r}")
     messages.post(store, case_id, NAME, "rules", "handoff", {"steps": step, "cost": round(total_cost, 3), "next": "a person reviews" if hold else "the rules decide", "hold": hold})
     known_health = {h["agent"]: h for h in store.select("agent_health")}
     for a in ran_ok + [NAME]:                       # one read, then one small write per agent that ran
@@ -317,21 +332,24 @@ def _snapshot(store, case_id: str, step: int, after: str, belief) -> None:
                              "top": belief.ranked()[0][0], "time": util.iso()})
 
 
-def _challenge(store, case_id: str, belief) -> list[str]:
-    """Red team the leading explanation: what on the board rules out each strong alternative?"""
+def _challenge(store, case_id: str, belief, open_to_run: list[str]) -> list[str]:
+    """Red team the leading explanation: what on the board rules out each strong alternative?
+
+    `open_to_run` are the agents that have settled nothing yet: only their experiments could still tell two causes apart."""
+    could_show = ["status"] + [v for a in ROSTER if ROSTER[a].built for v in reasoning.EXPERIMENTS[a]["variables"]]
     hold, ranked = [], belief.ranked()
     leader = ranked[0][0]
     for alt, p_alt in ranked[1:3]:
         if p_alt < 0.05:
             continue
         variable, would = max(((v, max(reasoning.LIKELIHOOD[v], key=lambda o: reasoning.LIKELIHOOD[v][o][alt] - reasoning.LIKELIHOOD[v][o][leader]))
-                               for v in reasoning.LIKELIHOOD), key=lambda vo: reasoning.LIKELIHOOD[vo[0]][vo[1]][alt] - reasoning.LIKELIHOOD[vo[0]][vo[1]][leader])
+                               for v in could_show), key=lambda vo: reasoning.LIKELIHOOD[vo[0]][vo[1]][alt] - reasoning.LIKELIHOOD[vo[0]][vo[1]][leader])
         asked = messages.post(store, case_id, NAME, "all", "challenge", {"against": leader, "alternative": alt, "p": round(p_alt, 3), "would_show": f"{variable}: {would}"})
         sep = belief.separates(alt, leader)
         if sep and sep[2] >= 1.0:
             messages.post(store, case_id, "board", NAME, "rebuttal", {"outcome": "refuted", "alternative": alt, "by": f"{sep[0]}: {sep[1]}", "log_odds": sep[2]}, reply_to=asked)
-        elif belief.would_separate(alt, leader):
-            messages.post(store, case_id, "board", NAME, "rebuttal", {"outcome": "untestable", "alternative": alt, "needs": belief.would_separate(alt, leader)}, reply_to=asked)
+        elif needs := belief.would_separate(alt, leader, open_to_run):
+            messages.post(store, case_id, "board", NAME, "rebuttal", {"outcome": "untestable", "alternative": alt, "needs": needs}, reply_to=asked)
             if p_alt >= 0.25:
                 hold.append("alternative_not_ruled_out")
         else:
@@ -343,7 +361,7 @@ def _challenge(store, case_id: str, belief) -> list[str]:
 
 def _compare(store, cfg, case, belief, findings, settled) -> list[str]:
     """The rules decide. FRIDAY only says whether its belief agrees, and sends real disagreement to a person."""
-    v = engine.decide(findings, precedents=precedents.for_case(store, case), review_threshold=cfg.threshold("review_confidence", 0.7))
+    v = engine.decide(findings, engine.active_rules(store), precedents=precedents.for_case(store, case), review_threshold=cfg.threshold("review_confidence", 0.7))
     said = reasoning.hypothesis_of(v["verdict"], v["sub_cause"])
     top, p = belief.ranked()[0]
     hold = []

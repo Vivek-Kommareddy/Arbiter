@@ -93,7 +93,7 @@ class Analyst(Agent):
         if probe == "recompute":
             if answer is None or not can_verify:
                 return "inconclusive", 0.0
-            v = platform.verify(turn.get("question") or "", turn.get("time"))
+            v = platform.verify(ctx.asked().question, turn.get("time"), ctx.asked())
             same = util.same_number(v.value, answer, tol)
             if same is None:
                 return "inconclusive", v.cost
@@ -121,5 +121,5 @@ class Analyst(Agent):
             if hyp == "org_disagrees":
                 return ("supports" if split.get("follows_team_lines") else "refutes"), 0.0
             return ("supports" if ctx.first("answer_correct") and ctx.first("stated_expectation") else "inconclusive"), 0.0
-        r = platform.investigate(turn.get("question") or "", probe, turn.get("time"))
+        r = platform.investigate(ctx.asked().question, probe, turn.get("time"))
         return r.get("outcome", "inconclusive"), float(r.get("cost") or 0.0)

@@ -44,7 +44,7 @@ python -m pytest -q        # 269 tests, invented data only
 | `config/` | `arbiter.yaml`, the one configuration file, the agent charters, and a compliance checklist per cloud |
 | `intake/` | Reads the attached trace, annotation and audit tables; redacts; scores; opens cases |
 | `board/` | The table definitions, typed findings, case states and grants |
-| `agents/` | FRIDAY the supervisor and eleven agents, each with `agent.py`, `prompt.md` and `test_agent.py` ([docs/agents.md](docs/agents.md)) |
+| `agents/` | FRIDAY the supervisor and seventeen agents, four of them not built yet, each with `agent.py`, `prompt.md` and `test_agent.py` ([docs/agents.md](docs/agents.md)) |
 | `rules/` | The verdict rules (`rules.yaml`), the engine, precedents, the statistical layer |
 | `core/` | Store, privacy, approvals, proof, recalls, ledger, living layer, the platform client; FRIDAY's reasoning (`reasoning.py`), the model gateway (`llm.py`), learning (`learning.py`), the SQL reader (`sqlscan.py`) |
 | `app/` | FastAPI back end and the React front end (a Databricks App) |

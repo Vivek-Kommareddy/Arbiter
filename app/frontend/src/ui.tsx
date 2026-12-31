@@ -177,7 +177,7 @@ export function VerdictChip({ verdict, sub }: { verdict?: string | null; sub?: s
   const v = VERDICTS[verdict] || VERDICTS.unresolved;
   return <Chip color={v.color}>{v.label}{sub ? ` · ${words(sub)}` : ""}</Chip>;
 }
-const STATE_TONE: Record<string, any> = { awaiting_approval: "warning", approved: "accent", handed_off: "good", watching: "good", confirmed: "good", rejected: "critical", reverted: "serious", failed: "critical", review: "warning", learn: "good", close: "good",
+const STATE_TONE: Record<string, any> = { awaiting_approval: "warning", check_at_target: "warning", approved: "accent", handed_off: "good", watching: "good", confirmed: "good", rejected: "critical", reverted: "serious", failed: "critical", review: "warning", learn: "good", close: "good",
   notified: "accent", acknowledged: "good", awaiting_signoff: "warning", corrected: "", passed: "good", skipped: "" };
 const STATE_ICON: Record<string, string> = { good: "check", warning: "warn", critical: "x", serious: "warn", accent: "info" };
 export function StateChip({ state, label }: { state?: string | null; label?: string }) {

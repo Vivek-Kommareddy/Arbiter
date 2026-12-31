@@ -13,7 +13,7 @@ An answer has one of three outcomes:
 """
 from __future__ import annotations
 
-SHOWN_BY_SQL = {"source": "wrong_source", "measure": "wrong_metric_definition", "window": "wrong_time_window", "agent": "wrong_agent"}
+from core.reasoning import SQL_CAUSES
 
 
 def examine(findings: list[dict]) -> list[dict]:
@@ -37,17 +37,17 @@ def examine(findings: list[dict]) -> list[dict]:
     kind = v("sql_diff").get("kind")
     cause = v("context_cause").get("sub_cause")
 
-    if right and kind in SHOWN_BY_SQL:
+    if right and kind in SQL_CAUSES:
         raise_("forensic", "answer_correct", "right_figure_wrong_route", "conceded", "same_figure_by_another_route", kind=kind)
     if wrong and kind == "none":
         ok = cause == "missing_knowledge"
         raise_("forensic", "answer_incorrect", "clean_sql_wrong_figure", "upheld" if ok else "open", "no_definition_to_follow" if ok else "not_explained",
                answered=v("answer_incorrect").get("answer_value"), verified=v("answer_incorrect").get("verified_value"))
     if right and "source_unhealthy" in by:
-        raise_("diagnoser", "answer_correct", "right_figure_bad_source", "conceded", "faithful_to_a_bad_source", asset=v("source_unhealthy").get("asset"))
+        raise_(by["source_unhealthy"]["agent"], "answer_correct", "right_figure_bad_source", "conceded", "faithful_to_a_bad_source", asset=v("source_unhealthy").get("asset"))
     if wrong and "source_unhealthy" in by:
-        ok = kind in SHOWN_BY_SQL
-        raise_("diagnoser", "answer_incorrect", "wrong_figure_bad_source", "upheld" if ok else "open", "sql_departs_anyway" if ok else "not_explained",
+        ok = kind in SQL_CAUSES
+        raise_(by["source_unhealthy"]["agent"], "answer_incorrect", "wrong_figure_bad_source", "upheld" if ok else "open", "sql_departs_anyway" if ok else "not_explained",
                asset=v("source_unhealthy").get("asset"), kind=kind)
     if wrong and "identity_differs" in by:
         raise_(by["identity_differs"]["agent"], "answer_incorrect", "right_when_asked_again", "upheld", "the_recorded_answer_was_wrong",
@@ -59,7 +59,7 @@ def examine(findings: list[dict]) -> list[dict]:
         dual = "dual_definition" in by
         raise_("tracer", "answer_correct", "teams_disagree", "conceded" if dual else "open", "one_of_several_definitions" if dual else "not_explained",
                definitions=v("dual_definition").get("definitions"))
-    if cause and kind in SHOWN_BY_SQL and SHOWN_BY_SQL[kind] != cause:
+    if cause and kind in SQL_CAUSES and SQL_CAUSES[kind] != cause:
         shown = any(t.get("outcome") == "supports" and str(t.get("points_to") or "").endswith(cause) for t in trials)
         raise_("forensic", "context_cause", "sql_shows_another_cause", "upheld" if shown else "open", "an_experiment_showed_it" if shown else "not_explained", kind=kind, cause=cause)
     region = v("failure_region")

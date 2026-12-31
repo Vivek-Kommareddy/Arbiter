@@ -21,7 +21,8 @@ class Verifier(Agent):
         answer = ctx.answer_value()
         if ctx.failed_turn() or answer is None:
             return [Finding(self.name, "answer_unverifiable", {"reason": "no_number"}, ev, 0.9)]
-        v = ctx.platform.verify(ctx.turn["question"], ctx.turn["time"])   # the question only: never the original SQL
+        asked = ctx.asked()
+        v = ctx.platform.verify(asked.question, ctx.turn["time"], asked)   # what was asked only: never the original SQL
         if v.value is None:
             return [Finding(self.name, "answer_unverifiable", {"reason": v.reason or "route_failed"}, ev, 0.9, v.cost)]
         tol = ctx.cfg.threshold("judge_tolerance", 0.02)

@@ -23,6 +23,11 @@ FIX_FOR = {  # sub-cause -> (fix type, target, title)
     "should_have_asked": ("clarification_rule", "Workspace instructions, by an admin", "Ask before answering an ambiguous question"),
     "access_gap": ("access_request", "The asset's owner", "Request access to the asset"),
     "tool_error": ("data_incident", "The platform team", "Tool error or timeout"),
+    "wrong_join_grain": ("agent_instruction", "The Genie Agent's owner", "Join the tables without repeating rows"),
+    "wrong_filter": ("agent_instruction", "The Genie Agent's owner", "Apply the certified filters"),
+    "wrong_aggregation": ("agent_instruction", "The Genie Agent's owner", "Use the certified calculation"),
+    "presentation_error": ("agent_instruction", "The Genie Agent's owner", "Add a unit rule"),
+    "lost_context": ("agent_instruction", "The Genie Agent's owner", "Keep what the person already set"),
 }
 
 
@@ -59,6 +64,11 @@ def draft(ctx: Ctx, verdict: dict, reply_only: bool = False) -> list[dict]:
             "should_have_asked": f"Clarification rule: when a question such as \"{q}\" fits more than one certified metric, ask which one is meant before answering.",
             "access_gap": f"Access request: a person asking \"{q}\" was refused on `{asset}`. Decide whether their group should be granted read access, or whether Genie One should say who to ask.",
             "tool_error": f"Incident: Genie One failed on \"{q}\" with a tool error or timeout. Asset involved: `{asset}`. {impact.get('similar_turns', 1)} similar turns are on record.",
+            "wrong_join_grain": f"Instruction for the agent: when a question like \"{q}\" joins two tables, join on a key that is unique on one side, so that no row is counted twice.\n\nAnswer given: {_num(wrong.get('answer_value'))}. Certified figure: {_num(wrong.get('verified_value'))}.",
+            "wrong_filter": f"Instruction for the agent: for questions like \"{q}\", apply the filters of the certified definition, and no others unless the person asks for them.\n\nAnswer given: {_num(wrong.get('answer_value'))}. Certified figure: {_num(wrong.get('verified_value'))}.",
+            "wrong_aggregation": f"Instruction for the agent: for questions like \"{q}\", calculate the metric as its certified definition does (a sum, an average or a distinct count are not interchangeable).\n\nAnswer given: {_num(wrong.get('answer_value'))}. Certified figure: {_num(wrong.get('verified_value'))}.",
+            "presentation_error": f"Unit rule for the agent: always state the unit and scale of a figure (thousands, millions, percent, currency), and convert before answering. The answer to \"{q}\" gave the figure in the wrong unit or scale.",
+            "lost_context": f"Instruction for the agent: in a follow-up such as \"{q}\", keep the metric, period and filters the person set earlier in the conversation, and drop only what they change.\n\nAnswer given: {_num(wrong.get('answer_value'))}. Certified figure: {_num(wrong.get('verified_value'))}.",
         }
         fixes.append((ftype, target if sub not in ("access_gap",) else f"Owner of {asset} ({owner})", f"{title}: {context.metric or case['pattern_key']}", bodies[sub] + f"\n\nReach: {scope}"))
         fixes.append(("reply", "The rater", "Reply to the person who gave the feedback",

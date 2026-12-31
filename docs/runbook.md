@@ -159,7 +159,12 @@ cannot be undone by redeploying is a new column, and it is harmless.
 ## Upgrading
 
 Deploy, run the **setup** job, then let the schedules continue. Setup creates
-new tables, adds new columns and reports what it added. It never rewrites data.
+new tables, adds new columns and reports what it added. It never rewrites
+verdicts, findings or the log.
+
+When a version changes what Arbiter counts, setup also rebuilds what it has
+learned from the confirmed cases it still holds, and reports how many
+(`memory_rebuilt`). A case past retention counts only its confirmed cause.
 
 ## Rotating secrets and identities
 

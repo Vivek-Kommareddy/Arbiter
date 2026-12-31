@@ -24,7 +24,7 @@ def test_every_claim_type_has_a_sentence_built_from_its_typed_values(stage3):
 def test_the_diagnoser_leaves_a_trail_of_what_it_tried_and_the_rules_do_not_read_it(stage3):
     store = stage3.store
     trials = store.select("findings", {"claim": "experiment"})
-    assert trials and {t["agent"] for t in trials} == {"diagnoser"}
+    assert trials and {t["agent"] for t in trials} == {"diagnoser", "lineage"}
     assert {t["value"]["outcome"] for t in trials} >= {"supports", "refutes"}, "a trail records what was ruled out as well as what was found"
     for v in store.select("verdicts"):
         named = (v["support"] or {}).get("for", []) + (v["support"] or {}).get("against", [])

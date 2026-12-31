@@ -123,6 +123,7 @@ def case_detail(store, cfg, case_id: str, restricted_store=None, can_see_finding
     verdicts = store.select("verdicts", {"case_id": case_id}, order="created_at asc")
     fixes = store.select("fixes", {"case_id": case_id}, order="created_at asc")
     findings = store.select("findings", {"case_id": case_id}, order="created_at asc") if can_see_findings else []
+    findings = [f for f in findings if (f["value"] or {}).get("reason") != "not_built"]      # a seat with no work yet found nothing to show
     fix_ids = [f["fix_id"] for f in fixes]
     log = [a for a in store.select("activity_log", {"subject": ("in", [case_id] + fix_ids)}, order="time asc")]
     reruns = Counter((r["purpose"], r["judge"]) for r in store.select("reruns", {"case_id": case_id}, columns=["purpose", "judge"]))

@@ -130,7 +130,7 @@ export function EvidenceDossier({ ev, statement }: { ev: any; statement?: string
         <Section n={next()} title="Were the sources sound?">
           <div className="ev-sources">{ev.sources.map((s: any, i: number) => (
             <div key={i} className={`ev-source ${s.healthy ? "ok" : "bad"}`}><Icon name="db" size={15} /><span className="mono">{s.asset}</span>
-              <span className="faint">{s.healthy ? "fresh and unchanged when the answer was given" : s.check === "freshness" ? `stale: loaded ${fig(s.age_hours)} hours earlier` : s.check === "changed_just_before" ? `changed ${fig(s.age_hours)} hours before the answer` : "failed a quality check"}</span></div>
+              <span className="faint">{s.healthy ? "fresh and unchanged when the answer was given" : s.check === "freshness" ? `stale: loaded ${fig(s.age_hours)} hours earlier` : s.check === "changed_just_before" ? `changed ${fig(s.age_hours)} hours before the answer` : s.check === "quality" || !s.check ? "failed a quality check" : `failed a check: ${words(s.check)}`}</span></div>
           ))}</div>
         </Section>
       )}
@@ -172,7 +172,7 @@ export function EvidenceDossier({ ev, statement }: { ev: any; statement?: string
 
       <Section n={next()} title="What every agent stated" aside={`${ev.statements.length} findings · ${ev.cost.reruns} reruns · ${ev.cost.findings + ev.cost.rerun_cost > 0 ? (ev.cost.findings + ev.cost.rerun_cost).toFixed(2) + " cost units" : "no cost"}`}>
         <div className="ev-statements">{ev.statements.map((s: any, i: number) => (
-          <div key={i} className={`ev-st ${s.stance}`}><span className="ev-who">{s.agent}</span><span className="what">{s.sentence}</span>
+          <div key={i} className={`ev-st ${s.stance}`}><span className="ev-who">{words(s.agent)}</span><span className="what">{s.sentence}</span>
             <span className="conf num">{pct(s.confidence)}</span></div>
         ))}</div>
       </Section>

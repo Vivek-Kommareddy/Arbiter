@@ -1,11 +1,14 @@
 """What every agent shares: a narrow context, typed findings, a logged run."""
 from __future__ import annotations
 
+import re
 from collections import Counter
 
 from board.findings import Finding
 from core import privacy, controls, util
 from core.log import activity
+from core.platform import Asked
+from core.platform import asked as resolve_asked
 
 
 class Ctx:
@@ -16,6 +19,7 @@ class Ctx:
         self.turn = store.get("turns", case["turn_id"]) or {}
         self.signals = store.get("signals", case["turn_id"]) or {}
         self._context = None
+        self._asked = None
 
     def findings(self, claim: str | None = None, agent: str | None = None) -> list[dict]:
         where = {"case_id": self.case["case_id"]}
@@ -25,6 +29,10 @@ class Ctx:
             where["agent"] = agent
         return self.store.select("findings", where, order="created_at asc")
 
+    def all(self, claim: str) -> list[dict]:
+        """Every value posted for one claim, oldest first: there may be several unhealthy tables or several causes."""
+        return [f["value"] | {"_confidence": f["confidence"]} for f in self.findings(claim)]
+
     def first(self, claim: str) -> dict | None:
         rows = self.findings(claim)
         return rows[-1]["value"] | {"_confidence": rows[-1]["confidence"]} if rows else None
@@ -32,8 +40,15 @@ class Ctx:
     def context(self):
         """Ontology context for the question, looked up once per case."""
         if self._context is None:
-            self._context = self.platform.describe(self.turn.get("question") or "")
+            self._context = self.platform.describe(self.asked().question)
         return self._context
+
+    def asked(self) -> Asked:
+        """What the person was asking for, with the conversation before it. Every check and rerun asks this, not the
+        bare text: a follow-up such as "and last month?" cannot be checked alone. Resolved once per case."""
+        if self._asked is None:
+            self._asked = resolve_asked(self.store, self.platform, self.turn)
+        return self._asked
 
     def answer_value(self) -> float | None:
         return util.extract_number(self.turn.get("answer"))
@@ -46,16 +61,13 @@ class Agent:
     name = "agent"
     version = "1"
     question = ""
+    built = True        # False: a seat with a charter and no work yet. FRIDAY records that and shows nothing on the board
 
     def run(self, ctx: Ctx) -> list[Finding]:
         raise NotImplementedError
 
-    def execute(self, ctx: Ctx) -> list[dict]:
-        """Run once for a case. Earlier findings by this agent for the case are replaced."""
-        if controls.stopped(ctx.store):
-            findings = [Finding(self.name, "skipped", {"reason": "stopped"})]
-        else:
-            findings = self.run(ctx) or []
+    def rows(self, ctx: Ctx, findings: list[Finding]) -> list[dict]:
+        """Checked findings as table rows. A finding that does not fit its closed shape raises here."""
         rows = []
         for f in findings:
             f.agent, f.agent_version = self.name, self.version
@@ -63,12 +75,39 @@ class Agent:
             rows.append({"finding_id": util.new_id("fnd"), "case_id": ctx.case["case_id"], "agent": f.agent,
                          "claim": f.claim, "value": f.value, "evidence": f.evidence, "confidence": f.confidence,
                          "cost": f.cost, "agent_version": f.agent_version, "created_at": util.iso()})
+        return rows
+
+    def execute(self, ctx: Ctx) -> list[dict]:
+        """Run once for a case. Earlier findings by this agent for the case are replaced."""
+        if controls.stopped(ctx.store):
+            findings = [Finding(self.name, "skipped", {"reason": "stopped"})]
+        else:
+            findings = self.run(ctx) or []
+        rows = self.rows(ctx, findings)
         ctx.store.delete("findings", {"case_id": ctx.case["case_id"], "agent": self.name})
         ctx.store.insert("findings", rows)
         cost = sum(r["cost"] for r in rows)
         activity(ctx.store, self.name, "agent.run", ctx.case["case_id"],
                  {"claims": [r["claim"] for r in rows], "version": self.version}, cost)
         return rows
+
+
+class Stub(Agent):
+    """An agent whose work is not built yet. It says so, reads nothing, spends nothing and settles nothing."""
+    version = "0"
+    built = False
+
+    def run(self, ctx: Ctx) -> list[Finding]:
+        return [Finding(self.name, "skipped", {"reason": "not_built"})]
+
+
+_ID_SAFE = re.compile(r"[^A-Za-z0-9_.:\-/ ]")
+
+
+def trial(name: str, outcome: str, points_to: str, subject, ev: list, runs=None, passed=None, value=None, compared_with=None) -> Finding:
+    """One experiment, written down whatever it showed. A reviewer reads the trail; the rules read only the cause."""
+    return Finding("", "experiment", {"name": name, "outcome": outcome, "points_to": points_to or "", "subject": _ID_SAFE.sub("", str(subject or ""))[:160],
+                                      "runs": runs, "passed": passed, "value": value, "compared_with": compared_with}, ev, 0.9)
 
 
 def judge(answer, expected: float | None, tolerance: float, accept_clarification: bool = False) -> str:

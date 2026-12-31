@@ -7,7 +7,9 @@ import { PageHead } from "./common";
 import "../enterprise.css";
 
 const KIND: Record<string, string> = { set_aside: "Work set aside", send_failed: "Failed send", send_interrupted: "Interrupted send", send_stuck: "Unfinished send", agent_suspended: "Agent suspended",
-  stop_switch: "Stop switch", safe_mode: "Safe mode", eval_regression: "Evaluation", intake: "Intake", service_target: "Service target", auto_suspended: "Auto mode", alert: "Alert" };
+  stop_switch: "Stop switch", safe_mode: "Safe mode", eval_regression: "Evaluation", intake: "Intake", service_target: "Service target", auto_suspended: "Auto mode", alert: "Alert",
+  dependency_down: "Dependency down", invariant_broken: "Broken invariant", audit_chain_broken: "Audit log changed", approval_text_changed: "Approved text changed",
+  restricted_read_volume: "Restricted reads", human_target_missed: "Waiting on people", one_person_mode: "One-person mode" };
 const STATUS_TONE: Record<string, any> = { open: "critical", acknowledged: "warning", resolved: "good" };
 const STATUS_ICON: Record<string, string> = { open: "warn", acknowledged: "user", resolved: "check" };
 
