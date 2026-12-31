@@ -37,6 +37,16 @@ POLICY = {
     ("GET", "/api/contested"): (STAFF, None),
     ("GET", "/api/inbox"): (STAFF, None),
     ("GET", "/api/desk"): (STAFF, None),
+    ("GET", "/api/desk/items"): (STAFF, None),
+    ("GET", "/api/desk/items/{fix_id}"): (STAFF, None),
+    ("POST", "/api/desk/decide-group"): ((A, D), {"items": [{"fix_id": "fix_a", "digest": "0"}, {"fix_id": "fix_b", "digest": "0"}], "decision": "approved", **REASON}),
+    ("POST", "/api/assignments"): ((R, A, D), {"item_type": "fix", "item_id": "fix_a", "assignee": "someone@example.invalid"}),
+    ("GET", "/api/delegations"): ((R, A, D), None),
+    ("POST", "/api/delegations"): ((R, A, D), {"delegate": "someone@example.invalid", "role": "approver", "ends_at": "2020-01-01T00:00:00Z"}),
+    ("POST", "/api/delegations/{delegation_id}/end"): ((R, A, D), None),
+    ("GET", "/api/governance/metrics"): (STAFF, None),
+    ("POST", "/api/governance/rulings"): ((G, D), {"metric": "no_such_metric", "decision": "Net revenue is after refunds.", **REASON}),
+    ("POST", "/api/my-feedback/{turn_id}/still-wrong"): (ANYONE, {"about": "period"}),      # about their own question; anybody else's is 404
     ("GET", "/api/board"): (STAFF, None),
     ("GET", "/api/friday"): (STAFF, None),
     ("GET", "/api/learning"): (STAFF, None),
@@ -77,6 +87,9 @@ POLICY = {
     ("POST", "/api/health/work/{work_id}/retry"): ((D,), None),
     ("POST", "/api/quality/run"): ((D,), None),
     ("POST", "/api/quality/what-if"): ((G, D), {"review_confidence": 0.9}),
+    ("POST", "/api/quality/rule-set"): ((D,), {"version": "0"}),
+    ("POST", "/api/quality/rule-set/back"): ((D,), None),
+    ("POST", "/api/quality/accept-evidence"): ((D,), REASON),
     ("POST", "/api/incidents/{incident_id}/ack"): ((D,), {}),
     ("POST", "/api/incidents/{incident_id}/note"): ((D,), {"note": "Looked at it."}),
     ("POST", "/api/incidents/{incident_id}/remedy/{name}"): (STAFF, REASON),  # each remedy has its own list, below
@@ -87,7 +100,8 @@ POLICY = {
 }
 NOT_API = {("GET", "/{path:path}")}         # the page itself: no data, and it refuses /api/
 # Called by the role that may: these would rebuild the data or take minutes, so only the refusals are asked.
-ONLY_REFUSED = {"/api/sim/reset", "/api/ops/challenger", "/api/quality/run", "/api/quality/what-if", "/api/learning/sweep"}
+ONLY_REFUSED = {"/api/sim/reset", "/api/ops/challenger", "/api/quality/run", "/api/quality/what-if", "/api/learning/sweep",
+                "/api/quality/rule-set/back", "/api/quality/accept-evidence"}
 
 
 def live(app):

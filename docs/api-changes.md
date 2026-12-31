@@ -7,6 +7,20 @@ changes that take two people, privacy) follows it and still holds. A later chang
 ## Changes to this page
 
 - 2026-12-31: first version of the second wave.
+- 2026-12-31, later the same day, once the code was there:
+  - `my-feedback`: two more statuses. `question_for_you`: one question was sent to this person and `may_say_still_wrong` is true
+    while the case is still open: the form is how they answer. `fix_sent`: something was sent and whether it helped is not known.
+    `watching`, `fix_sent` and `fixed` are three different things: do not show the first two as fixed.
+  - After `still-wrong`, read `GET /api/my-feedback` again rather than showing the reply: for staff the reply passes the privacy gate.
+  - Desk rows have `waiting_since`: when the fix came to the desk. `due_at` is counted from it. `assignee=me` includes the work of
+    people who delegated to this person. `halted` is a sentence or null.
+  - `item.proof.runs` is the number of runs with the fix. `low` and `high` belong to `after`; `gain_low` and `gain_high` to `gain`.
+  - `POST /api/quality/rule-set` takes the `version` as `rule_sets` gives it (for example `2027.01-2`) and answers 202, as does `/back`.
+    Offer the way back only when `may_go_back`. `accept-evidence` is 409 in a workspace: the job does it there.
+  - Governance items have `domains` (every subject area). `metric` is null where it is not known; `label` is then the question.
+    A ruling on a metric nobody disputes is 404.
+  - `evidence.would_change.others`: up to three more sentences, each a single other change that would alter the verdict too.
+  - The body of a delegation takes `role`: `reviewer` or `approver`.
 
 # Second wave: the screens
 
@@ -60,7 +74,7 @@ Query: `list` = `waiting` (default) | `held` | `decided` | `check_at_target`; `t
  "total": 812, "page": 1, "page_size": 25, "pages": 33,
  "counts": {"waiting": 812, "held": 0, "decided": 40, "check_at_target": 0, "overdue": 12, "mine": 3, "approved_by_person": 9, "approved_auto": 0, "rejected": 2, "sent_back": 1},
  "choices": {"type": ["ontology_page"], "verdict": ["ai_wrong"], "cause": ["wrong_source"], "proof": ["passed", "none"]},
- "outbound": false, "auto_mode": false, "halted": "outbound is off", "decide_hours": 48,
+ "outbound": false, "auto_mode": false, "halted": null, "decide_hours": 48,
  "sent_back_reasons": ["wrong_target", "..."], "some_withheld": false}
 ```
 

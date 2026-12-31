@@ -1,24 +1,22 @@
 """Read models for the surfaces. Team level or coarser; no view names a person."""
 from __future__ import annotations
 
+import heapq
 from collections import Counter, defaultdict
-from datetime import timedelta
+from datetime import date, timedelta
 
 from agents.auditor import agent as auditor
-from core import approvals, controls, ledger, living, privacy, util
+from board.schema import CASE_STATES
+from core import approvals, controls, ledger, living, outcome, privacy, truth, util
 
 FLOOR = 5       # set from privacy.min_group_size when the app starts
-from core.log import setting
+from core.log import activity, setting
 
 OPEN = ("open", "enrich", "investigate", "verdict", "review", "act", "prove")
 
 
 def _verdicts(store) -> dict[str, dict]:
-    out = {}
-    for v in store.select("verdicts", order="created_at asc"):
-        if not v["superseded"]:
-            out[v["case_id"]] = v
-    return out
+    return {v["case_id"]: v for v in store.select("verdicts", {"superseded": False}, order="created_at asc")}
 
 
 def _questions(store, turn_ids) -> dict[str, dict]:
@@ -56,16 +54,30 @@ def case_rows(store, cases: list[dict]) -> list[dict]:
     return out
 
 
+WINDOWS = {"turns": "last 30 days", "satisfaction": "last 30 days", "thumbs_down": "last 30 days", "thumbs_up": "last 30 days", "proposals_waiting": "now", "open_cases": "now", "awaiting_review": "now",
+           "awaiting_approval": "now", "closed": "last 30 days", "closed_ever": "since the start", "recalls_pending": "now", "silent_failures": "last 30 days", "approved_by_person": "last 30 days",
+           "approved_auto": "last 30 days", "trend": "last 30 days", "verdict_mix": "last 8 weeks", "verdict_totals": "since the start", "states": "now", "demand": "last 30 days",
+           "trusted_answers": "last 30 days", "spend": "last 30 days", "cost_per_trusted_answer": "last 30 days", "recall_notices_sent": "last 30 days", "recall_notices_read": "last 30 days",
+           "decisions_protected": "last 30 days", "settled_without_analyst": "last 30 days", "valued_answers": "last 30 days"}
+
+
+def _week(at: str) -> str:
+    day = date.fromisoformat(at[:10])
+    return (day - timedelta(days=day.weekday())).isoformat()
+
+
 def overview(store, cfg, platform) -> dict:
+    """Figures, each over the time WINDOWS says. Only the columns that are counted are read: there may be tens of thousands of cases."""
     now = util.now()
     since = util.iso(now - timedelta(days=30))
-    turns = store.select("turns_redacted", {"time": (">=", since)}, columns=["turn_id", "time", "domain"])
+    turns = store.select("turns_redacted", {"time": (">=", since)}, columns=["turn_id", "time"])
     ids = {t["turn_id"] for t in turns}
-    signals = {s["turn_id"]: s for s in store.select("signals", columns=["turn_id", "thumb"]) if s["turn_id"] in ids}
-    scores = {s["turn_id"]: s["satisfaction"] for s in store.select("scores", columns=["turn_id", "satisfaction"]) if s["turn_id"] in ids}
-    cases = store.select("cases")
-    real = [c for c in cases if not c["planted"]]
-    verdicts = _verdicts(store)
+    thumbs = {x["turn_id"]: x["thumb"] for x in store.select("signals", {"thumb": ("in", ["up", "down"])}, columns=["turn_id", "thumb"]) if x["turn_id"] in ids}
+    scores = {x["turn_id"]: x["satisfaction"] for x in store.select("scores", columns=["turn_id", "satisfaction"]) if x["turn_id"] in ids}
+    real = store.select("cases", {"planted": False}, columns=["case_id", "state", "trigger", "opened_at", "updated_at", "closed_at", "priority"])
+    current: dict[str, str] = {}
+    for v in store.select("verdicts", {"superseded": False}, order="created_at asc", columns=["case_id", "verdict"]):
+        current[v["case_id"]] = v["verdict"]
 
     days = [(now - timedelta(days=d)).strftime("%Y-%m-%d") for d in range(29, -1, -1)]
     per_day = {d: {"date": d, "turns": 0, "sum": 0.0, "scored": 0, "down": 0, "up": 0} for d in days}
@@ -77,35 +89,47 @@ def overview(store, cfg, platform) -> dict:
         if t["turn_id"] in scores:
             d["sum"] += scores[t["turn_id"]]
             d["scored"] += 1
-        thumb = (signals.get(t["turn_id"]) or {}).get("thumb")
+        thumb = thumbs.get(t["turn_id"])
         d["down"] += thumb == "down"
         d["up"] += thumb == "up"
     trend = [{"date": d["date"], "turns": d["turns"], "satisfaction": round(d["sum"] / d["scored"], 3) if d["scored"] else None, "down": d["down"], "up": d["up"]} for d in per_day.values()]
 
-    weeks: dict[str, Counter] = defaultdict(Counter)
+    this = date.fromisoformat(_week(util.iso(now)))
+    weeks = {(this - timedelta(weeks=n)).isoformat(): Counter() for n in range(7, -1, -1)}
+    totals, states = Counter(), Counter(c["state"] for c in real)
     for c in real:
-        v = verdicts.get(c["case_id"])
+        v = current.get(c["case_id"])
         if v:
-            start = util.parse_ts(c["opened_at"])
-            weeks[(start - timedelta(days=start.weekday())).strftime("%Y-%m-%d")][v["verdict"]] += 1
-    mix = [{"week": w, **{k: weeks[w].get(k, 0) for k in ("ai_wrong", "data_wrong", "belief_wrong", "org_disagrees", "unresolved")}} for w in sorted(weeks)][-8:]
+            totals[v] += 1
+            week = _week(c["opened_at"])
+            if week in weeks:
+                weeks[week][v] += 1
+    mix = [{"week": w, **{k: n.get(k, 0) for k in ("ai_wrong", "data_wrong", "belief_wrong", "org_disagrees", "unresolved")}} for w, n in weeks.items()]
 
-    scored = list(scores.values())
-    totals = Counter(v["verdict"] for cid, v in verdicts.items() if cid in {c["case_id"] for c in real})
-    recent = sorted(real, key=lambda c: c["updated_at"] or "", reverse=True)[:6]
+    recent = _rows(store, heapq.nlargest(6, real, key=lambda c: (c["updated_at"] or "", c["case_id"])))
+    first = _rows(store, heapq.nlargest(6, (c for c in real if c["state"] in OPEN), key=lambda c: (c["priority"] is not None, c["priority"] or 0, c["opened_at"] or "", c["case_id"])))
+    approved = lambda mode: store.count("approvals", {"mode": mode, "decision": "approved", "time": (">=", since)})      # noqa: E731
     return {
-        "kpis": {"turns": len(turns), "satisfaction": round(sum(scored) / len(scored), 3) if scored else None,
-                 "thumbs_down": sum(1 for s in signals.values() if s["thumb"] == "down"), "thumbs_up": sum(1 for s in signals.values() if s["thumb"] == "up"),
+        "kpis": {"turns": len(turns), "satisfaction": round(sum(scores.values()) / len(scores), 3) if scores else None,
+                 "thumbs_down": sum(1 for t in thumbs.values() if t == "down"), "thumbs_up": sum(1 for t in thumbs.values() if t == "up"),
                  "proposals_waiting": store.count("proposals", {"state": "proposed"}),
-                 "open_cases": sum(1 for c in real if c["state"] in OPEN), "awaiting_review": sum(1 for c in real if c["state"] == "review"),
-                 "awaiting_approval": store.count("fixes", {"state": "awaiting_approval"}), "closed": sum(1 for c in real if c["state"] == "learn"),
-                 "recalls_pending": store.count("recalls", {"state": "awaiting_signoff"}), "silent_failures": sum(1 for c in real if c["trigger"] == "silent_failure")},
-        "trend": trend, "verdict_mix": mix, "verdict_totals": dict(totals),
-        "states": [{"state": s, "count": sum(1 for c in real if c["state"] == s)} for s in ("open", "enrich", "investigate", "verdict", "review", "act", "prove", "close", "learn")],
-        "recent": case_rows(store, recent), "alerts": approvals.alerts(store, 8),
+                 "open_cases": sum(states[x] for x in OPEN), "awaiting_review": states["review"],
+                 "awaiting_approval": store.count("fixes", {"state": "awaiting_approval"}),
+                 "closed": sum(1 for c in real if c["state"] in outcome.CLOSED and (c["closed_at"] or "") >= since), "closed_ever": sum(states[x] for x in outcome.CLOSED),
+                 "recalls_pending": store.count("recalls", {"state": "awaiting_signoff"}), "silent_failures": sum(1 for c in real if c["trigger"] == "silent_failure" and (c["opened_at"] or "") >= since),
+                 "approved_by_person": approved("manual"), "approved_auto": approved("auto")},
+        "windows": WINDOWS, "trend": trend, "verdict_mix": mix, "verdict_totals": dict(totals),
+        "states": [{"state": x, "count": states[x]} for x in CASE_STATES],
+        "first": first, "recent": recent, "alerts": approvals.alerts(store, 8),
         "controls": {"stopped": controls.stopped(store), "safe_mode": controls.safe_mode(store), "reruns": cfg.flag("reruns"),
                      "outbound": cfg.flag("outbound"), "auto_mode": cfg.flag("auto_mode")},
         "value": living.value(store, cfg), "demand": ledger.demand_map(store, cfg)}
+
+
+def _rows(store, some: list[dict]) -> list[dict]:
+    """The rows of /api/cases for these cases, in this order."""
+    place = {c["case_id"]: i for i, c in enumerate(some)}
+    return case_rows(store, sorted(store.select("cases", {"case_id": ("in", list(place))}), key=lambda c: place[c["case_id"]])) if place else []
 
 
 def case_detail(store, cfg, case_id: str, restricted_store=None, can_see_findings: bool = True) -> dict | None:
@@ -124,19 +148,21 @@ def case_detail(store, cfg, case_id: str, restricted_store=None, can_see_finding
     fixes = store.select("fixes", {"case_id": case_id}, order="created_at asc")
     findings = store.select("findings", {"case_id": case_id}, order="created_at asc") if can_see_findings else []
     findings = [f for f in findings if (f["value"] or {}).get("reason") != "not_built"]      # a seat with no work yet found nothing to show
+    from core import dossier
+    told = dossier.told(store, fixes)
+    fixes = [{**f, "claims": told.get(f["fix_id"], []), "unmet": dossier.unmet(told.get(f["fix_id"], []))} for f in fixes]
     fix_ids = [f["fix_id"] for f in fixes]
     log = [a for a in store.select("activity_log", {"subject": ("in", [case_id] + fix_ids)}, order="time asc")]
     reruns = Counter((r["purpose"], r["judge"]) for r in store.select("reruns", {"case_id": case_id}, columns=["purpose", "judge"]))
     out = {"case": row | {"assets": case["assets"], "related_cases": case["related_cases"], "pattern_key": case["pattern_key"]},
            "turns": turns, "verdicts": verdicts, "fixes": fixes, "findings": findings, "timeline": log,
            "reruns": [{"purpose": p, "judge": j, "count": n} for (p, j), n in sorted(reruns.items())],
-           "recalls": [{k: r[k] for k in ("recall_id", "impact_tier", "state", "wrong_value", "corrected_value", "notified_at", "acknowledged_at")}
+           "recalls": [{k: r[k] for k in ("recall_id", "impact_tier", "state", "reason", "wrong_value", "corrected_value", "notified_at", "acknowledged_at")}
                        for r in store.select("recalls", {"case_id": case_id})],
            "precedents": [p for p in store.select("precedents", {"pattern_key": case["pattern_key"]})] if case["pattern_key"] else [],
            "restricted": None}
     if can_see_findings:
-        from core import dossier
-        out["evidence"] = dossier.build(store, cfg, case, findings, verdicts)
+        out["evidence"] = dossier.build(store, cfg, case, findings, verdicts, fixes)
     if restricted_store is not None:
         raw = restricted_store.get("turns", case["turn_id"])
         if raw:
@@ -206,7 +232,8 @@ def recall_register(store, page: int = 1, page_size: int = 50, state: str | None
     wanted = {r["case_id"] for r in rows}
     cases = {c["case_id"]: c for c in store.select("cases", {"case_id": ("in", list(wanted))}, columns=["case_id", "cause"])} if wanted else {}
     qs = _questions(store, {r["turn_id"] for r in rows})
-    out = [{**{k: r[k] for k in ("recall_id", "case_id", "impact_tier", "state", "wrong_value", "corrected_value", "signed_off_by", "notified_at", "acknowledged_at", "created_at")},
+    out = [{**{k: r[k] for k in ("recall_id", "case_id", "impact_tier", "state", "wrong_value", "corrected_value", "reason", "signed_off_by", "notified_at", "acknowledged_at", "created_at")},
+            "sentence": outcome.recalled(r, True)[1],
             "question": (qs.get(r["turn_id"]) or {}).get("question"), "team": privacy.safe_team(store, (qs.get(r["turn_id"]) or {}).get("team"), FLOOR),
             "answered_at": (qs.get(r["turn_id"]) or {}).get("time"), "cause": (cases.get(r["case_id"]) or {}).get("cause")} for r in rows]
     return {"recalls": out, "counts": dict(counts), "total": total, "page": page, "page_size": page_size, "pages": max(1, -(-total // page_size))}
@@ -295,32 +322,123 @@ def inbox(store, cfg, platform) -> dict:
     return {"owners": sorted(owners.values(), key=lambda o: -len(o["cases"])), "digest": setting(store, "digest.latest")}
 
 
-def my_feedback(store, person_hash: str) -> list[dict]:
-    mine = {t["turn_id"]: t for t in store.select("turns_redacted", {"person_hash": person_hash})}
-    signals = {s["turn_id"]: s for s in store.select("signals", {"turn_id": ("in", list(mine))}) if s["thumb"]}
-    cases = store.select("cases")
-    verdicts = _verdicts(store)
+def _cases_of(store, mine: dict[str, dict], person_hash: str) -> dict[str, dict]:
+    """The case that took in each of one person's questions: {turn_id: case}. The latest one where there were several."""
+    ids, keys = set(mine), {t["pattern_key"] for t in mine.values() if t["pattern_key"]}
+    named = {x["subject"] for x in privacy.asked_in(store, person_hash)}
+    rows: dict[str, dict] = {}
+    for column, wanted in (("case_id", named), ("turn_id", ids), ("pattern_key", keys)):
+        for some in _some(wanted):
+            rows.update({c["case_id"]: c for c in store.select("cases", {column: ("in", some)})})
+    place = lambda cases: {t: c["case_id"] for c in sorted(cases, key=lambda c: c["opened_at"] or "") if not c["planted"] for t in c["turn_ids"] or [] if t in ids}      # noqa: E731
+    found = place(rows.values())
+    if ids - set(found):        # a question that joined a case by what it means, not by its words: look through the short columns only
+        near = place(store.select("cases", {"planted": False}, columns=["case_id", "turn_ids", "opened_at", "planted"]))
+        found = {**near, **found}
+        for some in _some(set(found.values()) - set(rows)):
+            rows.update({c["case_id"]: c for c in store.select("cases", {"case_id": ("in", some)})})
+    return {t: rows[c] for t, c in found.items() if c in rows}
+
+
+def _some(ids, n: int = 500):
+    ids = sorted(ids)
+    return (ids[i:i + n] for i in range(0, len(ids), n))
+
+
+def _about(case: dict, entries: list[dict], at: str | None) -> str:
+    """Whose question a text was written about. A case is about one question at a time: the one that opened it, or the one
+    that opened it again. A text written before that is about somebody else's."""
+    turn = None
+    for a in entries:
+        if (a["time"] or "") <= (at or "") or turn is None:
+            turn = (a["detail"] or {}).get("turn_id") or turn
+    return turn if entries and turn else case["turn_id"]
+
+
+def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
+    """What one person told Genie One and what became of it. It shows them their own words, the outcome and nothing about
+    anybody else: a reply quotes the question it was written about, so it is given only to who asked that one."""
+    mine = {t["turn_id"]: t for t in store.select("turns_redacted", {"person_hash": person_hash, **({"turn_id": only} if only else {})})} if person_hash else {}
+    signals = {x["turn_id"]: x for some in _some(mine) for x in store.select("signals", {"turn_id": ("in", some)}) if x["thumb"]}
+    held = _cases_of(store, {t: mine[t] for t in signals}, person_hash) if signals else {}
+    ids = {c["case_id"] for c in held.values()}
+    earlier = {c["case_id"]: c["related_cases"][0] for c in held.values() if (c["note"] or "").startswith("known pattern") and c["related_cases"]}
+    verdicts, fixes, log = {}, defaultdict(list), defaultdict(list)
+    for some in _some(ids):
+        verdicts.update({v["case_id"]: v for v in store.select("verdicts", {"case_id": ("in", some)}, order="created_at asc") if not v["superseded"]})
+        for a in store.select("activity_log", {"action": ("in", ["case.opened", "case.reopened", "feedback.still_wrong"]), "subject": ("in", some)}, order="time asc"):
+            log[a["subject"], a["action"] == "feedback.still_wrong"].append(a)
+    for some in _some(ids | set(earlier.values())):
+        for f in store.select("fixes", {"case_id": ("in", some)}, order="created_at asc"):
+            fixes[f["case_id"]].append(f)
     out = []
     for tid, s in signals.items():
-        c = next((c for c in cases if tid in (c["turn_ids"] or [])), None)
-        reply = None
+        c = held.get(tid)
+        row = {"turn_id": tid, "time": mine[tid]["time"], "question": mine[tid]["question"], "thumb": s["thumb"], "reply": None, "reply_at": None, "case_id": None, "state": None, "verdict": None,
+               "may_say_still_wrong": False, "still_wrong": None}
+        own, asked = [], False
         if c:
-            sent = [f for f in store.select("fixes", {"case_id": c["case_id"]}) if f["type"] in ("reply", "explanation") and f["state"] in approvals.DONE]
-            reply = sent[-1]["draft"] if sent else None
-            if reply and c["turn_id"] != tid:
-                # The reply was written about the first question in the group, and quotes it and its figures.
-                # This person asked something the system judged to be the same problem; they get the outcome only.
-                reply = "A problem covering your question was found and handled. Open the question again in Genie One for the corrected answer."
-        v = verdicts.get(c["case_id"]) if c else None
-        out.append({"turn_id": tid, "time": mine[tid]["time"], "question": mine[tid]["question"], "thumb": s["thumb"],
-                    "case_id": c["case_id"] if c else None, "state": c["state"] if c else None,
-                    "verdict": v["verdict"] if v and c["state"] in ("close", "learn") else None, "reply": reply})
-    recalls = [{k: r[k] for k in ("recall_id", "state", "wrong_value", "corrected_value", "notified_at")}
-               for r in store.select("recalls", {"person_hash": person_hash}) if r["state"] in ("notified", "acknowledged")]
-    return {"feedback": sorted(out, key=lambda r: r["time"], reverse=True), "recalls": recalls}
+            own = fixes[c["case_id"]] + [f for f in fixes.get(earlier.get(c["case_id"]), []) if f["type"] not in approvals.TELLING]
+            mine_too = [f for f in fixes[c["case_id"]] if f["type"] in ("reply", "explanation", "follow_up") and f["state"] in approvals.DONE and _about(c, log[c["case_id"], False], f["created_at"]) == tid]
+            told = [f for f in mine_too if f["type"] != "follow_up"]
+            said = [a for a in log[c["case_id"], True] if (a["detail"] or {}).get("turn_id") == tid]
+            last = said[-1] if said else None
+            since = c["reopened_at"] or ""
+            asked = any(f["type"] == "follow_up" and f["created_at"] >= since for f in mine_too) and not (last and last["time"] >= since)
+            closed = c["state"] in outcome.CLOSED
+            row |= {"case_id": c["case_id"], "state": c["state"], "verdict": (verdicts.get(c["case_id"]) or {}).get("verdict") if closed else None,
+                    "reply": told[-1]["draft"] if told else None, "reply_at": told[-1]["handed_off_at"] if told else None,
+                    "still_wrong": {"time": last["time"], **{k: last["detail"].get(k) for k in ("about", "direction", "expected_value")}} if last else None}
+        row["status"] = outcome.status(s["thumb"], c, verdicts.get(c["case_id"]) if c else None, own, asked)
+        row["may_say_still_wrong"] = bool(c) and (row["status"] == "question_for_you" or (c["state"] in outcome.CLOSED and not (row["still_wrong"] and row["still_wrong"]["time"] > (c["closed_at"] or ""))))
+        row["sentence"], row["next"] = outcome.say(row["status"], own, c["reopened_at"] if c else "")
+        out.append(row)
+    back = [] if only else [r for r in store.select("recalls", {"person_hash": person_hash}, order="notified_at desc") if r["state"] in ("notified", "acknowledged")] if person_hash else []
+    asked_then = {**mine, **{t: q for t, q in _questions(store, {r["turn_id"] for r in back} - set(mine)).items()}}
+    sees = {}
+    for some in _some({r["case_id"] for r in back if r["corrected_value"] is not None}):
+        for f in store.select("findings", {"case_id": ("in", some), "claim": ("in", ["visibility_full", "visibility_scoped", "visibility_unknown"])}):
+            sees.setdefault(f["case_id"], []).append(f)
+    recalls = []
+    for r in back:
+        value, sentence = outcome.recalled(r, truth.sees_all({"findings": sees.get(r["case_id"], [])}))
+        recalls.append({**{k: r[k] for k in ("recall_id", "turn_id", "state", "reason", "wrong_value", "notified_at")}, "question": (asked_then.get(r["turn_id"]) or {}).get("question"),
+                        "corrected_value": value, "sentence": sentence})
+    return {"feedback": sorted(out, key=lambda r: (r["time"] or "", r["turn_id"]), reverse=True), "recalls": recalls, "about": list(ABOUT)}
+
+
+ABOUT = ("period", "filter", "source", "definition", "figure", "unanswered")
+
+
+def still_wrong(store, person_hash: str, turn_id: str, about: str, direction: str | None, expected: float | None) -> dict | None:
+    """Somebody says an outcome does not settle it. A closed case opens again, once for each time it was closed; an open one
+    keeps what they said for whoever reads it. None when the question is not theirs."""
+    from board import cases
+    now = next(iter(my_feedback(store, person_hash, turn_id)["feedback"]), None)
+    if now is None:
+        return None
+    if not now["may_say_still_wrong"]:
+        raise ValueError("You have said this already, or the case is still open: you will find the outcome here.")
+    detail = {"turn_id": turn_id, "about": about, "direction": direction, "expected_value": expected}
+    activity(store, "my_feedback", "feedback.still_wrong", now["case_id"], detail)        # the log can never be erased from: it does not say who
+    case = store.get("cases", now["case_id"])
+    if case["state"] in outcome.CLOSED:         # their own question is the one that is looked into now
+        cases.reopen(store, {**case, "turn_ids": [t for t in case["turn_ids"] or [] if t != turn_id]}, "somebody who asked says it is still wrong", "my_feedback", {"turn_id": turn_id, "about": about}, turn_id=turn_id)
+    return next(iter(my_feedback(store, person_hash, turn_id)["feedback"]))
+
+
+def _escapes(e: dict) -> dict:
+    """How many verdicts nobody read are wrong, in words. Without a second look it says that it is not known."""
+    if not e["decided"]:
+        said = f"Not known: none of the {e['sampled']} verdicts drawn for a second look has been read yet." if e["sampled"] else "Not known: no verdict has been drawn for a second look yet."
+    else:
+        said = f"Of the verdicts nobody read, about {e['rate']:.1%} are wrong ({e['low']:.1%} to {e['high']:.1%}), from {e['decided']} random second look{'' if e['decided'] == 1 else 's'}, {e['wrong']} of them overturned. "
+        said += f"The target is at most {e['target']:.0%}: " + (f"{e['needs']} more without another mistake would show it is met." if e["needs"] else "it is met.")
+    return {**e, "sentence": said}
 
 
 def ops(store, cfg, platform) -> dict:
+    audit = auditor.report(store, cfg)
     since = util.ago(days=14)
     log = store.select("activity_log", {"time": (">=", since)}, order="time desc")
     runs: dict[str, dict] = {}
@@ -332,7 +450,7 @@ def ops(store, cfg, platform) -> dict:
             r["runs"] += 1
             r["cost"] = round(r["cost"] + (a["cost"] or 0), 3)
     days = [(util.now() - timedelta(days=d)).strftime("%Y-%m-%d") for d in range(13, -1, -1)]
-    return {"pulse": living.pulse(store, cfg, platform), "audit": auditor.report(store, cfg),
+    return {"pulse": living.pulse(store, cfg, platform), "audit": {**audit, "escapes": _escapes(audit["escapes"])},
             "agents": sorted(runs.values(), key=lambda r: -r["runs"]), "cost": [{"date": d, "cost": round(cost_by_day.get(d, 0.0), 2)} for d in days],
             "alerts": approvals.alerts(store, 100), "activity": log[:80], "value": living.value(store, cfg),
             "patterns": setting(store, "memory.patterns", []) or [], "benchmark": {"active": store.count("benchmark", {"state": "active"}), "retired": store.count("benchmark", {"state": "retired"})},
