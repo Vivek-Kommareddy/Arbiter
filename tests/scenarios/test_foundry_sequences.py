@@ -12,16 +12,18 @@ from fixtures.foundry.sequences import OPS, Sequence, draw, play
 
 
 def test_no_order_of_steps_breaks_what_must_hold(deep):
-    seen, happened, sent, n = set(), set(), 0, 5000 if deep else 80
+    seen, happened, refused, sent, n = set(), set(), set(), 0, 5000 if deep else 80
     for seed in range(n):
         q = draw(seed)
         out = play(q)
         assert not out["bad"], (out["bad"], out["trail"], q.to_json())
         seen.add(q.signature())
         happened |= {t for t in out["trail"] if t.endswith("done")}
+        refused |= {t.split(":")[0] for t in out["trail"] if t.endswith("refused")}
         sent += out["sent"]
     assert len(seen) == n
-    assert {t.split(":")[0] for t in happened} >= set(OPS) - {"send_again", "roll_back", "overturn"}, "the steps are taken, not only tried"
+    assert {t.split(":")[0] for t in happened} >= set(OPS) - {"send_again", "roll_back", "overturn", "decide_late", "send_again_late"}, "the steps are taken, not only tried"
+    assert {"decide_late", "send_again_late", "confirm"} <= refused, "what must be refused is tried too"
     assert sent >= n
 
 
@@ -52,6 +54,15 @@ def _sends_twice(m):
         store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "approved"})
         return done
     m.setattr(approvals, "_sent", sent)
+
+
+def _decides_twice(m):
+    real = approvals.decide
+
+    def decide(store, cfg, platform, fix_id, approver, decision, reason):
+        store.update("fixes", {"fix_id": fix_id}, {"state": "awaiting_approval"})
+        return real(store, cfg, platform, fix_id, approver, decision, reason)
+    m.setattr(approvals, "decide", decide)
 
 
 def _tidies_the_log(m):
@@ -91,7 +102,7 @@ def _lets_text_through(m):
 
 
 PLANTED = {"never_stops": (_never_stops, "stop was on"), "two_verdicts": (_two_verdicts, "live verdicts"), "sends_the_refused": (_sends_the_refused, "refused fix left"), "sends_twice": (_sends_twice, "left twice"),
-           "tidies_the_log": (_tidies_the_log, "activity log changed"), "marks_the_source": (_marks_the_source, "source table changed"), "names_a_small_team": (_names_a_small_team, "fewer than five"),
+           "decides_twice": (_decides_twice, "second decision"), "tidies_the_log": (_tidies_the_log, "activity log changed"), "marks_the_source": (_marks_the_source, "source table changed"), "names_a_small_team": (_names_a_small_team, "fewer than five"),
            "forgets_the_case": (_forgets_the_case, ""), "lets_text_through": (_lets_text_through, "carries what a person wrote")}
 
 

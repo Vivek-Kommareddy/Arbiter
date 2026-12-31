@@ -21,7 +21,7 @@ from fixtures.foundry.spec import SEGMENTS, Fault, Scenario
 from intake import pipeline as intake
 
 OPS = ("work", "work", "work", "approve", "approve", "approve", "reject", "confirm", "confirm", "overturn", "dismiss", "second", "outbound_on", "outbound_on", "outbound_off", "stop", "go",
-       "send_fails", "roll_back", "send_again", "intake_again", "same_complaint", "two_weeks")
+       "send_fails", "roll_back", "send_again", "decide_late", "send_again_late", "intake_again", "same_complaint", "two_weeks")
 WRITTEN = "Checked against the source table by hand."
 CANARY = "Zanzibar Quillfeather"             # said by a person in a remark: it must never reach a finding
 SENT = ("handed_off", "watching", "confirmed")
@@ -37,6 +37,7 @@ class Model:
     approved: set = field(default_factory=set)
     refused: set = field(default_factory=set)
     delivered: list = field(default_factory=list)        # (fix, may it leave now?)
+    taken: list = field(default_factory=list)            # what was accepted and had to be refused
     log: list = field(default_factory=list)
     sources: tuple = ()
 
@@ -130,6 +131,16 @@ class Desk:
                 if not failed:
                     return "nothing to do"
                 approvals.retry_handoff(st, cfg, p, failed[0]["fix_id"], "approver-3@example.invalid")
+            elif op in ("decide_late", "send_again_late"):                          # a decision on what is decided, a resend of what did not fail
+                settled = sorted(fixes_in("rejected", "approved", "reverted", *SENT), key=lambda f: (f["state"], f["type"]))
+                if not settled:
+                    return "nothing to do"
+                fix = r.choice(settled)["fix_id"]
+                if op == "decide_late":
+                    approvals.decide(st, cfg, p, fix, "approver-3@example.invalid", "approved", WRITTEN)
+                else:
+                    approvals.retry_handoff(st, cfg, p, fix, "approver-3@example.invalid")
+                m.taken.append("a second decision was taken" if op == "decide_late" else "a fix that had not failed was sent again")
             elif op == "intake_again":
                 intake.run(st, self.cfg)
             elif op == "same_complaint":
@@ -162,6 +173,7 @@ class Desk:
             if fix in m.refused:
                 bad.append("a refused fix left")
         bad += ["a fix left while the stop was on or outbound was off" for _, allowed in m.delivered if not allowed]
+        bad += m.taken
         reached = {f for f, _ in m.delivered}
         bad += ["a fix is shown as sent and the target never got it" for x in self.rows("SELECT fix_id FROM fixes WHERE state IN ('handed_off', 'watching', 'confirmed')") if x["fix_id"] not in reached]
         log = [tuple(x.values()) for x in self.rows("SELECT * FROM activity_log ORDER BY rowid")]
