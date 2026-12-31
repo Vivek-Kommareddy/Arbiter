@@ -34,8 +34,9 @@ from core.log import activity, set_setting, setting
 
 ACTOR = "friday"
 MEMORY_VERSION = 3          # raise it when the variables or the meaning of the counts change: memory is then rebuilt from the cases
-COUNTED = ("prior", "likelihood", "calibration", "playbook", "lesson", "absorbed")      # everything `absorb` writes
-DISMISSED = "closed_no_action"
+COUNTS = ("prior", "likelihood", "calibration", "playbook", "lesson")      # all of it is worked out from the `absorbed` rows, one per case
+NOBODY = reasoning.hypothesis_of("unresolved", None)
+DISMISSED, UNCLEAR = "closed_no_action", "verdict.ruling_unclear"
 NOT_BY_RULES = ("human_review", "binding_precedent", "known_pattern")      # verdicts no threshold and no rule set decides
 ESCAPE_TARGET = 0.02        # share of verdicts that skip review and may be wrong; the owner sets thresholds.escape_target
 
@@ -45,8 +46,12 @@ def _get(store, kind: str, scope: str, default):
     return row["value"] if row else default
 
 
+def _row(kind: str, scope: str, value, weight: float) -> dict:
+    return {"memory_id": f"{kind}:{scope}", "kind": kind, "scope": scope, "value": value, "weight": float(weight), "updated_at": util.iso()}
+
+
 def _put(store, kind: str, scope: str, value, weight: float = 0.0) -> None:
-    store.upsert("memory", {"memory_id": f"{kind}:{scope}", "kind": kind, "scope": scope, "value": value, "weight": float(weight), "updated_at": util.iso()})
+    store.upsert("memory", _row(kind, scope, value, weight))
 
 
 def load(store) -> dict:
@@ -72,29 +77,61 @@ def ruling(store, case: dict, v: dict | None) -> tuple[str, str | None]:
         return "none", None
     if v["review_outcome"] != "confirmed" or _dismissed(store, case, v):
         return "undetermined", None
-    if v["verdict"] == "unresolved" and not _checked_right(store, case["case_id"]):
+    if v["verdict"] == "unresolved" and not _checked_right(store, case, v):
         return "undetermined", None         # "we cannot tell" is not "nobody was at fault"
     return "known", reasoning.hypothesis_of(v["verdict"], v["sub_cause"])
 
 
 def _dismissed(store, case: dict, verdict: dict) -> bool:
     """Was the case closed because it was not worth pursuing? core/review.py records that as `confirmed`, and only the closing
-    note tells the two apart. The verdict is then marked, so the difference outlasts the note. A confirmed verdict whose fix was
-    rejected closes with the same note: the two cannot be told apart, and the case teaches nothing. A verdict a person
-    wrote is a ruling, and so is one that a person confirmed on a second look after the case was closed."""
-    if verdict["rule"] == "human_review" or not str(case.get("note") or "").startswith("closed by a reviewer without further action"):
+    note tells the two apart. The verdict is then marked, so the difference outlasts the note.
+
+    A verdict that was confirmed after its fix had been rejected closes with the same note. What the person said is then not
+    known: the case teaches nothing, the log says so, and the stored ruling stays as it is. A verdict a person wrote is a
+    ruling, and so is one that a person confirmed on a second look after the case was closed."""
+    noted = str(case.get("note") or "").startswith("closed by a reviewer without further action")
+    if verdict["rule"] == "human_review" or not (noted or store.count("fixes", {"case_id": case["case_id"], "state": "rejected"})):
         return False
-    if any(a["time"] >= (verdict["reviewed_at"] or "") for a in store.select("activity_log", {"action": "verdict.second_look", "subject": case["case_id"]}, columns=["activity_id", "time"])):
+    said = {"subject": case["case_id"], "time": (">=", verdict["reviewed_at"] or "")}
+    if store.count("activity_log", {**said, "action": "verdict.second_look"}):
         return False
-    store.update("verdicts", {"verdict_id": verdict["verdict_id"]}, {"review_outcome": DISMISSED})
+    unclear = store.count("activity_log", {**said, "action": UNCLEAR})
+    if not noted or unclear:
+        return bool(unclear)
+    from core.pipeline import current_fixes
+    if any(f["state"] == "rejected" and not str(f["reason"] or "").startswith("withdrawn:") for f in current_fixes(store, case["case_id"])):
+        activity(store, ACTOR, UNCLEAR, case["case_id"], {"verdict_id": verdict["verdict_id"], "why": "confirmed, or closed without action: both were recorded the same way after the fix was rejected"})
+    else:
+        store.update("verdicts", {"verdict_id": verdict["verdict_id"]}, {"review_outcome": DISMISSED})
     return True
 
 
-def _checked_right(store, case_id: str) -> bool:
-    """The figure was checked, it was right, and its source was in order. Findings expire; what the agents reported does not."""
-    claims = {f["claim"] for f in store.select("findings", {"case_id": case_id}, columns=["claim"])}
+def posted(store, case: dict, until: str | None = None) -> list[dict]:
+    """What the agents posted for a case, up to a moment. A turn expires before the findings about it do, so once it is gone
+    they may be incomplete, and a later investigation replaces them: the frozen copy in the labelled set then stands in,
+    unless what is there is newer than the copy."""
+    found = store.select("findings", {"case_id": case["case_id"]}, order="created_at asc")
+    rows = [f for f in found if not until or (f["created_at"] or "") <= until]
+    if len(rows) == len(found) and store.count("turns", {"turn_id": case["turn_id"]}):
+        return rows
+    kept = store.get("eval_set", case["case_id"])
+    return kept["findings"] if kept and not any((f["created_at"] or "") > (kept["frozen_at"] or "") for f in rows) else rows
+
+
+def _ruled(v: dict) -> list:
+    """Which ruling this is. Evidence expires and a ruling does not: while this stays the same, nothing about the case is unlearned."""
+    return [v["verdict_id"], v["reviewed_at"]]
+
+
+def _checked_right(store, case: dict, v: dict) -> bool:
+    """The figure was checked, it was right, and its source was in order. What was found when the ruling was first learned
+    from holds for as long as the ruling does."""
+    held = _get(store, "absorbed", case["case_id"], None)
+    if held and held.get("ruled") == _ruled(v):
+        return held["truth"] == NOBODY
+    claims = {f["claim"] for f in posted(store, case)}
     if not claims:
-        latest = {m["sender"]: (m["payload"] or {}).get("claims") or [] for m in store.select("messages", {"case_id": case_id, "kind": "report"}, order="time asc,seq asc")}
+        latest = {m["sender"]: (m["payload"] or {}).get("claims") or [] for m in store.select("messages", {"case_id": case["case_id"], "kind": "report"}, order="time asc,seq asc")}
         claims = {c for said in latest.values() for c in said}
     return "answer_correct" in claims and not claims & {"answer_incorrect", "source_unhealthy"}
 
@@ -136,41 +173,56 @@ def signature(outcomes: dict) -> str:
     return "|".join(f"{k}={outcomes[k]}" for k in keep if k in outcomes)
 
 
-def absorb(store, cfg, case_id: str, quiet: bool = False) -> dict | None:
-    """Fold what a person last ruled on one case into memory. Safe to call again: a case is counted once, counted anew
-    when its truth changes, and taken out when the ruling is taken back."""
+def absorb(store, cfg, case_id: str) -> dict | None:
+    """Learn from what a person last ruled on one case. Safe to call again: a case is counted once, counted anew when its
+    ruling changes, and taken out when the ruling is taken back. Every call sets the counts right, so one that was
+    interrupted is repaired by the next, or by the nightly sweep."""
+    record = _learn(store, case_id)
+    recount(store)
+    _tell(store, {case_id: record} if record else {})
+    return record
+
+
+def _tell(store, learned: dict[str, dict]) -> None:
+    n = sum(_get(store, "prior", "*", {}).values()) if learned else 0
+    for case_id, record in learned.items():
+        messages.post(store, case_id, ACTOR, "all", "learn", {"what": "overturned verdict" if record["lesson"] else "confirmed case", "scope": "all domains" if record["domain"] == "*" else record["domain"],
+                                                              "truth": record["truth"], "n": n, "source": "reviewer"})
+
+
+def _learn(store, case_id: str, afresh: bool = False) -> dict | None:
+    """Write down what one case teaches: its `absorbed` row, in one statement. The counts follow from those rows (`recount`).
+    Returns the row when it is new. `afresh` works out again what older code may have read differently."""
     case, last = store.get("cases", case_id), last_ruled(store, case_id)
     state, truth = ruling(store, case, last) if case else ("none", None)
     before = _get(store, "absorbed", case_id, None)
     if state != "none":
         from rules import precedents
         precedents.withdraw(store, case_id, *(reasoning.verdict_of(truth) if truth else (None, None)))
-    if state == "none" or (state == "undetermined" and not before):
+    if state != "known":
+        if before and (state == "undetermined" or afresh):
+            store.delete("memory", {"memory_id": f"absorbed:{case_id}"})
+            activity(store, ACTOR, "memory.withdrawn", case_id, {"truth": before["truth"]})
         return None
-    record = None
-    if state == "known":
-        # What the person had before them. An investigation after the case was opened again belongs to the next ruling.
-        findings = [f for f in store.select("findings", {"case_id": case_id}, order="created_at asc") if (f["created_at"] or "") <= last["reviewed_at"]]
-        outcomes = reasoning.observe(findings, store.get("turns", case["turn_id"]))       # a turn past retention settles nothing
-        record = {"truth": truth, "domain": case["domain"] or "*", "outcomes": outcomes,
-                  "agents": {f["finding_id"]: [f["agent"], round(f["confidence"], 2), truth in (implied(f) or [])] for f in findings if implied(f)}}
-        record |= {"playbook": _decisive(store, case, outcomes), "lesson": _lesson(store, last, outcomes, truth)}
-        if before and {k: v for k, v in before.items() if k != "playbook"} == {k: v for k, v in record.items() if k != "playbook"}:
-            return None
-    for sign, rec in ((-1, before), (1, record)):
-        if rec:
-            _count(store, case_id, rec, sign)
-    if record is None:
-        store.delete("memory", {"memory_id": f"absorbed:{case_id}"})
-        activity(store, ACTOR, "memory.withdrawn", case_id, {"truth": before["truth"]})
-        return None
+    record = {"truth": truth, "domain": case["domain"] or "*", "ruled": _ruled(last)}
+    if before and not afresh and {k: before.get(k) for k in record} == record:
+        return None         # the same ruling: its evidence may have expired since, and what it taught has not
+    record |= _evidence(store, case, last, None if afresh else before)
+    record["lesson"] = _lesson(store, last, record["outcomes"], truth)
     _put(store, "absorbed", case_id, record, 1.0)
-    if quiet:           # a rebuild says so once, not once per case
-        return record
-    n = sum(_get(store, "prior", "*", {}).values())
-    messages.post(store, case_id, ACTOR, "all", "learn", {"what": "overturned verdict" if record["lesson"] else "confirmed case", "scope": case["domain"] or "all domains", "truth": truth, "n": n, "source": "reviewer"})
-    activity(store, ACTOR, "memory.absorbed", case_id, {"truth": truth, "source": "reviewer"})
+    if not afresh:          # a rebuild says so once, not once per case
+        activity(store, ACTOR, "memory.absorbed", case_id, {"truth": truth, "source": "reviewer"})
     return record
+
+
+def _evidence(store, case: dict, last: dict, before: dict | None) -> dict:
+    """What the person had before them: how each experiment came out, and which causes each agent committed itself to.
+    An investigation after the case was opened again belongs to the next ruling."""
+    findings, turn = posted(store, case, last["reviewed_at"]), store.get("turns", case["turn_id"])
+    if turn is None and before and before.get("ruled") and not any((f.get("created_at") or "") > (before["ruled"][1] or "") for f in findings):
+        return {k: before[k] for k in ("outcomes", "agents", "playbook")}       # nothing new was looked at, and the old evidence has begun to expire
+    outcomes = reasoning.observe(findings, turn)        # a turn past retention settles nothing
+    return {"outcomes": outcomes, "agents": [[f["agent"], round(f["confidence"], 2), implied(f)] for f in findings if implied(f)], "playbook": _decisive(store, case, outcomes)}
 
 
 def _decisive(store, case: dict, outcomes: dict) -> list[str] | None:
@@ -188,69 +240,64 @@ def _lesson(store, ruled: dict, outcomes: dict, truth: str) -> list[str] | None:
     return [signature(outcomes) or case_id, wrong[-1]["rule"], said] if said != truth else None
 
 
-def _count(store, case_id: str, rec: dict, sign: int) -> None:
-    """Add one case to every count it belongs to, or take it out again. A count that falls to nothing is removed."""
-    truth = rec["truth"]
-    for scope in {rec["domain"], "*"}:
-        prior = _get(store, "prior", scope, {})
-        _add(prior, truth, sign)
-        _keep(store, "prior", scope, prior, sum(prior.values()))
-    for variable, outcome in rec["outcomes"].items():
-        table = _get(store, "likelihood", variable, {})
-        _add(table.setdefault(outcome, {}), truth, sign)
-        table = {o: c for o, c in table.items() if c}
-        _keep(store, "likelihood", variable, table, sum(sum(c.values()) for c in table.values()))
-    per_agent = defaultdict(list)
-    for agent, conf, hit in rec["agents"].values():
-        per_agent[agent].append((conf, hit))
-    for agent, rows in per_agent.items():
-        cal = _get(store, "calibration", agent, {"n": 0, "hits": 0, "brier": 0.0, "bins": {}})
-        for conf, hit in rows:
+def _counts(records: dict[str, dict]) -> dict[str, dict]:
+    """Every count, worked out from what each case taught: {memory_id: row}."""
+    prior, likelihood, lessons, books = defaultdict(Counter), defaultdict(lambda: defaultdict(Counter)), defaultdict(dict), {}
+    agents: dict[str, dict] = {}
+    for case_id, rec in sorted(records.items()):
+        truth = rec["truth"]
+        for scope in {rec["domain"], "*"}:
+            prior[scope][truth] += 1
+        for variable, outcome in rec["outcomes"].items():
+            likelihood[variable][outcome][truth] += 1
+        for agent, conf, means in rec["agents"]:
+            hit, cal = int(truth in means), agents.setdefault(agent, {"n": 0, "hits": 0, "brier": 0.0, "bins": {}})
             b = cal["bins"].setdefault(f"{min(0.9, int(conf * 10) / 10):.1f}", [0, 0])
-            b[0], b[1] = max(0, b[0] + sign * int(hit)), max(0, b[1] + sign)
-            cal["n"], cal["hits"] = max(0, cal["n"] + sign), max(0, cal["hits"] + sign * int(hit))
-            cal["brier"] = round(max(0.0, cal["brier"] + sign * (conf - int(hit)) ** 2), 6)
-        cal["bins"] = {k: b for k, b in cal["bins"].items() if b[1]}
-        _keep(store, "calibration", agent, cal, cal["n"])
-    if rec.get("playbook"):
-        key, agent = rec["playbook"]
-        book = _get(store, "playbook", key, {"n": 0, "decisive": {}, "truth": {}})
-        book["n"] = max(0, book["n"] + sign)
-        _add(book["decisive"], agent, sign)
-        _add(book["truth"], truth, sign)
-        _keep(store, "playbook", key, book, book["n"])
-    if rec.get("lesson"):
-        sig, rule, said = rec["lesson"]
-        by_case = _get(store, "lesson", sig, {}).get("by_case") or {}
-        by_case.pop(case_id, None)
-        if sign > 0:
-            by_case[case_id] = [rule, said, truth]
+            b[0], b[1], cal["n"], cal["hits"] = b[0] + hit, b[1] + 1, cal["n"] + 1, cal["hits"] + hit
+            cal["brier"] = round(cal["brier"] + (conf - hit) ** 2, 6)
+        if rec.get("playbook"):
+            key, agent = rec["playbook"]
+            book = books.setdefault(key, {"n": 0, "decisive": Counter(), "truth": Counter()})
+            book["n"] += 1
+            book["decisive"][agent] += 1
+            book["truth"][truth] += 1
+        if rec.get("lesson"):
+            sig, rule, said = rec["lesson"]
+            lessons[sig][case_id] = [rule, said, truth]
+    rows = [_row("prior", s, dict(c), sum(c.values())) for s, c in prior.items()]
+    rows += [_row("likelihood", v, {o: dict(c) for o, c in t.items()}, sum(sum(c.values()) for c in t.values())) for v, t in likelihood.items()]
+    rows += [_row("calibration", a, cal, cal["n"]) for a, cal in agents.items()]
+    rows += [_row("playbook", k, {"n": b["n"], "decisive": dict(b["decisive"]), "truth": dict(b["truth"])}, b["n"]) for k, b in books.items()]
+    for sig, by_case in lessons.items():
         votes = Counter(tuple(v) for v in by_case.values())
-        top = max(votes, key=lambda v: (votes[v], v)) if votes else (None, None, None)
-        _keep(store, "lesson", sig, {"rule": top[0], "said": top[1], "truth": top[2], "cases": sorted(by_case)[:20], "by_case": by_case}, float(len(by_case)))
+        rule, said, truth = max(votes, key=lambda v: (votes[v], v))
+        rows.append(_row("lesson", sig, {"rule": rule, "said": said, "truth": truth, "cases": sorted(by_case)[:20], "by_case": by_case}, len(by_case)))
+    return {r["memory_id"]: r for r in rows}
 
 
-def _add(counts: dict, key: str, sign: int) -> None:
-    counts[key] = counts.get(key, 0) + sign
-    if counts[key] <= 0:
-        counts.pop(key)
-
-
-def _keep(store, kind: str, scope: str, value, weight: float) -> None:
-    if weight > 0:
-        _put(store, kind, scope, value, weight)
-    else:
-        store.delete("memory", {"memory_id": f"{kind}:{scope}"})
+def recount(store) -> int:
+    """Make the counts say what the `absorbed` rows say. Nothing is added to an old count, so running it again after a stop,
+    or twice at once, does no harm. Returns how many counts were not right."""
+    held = store.select("memory", {"kind": ("in", ["absorbed", *COUNTS])})
+    want = _counts({m["scope"]: m["value"] for m in held if m["kind"] == "absorbed"})
+    have = {m["memory_id"]: m for m in held if m["kind"] != "absorbed"}
+    wrong = [r for i, r in want.items() if i in have and (have[i]["value"], have[i]["weight"]) != (r["value"], r["weight"])]
+    for r in wrong:
+        store.update("memory", {"memory_id": r["memory_id"]}, {k: r[k] for k in ("value", "weight", "updated_at")})
+    new, gone = [r for i, r in want.items() if i not in have], sorted(set(have) - set(want))
+    store.insert_absent("memory", new)
+    if gone:
+        store.delete("memory", {"memory_id": ("in", gone)})
+    return len(wrong) + len(new) + len(gone)
 
 
 def sweep(store, cfg) -> dict:
-    """Absorb every confirmed case not yet absorbed, then look for proposals. Run after reviews and nightly."""
+    """Learn from every ruling not yet learned from, then look for proposals. Run after reviews and nightly."""
     upgrade(store, cfg)
-    done = 0
-    for case in store.select("cases"):
-        if absorb(store, cfg, case["case_id"]):
-            done += 1
-    return {"absorbed": done, "proposals": propose(store, cfg), "memory": store.count("memory")}
+    done = {case["case_id"]: record for case in store.select("cases", columns=["case_id"]) if (record := _learn(store, case["case_id"]))}
+    recount(store)
+    _tell(store, done)
+    return {"absorbed": len(done), "proposals": propose(store, cfg), "memory": store.count("memory")}
 
 
 def upgrade(store, cfg) -> int | None:
@@ -264,10 +311,13 @@ def upgrade(store, cfg) -> int | None:
 
 
 def rebuild(store, cfg) -> int:
-    """Forget every count and learn again from the cases themselves. A case whose turn is past retention still counts
-    its truth; the experiments it no longer holds are not counted. Returns how many cases were learned from."""
-    store.delete("memory", {"kind": ("in", list(COUNTED))})
-    n = sum(1 for case in store.select("cases", order="opened_at asc") if absorb(store, cfg, case["case_id"], quiet=True))
+    """Learn again from the cases themselves. A case whose turn is past retention still counts its truth, and its evidence
+    where the labelled set holds a copy; the experiments nobody holds any more are not counted. Returns how many cases were learned from."""
+    cases = {c["case_id"] for c in store.select("cases", columns=["case_id"])}
+    n = sum(1 for case_id in sorted(cases) if _learn(store, case_id, afresh=True))
+    if lost := [m["memory_id"] for m in store.select("memory", {"kind": "absorbed"}, columns=["memory_id", "scope"]) if m["scope"] not in cases]:
+        store.delete("memory", {"memory_id": ("in", lost)})
+    recount(store)
     activity(store, ACTOR, "memory.rebuilt", "memory", {"cases": n, "version": MEMORY_VERSION})
     return n
 
@@ -405,8 +455,11 @@ def _activate(store, change: dict, by: str) -> None:
 
 
 def _propose(store, kind: str, target: str, change: dict, evidence: dict, replay: dict, by: str = ACTOR) -> int:
+    """Put a change before an admin. Returns 0 when it is waiting already. What the nightly search found is not brought back
+    after a decision on it. A rule set is asked for by a person, who may ask again: the way back must stay open."""
+    asked = kind == "rule_set"
     for p in store.select("proposals", {"kind": kind, "target": target}):
-        if p["state"] == "proposed" or (p["change"] == change and p["state"] in ("approved", "rejected")):
+        if p["state"] == "proposed" and (not asked or p["change"] == change) or (not asked and p["change"] == change and p["state"] in ("approved", "rejected")):
             return 0
     pid = util.new_id("prop")
     store.insert("proposals", {"proposal_id": pid, "kind": kind, "target": target, "change": change, "evidence": evidence, "replay": replay, "state": "proposed",

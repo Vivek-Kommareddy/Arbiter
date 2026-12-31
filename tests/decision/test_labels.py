@@ -1,4 +1,5 @@
-"""What counts as the truth about a case (criterion 11): the latest ruling by a person, and nothing else."""
+"""What counts as the truth about a case (criterion 11): the latest ruling by a person, and nothing else. Time does not take
+it back, and neither does a write that failed."""
 import random
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -7,6 +8,7 @@ import pytest
 
 from board.cases import set_state
 from core import evals, fixes, learning, pipeline, reasoning, util
+from intake import pipeline as intake
 from core.config import Config
 from core.platform import Asked
 from core.store import SqliteStore
@@ -22,12 +24,14 @@ class Desk:
     """A few cases that people rule on in a random order, through the real review, second look, watch and nightly code.
     `truth` is kept beside it by the plain rule: what a person said last."""
 
-    def __init__(self, seed: int, mp, cases: int = 3):
+    def __init__(self, seed: int, mp, cases: int = 3, quarters: bool = False):
+        self.quarters = quarters
         self.rng, self.mp, self.clock = random.Random(seed), mp, START
         self.store, self.cfg = SqliteStore(":memory:"), Config.load()
         self.store.ensure_schema()
         self.truth: dict[str, str | None] = {}
         self.checked = {f"c{i}": self.rng.random() < 0.5 for i in range(cases)}
+        self.expired: set[str] = set()      # their evidence was removed before the last ruling on them
         mp.setattr(pipeline, "carry_on", self.carry_on)
         mp.setattr("core.benchmark.add", lambda *a, **k: None)
         mp.setattr(pipeline, "asked", lambda store, platform, turn: Asked(turn["question"]))
@@ -47,6 +51,8 @@ class Desk:
 
     def investigate(self, cid):
         """The agents post and the rules decide: a verdict nobody has read."""
+        self.expired.discard(cid)
+        self.store.delete("findings", {"case_id": cid})
         for claim in ["answer_correct" if self.checked[cid] else "answer_incorrect"] + self.rng.sample(["source_healthy", "dual_definition"], 1):
             self.store.insert("findings", {"finding_id": util.new_id("f"), "case_id": cid, "agent": "verifier", "claim": claim, "value": {"verified_value": 5.0}, "confidence": 0.9, "created_at": util.iso()})
         verdict, sub = self.rng.choice(VERDICTS)
@@ -61,7 +67,23 @@ class Desk:
 
     def known(self, cid, verdict, sub):
         """A person's "we cannot tell" settles a case only where the figure itself was checked and right."""
-        return None if verdict == "unresolved" and not self.checked[cid] else reasoning.hypothesis_of(verdict, sub)
+        return None if verdict == "unresolved" and (not self.checked[cid] or cid in self.expired) else reasoning.hypothesis_of(verdict, sub)
+
+    def quarter(self):
+        """Three months pass: the turns, findings and messages go, and the nightly jobs run. No person said anything."""
+        learning.sweep(self.store, self.cfg)
+        evals.freeze(self.store, self.cfg)
+        labels = {i["item_id"]: i["label"] for i in self.store.select("eval_set")}
+        before = self.memory()
+        for days in (60, 20, 20):           # evidence goes in pieces: older parts before newer ones
+            self.clock += timedelta(days=days, minutes=self.rng.randint(0, 2000))
+            self.mp.setattr(util, "_NOW_OVERRIDE", self.clock)
+            intake.retention(self.store, self.cfg)
+            assert learning.sweep(self.store, self.cfg)["absorbed"] == 0         # nothing is learned twice either
+            evals.freeze(self.store, self.cfg)
+            assert same(before, self.memory()) and {i["item_id"]: i["label"] for i in self.store.select("eval_set")} == labels
+        assert not self.store.count("findings") and not self.store.count("turns")
+        self.expired = {c for c in self.checked if c not in labels}
 
     def current(self, cid):
         from core import approvals
@@ -71,10 +93,19 @@ class Desk:
         self.tick()
         cid = self.rng.choice(sorted(self.checked))
         now, state = self.current(cid), self.case(cid)["state"]
-        act = self.rng.choice(["confirm", "overturn", "dismiss"] if state == "review" else ["agree", "disagree", "helped", "harmed", "harmed", "sweep", "again"])
+        draft = self.store.select("fixes", {"case_id": cid, "fix_id": f"draft-{cid}-{now['verdict_id']}"})
+        act = self.rng.choice(["confirm", "overturn", "dismiss"] + ["refuse"] * (not draft) if state == "review" else ["agree", "disagree", "helped", "harmed", "harmed", "sweep", "again"])
+        if self.quarters and self.rng.random() < 0.15:
+            act = "quarter"
         if act == "confirm":
             pipeline.review(self.store, self.cfg, None, cid, WHO, "confirmed", WHY)
-            self.truth[cid] = self.known(cid, now["verdict"], now["sub_cause"])
+            # With a refused draft beside it, this is recorded in the same way as a dismissal: not known which, so nothing is learned.
+            self.truth[cid] = None if draft else self.known(cid, now["verdict"], now["sub_cause"])
+            assert self.current(cid)["review_outcome"] == "confirmed"
+        elif act == "quarter":
+            self.quarter()
+        elif act == "refuse":
+            self.store.insert("fixes", {"fix_id": f"draft-{cid}-{now['verdict_id']}", "case_id": cid, "type": "ontology_page", "state": "rejected", "reason": "It names the wrong page.", "mode": "manual", "created_at": util.iso()})
         elif act in ("overturn", "disagree"):
             verdict, sub = self.rng.choice(VERDICTS)
             if act == "overturn":
@@ -135,6 +166,7 @@ def test_the_latest_ruling_by_a_person_always_wins(monkeypatch):
         desk, path = Desk(seed, monkeypatch), []
         for _ in range(12):
             path.append(desk.step())
+            evals.freeze(desk.store, desk.cfg)
             desk.check()
         seen.update(path)
         paths.add(tuple(path))
@@ -143,7 +175,71 @@ def test_the_latest_ruling_by_a_person_always_wins(monkeypatch):
         learning.rebuild(desk.store, desk.cfg)
         assert same(kept, desk.memory()), f"seed {seed}: counting step by step differs from counting afresh"
     print(f"labels: {n} random sequences, {len(paths)} different orders of rulings, {steps} steps checked; {dict(seen)}")
-    assert set(seen) == {"confirm", "overturn", "dismiss", "agree", "disagree", "helped", "harmed", "sweep", "again"}
+    assert set(seen) == {"confirm", "overturn", "dismiss", "refuse", "agree", "disagree", "helped", "harmed", "sweep", "again"}
+
+
+def test_time_alone_unlearns_nothing(monkeypatch):
+    """The same random rulings with quarters passing in between, at the end of which all evidence is gone. Nothing a person
+    said is forgotten, and a memory built afresh still knows every cause."""
+    n, seen = size(60, 2_000), Counter()
+    for seed in range(n):
+        desk = Desk(500_000 + seed, monkeypatch, quarters=True)
+        for _ in range(12):
+            seen[desk.step()] += 1
+            desk.check()
+        want = learning.load(desk.store)["prior"]
+        learning.rebuild(desk.store, desk.cfg)
+        assert learning.load(desk.store)["prior"] == want, f"seed {seed}"
+    print(f"labels: {n} random sequences in which evidence expires, {seen['quarter']} quarters passed; {dict(seen)}")
+    assert seen["quarter"] > n / 2
+
+
+def test_a_write_that_fails_while_a_ruling_is_learned_is_repaired_by_the_next_run(make_world):
+    """Every write of `absorb` fails in turn, for a ruling learned, one changed and one taken back. The retry gives the clean result."""
+    w = make_world(investigate=True)
+    store, cfg = w.store, w.cfg
+    ids = [c["case_id"] for c in store.select("cases") if not c["planted"] and w.verdict(c["case_id"])][:4]
+    for cid in ids:
+        store.update("verdicts", {"verdict_id": w.verdict(cid)["verdict_id"]}, {"reviewer": WHO, "review_outcome": "confirmed", "reviewed_at": util.iso()})
+        if cid != ids[-1]:
+            learning.absorb(store, cfg, cid)
+    snap = lambda: {m["memory_id"]: m["value"] for m in store.select("memory")}  # noqa: E731
+    real, broken = {n: getattr(store, n) for n in ("insert", "insert_absent", "update", "upsert", "delete")}, 0
+    changes = [(ids[-1], {}), (ids[0], {"verdict": "data_wrong", "sub_cause": None, "reviewed_at": util.ago(minutes=-1)}), (ids[1], {"review_outcome": "closed_no_action"})]
+    for cid, change in changes:
+        start, vid = store.select("memory"), w.verdict(cid)["verdict_id"]
+        if change:
+            store.update("verdicts", {"verdict_id": vid}, change)
+        learning.absorb(store, cfg, cid)
+        want, k = snap(), 0
+        while True:
+            store.delete("memory", {"memory_id": ("!=", "")})
+            store.insert("memory", start)
+            count, k = [0], k + 1
+
+            def failing(name):
+                def write(table, *a, **kw):
+                    count[0] += table == "memory"
+                    if table == "memory" and count[0] == k:
+                        raise OSError("the warehouse went away")
+                    return real[name](table, *a, **kw)
+                return write
+            for name in real:
+                setattr(store, name, failing(name))
+            try:
+                learning.absorb(store, cfg, cid)
+                stopped = False
+            except OSError:
+                stopped = True
+            for name in real:
+                setattr(store, name, real[name])
+            if not stopped:
+                break
+            broken += 1
+            learning.absorb(store, cfg, cid)
+            assert same(want, snap()), f"write {k} failed"
+        assert same(want, snap()) and learning.recount(store) == 0
+    assert broken >= 12
 
 
 # ---- the same rules, one at a time ------------------------------------------------------------------
@@ -163,6 +259,36 @@ def test_a_dismissed_case_teaches_nothing_and_leaves_no_precedent(desk):
     desk.tick()
     pipeline.second_look(desk.store, desk.cfg, "c0", WHO, True, WHY)        # somebody did look after all, and said so
     assert learning.truth_for(desk.store, desk.case("c0")) == ("ai_wrong:wrong_source", "reviewer")
+
+
+def test_a_confirmation_beside_a_refused_draft_is_kept_as_it_was_given(desk):
+    """core/review.py records it as it records a dismissal. Nothing is learned from it, and nothing about it is rewritten."""
+    desk.store.insert("fixes", {"fix_id": "x", "case_id": "c0", "type": "ontology_page", "state": "rejected", "reason": "Right cause, but the wrong page.", "mode": "manual", "created_at": util.iso()})
+    pipeline.review(desk.store, desk.cfg, None, "c0", WHO, "confirmed", WHY)
+    v = desk.current("c0")
+    assert (v["review_outcome"], v["review_reason"]) == ("confirmed", WHY) and learning.truth_for(desk.store, desk.case("c0")) is None and not learning.load(desk.store)["prior"]
+    desk.store.update("cases", {"case_id": "c0"}, {"note": "something else happened since"})
+    assert learning.truth_for(desk.store, desk.case("c0")) is None and desk.store.count("activity_log", {"action": learning.UNCLEAR}) == 1
+    desk.tick()
+    pipeline.second_look(desk.store, desk.cfg, "c0", WHO, True, WHY)
+    assert learning.truth_for(desk.store, desk.case("c0")) == ("ai_wrong:wrong_source", "reviewer")
+
+
+def test_a_ruling_changed_after_the_evidence_expired_keeps_what_was_seen(desk):
+    """The person changes their mind months later. The label follows, and the lesson still carries the signature of the case."""
+    pipeline.review(desk.store, desk.cfg, None, "c0", WHO, "confirmed", WHY)
+    seen = learning._get(desk.store, "absorbed", "c0", None)
+    evidence = desk.store.select("eval_set") or (evals.freeze(desk.store, desk.cfg), desk.store.select("eval_set"))[1]
+    desk.quarter()
+    desk.tick()
+    pipeline.second_look(desk.store, desk.cfg, "c0", WHO, False, WHY, "data_wrong", None)
+    now, item = learning._get(desk.store, "absorbed", "c0", None), (evals.freeze(desk.store, desk.cfg), desk.store.get("eval_set", "c0"))[1]
+    assert seen["outcomes"] and now["outcomes"] == seen["outcomes"] and now["truth"] == "data_wrong"
+    assert now["lesson"] == [learning.signature(seen["outcomes"]), "some_rule", "ai_wrong:wrong_source"] and learning.lesson_for(desk.store, seen["outcomes"], "ai_wrong:wrong_source")
+    assert item["label"] == "data_wrong" and item["findings"] == evidence[0]["findings"] != []
+    n = learning._get(desk.store, "calibration", "verifier", {"n": 0, "hits": 0})
+    learning.rebuild(desk.store, desk.cfg)          # nothing is left but the frozen copy, and that is enough
+    assert learning._get(desk.store, "calibration", "verifier", None)["n"] == n["n"] == 1
 
 
 def test_a_fix_that_helped_confirms_the_fix_and_not_the_cause(desk):
