@@ -52,7 +52,7 @@ def valid_rules(rules) -> bool:
             return False
     if "unresolved" not in (rules.get("always_review") or []) or not words(rules["always_review"]) or not words(rules.get("review_if") or []):
         return False
-    numbers = rules.get("confidence") or {}
+    numbers = rules.get("confidence", {})
     return isinstance(numbers, dict) and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in numbers.values())
 
 

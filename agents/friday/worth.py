@@ -27,6 +27,8 @@ def _answers(agent: str, claims: set[str], failed: bool) -> list[list[dict]] | N
         return [two, [f("definition_match", matches=True, is_default=False), f("definition_match", matches=False, is_default=True)], [f("definition_match", matches=True, is_default=True)],
                 [f("check_conflict", between="second_route")], [f("does_not_reconcile", side="answer")], [f("does_not_reconcile", side="verified")]]
     if agent == "diagnoser" and (wrong or failed):
+        if failed:
+            return [[f("context_cause", sub_cause=s, experiment="status")] for s in ("access_gap", "tool_error")]
         return [[f("context_cause", c, sub_cause=s, basis=basis, experiment="access_removed")] for s in SUB_CAUSES for basis, c in (("experiment", 0.9), ("coincidence", 0.6))] \
             + [[f("no_context_cause")], [f("intermittent")]]
     if agent == "repairer" and wrong:
@@ -51,6 +53,7 @@ def could_matter(agent: str, findings: list[dict], rules: dict, precedents: list
     def end(board: list[dict]) -> tuple:
         v = decide(board, rules, precedents, threshold)
         asked = bool(held or v["needs_review"] or holds.reasons(board, v, approved, **about)) or bool(v["sub_cause"] and v["sub_cause"] not in approved)
-        return v["verdict"], v["sub_cause"], asked, {(c["cause"], c["asset"]) for c in v["contributing"]}
+        fixed = {(c["cause"], c["asset"]) for c in v["contributing"]} if v["verdict"] != "unresolved" else set()      # nothing is drafted for a case nobody settled
+        return v["verdict"], v["sub_cause"], asked, fixed
     now = end(findings)
     return any(end([*findings, *more]) != now for more in answers)

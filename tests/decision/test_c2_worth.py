@@ -1,0 +1,68 @@
+"""Paid agents run only when something they could find would change the outcome."""
+import pytest
+
+from agents.friday import agent as friday
+from agents.friday import worth
+from core import reasoning
+from fixtures.foundry import harness
+from rules import engine
+
+T = "main.sales.orders"
+RULES = {"live": engine.load_rules(), "v2": engine.load_rules(harness.RULES["v2"])}
+
+
+def f(claim, c=0.9, **value):
+    return {"agent": "x", "claim": claim, "value": value, "confidence": c}
+
+
+RIGHT, WRONG = f("answer_correct", answer_value=100.0, verified_value=100.0), f("answer_incorrect", answer_value=80.0, verified_value=100.0)
+PROVEN = f("context_cause", 0.88, sub_cause="wrong_source", asset=T, experiment="access_removed")
+FAILED = f("context_cause", sub_cause="access_gap", asset=T, experiment="status")
+UNCHECKED = f("answer_unverifiable", reason="no_number")
+
+
+# (agent, what is on the board, already held, the turn failed) -> worth paying for?
+@pytest.mark.parametrize("agent,board,held,failed,worthwhile", [
+    ("sceptic", [WRONG, PROVEN], [], False, True), ("sceptic", [WRONG, PROVEN], ["compound_cause"], False, False), ("sceptic", [UNCHECKED], [], False, False),
+    ("sceptic", [RIGHT, f("source_healthy"), f("stated_expectation", direction="higher")], [], False, False),      # telling somebody they are mistaken: a person looks anyway
+    ("analyst", [WRONG], [], False, True), ("analyst", [WRONG, PROVEN], [], False, False), ("analyst", [UNCHECKED], [], False, False), ("analyst", [FAILED], [], True, False),
+    ("repairer", [WRONG, PROVEN], [], False, True), ("repairer", [WRONG, PROVEN], ["agent_crashed"], False, False),
+    ("repairer", [WRONG, f("context_cause", 0.85, sub_cause="wrong_time_window", experiment="window_match")], [], False, True),
+    ("diagnoser", [WRONG], ["agent_crashed"], False, True), ("diagnoser", [], [], True, True),
+    ("reconciler", [WRONG, PROVEN], [], False, True), ("reconciler", [RIGHT], [], False, True), ("reconciler", [FAILED], [], True, False),
+    ("hunter", [WRONG, PROVEN], ["compound_cause"], False, True)])      # how far it reaches is written into the fix
+@pytest.mark.parametrize("which", list(RULES))
+def test_what_is_worth_paying_for(agent, board, held, failed, worthwhile, which):
+    assert worth.could_matter(agent, board, RULES[which], [], 0.7, held, failed) is worthwhile
+
+
+@pytest.mark.parametrize("agent", ["repairer", "diagnoser"])
+def test_an_agent_whose_question_does_not_arise_says_so_itself(agent):
+    """It costs nothing there, and what it says ("not applicable") is evidence that belief uses."""
+    assert worth.could_matter(agent, [RIGHT], RULES["live"], [], 0.7, [])
+
+
+def test_every_paid_agent_but_the_verifier_has_its_answers_listed_and_each_fits_its_charter():
+    from board.findings import Finding
+    for agent, e in reasoning.EXPERIMENTS.items():
+        answers = worth._answers(agent, {"answer_incorrect"}, False)
+        assert (answers is None) == (e["cost"] == 0 or agent == "verifier"), agent
+        for f_ in [f_ for a in answers or [] for f_ in a]:
+            assert f_["claim"] in friday.charter(agent)["claims"]
+            Finding(agent, f_["claim"], f_["value"], [], f_["confidence"]).validate()
+
+
+def test_a_skipped_agent_is_told_why_and_the_verdict_is_the_one_it_would_have_been(make_world, monkeypatch):
+    runs = {}
+    for whole in (False, True):
+        with monkeypatch.context() as m:
+            if whole:
+                m.setattr(worth, "could_matter", lambda *a, **k: True)
+            w = make_world(reruns=True, investigate=True)
+            case_of = {c["case_id"]: c["pattern_key"] for c in w.store.select("cases")}
+            ended = sorted((case_of[v["case_id"]], v["verdict"], v["sub_cause"] or "", v["skipped_review"]) for v in w.store.select("verdicts", {"superseded": False}))
+            skipped = [x["payload"]["agent"] for x in w.store.select("messages", {"kind": "skip"}) if x["payload"]["reason"] == "cannot_change_the_outcome"]
+            spent = sum(x["cost"] or 0 for x in w.store.select("findings"))
+        runs[whole] = ended, skipped, spent
+    assert runs[False][0] == runs[True][0] and runs[False][0] and runs[False][1] and not runs[True][1]
+    assert runs[False][2] <= runs[True][2]
