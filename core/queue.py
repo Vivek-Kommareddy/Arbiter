@@ -151,7 +151,10 @@ def _rank(w: dict) -> float:
 
 def ready(store, limit: int) -> list[dict]:
     """Queued rows that may run now, in the order they should. Rows waiting out a retry or an outage are not in the
-    way, except that one row goes ahead as the test when a dependency's pause is over."""
+    way, except that one row goes ahead as the test when a dependency's pause is over.
+
+    Of a long queue only the most important and the oldest rows are read. A row between them can be passed over by at
+    most log2(highest / lowest priority) hours, because the oldest are always looked at."""
     where = {"state": "queued", "waiting_on": None, "not_before": ("due", util.iso())}
     rows = store.select("work", where, order="priority desc, created_at asc", limit=limit)
     if len(rows) == limit:          # there are more: the oldest may matter more than what is at the top

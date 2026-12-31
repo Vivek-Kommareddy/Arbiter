@@ -537,7 +537,7 @@ def test_an_error_that_is_an_answer_does_not_open_a_breaker(one):
 # ---- intake ---------------------------------------------------------------------------------------------------------
 
 def test_intake_that_dies_anywhere_is_completed_by_the_next(make_world):
-    """Every 6th write of an intake run (every one with ARBITER_DEEP=1): the board ends as after a clean run."""
+    """Every 40th write of an intake run (every one with ARBITER_DEEP=1): the board ends as after a clean run."""
     from fixtures.generate import seed
 
     def fresh():
