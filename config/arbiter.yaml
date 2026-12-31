@@ -104,7 +104,8 @@ identities:
   verifier: arbiter-verifier          # read-only, no connectors, runs the Genie Code task
   app: arbiter-app
   hunter: arbiter-test-full           # read-only test identity with normal access
-  seal: arbiter-seal                  # signs summaries of the activity log; reads the log, writes only `seals`
+  seal: arbiter-seal                  # signs summaries of the activity log; reads the log and the approvals, writes only `seals` and its alert
+  erasure: arbiter-erasure            # removes one person's records after two admins agreed; the only identity that needs to delete raw questions
   test:                               # Diagnoser: each lacks exactly one asset
     # - name: arbiter-test-no-bookings
     #   lacks: [main.finance.bookings_raw]
@@ -296,6 +297,7 @@ slo:
   design_rate_per_hour: 500           # responses an hour this deployment is sized for
   decide_hours: 48                    # a fix waiting on the approval desk
   review_hours: 24                    # a verdict waiting for a reviewer
+  watch_overdue_hours: 24             # a watch that has ended and whose result nobody has read yet (job `watch`)
 
 # ---- Reading periods, figures and tables ----------------------------------------
 calendar:

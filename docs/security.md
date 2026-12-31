@@ -92,8 +92,9 @@ of digests signed with a key meant for the seal identity only
 (`ARBITER_SEAL_KEY`). `verify_audit` recomputes everything, and names the rows that
 were changed, removed, added or moved. It also holds the approvals table against
 the log, both ways: a decision that is in one and not in the other, a word changed in
-either, and anything sent that nobody approved. **Neither is a scheduled job yet: until
-both are in `jobs/run.py` and the bundle, nothing is sealed.**
+either, and anything sent that nobody approved. The bundle has a job for each, under
+the seal identity (`arbiter_seal` hourly, `arbiter_verify_audit` daily). **They ship
+paused, like every schedule: until they are switched on, nothing is sealed.**
 
 Set `ARBITER_SEAL_HEADS` to a folder that only the seal identity can write, such as a
 volume. Each run leaves the newest head there. When one of them is no longer in the
@@ -171,8 +172,9 @@ An admin asks for it, a second admin approves it, and `core/erasure.py` removes
 the person's questions, answers and everything written about them, by hash. A
 legal hold stops it, for one person or for everyone; governance or an admin places
 a hold, and only governance lifts one. In a workspace the app may not remove raw
-questions, so `run` in `core/erasure.py` does it, as a job. **That job is not
-scheduled yet either: until it is, an approved erasure waits.**
+questions, so `run` in `core/erasure.py` does it, as the daily job `arbiter_erasure`
+under an identity of its own. **It ships paused: until it is switched on, or started
+by hand, an approved erasure waits.**
 
 A question is deleted when its retention ends and its case stays. So that the case is
 still found, `staff_notes` keeps for each question a case takes in: the case, the

@@ -158,7 +158,7 @@ class _Run:
 
     def nothing_waits_for_a_service_that_answers(self):
         n = self.store.count("work", {"state": "queued", "waiting_on": ("!=", None)})
-        out = breaker.status(self.store) if n else {}
+        out = queue.out(self.store, self.cfg) if n else set()
         for w in self.store.select("work", {"state": "queued", "waiting_on": ("!=", None)}, columns=["subject", "waiting_on"]) if n else []:
             if w["waiting_on"] not in out:
                 yield w["subject"], lambda w=w: queue.release(self.store, w["waiting_on"])

@@ -17,6 +17,8 @@ same case at the same time.
 * **Retry.** An attempt that failed on the case waits (30 s, 1 min, 2 min, ...
   doubling) and is tried again. After `queue.max_attempts`, whether it failed or
   its worker died, the case is set aside, raises an alert, and waits for a person.
+* **Kinds.** Most rows are cases (`advance`). `sentinel_check` is one benchmark question to ask again because
+  something it depends on changed. While reruns are off or spent for the day, all of these wait by name.
 * **Outage.** An attempt that failed because something did not answer says
   nothing about the case. It goes back with its attempts untouched and waits for
   that dependency (`waiting_on`, core/breaker.py) or, if the dependency still
@@ -35,11 +37,16 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 from core import breaker, controls, intents, obs, util
+from core.config import effective
 from core.log import activity
-from core.platform import TRANSIENT
+from core.platform import TRANSIENT, Unavailable
 from core.store import StoreUnavailable, WriteConflict
 
 OPEN = ("queued", "leased")
+HANDLES = ("advance", "sentinel_check")     # the kinds of work a worker knows how to do (core/pipeline.py)
+ASIDE = {"advance": "A case failed {n} times and was set aside. It needs a person (System health, Set aside).",
+         "sentinel_check": "A check of a benchmark question failed {n} times and was set aside: what changed was not checked (System health, Set aside)."}
+RETRY_AFTER = {"sentinel_check": 3600}      # seconds before the first retry where it is not `queue.backoff_seconds`: a checker that failed needs more than a minute
 PATIENCE = 120              # seconds a worker without a time budget waits for the store to come back
 LONGEST_PAUSE = 900         # seconds between tries of a case whose dependency answers others but not it
 _pause = time.sleep
@@ -48,8 +55,22 @@ _pause = time.sleep
 from core.platform import LostLease  # noqa: E402,F401  (defined there so agents can name it; callers use queue.LostLease)
 
 
+class NotNow(Unavailable):
+    """This kind of work may not run at present: a switch, a budget or quiet hours, not an outage. All of it waits by name."""
+    not_called = True
+
+    def __init__(self, reason: str):
+        super().__init__(f"waiting for {reason}")
+        self.dependency = reason
+
+
 def _cfg(cfg, name, default):
     return cfg.get(f"queue.{name}", default)
+
+
+def _pause_after(cfg, kind: str, attempts: int) -> int:
+    """Seconds until a failed attempt is tried again; doubles each time."""
+    return int(RETRY_AFTER.get(kind) or (_cfg(cfg, "backoff_seconds", 30) if cfg is not None else 30)) * 2 ** (attempts - 1)
 
 
 def work_id(kind: str, subject: str) -> str:
@@ -118,19 +139,18 @@ def _set_aside(store, w: dict, values: dict, attempts: int, why: str, first: lis
     return not intents.run(store, "work.set_aside", w["subject"], "dead", [
         {"do": "move", "table": "work", "where": {"work_id": w["work_id"], "state": "leased", "lease_owner": w["lease_owner"]}, "values": values}] + (first or []) + [
         intents.log("queue", "work.dead", w["subject"], {"attempts": attempts, "error": why}),
-        intents.alert("work_dead", f"A case failed {attempts} times and was set aside. It needs a person (System health, Set aside).", w["subject"])]).void
+        intents.alert("work_dead", ASIDE.get(w["kind"], ASIDE["advance"]).format(n=attempts), w["subject"])]).void
 
 
 def reap(store, cfg=None) -> int:
     """Return work whose worker stopped answering to the queue. A case that keeps killing its worker is set aside."""
     n, most, now = 0, int(_cfg(cfg, "max_attempts", 4)) if cfg is not None else 4, util.iso()
-    wait = int(_cfg(cfg, "backoff_seconds", 30)) if cfg is not None else 30
     for w in store.select("work", {"state": "leased", "lease_until": ("<", now)}):
         attempts = w["attempts"] or 1
         dead = attempts >= most
         case = store.get("cases", w["subject"]) if w["kind"] == "advance" else None
         values = {"state": "dead" if dead else "queued", "lease_owner": None, "lease_until": None, "error": "lease expired", "updated_at": util.iso(),
-                  "not_before": None if dead else util.iso(util.now() + timedelta(seconds=wait * (2 ** (attempts - 1))))}
+                  "not_before": None if dead else util.iso(util.now() + timedelta(seconds=_pause_after(cfg, w["kind"], attempts)))}
         if dead and case:
             values["seen"] = f"{case['state']}@{case['updated_at']}"
         expired = ("queue", "work.lease_expired", w["subject"], {"worker": w["lease_owner"], "attempts": attempts})
@@ -184,13 +204,20 @@ def release(store, dependency: str) -> int:
     return n
 
 
-def release_ready(store) -> int:
-    """Let go of rows still waiting for a dependency that is no longer out: the worker that noticed it was cut short."""
+def out(store, cfg=None) -> set[str]:
+    """What rows may be waiting for by name and cannot have yet: a dependency whose breaker is not closed, and reruns
+    while they are not allowed."""
+    return set(breaker.status(store)) | ({"reruns"} if cfg is not None and controls.reruns_allowed(store, effective(cfg, store)) else set())
+
+
+def release_ready(store, cfg=None) -> int:
+    """Let go of rows still waiting for something that is no longer out: the worker that noticed it was cut short, or an
+    admin switched reruns on."""
     if not store.count("work", {"state": "queued", "waiting_on": ("!=", None)}):
         return 0
-    out = breaker.status(store)
+    away = out(store, cfg)
     deps = {w["waiting_on"] for w in store.select("work", {"state": "queued", "waiting_on": ("!=", None)}, columns=["waiting_on"])}
-    return sum(release(store, d) for d in sorted(deps) if d not in out)
+    return sum(release(store, d) for d in sorted(deps) if d not in away)
 
 
 def claim(store, cfg, worker: str, want: int = 1) -> list[dict]:
@@ -293,7 +320,7 @@ def fail(store, cfg, item: dict, error: str, started: float, seen: str | None = 
         return "lost"
     attempts, most = item["attempts"] or 1, int(_cfg(cfg, "max_attempts", 4))
     dead = attempts >= most
-    wait = int(_cfg(cfg, "backoff_seconds", 30)) * (2 ** (attempts - 1))
+    wait = _pause_after(cfg, item["kind"], attempts)
     values = {"state": "dead" if dead else "queued", "error": error[:120], "error_ref": ref, "lease_owner": None, "lease_until": None, "seen": seen if dead else None,
               "not_before": None if dead else util.iso(util.now() + timedelta(seconds=wait)), "duration_ms": int((time.time() - started) * 1000), "updated_at": util.iso()}
     if not dead:
@@ -315,13 +342,16 @@ def postpone(store, cfg, item: dict, exc: Exception, started: float) -> str:
     ref = None if getattr(exc, "not_called", False) else obs.failure(exc)
     told = str(item.get("result") or "").split()
     times = (int(told[1]) if len(told) == 2 and told[0] == "postponed" and told[1].isdigit() else 0) + 1
-    out = dep in breaker.status(store)
+    closed = isinstance(exc, NotNow)
+    out = closed or dep in breaker.status(store)
     wait = min(LONGEST_PAUSE, int(_cfg(cfg, "backoff_seconds", 30)) * 2 ** min(times - 1, 10))
     mine = {"work_id": item["work_id"], "lease_owner": item["lease_owner"]}
     if store.update("work", mine, {"state": "queued", "attempts": max(0, (item["attempts"] or 1) - 1), "lease_owner": None, "lease_until": None, "result": f"postponed {times}",
                                    "error": type(exc).__name__[:120], "error_ref": ref, "waiting_on": dep if out else None,
                                    "not_before": None if out else util.iso(util.now() + timedelta(seconds=wait)), "updated_at": util.iso()}) == 0:
         return "lost"
+    if closed:      # none of its kind may run: without this every row would be taken up in turn to learn the same
+        _quietly(store.update, "work", {"kind": item["kind"], "state": "queued", "waiting_on": None}, {"waiting_on": dep, "not_before": None, "updated_at": util.iso()})
     _run_row(store, item, "postponed", started, 0, ref)
     return "postponed"
 

@@ -1,6 +1,8 @@
 """One entry point for every scheduled job.
 
     python -m jobs.run intake | investigate | sentinel | ledger | librarian | auditor | benchmark | watch | reconcile | retention | backup | setup | gate | all
+    python -m jobs.run seal | verify_audit                     # under the identity that seals the activity log, and no other
+    python -m jobs.run erasure                                 # removes the records of people whose erasure two admins approved
     python -m jobs.run restore                                 # lists the copies that can be put back and changes nothing
     python -m jobs.run restore ARBITER_BACKUP_ID=<id>          # by hand only: puts a copy back and stops Arbiter until an admin has checked
 
@@ -93,7 +95,10 @@ def failed(name: str, result: dict) -> str | None:
     if name == "restore" and "copies" in result:
         return "no backup_id was given, so nothing was changed. The copies that can be put back are listed above"
     if name == "verify_audit" and result.get("ok") is False:
-        return f"the activity log does not match its seals ({result.get('problem_count', len(result.get('problems') or []))} problems)"
+        n = result.get("problem_count", len(result.get("problems") or [])) + len((result.get("decisions") or {}).get("problems") or [])
+        return f"the activity log does not match its seals, or the approvals do not match the log ({n} problems)"
+    if name == "verify_audit" and (result.get("decisions") or {}).get("why_not"):
+        return "the approvals could not be compared with the log: the seal identity needs SELECT on `approvals` (board/grants.py)"
     if name == "intake" and result.get("skipped"):
         return f"intake did not read anything: {result['skipped']}"
     if name == "intake" and result.get("directory_error"):
@@ -112,6 +117,9 @@ def job(name: str, store, cfg) -> dict:
     if name in ("seal", "verify_audit"):        # their own identity: it reads the log and may not read the settings
         from core import seal
         return getattr(seal, name)(store, cfg)
+    if name == "erasure":       # its own identity too: no platform, no budget, no model
+        from core import erasure
+        return erasure.run(store, cfg)
     eff = effective(cfg, store)
     platform = get_platform(eff, store)
     breaker.use(store, eff)
@@ -160,7 +168,7 @@ def job(name: str, store, cfg) -> dict:
         return health.check(store, eff)
     if name == "evals":
         from core import evals
-        return evals.nightly(store, eff)
+        return evals.nightly(store, eff, platform)
     if name == "learning":
         from core import judge, learning
         out = learning.sweep(store, eff)

@@ -19,6 +19,8 @@ variables:
   app_sp: {description: "Application id of the app's own service principal. Databricks creates it with the app: deploy once, read it from the app's page, deploy again.", default: ""}
   seal_sp: {description: "Application id of the service principal that seals the activity log (arbiter-seal). No default: whoever writes the log must not be the one who vouches for it."}
   seal_scope: {description: "Secret scope with the sealing key (ARBITER_SEAL_KEY) and nothing else. Only the seal service principal may read it", default: arbiter-seal}
+  seal_heads: {description: "Folder the seal service principal alone may write, such as /Volumes/<catalog>/<schema>/<volume>/heads. Without it, removing the newest seals cannot be shown", default: ""}
+  erasure_sp: {description: "Application id of the service principal that removes a person's records after two admins agreed (arbiter-erasure)"}
   hash_salt_scope: {description: "Secret scope with the hashing salt (key hash_salt, and ARBITER_HASH_SALT for jobs) and any connector addresses", default: arbiter}
   notify: {description: "Address that receives job failure mail. No default: until notices are wired, this mail is the only push channel."}
   # Given at install. Sources and models can also be changed later in the app (Admin). Roles follow the deploy.
@@ -61,7 +63,7 @@ resources:
                          "ARBITER_SOURCE_TABLE_CHANGES=${var.source_table_changes}", "ARBITER_SOURCE_DIRECTORY=${var.source_directory}",
                          "ARBITER_ADMINS=${var.admins}", "ARBITER_APPROVERS=${var.approvers}", "ARBITER_REVIEWERS=${var.reviewers}", "ARBITER_GOVERNANCE=${var.governance}",
                          "ARBITER_MODEL_DEFAULT=${var.model_default}",
-                         "ARBITER_INTAKE_SP=${var.intake_sp}", "ARBITER_APP_SP=${var.app_sp}", "ARBITER_VERIFIER_SP=${var.verifier_sp}", "ARBITER_SEAL_SP=${var.seal_sp}"]
+                         "ARBITER_INTAKE_SP=${var.intake_sp}", "ARBITER_APP_SP=${var.app_sp}", "ARBITER_VERIFIER_SP=${var.verifier_sp}", "ARBITER_SEAL_SP=${var.seal_sp}", "ARBITER_ERASURE_SP=${var.erasure_sp}"]
         - task_key: gate
           depends_on: [{task_key: setup}]
           environment_key: arbiter
@@ -212,7 +214,7 @@ resources:
       environments:
         - environment_key: arbiter
           spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0", "sqlglot==30.41.0"]}
-    arbiter_seal:   # signs summaries of the activity log and checks the earlier ones, under an identity that nothing else uses
+    arbiter_seal:   # hourly: signs summaries of the activity log, under an identity that nothing else uses
       name: "[${var.environment}] Arbiter seal"
       max_concurrent_runs: 1
       run_as: {service_principal_name: "${var.seal_sp}"}
@@ -223,14 +225,37 @@ resources:
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [seal, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.seal_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}", "ARBITER_RUN_SECONDS=480"]
+            parameters: [seal, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.seal_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}", "ARBITER_SEAL_HEADS=${var.seal_heads}"]
+      environments:
+        - environment_key: arbiter
+          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0", "sqlglot==30.41.0"]}
+    arbiter_verify_audit:   # daily: reads the whole log again and checks every seal, under the seal identity
+      name: "[${var.environment}] Arbiter audit check"
+      max_concurrent_runs: 1
+      run_as: {service_principal_name: "${var.seal_sp}"}
+      email_notifications: {on_failure: ["${var.notify}"]}
+      schedule: {quartz_cron_expression: "0 15 4 * * ?", timezone_id: UTC, pause_status: PAUSED}
+      tasks:
         - task_key: verify_audit
-          depends_on: [{task_key: seal}]
-          run_if: ALL_DONE
           environment_key: arbiter
           spark_python_task:
             python_file: jobs/run.py
-            parameters: [verify_audit, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.seal_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}", "ARBITER_RUN_SECONDS=480"]
+            parameters: [verify_audit, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.seal_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}", "ARBITER_SEAL_HEADS=${var.seal_heads}"]
+      environments:
+        - environment_key: arbiter
+          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0", "sqlglot==30.41.0"]}
+    arbiter_erasure:   # daily: removes the records of people whose erasure two admins approved; most days there is nobody
+      name: "[${var.environment}] Arbiter erasure"
+      max_concurrent_runs: 1
+      run_as: {service_principal_name: "${var.erasure_sp}"}
+      email_notifications: {on_failure: ["${var.notify}"]}
+      schedule: {quartz_cron_expression: "0 30 3 * * ?", timezone_id: UTC, pause_status: PAUSED}
+      tasks:
+        - task_key: erasure
+          environment_key: arbiter
+          spark_python_task:
+            python_file: jobs/run.py
+            parameters: [erasure, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}"]
       environments:
         - environment_key: arbiter
           spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0", "sqlglot==30.41.0"]}

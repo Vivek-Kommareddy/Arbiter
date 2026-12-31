@@ -55,7 +55,7 @@ class Config:
         for role in ("admins", "approvers", "reviewers", "governance"):
             if os.environ.get(f"ARBITER_{role.upper()}"):
                 data.setdefault("roles", {})[role] = [x.strip() for x in os.environ[f"ARBITER_{role.upper()}"].split(",") if x.strip()]
-        for who in ("intake", "app", "verifier", "seal"):       # the real principals, named at deploy; the file holds placeholders
+        for who in ("intake", "app", "verifier", "seal", "erasure"):       # the real principals, named at deploy; the file holds placeholders
             if os.environ.get(f"ARBITER_{who.upper()}_SP"):
                 data.setdefault("identities", {})[who] = os.environ[f"ARBITER_{who.upper()}_SP"].strip()
         if os.environ.get("ARBITER_VERIFIER_JOB_ID"):

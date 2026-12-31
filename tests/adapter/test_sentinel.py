@@ -60,6 +60,13 @@ def make(store, cfg):
     return build
 
 
+@pytest.fixture(autouse=True)
+def the_job_runs_them_itself(monkeypatch):
+    """These tests hold the job's own way of running checks, for a queue that does not know the kind. The queue does know it
+    now: checks run by its workers are in tests/wiring/test_checks.py."""
+    monkeypatch.setattr(queue, "HANDLES", ("advance",))
+
+
 def test_blocked_checks_are_all_run_once_when_they_may(make, store, cfg):
     """Nineteen are owed. Earlier only ten were ever looked at, and a change seen while reruns were off was forgotten."""
     p = make(19, reruns=False)

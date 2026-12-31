@@ -365,12 +365,28 @@ def _handle(store, cfg, platform, item) -> tuple[str, str]:
     breaker.use(store, cfg)
     beat = queue.heartbeat(store, cfg, item)
     beat(True)
+    if item["kind"] == "sentinel_check":
+        return _check(store, cfg, Held(platform, beat), item, beat), None
     intents.replay(store, item["subject"])       # finish what an attempt that was cut short had decided
     mark: dict = {}
     with store.gathering():
         state = advance(store, cfg, Held(platform, beat), item["subject"], beat=beat, mark=mark)
     beat(True)                                   # still ours: what is recorded below is this worker's own work
     return state, mark.get("seen") or ""
+
+
+def _check(store, cfg, platform, item, beat) -> str:
+    """One owed check of a benchmark question. What it raises decides what becomes of it: `Blocked` holds back all of its
+    kind, no answer puts it back untouched, and a checker that failed uses an attempt."""
+    from agents.sentinel import agent as sentinel
+    from core import queue
+    with store.gathering(), obs.span(store, "sentinel_check"):
+        try:
+            result = sentinel.run_check(store, cfg, platform, item)
+        except sentinel.Blocked as exc:
+            raise queue.NotNow(exc.dependency) from exc
+    beat(True)
+    return result
 
 
 def carry_on(store, cfg, platform, case_id: str) -> str:
@@ -428,7 +444,7 @@ def run(store, cfg, platform, limit: int = 200, workers: int | None = None, seco
     if set(trouble) - before:           # one fix stopped the round: give each of the others its own chance
         for fix in part("release_list", lambda: store.select("fixes", {"state": "approved"}, columns=["fix_id"]), []):
             part("release", lambda f=fix: approvals.handoff(store, cfg, platform, f["fix_id"]))
-    part("waiting", lambda: queue.release_ready(store))
+    part("waiting", lambda: queue.release_ready(store, cfg))
     queued = part("fill", lambda: queue.fill(store, STEPS))
 
     def handle(item):
