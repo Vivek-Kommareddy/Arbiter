@@ -94,6 +94,7 @@ class CertifiedRoute:
     time_column: str | None = None                      # the column the certified period is on
     base: str | None = None                             # the table under a certified metric view; reading it directly is no wrong source
     on_base: "CertifiedRoute | None" = None             # the same figure written on `base`: its columns, and the conditions the view adds by itself
+    already: dict = field(default_factory=dict)         # column of `source` -> the value a certified view keeps by itself, None when how it does so was not read. Saying it again changes nothing
 
 
 @dataclass

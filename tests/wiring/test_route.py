@@ -1,5 +1,10 @@
 """A certified metric view and the table under it are one certified figure: a statement on either is right when it carries
 what that side needs, and wrong when it does not. Twelve statements, read by hand against one view, and five views that hide something."""
+import itertools
+import random
+import re
+import sqlite3
+from collections import Counter
 from datetime import date
 
 import pytest
@@ -104,3 +109,86 @@ def test_the_ontology_may_name_the_date_column():
     d = certified.certified({"certified_definitions": [{"id": "x", "source": VIEW, "measure": "revenue", "time_column": "shipped_on"}]})
     assert the_route(PLAIN, named=d).time_column is None, "it contradicts the configuration, so neither is taken"
     assert certified.certified({"definitions": [{"id": "x", "time_column": "a; b"}]})[0]["time_column"] is None
+
+
+# ---- cleared and accused against what the two statements return ------------------------------------------
+FILTERS = ["status = 'booked'", "status IN ('booked')", "status <> 'open'", "NOT is_test", "is_deleted = 0", "status = 'booked' AND net_amount > 0", "region = 'north'", "region = 'south'", "region = 'north' AND status = 'booked'", None]
+ALSO = ["", "status = 'booked'", "status = 'open'", "status IN ('booked', 'open')", "status <> 'open'", "status <> 'booked'", "status IS NOT NULL", "region = 'south'", "is_test = 0", "is_deleted = 0"]
+NAMES = [{}, {"status": "state"}, {"region": "zone", "status": "stage"}]          # what the view calls a column of the table, where it is not the same word
+
+
+def rows():
+    """Invented orders, four different tables of them: a difference between two statements shows in at least one."""
+    out = []
+    for seed in range(4):
+        rng = random.Random(seed)
+        out.append([(rng.choice(["2026-10-20", "2026-11-05", "2026-11-28", "2026-12-03"]), rng.choice(["north", "south"]), rng.choice(["booked", "open", "void"]), rng.randint(0, 1), rng.randint(0, 1), rng.randint(-50, 900))
+                    for _ in range(120)])
+    return out
+
+
+TABLES = rows()
+COLUMNS = ("order_date", "region", "status", "is_test", "is_deleted", "net_amount")
+
+
+def figures(sql, own, names):
+    """What a statement returns on each invented table. The view is its own condition over the table, under its own names."""
+    shown = ", ".join(f"{c} AS {names.get(c, c)}" for c in COLUMNS)
+    out = []
+    for table in TABLES:
+        db = sqlite3.connect(":memory:")
+        db.execute(f"CREATE TABLE orders ({', '.join(COLUMNS)})")
+        db.executemany("INSERT INTO orders VALUES (?, ?, ?, ?, ?, ?)", table)
+        db.execute(f"CREATE VIEW revenue_view AS SELECT {shown} FROM orders" + (f" WHERE {own}" if own else ""))
+        out.append(db.execute(sql.replace("main.finance.", "").replace("MEASURE(revenue)", "SUM(net_amount)")).fetchone()[0])
+        db.close()
+    return out
+
+
+def renamed(text, names):
+    return re.sub(r"\w+", lambda m: names.get(m[0], m[0]), text)
+
+
+@pytest.mark.parametrize("own", FILTERS)
+def test_what_is_cleared_is_right_and_what_is_accused_is_wrong(own):
+    """Ten conditions a view may add by itself, three ways it may name its columns, ten conditions a statement may carry, with and
+    without the region that was asked for, on the view and on the table: 120 different statements for each view condition, run on invented rows."""
+    told = Counter()
+    for names in NAMES:
+        area = names.get("region", "region")
+        cfg = Config.load(overrides={"endpoints": {"verifier_metric_views": {"revenue": {"view": VIEW, "measure": "revenue", "time": "order_date", "segments": {area: ["north", "south"]}}}},
+                                     "verify": {"certified_sources": {BASE: {"time": "order_date", "keys": ["order_id"]}}}})
+        text = f"version: 0.1\nsource: {BASE}\n" + (f"filter: {own}\n" if own else "") + "dimensions:\n" + "".join(f"  - {{name: {names.get(c, c)}, expr: {c}}}\n" for c in COLUMNS[:-1]) + "measures:\n  - {name: revenue, expr: SUM(net_amount)}\n"
+        route = certified.route(certified.read("What was revenue last month for north?", certified.metrics(cfg)), Interval(date(2026, 11, 1), date(2026, 12, 1)), [], certified.view(text), certified.sources(cfg))
+        right = figures(f"SELECT MEASURE(revenue) FROM {VIEW} WHERE {BELOW} AND {area} = 'north'", own, names)
+        for also, asked, on_view in itertools.product(ALSO, ("region = 'north'", ""), (True, False)):
+            where = " AND ".join(x for x in (BELOW, asked, also) if x)
+            sql = f"SELECT MEASURE(revenue) FROM {VIEW} WHERE {renamed(where, names)}" if on_view else f"SELECT SUM(net_amount) FROM {BASE} WHERE {where}"
+            parts = sqldiff.compare(sqlshape.read(sql, "2026-12-10T08:00:00Z"), route, None, {})
+            kind, same = sqldiff.headline([p for p in parts if p.part != "agent"]), figures(sql, own, names) == right
+            told[kind if kind in ("none", "unclear") else "accused", same] += 1
+            assert kind != "none" or same, f"cleared and wrong: {own} | {sql}"
+            assert kind in ("none", "unclear") or not same, f"accused of {kind} and right: {own} | {sql}"
+    assert told["none", True] or own == "region = 'south'", f"right statements are still cleared, unless the view contradicts the question: {told}"
+
+
+@pytest.mark.parametrize("also, area, wrong", [("", "north", False), (" AND state = 'booked'", "north", False), (" AND state = 'open'", "north", True), (" AND customer_group = 'a'", "north", True), ("", None, False), ("", "south", True)])
+def test_the_ontology_repeats_what_the_view_applies(also, area, wrong):
+    """The certified definition states the view's own condition, by the table's word for it. A statement on the view needs not say it."""
+    text = PLAIN.replace("  - {name: area, expr: region}\n", "  - {name: area, expr: region}\n  - {name: state, expr: status}\n  - {name: customer_group, expr: customer_group}\n")
+    named = certified.certified({"certified_definitions": [{"id": "x", "source": VIEW, "measure": "revenue", "filters": {"status": "booked"}}]})
+    r = the_route(text.replace("filter: status", "filter: region = 'north' AND status") if area is None else text, named=named)
+    got = compared(f"SELECT MEASURE(revenue) FROM {VIEW} WHERE {WHEN}" + (f" AND area = '{area}'" if area else "") + also, r)
+    assert (got["filter"] not in ("same", "cannot_tell")) == wrong and (wrong or got["filter"] == "same"), got
+
+
+def test_two_words_for_one_column_that_disagree_leave_the_table_unknown():
+    text = PLAIN.replace("  - {name: area, expr: region}\n", "  - {name: area, expr: region}\n  - {name: zone, expr: region}\n")
+    named = certified.certified({"certified_definitions": [{"id": "x", "source": VIEW, "measure": "revenue", "filters": {"zone": "south"}}]})
+    assert "filters" in the_route(text, named=named).on_base.unknown
+
+
+@pytest.mark.parametrize("sql, sure", [(f"SELECT MEASURE(revenue) FROM {VIEW} WHERE {WHEN} AND area = 'north'", True), (f"SELECT SUM(net_amount) FROM {BASE} WHERE {BELOW} AND region = 'north' AND status = 'booked'", False)])
+def test_a_join_written_another_way_is_the_views_own_business_and_unknown_below_it(sql, sure):
+    text = PLAIN.replace("dimensions:", f"joins:\n  - name: customers\n    source: {CUSTOMERS}\n    on: source.customer_id = customers.customer_id\ndimensions:")
+    assert compared(sql, the_route(text))["join"] == ("same" if sure else "cannot_tell")

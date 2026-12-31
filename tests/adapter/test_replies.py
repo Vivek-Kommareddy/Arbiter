@@ -157,7 +157,9 @@ def test_a_filter_that_cannot_be_read_or_contradicts_is_unknown(answering, adapt
     for own, region in (("region = 'south'", None), ("status <> 'cancelled'", "north")):
         answering.sql.view(VIEW, ORDERS, {"net_revenue": "SUM(net_revenue)"}, f"source: {ORDERS}\nfilter: {own}\nmeasures:\n  - {{name: net_revenue, expr: SUM(net_revenue)}}\n")
         r = route(north)
-        assert "filters" in r.unknown and r.filters.get("region") == region, f"the view itself is limited: {own}"
+        assert "filters" in r.on_base.unknown and r.filters.get("region") == region, f"the view itself is limited: {own}"
+        # Asked for the north of a view that holds only the south: a contradiction. A limit that is only unread is the view's own business.
+        assert ("filters" in r.unknown) == (region is None) and set(r.already.values()) == ({"south"} if region is None else {None})
 
 
 def test_what_one_reader_does_to_a_reply_no_other_sees(answering, adapter):  # noqa: F811

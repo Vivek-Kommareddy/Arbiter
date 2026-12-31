@@ -342,6 +342,7 @@ class View:
     words: set = field(default_factory=set)             # every word in it: a column not here cannot touch a figure
     columns: dict = field(default_factory=dict)         # dimension -> the column of `source` it is, or None when it is anything else
     foreign: bool = False                               # a measure or the filter reads a joined table
+    already: dict = field(default_factory=dict)         # what its filter keeps, by the names a statement on the view uses: name -> value, or None when that was not read
 
 
 def call(expr) -> tuple | None:
@@ -384,10 +385,13 @@ def view(text: str | None) -> View | None:
             v.measures[m["name"]] = call(m.get("expr"))
             v.foreign = v.foreign or foreign(m.get("expr"))
     v.foreign = v.foreign or foreign(doc.get("filter"))
+    uses: dict[str, set] = {}
     for d in doc.get("dimensions") or []:
         if isinstance(d, dict) and is_column(d.get("name")):
             m = re.fullmatch(r"(?:source\.)?`?([A-Za-z_]\w*)`?", str(d.get("expr") or "").strip())
             v.columns[d["name"].lower()] = m.group(1) if m else None
+            uses[d["name"].lower()] = {m.group(1).lower()} if m else _names(d.get("expr"))
+    v.already = _already(doc.get("filter"), v.filters, v.columns, uses)
     for j in doc.get("joins") or []:
         using = j.get("using") if isinstance(j, dict) else None
         if not (isinstance(j, dict) and is_table(j.get("source")) and isinstance(using, list) and using and all(is_column(c) for c in using)):
@@ -397,6 +401,19 @@ def view(text: str | None) -> View | None:
         if isinstance(j.get("rely"), dict) and j["rely"].get("at_most_one_match") is True:
             v.unique_keys[j["source"]] = list(using)
     return v
+
+
+def _names(expr) -> set:
+    """Every word of an expression that may be a column: what is between quotes is not."""
+    return set(re.findall(r"\w+", re.sub(r"'[^']*'", " ", str(expr or "").lower()))) - {"source"}
+
+
+def _already(text, own: dict | None, columns: dict, uses: dict[str, set]) -> dict:
+    """What a view's filter keeps, by each name it can be said again under on the view: the dimension that is the filtered
+    column, whatever it is called there, and the column itself when no dimension has its name."""
+    keeps = {k.lower(): v for k, v in own.items()} if own is not None else dict.fromkeys(_names(text))
+    out = {name: keeps[columns[name].lower()] if columns[name] else None for name, of in uses.items() if of & set(keeps)}
+    return {**{k: v for k, v in keeps.items() if k not in columns}, **out}
 
 
 # ---- an ontology reply ---------------------------------------------------------------------------
@@ -458,7 +475,7 @@ def route(slots: Slots, window: Interval | None, named: list[dict], shape: View 
     them disagree, or one says something that cannot be read, the field is unknown; nothing is preferred by guess.
 
     `filters` are the conditions a statement on `source` has to carry. What a metric view applies by itself is not among
-    them: it is in `on_base`, where a statement on the table underneath has to carry it."""
+    them: it is in `already`, and in `on_base`, where a statement on the table underneath has to carry it."""
     m = slots.metric
     default = named[0] if len(named) == 1 else next((d for d in named if d["is_default"]), None) if sum(d["is_default"] for d in named) == 1 else None
     if m is None and default is None:
@@ -472,19 +489,18 @@ def route(slots: Slots, window: Interval | None, named: list[dict], shape: View 
     r = CertifiedRoute(agree(m and m.source, d.get("source")), agree(m and m.measure, d.get("measure")), agree(m and m.aggregate, d.get("aggregate")), window,
                        agent=agree(m and m.agent, d.get("agent")), unique_keys=dict(d.get("unique_keys") or {}))
     r.provenance = "+".join(p for p, on in (("configured", m), ("ontology", default), ("metric_view", shape)) if on)
-    known, clash = d.get("filters") is not None or shape is not None, set()
+    known, clash = d.get("filters") is not None or shape is not None, set()         # the view adds its own whether or not this can read them
+    r.already = dict(shape.already) if shape else {}
     r.segment = slots.segment[1] if slots.segment else None
-    for part in (d.get("filters"), dict([slots.segment]) if slots.segment else None, shape and shape.filters):
+    for part in (d.get("filters"), dict([slots.segment]) if slots.segment else None):
         for k, v in ((k.lower(), v) for k, v in (part or {}).items()):
             clash |= {k} if r.filters.setdefault(k, v) != v else set()
-    r.filters = {k: v for k, v in r.filters.items() if k not in clash}
+    clash |= {k for k, v in r.filters.items() if r.already.get(k) not in (None, v)}
+    r.filters = {k: v for k, v in r.filters.items() if k not in clash and (r.already.get(k) != v or slots.segment and k == slots.segment[0].lower())}
     joins_known = False
     if shape:
-        known = known and shape.filters is not None
         r.joins, joins_known = list(shape.joins or []), shape.joins is not None
         r.unique_keys = {**shape.unique_keys, **r.unique_keys}
-        own = {k.lower(): v for k, v in (shape.filters or {}).items()}
-        r.filters = {k: v for k, v in r.filters.items() if own.get(k) != v or slots.segment and k == slots.segment[0].lower()}
     r.time_column = agree(m and m.time, d.get("time_column"))
     for t in (r.source, shape and shape.source, *(j["table"] for j in r.joins)):
         if t and (keys := (listed or {}).get(t.lower())) and keys.keys:
