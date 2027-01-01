@@ -19,7 +19,7 @@ export function Beliefs() {
     <div className="page">{head}
       <Banner icon="lock">{d.note} Groups of fewer than {d.floor} people are not shown{d.rounded_down_to ? `, and every count is rounded down to a multiple of ${d.rounded_down_to}` : ""}.</Banner>
       <Glass label="Belief gaps"><Head title="Where people expect another figure than the certified one">A stronger colour means more cases. A person reads every such verdict before an explanation is sent.</Head>
-        {d.cells.length ? <HeatGrid rows={d.teams.map(words)} cols={d.topics.map(words)} cell={cell} rowLabel="Team" colLabel="topic" none={`Under ${d.floor}`} /> : <Empty icon="belief">No gap is recorded for a group large enough to be shown.</Empty>}</Glass>
+        {d.cells.length ? <HeatGrid rows={d.teams.map(words)} cols={d.topics.map(words)} cell={cell} rowLabel="Team" colLabel="topic" none={d.floor ? `Under ${d.floor}` : "Not shown"} /> : <Empty icon="belief">No gap is recorded for a group large enough to be shown.</Empty>}</Glass>
     </div>
   );
 }
