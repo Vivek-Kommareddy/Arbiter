@@ -179,12 +179,12 @@ def changes(since: str, root: Path = ROOT) -> dict[str, set[int]]:
     return out
 
 
-def began(root: Path = ROOT) -> str:
+def began(root: Path = ROOT) -> str | None:
     """The branch a change is measured against when nobody names one. A fresh clone of another branch has `main` only as its remote's."""
     for name in ("main", "origin/main", "origin/HEAD"):
         if subprocess.run(["git", "rev-parse", "--verify", "-q", name + "^{commit}"], cwd=root, capture_output=True).returncode == 0:
             return name
-    return "main"
+    return None
 
 
 def chosen(rec: Record, changed: dict[str, set[int]], seconds: float, root: Path = ROOT) -> dict:
@@ -315,7 +315,7 @@ def main(argv=None) -> int:
     o = a.parse_args(argv)
     rec, start = Record.load() if MAP.exists() else Record({"tests": [], "shared": [], "files": {}, "sets": []}), time.time()
     if o.what == "gate":
-        o.since = o.since or began()
+        o.since = o.since or began() or a.error("this repository has no branch `main`, here or at its remote: say what the change is measured against with --since <branch or commit>")
         try:
             changed = changes(o.since)
         except subprocess.CalledProcessError as e:

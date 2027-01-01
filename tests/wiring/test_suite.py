@@ -188,6 +188,8 @@ def test_without_a_name_the_change_is_measured_against_main_or_the_remotes(repo,
     assert suite.began(tmp_path / "clone") == "origin/main"
     git(tmp_path / "clone", "update-ref", "-d", "refs/remotes/origin/main")
     assert suite.began(tmp_path / "clone") == "origin/HEAD"
+    git(where, "branch", "-q", "-D", "main")
+    assert suite.began(where) is None
 
 
 @pytest.mark.parametrize("size,groups", [(100, 1), (10, 3), (1, 9)])
