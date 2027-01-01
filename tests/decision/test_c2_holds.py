@@ -58,6 +58,7 @@ THIRD = ("check_conflict", {"between": "second_route", "gap": 0.1}, 0.88)
 FIXED = ("minimal_repair", {"clause": "window", "matches": True, "alternatives": 1}, 0.9)
 HIDES = ("visibility_scoped", {"asset": T, "affects_measure": "unknown"}, 0.9)
 DUAL = ("dual_definition", {"definitions": 2}, 0.9)
+V2 = engine.load_rules(path=engine.RULES_PATH.with_name("challenger.yaml"))
 
 
 def off(answer, verified):
@@ -408,13 +409,44 @@ def test_a_case_that_a_ruling_covers_is_not_held_for_what_people_have_judged_alr
 def test_an_answer_on_the_other_definition_may_be_the_wrong_column_or_a_team_that_means_it():
     """The second policy lets the figure of the other definition decide. With the asked one checked and another column proven, only people who rate apart show a disagreement."""
     board = [WRONG, diff("measure"), TABLE, part("measure", expected="net", found="gross"), DUAL, *OTHER]
-    v2 = engine.load_rules(path=engine.RULES_PATH.with_name("challenger.yaml"))
+    v2 = V2
     v, why = look(*board, rules=v2)
     assert v["verdict"] == "org_disagrees" and why == {"answer_matches_other_definition"}
     assert look(*board, SPLIT, rules=v2)[1] == set()
     unchecked = [("answer_unverifiable", {"reason": "route_failed"}, 0.9), *board[1:]]
     assert "answer_matches_other_definition" not in look(*unchecked, rules=v2)[1], "nobody showed the figure to be wrong"
     assert "answer_matches_other_definition" not in look(WRONG, diff("none"), TABLE, DUAL, *OTHER, rules=v2)[1], "no other column in the statement"
+
+
+@pytest.mark.parametrize("figure, more, held", [
+    (80.0, [], False),
+    (80.5, [], True),                                                                       # near it, not it
+    (80.0, [part("window")], True),                                                         # and another period as well
+    (80.0, [unread("filter", expected="region", found="region")], True),
+    (80.0, [cause("wrong_metric_definition", "metric_match")], True),                       # another metric gives the figure too
+], ids=["to the digit", "near", "another period", "a filter nobody could read", "another metric"])
+def test_an_answer_that_is_the_other_definitions_figure_and_differs_in_nothing_else_is_settled(figure, more, held):
+    other = [(c, {**v, "value": figure if v["matches"] else 100.0}, k) for c, v, k in OTHER]
+    v, why = look(WRONG, diff("measure"), TABLE, part("measure", expected="net", found="gross"), DUAL, *other, *more, rules=V2)
+    assert v["verdict"] != "org_disagrees" or bool(why) == held
+    assert held or v["verdict"] == "org_disagrees"
+
+
+THOUSANDS = ("unit_or_scale_mismatch", {"factor": 1000, "stated": "missing"}, 0.9)
+SAME = [diff(), TABLE, part("measure", "same", "net", "net"), part("filter", "same", "region", "region")]
+
+
+@pytest.mark.parametrize("text, board, settled", [
+    ("Net sales were 4,812.", SAME, True),
+    ("In thousands of dollars:\n\n| Net sales |\n|---|\n| 4,812 |", SAME, False),          # it may have said so, out of our reach
+    ("Net sales were 4,812.", [diff("window"), TABLE, part("window")], False),
+    ("Net sales were 4,812.", [*SAME, unread("window", expected_start="2025-07-01")], False),
+    ("Net sales were 4,812.", [diff("none", "partial"), *SAME[1:]], False),
+], ids=["the statement is as certified", "the text speaks of thousands", "another period", "a period nobody could place", "read in part"])
+def test_a_figure_without_its_thousands_is_settled_where_the_statement_gives_the_right_one(text, board, settled):
+    v, why = look(THOUSANDS, *board, rules=V2, approved=SUB_CAUSES, turn={"answer": text}, metric="net sales")
+    assert (v["sub_cause"] == "presentation_error" and not why) == settled
+    assert settled or why or v["verdict"] == "unresolved"
 
 
 def test_the_belief_asks_for_a_person_over_another_cause_it_holds_likely_or_an_open_alternative():

@@ -76,3 +76,14 @@ def test_a_prior_goes_from_the_design_table_to_the_workspace_to_the_area():
     assert alone["data_wrong"] == pytest.approx((reasoning.PRIOR["data_wrong"] * 20 + 10) / 30), "an area's own cases count once, not again through the workspace"
     for counts in itertools.product(({}, {"data_wrong": 3}), ({}, {"data_wrong": 2})):
         assert sum(prior(**{"*": counts[0], "finance": counts[1]}).values()) == pytest.approx(1)
+
+
+def test_the_repair_of_a_figure_that_is_another_definitions_own_says_nothing_more_whichever_came_first():
+    board = [f("verifier", "answer_incorrect"), *LOOKED, f("forensic", "sql_diff", kind="measure", quality="exact")]
+    repair = f("repairer", "minimal_repair", clause="measure", matches=True, alternatives=1)
+    other = [f("reconciler", "definition_match", definition="b", matches=True, is_default=False), f("reconciler", "definition_match", definition="a", matches=False, is_default=True)]
+    late = reasoning.Belief().update(reasoning.observe([*board, repair], {"status": "ok"}))
+    assert late.ranked()[0][0] == "ai_wrong:wrong_metric_definition"
+    late.update(reasoning.observe([*board, repair, *other], {"status": "ok"}))
+    assert late.p == pytest.approx(believe(*board, repair, *other).p) and late.seen["repair"] == "untested"
+    assert late.p["ai_wrong:wrong_metric_definition"] < believe(*board, repair).p["ai_wrong:wrong_metric_definition"]

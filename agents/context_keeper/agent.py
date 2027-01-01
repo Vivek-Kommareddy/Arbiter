@@ -42,9 +42,10 @@ class ContextKeeper(Agent):
             return [Finding(self.name, "skipped", {"reason": "not_applicable"})] if asked.changed else out
         value = shape.values[0][0]
         followed = asked.changed or asked.turns_used > 1
-        if self._dropped(ctx, asked, earlier, value, followed) is None:
+        period = self._window(ctx, asked, earlier, value, ev) if followed else []
+        if period is None or self._dropped(ctx, asked, earlier, value, followed) is None:
             return [Finding(self.name, "skipped", {"reason": "not_applicable"})]        # gone, and nobody can see whether it was there before
-        return out + self._segment(ctx, asked, earlier, value, followed, ev) + (self._window(ctx, asked, earlier, value, ev) if followed else [])
+        return out + self._segment(ctx, asked, earlier, value, followed, ev) + period
 
     @staticmethod
     def _request(ctx: Ctx, asked: Asked) -> dict:
@@ -60,8 +61,8 @@ class ContextKeeper(Agent):
         if not ctx.cfg.get("features.sql_parser", True):
             return None
         shape = sqlshape.read(turn.get("sql"), turn.get("time"), ctx.cfg.get("calendar.timezone", "UTC"), ctx.cfg.get("calendar.fiscal_year_start_month", 1))
-        if shape.quality != "exact" or len(shape.values) != 1 or len(shape.values[0]) != 1:
-            return None
+        if shape.quality != "exact" or len(shape.values) != 1 or any((x.period, x.filters) != (shape.values[0][0].period, shape.values[0][0].filters) for x in shape.values[0][1:]):
+            return None                 # a rate can be read in two ways, over the same rows
         v = shape.values[0][0]
         return None if v.mixed or v.loose or "filter" in v.unknown or any(f.op in OPAQUE for f in v.filters) else shape
 
@@ -118,9 +119,10 @@ class ContextKeeper(Agent):
         return None if route is None or {"filters", "segment"} & set(route.unknown) else {sqldiff._name(c) for c in route.filters}
 
     # -- the period --------------------------------------------------------------------------
-    def _window(self, ctx: Ctx, asked: Asked, earlier: list[dict], value, ev: list) -> list[Finding]:
+    def _window(self, ctx: Ctx, asked: Asked, earlier: list[dict], value, ev: list) -> list[Finding] | None:
         """The period of a follow-up: the one the turn before had, or none at all where the conversation had set one. Any other wrong period
-        was not carried over from anywhere, and is Forensic's to report. So is a missing one that this very turn had named."""
+        was not carried over from anywhere, and is Forensic's to report. So is a missing one that this very turn had named. None: a period that
+        tools fall back on, where a year was spoken of: it may have been lost or misread."""
         if not (asked.window_start and asked.window_end) or len(value.period) != 1 or "window" in value.unknown:
             return []
         want, got = (asked.window_start, asked.window_end), value.period[0]
@@ -132,17 +134,16 @@ class ContextKeeper(Agent):
         before = self._read(ctx, earlier[-1])
         if before is not None and before.values[0][0].period == value.period:
             return [Finding(self.name, "context_overcarried", {"slot": "window"}, ev, 0.85)]
-        if self._stock(ctx, w, asked):
-            return [Finding(self.name, "context_lost", {"slot": "window"}, ev, 0.7)]
-        return []
+        stock = self._stock(ctx, w)
+        if stock and (stock != "ytd" or re.search(r"\byear\b|\bytd\b|\bannual", str(ctx.turn.get("question") or ""), re.I) or "year" in str(asked.window or "") or asked.window == "ytd"):
+            return None
+        return [Finding(self.name, "context_lost", {"slot": "window"}, ev, 0.7)] if stock else []
 
     @staticmethod
-    def _stock(ctx: Ctx, w, asked: Asked) -> bool:
-        """The year so far, where neither this turn nor the one it follows spoke of a year: what a tool falls back on when it has lost the period."""
-        at = str(ctx.turn.get("time") or "")
-        ytd = periods.window("ytd", at, tz=ctx.cfg.get("calendar.timezone", "UTC"))
-        same = ytd and w.start == ytd.start and abs((w.end - ytd.end).days) <= 1
-        return bool(same and not re.search(r"\byear\b|\bytd\b|\bannual", str(ctx.turn.get("question") or ""), re.I) and "year" not in str(asked.window or "") and asked.window != "ytd")
+    def _stock(ctx: Ctx, w) -> str | None:
+        """What a tool falls back on when it has lost the period: the year so far, or the whole year before."""
+        at, tz = str(ctx.turn.get("time") or ""), ctx.cfg.get("calendar.timezone", "UTC")
+        return next((name for name in ("ytd", "last_year") if (y := periods.window(name, at, tz=tz)) and w.start == y.start and abs((w.end - y.end).days) <= 1), None)
 
 
 def _names(text: str | None, value: str) -> bool:

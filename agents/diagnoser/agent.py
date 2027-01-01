@@ -78,6 +78,8 @@ class _Work:
     def __init__(self, ctx: Ctx, ev: list, incorrect: dict, scaled: dict | None):
         self.ctx, self.ev, self.scaled = ctx, ev, scaled
         self.answer, self.verified = incorrect.get("answer_value"), incorrect.get("verified_value")
+        said = ctx.answer_value() if scaled and self.answer is None else None
+        self.meant = self.answer if said is None else said * (scaled.get("factor") or 1)         # the figure the statement gave, before it was put in thousands
         self.tol = ctx.cfg.threshold("judge_tolerance", 0.02)
         self.trail: list[Finding] = []
         self.causes: list[Cause] = []
@@ -95,9 +97,10 @@ class _Work:
     def findings(self) -> list[Finding]:
         ctx, extra = self.ctx, []
         asked_first = self._ambiguous()
-        if figures.settle(self.bench, self.answer, self.tol) and self.r.used["window"] == self.r.certified.get("window"):
+        if figures.settle(self.bench, self.meant, self.tol) and self.r.used["window"] == self.r.certified.get("window"):
             self.trail.append(trial("clause_repair", "refutes", "wrong_time_window", "window", self.ev))
-        figures.settle_share(self.bench, self.verified)
+        if figures.settle_share(self.bench, self.verified if self.verified is not None else self.meant):
+            self.trail.append(trial("clause_repair", "refutes", "wrong_metric_definition", "measure", self.ev))
         self._statement(asked_first)
         self._context()
         extra += self._again()
@@ -202,6 +205,9 @@ class _Work:
         for c in differ:
             if rebuilt is not None:
                 self.trail.append(trial("clause_repair", "inconclusive" if effect[c] is None else "supports" if c in moved else "refutes", CAUSE[c], c, self.ev, value=bench.value(bench.mix([x for x in changed if x != c])), compared_with=target))
+        if rebuilt is not None and not vague and figures.exact(rebuilt, self.answer):      # the very answer, with this part as certified or left out: so it is as certified, or moves nothing
+            for c in dict.fromkeys(p.part for p in r.parts if p.outcome == "cannot_tell" and p.part not in parts and r.taken_as_certified(p.part)):
+                self.trail.append(trial("clause_repair", "refutes", CAUSE.get(c, "wrong_join_grain" if c == "grain" else ""), c, self.ev, value=rebuilt, compared_with=self.answer))
         self._name(moved, parts, "agent" in other, asked_first)
         self._no_page(asked_first, changed)
         if {"measure", "aggregate"} <= set(moved) and not asked_first:

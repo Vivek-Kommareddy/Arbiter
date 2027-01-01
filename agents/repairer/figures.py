@@ -37,6 +37,15 @@ class Share:
     times: float
 
 
+@dataclass(frozen=True)
+class Not:
+    """A condition turned round: every row but those with one of these values."""
+    values: tuple
+
+    def __str__(self) -> str:
+        return "not " + ", ".join(sorted(map(str, self.values)))
+
+
 @dataclass
 class Reading:
     route: CertifiedRoute | None = None
@@ -62,6 +71,11 @@ class Reading:
         figure of another table can be asked for here."""
         told = isinstance(self.used.get("measure"), Share) and "measure" in self.differ()      # the same column and another value of it: only the figures say so
         return [c for c in CLAUSES if c != "source" and (self._otherwise(self.used.get(c), self.certified.get(c)) or c == "measure" and told)]
+
+    def taken_as_certified(self, part: str) -> bool:
+        """Was this part of the statement put into the query the certified way, or left out of it? A rate that may count another value was not."""
+        a, b = self.used.get(part), self.certified.get(part)
+        return part not in self.used or None not in (a, b) and not isinstance(a, Share) and not self._otherwise(a, b)
 
     def counted(self) -> bool:
         """The statement counts rows. It names no column, so it cannot be said to have added up the wrong one."""
@@ -242,9 +256,9 @@ def _used(v: sqlshape.Value, r: CertifiedRoute, same: set) -> dict:
     if v.unknown.get("aggregate") == "several_aggregates":      # a rate: nothing said it is another one than the certified
         out["measure"], out["aggregate"] = ours["measure"], ours["aggregate"]
     out["window"] = held[0] if len(held := windows(v)) == 1 else None
-    plain = [f for f in v.filters if f.op == "in" and f.column and f.values]
+    plain = [f for f in v.filters if f.op in ("in", "not in") and f.column and f.values]
     out["filter"] = None if "filter" in v.unknown and v.unknown["filter"] != "several_aggregates" or v.mixed or len(plain) != len(v.filters) or len({f.column.lower() for f in plain}) != len(plain) else \
-        {f.column: next(iter(f.values)) if len(f.values) == 1 else sorted(f.values, key=str) for f in plain}
+        {f.column: Not(tuple(sorted(f.values, key=str))) if f.op == "not in" else next(iter(f.values)) if len(f.values) == 1 else sorted(f.values, key=str) for f in plain}
     fans = [(r2, t) for r2, t in v.refs.items() if r2 != v.owner and t and not sqldiff._stated(t, r)]
     out["join"] = {} if not fans else _fan(v, *fans[0]) if len(fans) == 1 and "join" not in v.unknown else None
     if v.rows or "rows" in v.unknown:       # a limit, a sample, a HAVING: the closed form has no such thing
@@ -298,7 +312,7 @@ class Bench:
 
     def spec(self, clauses: dict) -> RecomputeSpec | None:
         c, source = clauses, self.r.certified.get("source")
-        if c.get("rows", 0) is None or isinstance(c.get("measure"), Share) or any(c.get(k) is None for k in CLAUSES) or self.r.route and not sqldiff._table(c["source"], source):
+        if c.get("rows", 0) is None or isinstance(c.get("measure"), Share) or any(isinstance(x, Not) for x in (c.get("filter") or {}).values()) or any(c.get(k) is None for k in CLAUSES) or self.r.route and not sqldiff._table(c["source"], source):
             return None
         return RecomputeSpec(source or c["source"], c["measure"], c["aggregate"], c["window"], dict(c["filter"]), dict(c["join"]) or None)
 
@@ -310,6 +324,8 @@ class Bench:
         """The figure of this mix, now or on the table as it stood at a time. None: not in the closed form, refused, or out of budget."""
         if isinstance(clauses.get("measure"), Share):
             return self._share(clauses, version_at)
+        if any(isinstance(x, Not) for x in (clauses.get("filter") or {}).values()):
+            return self._without(clauses, version_at)
         spec = self.spec(clauses)
         if spec is None:
             self.why = "malformed"
@@ -336,6 +352,22 @@ class Bench:
         every = self.value(rows, version_at)
         some = self.value({**rows, "filter": {**held, s.column: s.values[0] if len(s.values) == 1 else list(s.values)}}, version_at) if every else None
         return None if some is None else round(s.times * some / every, 6)
+
+    def _without(self, clauses: dict, version_at: str | None) -> float | None:
+        """A condition turned round is no query of the closed form. All rows less those it leaves out are two of them, for what can
+        be taken away. Rows that hold nothing in that column are counted in: where there are any, the figure is not the statement's."""
+        if clauses.get("aggregate") == "avg":
+            total, rows = (self.value({**clauses, "aggregate": a}, version_at) for a in ("sum", "count"))
+            return total / rows if total is not None and rows else None
+        if clauses.get("aggregate") not in ("sum", "count"):
+            self.why = "malformed"
+            return None
+        held = clauses["filter"]
+        column, out = next((c, x) for c, x in held.items() if isinstance(x, Not))
+        rest = {c: x for c, x in held.items() if c != column}
+        every = self.value({**clauses, "filter": rest}, version_at)
+        some = self.value({**clauses, "filter": {**rest, column: out.values[0] if len(out.values) == 1 else list(out.values)}}, version_at) if every is not None else None
+        return None if some is None else every - some
 
     def empty(self, clauses: dict, version_at: str | None = None) -> bool | None:
         """Is there no row at all for this mix? Rows are counted where the figure itself is a rate, or has no closed form. None: not known."""

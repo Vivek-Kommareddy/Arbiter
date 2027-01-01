@@ -224,6 +224,8 @@ def observe(findings: list[dict], turn: dict | None = None) -> dict[str, str]:
         o["repair"] = "supports:" + repairs.pop()
     elif "no_single_repair" in by and not repairs:
         o["repair"] = "none_match"
+    if o.get("definition") == "other" and o.get("repair") in ("supports:measure", "supports:aggregate"):
+        o["repair"] = "untested"      # the answer is another certified definition's figure: that putting the measure back gives the default one is the same fact again
     if val("stated_expectation").get("direction") in ("higher", "lower", "different"):
         o["expectation"] = "stated"
     elif "reader" in agents:

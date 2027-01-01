@@ -206,6 +206,29 @@ def test_a_statement_can_be_rebuilt_as_a_closed_query_that_gives_its_own_figure(
     assert bench.value(bench.mix()) == RIGHT and bench.value(bench.mix(r.changed())) == told
 
 
+TURNED = WHERE.replace("o.region = 'north'", "NOT (o.region = 'north')")
+
+
+@pytest.mark.parametrize("how", ["SUM(o.net)", "COUNT(*)", "AVG(o.net)", "COUNT(DISTINCT o.buyer_id)"])
+def test_a_condition_turned_round_is_all_rows_less_those_it_leaves_out(store, cfg, how):
+    """Two closed queries make it, for what can be taken away. Accounts counted once each cannot."""
+    col, agg = {"SUM(o.net)": ("net", "sum"), "COUNT(*)": ("*", "count"), "AVG(o.net)": ("net", "avg")}.get(how, ("buyer_id", "count_distinct"))
+    told = total([r for r in rows() if r["region"] != "north"], spec(measure=col, aggregate=agg, filters={"status": "paid"}))
+    ctx = scene(store, cfg, f"SELECT {how} AS v FROM {T} AS o WHERE {TURNED}", told)
+    r = figures.read(ctx)
+    got = figures.Bench(ctx, r, 1.0).value(r.used)
+    assert "filter" in r.changed() and (got is None if agg == "count_distinct" else got == pytest.approx(told, abs=1e-3))
+
+
+def test_rows_with_nothing_in_the_column_are_never_taken_for_rows_the_statement_kept(store, cfg):
+    """NOT (region = 'north') drops a row with no region, and all rows less the northern ones does not. The figure is then not the answer, and proves nothing."""
+    data = [{**r, "region": None} if r["order_id"] % 10 == 1 else r for r in rows()]
+    told = total([r for r in data if r["region"] not in ("north", None)], spec(filters={"status": "paid"}))
+    ctx = scene(store, cfg, f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {TURNED}", told, versions={T: [(AT, "data_load", data)]})
+    r = figures.read(ctx)
+    assert not figures.same(figures.Bench(ctx, r, 1.0).value(r.used), told, 0.02)
+
+
 PAID = CertifiedRoute(T, "status", "rate", JULY, {"region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
 SHARE = f"SELECT 100.0 * SUM(CASE WHEN o.status = '{{}}' THEN 1 ELSE 0 END) / COUNT(*) AS v FROM {T} AS o WHERE {WHERE.replace(" AND o.status = 'paid'", '')}"
 

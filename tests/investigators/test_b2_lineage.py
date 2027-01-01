@@ -316,6 +316,14 @@ def test_a_late_correction_is_looked_for_only_where_two_versions_can_tell(store,
     assert [s["material"] for s in values(found, "source_unhealthy")] == ["unknown"]
 
 
+def test_days_that_are_missing_and_nobody_asked_for_are_no_fault_of_the_table(store, cfg):
+    """Loads stopped after the month that was asked for. The statement reads on to today and finds nothing there: the wrong period is the cause, and the month itself is whole."""
+    sql = f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE}".replace("DATE '2025-08-01'", "DATE '2025-08-13'")
+    at = {"health": {T: Health(True, False, 74.0)}, "versions": loads(*((h, "data_load", without_last(h // 24)) for h in (74, 98, 122)))}
+    found = ran(Lineage(), scene(store, cfg, sql, 5.0, [right()], **at))
+    assert not values(found, "source_unhealthy") and values(found, "source_healthy")
+
+
 def _until(day):
     return CertifiedRoute(T, "net", "sum", Interval(day - timedelta(days=31), day), {"status": "paid", "region": "north"}, "north", None, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
 

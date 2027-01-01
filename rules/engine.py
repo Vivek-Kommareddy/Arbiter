@@ -17,6 +17,7 @@ from board.findings import CLAIMS
 from board.schema import SUB_CAUSES, VERDICTS
 from core.log import setting
 from core.reasoning import SQL_KINDS, other_definition, standing
+from core.util import same_number
 
 RULES_PATH = Path(__file__).with_name("rules.yaml")
 # The part of a statement that departs from the certified route -> the cause it shows. Groups and dropped rows have no cause of their own.
@@ -28,7 +29,7 @@ GUESSES = {"window_match": "coincidence", "metric_match": "coincidence", "deep_d
 ROW_COUNT = ("all_rows", "row_count")
 # Every name a rule may ask for: the claims, and what `board` derives from them.
 DERIVED = ("sql_diff.found", "context_cause.status", "context_cause.elimination", "context_cause.coincidence", "rating_split.team_lines", "source_unhealthy.material",
-           "source_unhealthy.suspect", "source_unhealthy.untested", "context_cause.unchecked", "visibility_scoped.affects", "visibility_scoped.limits", "visibility_scoped.open", "unit_or_scale_mismatch.wrong", "definition_match.other")
+           "source_unhealthy.suspect", "source_unhealthy.untested", "context_cause.unchecked", "visibility_scoped.affects", "visibility_scoped.limits", "visibility_scoped.open", "unit_or_scale_mismatch.wrong", "unit_or_scale_mismatch.shown", "definition_match.other")
 EVIDENCE = frozenset(CLAIMS) | set(DERIVED)
 SHAPE = {"version", "order", "rules", "review_if", "confidence", "always_review"}
 RULE_SHAPE = {"verdict", "sub_cause", "needs", "needs_any", "not"}
@@ -122,7 +123,7 @@ def board(findings: list[dict]) -> Board:
     exp = b.get("stated_expectation")
     if exp and exp.get("direction") in (None, "none"):
         b.pop("stated_expectation")
-    # What rule set 2027.01-3 asks for (rules/challenger.yaml). The live rules use none of these.
+    # What rule set 2027.01-4 asks for (rules/challenger.yaml). The live rules use none of these.
     for basis in ("elimination", "coincidence"):
         if cause and basis_of(cause, b) == basis:
             b["context_cause." + basis] = cause
@@ -135,6 +136,7 @@ def board(findings: list[dict]) -> Board:
     b.some("visibility_scoped.open", "visibility_scoped", lambda v: v.get("affects_measure") == "yes" or v.get("affects_measure") != "no" and not reproduced(b))
     b.some("visibility_scoped.affects", "visibility_scoped", lambda v: v.get("affects_measure") != "no")
     b.some("unit_or_scale_mismatch.wrong", "unit_or_scale_mismatch", lambda v: v.get("stated") == "wrong")
+    b.some("unit_or_scale_mismatch.shown", "unit_or_scale_mismatch", lambda v: v.get("stated") == "wrong" or as_certified(b))
     if other_definition(b.lists.get("definition_match", [])):
         b.some("definition_match.other", "definition_match", lambda v: v.get("matches"))
     return b
@@ -186,8 +188,17 @@ def doubts(b: Board) -> dict[str, dict]:
 
 
 def undefined(b: Board) -> bool:
-    """Does the statement add up something the route has no word for?"""
+    """Does the statement add up something the route has no word for? Not when the same measure, with all else as certified, gives the checked
+    figure to the digit: then it is the certified one, and only its page is missing."""
+    if any(t.get("name") == "clause_repair" and t.get("points_to") == "missing_knowledge" and t.get("outcome") == "refutes" and same_number(t.get("value"), t.get("compared_with"), 0.001) for t in b.lists.get("experiment", [])):
+        return False
     return any(p["part"] == "measure" and p.get("outcome") == "cannot_tell" and not p.get("expected") for p in b.lists.get("sql_part", []))
+
+
+def as_certified(b: Board) -> bool:
+    """Was the whole statement read, and does it do in every part what the certified route does? Its figure is then the certified one,
+    whatever the answer made of it."""
+    return read_whole(b) and bool(b.lists.get("sql_part")) and not departures(b) and not doubts(b) and not undefined(b)
 
 
 def check_confirmed(b: Board) -> bool:
@@ -198,6 +209,12 @@ def check_confirmed(b: Board) -> bool:
 def metric_matched(b: Board) -> bool:
     """Is the answer another metric's own figure, asked for by name?"""
     return any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in b.lists.get("experiment", []))
+
+
+def _one_metric(b: Board) -> bool:
+    """Did the Diagnoser find that what was added up, and how, is another metric's own way? It then names the metric alone."""
+    named = {c.get("sub_cause"): c for c in b.lists.get("context_cause", [])}
+    return named.get("wrong_metric_definition", {}).get("basis") == "experiment" and "wrong_aggregation" not in named and not any(c.get("observation") == "aggregate" for c in b.lists.get("no_context_cause", []))
 
 
 def shown_causes(b: Board) -> dict[str, dict]:
@@ -213,7 +230,7 @@ def shown_causes(b: Board) -> dict[str, dict]:
         out.pop("wrong_source", None)
     if "wrong_aggregation" in out and out.get("wrong_metric_definition", {}).get("found") in ROW_COUNT:
         out.pop("wrong_metric_definition")
-    elif {"wrong_aggregation", "wrong_metric_definition"} <= set(out) and metric_matched(b):
+    elif {"wrong_aggregation", "wrong_metric_definition"} <= set(out) and (metric_matched(b) or _one_metric(b)):
         out.pop("wrong_aggregation")
     for claim in ("context_lost", "context_overcarried"):
         for v in b.lists.get(claim, []):
@@ -271,8 +288,8 @@ def _causes(b: Board, right: bool) -> list[dict]:
         for sub, row in shown_causes(b).items():
             at = row.get("found") if sub in ("wrong_agent", "wrong_source") and row.get("found") != "other_value" else None
             add("ai_wrong:" + sub, at, "experiment", row["_confidence"])
-    if "unit_or_scale_mismatch.wrong" in b:
-        add("ai_wrong:presentation_error", None, "experiment", b["unit_or_scale_mismatch.wrong"]["_confidence"])
+    if "unit_or_scale_mismatch.shown" in b:
+        add("ai_wrong:presentation_error", None, "experiment", b["unit_or_scale_mismatch.shown"]["_confidence"])
     for v in b.lists.get("source_unhealthy", []):
         if v.get("material") == "yes":
             add("data_wrong", v.get("asset"), "experiment", v["_confidence"])

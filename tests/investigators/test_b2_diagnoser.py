@@ -11,7 +11,7 @@ from agents.diagnoser.agent import Diagnoser
 from board.findings import FindingError, Finding
 from core import util
 from core.platform import Asked, CertifiedRoute, Definition, QuestionContext, Unavailable, Variant
-from tests.investigators.test_b2_figures import AT, JULY, JUNE, LINES, OLD, OWN, QUESTION, RIGHT, STATEMENTS, T, WHERE, ran, rows, scene, spec, total, values, wrong
+from tests.investigators.test_b2_figures import AT, JULY, JUNE, LINES, OLD, OWN, PAID, QUESTION, RIGHT, SHARE, STATEMENTS, T, WHERE, ran, rows, scene, share, spec, total, values, wrong
 
 RUNS = 10_000 if os.environ.get("ARBITER_DEEP") else 1_000
 
@@ -146,6 +146,37 @@ def test_a_figure_in_another_unit_is_seen_as_one(store, cfg):
     for told, shown in ((RIGHT / 1000, ["unit"]), (RIGHT / 100, ["unit"]), (RIGHT / 900, ["none"]), (-RIGHT / 1000, ["none"])):
         _again(store)
         assert seen(ran(Diagnoser(), scene(store, cfg, None, told, [wrong(told)]))) == shown
+
+
+def _trials(found):
+    return {(v["subject"], v["outcome"]) for v in values(found, "experiment") if v["name"] == "clause_repair"}
+
+
+def test_a_figure_without_its_thousands_is_settled_by_the_figure_the_statement_gave(store, cfg):
+    """Dates with two readings are open until a figure tells them apart. The answer as it was written fits neither; put back into full
+    it does, and then nothing but the unit is wrong."""
+    sql = f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE}".replace("o.sold_on < DATE '2025-08-01'", "o.sold_on <= TIMESTAMP '2025-07-31 00:00:00'")
+    assert sql.count("TIMESTAMP") == 1
+    approve(store, *ALL)
+    off = ("verifier", "unit_or_scale_mismatch", {"factor": 1000.0, "stated": "missing"}, 0.9)
+    found = ran(Diagnoser(), scene(store, cfg, sql, round(RIGHT / 1000, 3), [off]))
+    assert causes(found) == {("presentation_error", "experiment")} and ("window", "refutes") in _trials(found)
+
+
+def test_a_part_that_could_not_be_read_is_settled_by_the_very_answer_and_by_no_other(store, cfg):
+    """The certified route looks something up in another table and the statement does not, beside another month. Without the lookup the
+    answer comes to the digit: it made no difference. A little off, it may have. A rate that may count another value is in the query as the statement has it, so the same figure says nothing about it."""
+    approve(store, *ALL)
+    june = total(rows(), spec(window=JUNE))
+    looks_up = CertifiedRoute(T, "net", "sum", JULY, {"status": "paid", "region": "north"}, "north", OWN, [{"table": "main.sales.people", "on": ["buyer_id"], "keys": ["buyer_id"], "kind": "many_to_one"}], {T: ["order_id"]}, time_column="sold_on")
+    for off, settled in ((1.0, True), (1.01, False)):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, STATEMENTS["the month before"][0], off * june, [wrong(off * june)], route=looks_up))
+        assert ("window", "supports") in _trials(found) and (("join", "refutes") in _trials(found)) is settled
+    _again(store)
+    sql = SHARE.format("refunded").replace("2025-07", "2025-06").replace("2025-08", "2025-07")
+    found = ran(Diagnoser(), scene(store, cfg, sql, share("refunded", JUNE), [wrong(share("refunded", JUNE), 50.0)], route=PAID))
+    assert ("measure", "refutes") not in _trials(found)
 
 
 def test_another_certified_definition_is_not_a_wrong_one(store, cfg):

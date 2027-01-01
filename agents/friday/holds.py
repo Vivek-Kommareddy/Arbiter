@@ -18,9 +18,10 @@ from rules import engine
 
 FAR = 100                   # two figures this many times apart
 SHARE = 0.05                # a part of the gap smaller than this is not a cause of its own
-# A cause that shows in another part than its own: the wrong agent reads its own table, an undefined metric is added up some other way.
+# A cause that shows in another part than its own: the wrong agent reads its own table, an undefined metric is added up some other way,
+# another definition of the metric adds up something else.
 ALSO_IN = {"wrong_agent": ("source",), "missing_knowledge": ("measure", "aggregate"), "should_have_asked": ("measure", "aggregate"), "wrong_metric_definition": ("aggregate",),
-           "wrong_aggregation": ("measure",), "lost_context": ("window", "filter", "measure")}
+           "wrong_aggregation": ("measure",), "lost_context": ("window", "filter", "measure"), "org_disagrees": ("measure", "aggregate")}
 CLEAR_RATINGS = 6           # a team split read from fewer ratings than this is not clear, unless its test says so
 
 
@@ -38,7 +39,7 @@ def _scale_slip(answer, verified) -> bool:
 
 def _compound(b, v: dict, approved) -> bool:
     """Is there, or could there be, a second cause that acting on this verdict would leave in place?"""
-    named = {v["sub_cause"], *(_names(c["cause"]) for c in v["contributing"])}
+    named = {v["verdict"], v["sub_cause"], *(_names(c["cause"]) for c in v["contributing"])}
     gap = {p["part"] for p in b.lists.get("gap_part", []) if p.get("part") in engine.PART_CAUSES and abs(p.get("share") or 0) >= SHARE}
     if v["verdict"] != "unresolved" and any(engine.PART_CAUSES[p] not in named and not any(p in ALSO_IN.get(n, ()) for n in named) for p in gap):
         return True      # a part of the gap that none of the named causes accounts for
@@ -101,6 +102,23 @@ def _unexplained(b, v: dict) -> bool:
     return not whole and any(p.get("part") == "unexplained" and abs(p.get("share") or 0) >= SHARE for p in b.lists.get("gap_part", []))
 
 
+def _by_unit(b, v: dict, text: str | None, metric: str | None) -> bool:
+    """Is the unit all that is wrong? The statement does what the certified route does, two routes agree on the figure, and the answer gives
+    it exactly so many times too small or too large. An answer that speaks of thousands somewhere, and was read without them, may have said it right."""
+    if v["sub_cause"] != "presentation_error" or not engine.as_certified(b) or not text:
+        return False
+    return answer.scales_named(text) == bool(answer.read(text, metric, b["unit_or_scale_mismatch"].get("unit")).scale)
+
+
+def _by_definition(b, v: dict) -> bool:
+    """Is it shown that the answer follows the other certified definition, and nothing else? The statement departs in what is added up alone,
+    the answer is that definition's figure to the digit, and no other metric is known to be made the same way."""
+    hits, wrong = [d for d in b.lists.get("definition_match", []) if d.get("matches")], b.get("answer_incorrect") or {}
+    return v["verdict"] == "org_disagrees" and len(hits) == 1 and not hits[0].get("is_default") and util.same_number(hits[0].get("value"), wrong.get("answer_value"), 0.001) is True \
+        and engine.read_whole(b) and set(engine.departures(b)) <= {"measure", "aggregate"} and not set(engine.doubts(b)) - {"measure", "aggregate"} \
+        and not any(c.get("sub_cause") for c in b.lists.get("context_cause", []))
+
+
 def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict | None = None, metric: str | None = None, turns_used: int = 1) -> list[str]:
     """Why a person should look at this verdict, from the evidence alone. `v` is what the engine decided, `approved` the
     sub-causes an admin accepted, `metric` the name of what was asked for, `turns_used` how many turns of the conversation the question rests on."""
@@ -123,7 +141,7 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
     # A checker and a certified route that differ: whatever the cause, nobody can say yet which of the two figures is the certified one, and a reply states it.
     if "check_conflict" in b or verdict == "ai_wrong" and wrong and _unsound(b) or wrong and follows or right and seen and engine.read_whole(b) or any(r.get("side") != "answer" for r in b.lists.get("does_not_reconcile", [])):
         hold.append("check_conflict")
-    if b.get("answer_unverifiable", {}).get("reason") in ("ambiguous_number", "scale") or "unit_or_scale_mismatch" in b \
+    if b.get("answer_unverifiable", {}).get("reason") in ("ambiguous_number", "scale") or "unit_or_scale_mismatch" in b and not _by_unit(b, v, (turn or {}).get("answer"), metric) \
             or _misread(turn or {}, metric, right or wrong) or wrong and "aggregate" not in seen and not (v["sub_cause"] in ("should_have_asked", "missing_knowledge") and engine.metric_matched(b)) and _scale_slip(wrong.get("answer_value"), wrong.get("verified_value")):
         hold.append("ambiguous_number")
     sick = b.lists.get("source_unhealthy", [])
@@ -141,7 +159,7 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
     if set(seen) & {"grain", "rows"} or dropped or verdict == "ai_wrong" and (
             "no_single_repair" in b or _unexplained(b, v) or any(c.get("observation") not in (None, "none") for c in b.lists.get("no_context_cause", []))):
         hold.append("unmodelled_evidence")
-    if follows_other and (verdict != "org_disagrees" or wrong and "measure" in seen and not split) or "dual_definition" in b and "measure" in seen and not b.lists.get("definition_match"):
+    if follows_other and (verdict != "org_disagrees" or wrong and "measure" in seen and not split and not _by_definition(b, v)) or "dual_definition" in b and "measure" in seen and not b.lists.get("definition_match"):
         hold.append("answer_matches_other_definition")
     if any(t.get("outcome") == "broke" for t in b.lists.get("sceptic_test", [])):
         hold.append("sceptic_broke_it")

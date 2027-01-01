@@ -105,7 +105,8 @@ def test_a_segment_that_two_turns_kept_apart_was_still_there():
 def test_the_year_so_far_is_no_slip_when_the_conversation_spoke_of_a_year():
     ytd = SQL.replace("2026-03-01", "2026-01-01").replace("2026-04-01", "2026-04-16") + WEST
     said = Asked("What was net revenue last year for West?", "net_revenue", "last_year", "2025-01-01", "2026-01-01", "West", "total", 2, True)
-    assert slips(follow(ytd, "And last year?", said)) == set()
+    found = follow(ytd, "And last year?", said)
+    assert slips(found) == set() and "resolved_request" not in found          # the words were misread, or the period was lost: a person looks
 
 
 @pytest.mark.parametrize("window, start, end", [("this_month", "2026-04-01", "2026-05-01"), ("this_quarter", "2026-04-01", "2026-07-01"), ("this_year", "2026-01-01", "2027-01-01")])

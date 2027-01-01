@@ -234,6 +234,12 @@ def _figures(text: str) -> list[_Figure]:
     return out
 
 
+def scales_named(text: str | None) -> int:
+    """How many times a text speaks of thousands, millions or the like, in any form this module knows of, read or not."""
+    return len(re.findall(rf"(?<![^\W\d_])(?:{_OPEN}|{_ABBREVIATED}|thousands?|millions?|billions?|trillions?|lakhs?|crores?|milliards?|milliarden|millionen|[kmbt])(?![^\W\d_])|(?<!\d)'?000'?s?\b|[×x*]\s?10\^?\d|\d\.?\d*e[+-]?\d|[十百千兆万萬亿億]",
+                          str(text or "").translate(_SPACES), re.I))
+
+
 def _dimension(after: str) -> bool:
     return bool(re.match(r"\s?(?:patients|claims|members|orders|customers|users|visits|fills|encounters|units|employees|accounts)\b", after, re.I))
 
