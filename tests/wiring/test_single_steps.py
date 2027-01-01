@@ -978,3 +978,57 @@ def test_the_patterns_are_made_again_without_a_withheld_case(store):
     for n, (sub, cases) in enumerate((("wrong_source", ["case_0", "case_1"]), ("wrong_source", ["case_0"]), ("wrong_filter", ["case_2"]))):
         store.insert("precedents", {"precedent_id": f"p{n}", "state": "active", "domain": "claims", "verdict": "ai_wrong", "sub_cause": sub, "pattern_key": f"k{n}", "cases": cases})
     assert gate.patterns([{"as": "counted at night"}]) == [{"domain": "claims", "verdict": "ai_wrong", "sub_cause": s, "signatures": [k], "cases": 1} for s, k in (("wrong_filter", "k2"), ("wrong_source", "k0"))]
+
+
+def test_a_draft_whose_text_changed_on_the_desk_is_never_passed_by_the_policy(make_world, monkeypatch):
+    w = make_world(investigate=True)
+    fix = w.store.select("fixes", {"state": "awaiting_approval", "type": "ontology_page"}, order="fix_id asc")[0]["fix_id"]
+    monkeypatch.setattr(approvals, "auto_checks", lambda *a: [{"ok": True, "detail": "fine"}] * 5)
+    monkeypatch.setattr(approvals, "_settle", lambda *a, **k: True)
+    mode = lambda: approvals.submit(w.store, w.cfg, w.platform, fix)["mode"]  # noqa: E731
+    assert mode() == "auto"
+    w.store.update("fixes", {"fix_id": fix}, {"draft": "Something else altogether."})
+    assert mode() == "manual", "its digest is that of another text"
+
+
+def test_the_period_asked_for_is_taken_from_the_question_first_and_the_route_last():
+    from datetime import date
+
+    from agents.base import Ctx
+    from core.platform import Interval
+    me = lambda start, end, named, route: types.SimpleNamespace(asked=lambda: Asked("q", window_start=start, window_end=end), dates=lambda w: named, context=lambda: types.SimpleNamespace(window=None), route=lambda: route)  # noqa: E731
+    march, april = Interval(date(2026, 3, 1), date(2026, 4, 1)), Interval(date(2026, 4, 1), date(2026, 5, 1))
+    by_route = types.SimpleNamespace(window=april)
+    assert Ctx.asked_period(me("2026-02-01", "2026-03-01", march, by_route)) == ("2026-02-01", "2026-03-01")
+    assert Ctx.asked_period(me("2026-02-01", None, march, by_route)) == ("2026-03-01", "2026-04-01")
+    assert Ctx.asked_period(me(None, None, None, by_route)) == ("2026-04-01", "2026-05-01") and Ctx.asked_period(me(None, None, None, None)) is None
+
+
+def test_a_case_that_came_back_names_the_fix_that_did_not_hold(make_world, monkeypatch):
+    from agents.friday import agent as friday
+    from core import pipeline
+    w = make_world(investigate=True)
+    case = w.store.select("cases", {"state": "review"}, order="case_id asc", limit=1)[0]["case_id"]
+    monkeypatch.setattr(friday, "supervise", lambda *a: {"known": None})
+    for n, (at, helped) in enumerate((("2026-12-01T00:00:00Z", False), ("2026-12-02T00:00:00Z", False), ("2026-12-03T00:00:00Z", True))):
+        w.store.insert("fixes", {"fix_id": f"z{n}", "case_id": case, "type": "ontology_page", "state": "confirmed", "handed_off_at": at, "watch_result": {"helped": helped}, "created_at": at})
+    for again in (0, 1):
+        w.store.update("cases", {"case_id": case}, {"state": "investigate", "reopened": again})
+        before = w.store.get("cases", case)
+        pipeline._investigate(w.store, w.cfg, w.platform, before)
+        now = w.store.get("cases", case)
+        assert (now["reopened_by_fix"], now["reopened_at"]) == (("z1", before["updated_at"]) if again else (None, None)) and now["state"] == "verdict"
+
+
+def test_the_change_feed_is_read_by_the_columns_an_admin_named(adapter, lake):
+    lake.create_source("feed", [{"tbl": "main.finance.orders", "at": f"2026-12-0{d}T00:00:00Z", "what": "schema"} for d in (1, 3, 2)])
+    p = adapter()
+    p.cfg = p.cfg.with_overrides({"sources": {"table_changes": {"location": "feed", "mapping": {"asset": "tbl", "time": "at", "change_type": "what"}}}})
+    assert [(r["asset"], r["time"][:10], r["change_type"]) for r in p.changes("2026-12-01T12:00:00Z")] == [("main.finance.orders", "2026-12-02", "schema"), ("main.finance.orders", "2026-12-03", "schema")]
+
+
+def test_what_ties_a_joined_table_to_the_figures_own_names_both_columns():
+    edge = lambda *cols: [((1, a, True), (2, b, True)) for a, b in cols]  # noqa: E731
+    v = lambda edges, optional=(): types.SimpleNamespace(edges=edges, owner=1, optional=optional)  # noqa: E731
+    assert figures._fan(v(edge(("order_id", "id"), ("line", "no"))), 2, "t") == {"table": "t", "on": {"order_id": "id", "line": "no"}, "kind": "inner"}
+    assert figures._fan(v(edge(("order_id", "id")), {2}), 2, "t")["kind"] == "left" and figures._fan(v([((1, "a", True), (2, "b", False))]), 2, "t") is None and figures._fan(v([]), 2, "t") is None
