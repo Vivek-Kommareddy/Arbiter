@@ -42,6 +42,10 @@ READ = [   # (answer, question, metric, unit, segment, figure or None when it ca
     ("It came to 3,082. The job finished in 12.", "What was net revenue?", "net_revenue", None, None, None),                      # twelve of what?
     ("3,082. The scan covered 1,204 rows.", "How many orders?", "orders", None, None, 3082),
     ("I could not find that.", "What was net revenue?", "net_revenue", "usd", None, None),
+    ("Net revenue was $7.5\nmillion", "What was net revenue?", "net_revenue", "usd", None, 7.5e6),
+    ("Net revenue was 5.2 x 10^6.", "What was net revenue?", "net_revenue", "usd", None, 5.2e6),
+    ("Net revenue was $4,812. Unit: 1,000 USD.", "What was net revenue?", "net_revenue", "usd", None, None),
+    ("Net revenue was $4,812 (amounts divided by 1,000).", "What was net revenue?", "net_revenue", "usd", None, None),
 ]
 
 

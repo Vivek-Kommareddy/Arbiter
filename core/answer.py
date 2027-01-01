@@ -73,7 +73,7 @@ _APART = [(re.compile(p, re.I), to) for p, to in (
     (rf"(?<=\d)\s?({_CUR_AFTER})\s({_NAMED_SCALE})\b(?!\s?\d)", r" \2 \1"), (rf"(?<=\d)\sUS\s(?={_NAMED_SCALE}\b)", " "),
     (rf"({_CUR}|\b{_CODE}(?={_NAMED_SCALE}\s))\s?({_NAMED_SCALE})\s(\d[\d,.]*)(?<=\d)(?![\d,.]*\s?{_NAMED_SCALE}\b)", r"\1 \3 \2"))]
 # A note that every figure is to be multiplied. What it was meant for nobody here can tell, so a figure without a scale of its own is open.
-_MULTIPLIED = re.compile(r"(?:(?:\b(?:in|by)\s(?:units?|multiples|steps)\sof|\bunits?(?:\sof)?:?|\bdivided\sby|[x×*])\s?(?:\w{3}\s|[$€£]\s?)?1(?:[, .]?000)+|\bin\s1(?:[, .]?000)+(?:'?s\b|(?=\s?[)\]]))|[x×*]\s?10(?:\^|\*\*)?\d|\b10(?:\^\d|[²³⁴-⁹]))(?!\d)", re.I)
+_MULTIPLIED = re.compile(r"(?:(?:\b(?:in|by)\s(?:units?|multiples|steps)\sof|\bunits?(?:\sof)?:?|\bdivided\sby|[x×*])\s?(?:\w{3}\s|[$€£]\s?)?1(?:[, .]?000)+|\bin\s1(?:[, .]?000)+(?:'?s\b|(?=\s?[)\]]))|(?<!\d)(?<!\d\s)[x×*]\s?10(?:(?:\^|\*\*)?\d|[²³⁴-⁹])|(?<![x×*])(?<![x×*]\s)\b10(?:\^\d|[²³⁴-⁹]))(?!\d)", re.I)
 _IN_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40,
              "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "half": 0.5, "third": 1 / 3, "quarter": 0.25, "few": 3, "several": 5, "couple": 2, "dozen": 12, "hundred": 100}
 _WORDED = re.compile(rf"(?<!\d )(?<!and )\b({'|'.join(_IN_WORDS)})[ -](?:of[ -])?(?:an?[ -])?(hundred[ -])?(thousand|million|billion|trillion|lakh|crore)s?\b", re.I)
@@ -233,7 +233,7 @@ def _figures(text: str) -> list[_Figure]:
                 doubt = True
             else:
                 f.role = "restated"
-        if doubt or noted and not factor and kind not in ("percent", "basis_points", "points") and not re.fullmatch(r".*[x×*].*", raw) or re.match(r"[.,']\d", clean[m.end("digits"):]) or re.search(r"\d[.,']$", before):
+        if doubt or noted and not factor and kind not in ("percent", "basis_points", "points") or re.match(r"[.,']\d", clean[m.end("digits"):]) or re.search(r"\d[.,']$", before):
             f.role = "doubt"
         if kind is None and (word := _PLURAL.match(after)) and not re.match(r"\s?(?:in|for|on|at|and|or|of|to|from|with|was|is|as|by|than|which|this|last|the|during|per|total|over|across|versus|compared|after|before|when|out|active|not|but|between|until|through|since|including|excluding|incl|excl|if|because|while|though|so|due|each|every|against|above|below|short|ahead|behind|off|again|now|already|only|here|there|instead|actually|really|today|yesterday|please|though|right|not)\b", after, re.I):
             f.unit = word[1].lower() if re.fullmatch(r"[a-z]+", word[1], re.I) else None

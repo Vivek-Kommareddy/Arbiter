@@ -23,7 +23,7 @@ from core.platform import Interval
 _LOOSE = re.compile(r"(?<![\d.,])([1-9]\d{0,2}\.\d{3})(?=\s?(?:k|m|bn|b|thousand|million|billion|trillion)\b)", re.I)
 _SHORT = {"avg": "average", "pct": "percent", "qty": "quantity", "amt": "amount", "num": "number", "cnt": "count", "tot": "total", "ttl": "total", "rev": "revenue"}
 _DASH = re.compile(r"(?<!\bwas)(?<!\bis)(?<!\bat)(?<!\bto)(?<!\bof)(?<=[a-z)]) [-–—] (?=[$€£¥₹]?\d)", re.I)      # "Last month - $5,000": a dash, and no minus
-_LINE = re.compile(r"(?<=\d)(?=[ \t]*\n\s*[^\W\d_])")           # a line that ends with its figure: the word below is not what it counts
+_LINE = re.compile(rf"(?<=\d)(?=[ \t]*\n\s*(?!{answer._NAMED_SCALE}\b)[^\W\d_])", re.I)           # a line that ends with its figure: the word below is not what it counts, unless it is its scale
 _FOREIGN = re.compile(r"\d\.\d{3},\d|\d,\d{1,2}(?!\d)|\d\.\d{3}\.\d{3}")       # a comma stands for the decimal point somewhere in the text
 
 
@@ -68,7 +68,10 @@ def read(text: str | None, question: str = "", metric: str | None = None, unit: 
     text, metric = re.sub(r"\*\*|__(?=\S)|(?<=\S)__|`", "", str(text)[:answer.MAX_CHARS]).translate(answer._SPACES), _called(metric, question or "")
     text = _LINE.sub(".", _DASH.sub(": ", text))
     told = _Told(question or "", metric, "percent" if unit in FRACTION else unit, segment, dates, asked)          # a rate is written as one, however the measure holds it
-    return _rows(text, told) or _by_period(text, told) or _taken(text, told)
+    got = _rows(text, told) or _by_period(text, told) or _taken(text, told)
+    if got.value is not None and got.scale is None and got.unit not in ("percent", "basis_points") and answer._MULTIPLIED.search(text):
+        return Figure(ambiguous=True, kind="number")        # "Unit: 1,000 USD", wherever it stands
+    return got
 
 
 @dataclass
