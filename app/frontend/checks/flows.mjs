@@ -1,7 +1,7 @@
 /* What a person can do from end to end, in the browser, against the real server: every waiting fix reached by paging,
    several decided together, sent back, a change that takes two admins, a second look, still wrong, a hand-over, the
    gate and the privacy page, and the refusals. It writes to the server it is pointed at: use a scratch database. */
-import { BASE, browser, finish, get, person, save, settled } from "./lib.mjs";
+import { BASE, browser, finish, get, mayBeLive, person, save, settled } from "./lib.mjs";
 
 const problems = [], said = [], passed = [], b = await browser(), only = process.env.ONLY?.split(",");
 const say = (page) => page.locator(".toasts").innerText({ timeout: 15000 }).then((t) => t.trim()).catch(() => "");
@@ -133,7 +133,7 @@ await flow("take it back", async () => {
 
 await flow("undone by hand", async () => {
   /* a fix taken back that may still be live says so, and stops saying it once somebody has undone it */
-  const user = "flow.undone@example.invalid", f = (await get("/desk/items?list=decided&page_size=200", "approver", user)).body.items.find((x) => x.taken_back && x.taken_back.live !== false);
+  const user = "flow.undone@example.invalid", f = await mayBeLive("approver", user);
   if (!f) return { lacks: "no fix was taken back without being undone at its target" };
   const page = await person(b, { role: "approver", user, still: true }); await open(page, `/desk/${f.fix_id}`); need(/may still be live/.test(await page.locator(".desk-item").innerText()), "undone by hand: the page does not say that it may be live");
   await page.getByRole("button", { name: "I undid it by hand" }).click(); await confirm(page, "Deleted the draft page and looked that it is gone.");

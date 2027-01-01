@@ -121,7 +121,7 @@ def test_every_state_says_what_happens_next_and_who_acts():
             assert out["who"] == "approver" and out["to"] == "/desk/f1"
         elif fstate == "approved":
             assert out["who"] == ("arbiter" if on else "admin") and ("switched off" in out["sentence"]) == (not on)
-        assert not ("sent" in {s["sentence"].split()[-1] for s in out["steps"] if s["done"]} and fstate not in truth.SENT)
+        assert not ("sent" in {s["sentence"].split()[-1] for s in out["steps"] if s["done"]} and fstate not in (*truth.SENT, "reverted"))      # only what was sent can be taken back
         n += 1
     print(f"\n{n} combinations")
 

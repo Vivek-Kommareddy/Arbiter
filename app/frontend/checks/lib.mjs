@@ -60,3 +60,12 @@ export async function axe(page, off = []) {
 
 export function save(name, data) { mkdirSync(OUT, { recursive: true }); writeFileSync(join(OUT, name), typeof data === "string" ? data : JSON.stringify(data, null, 1)); return join(OUT, name); }
 export function finish(problems, said) { console.log(said); for (const p of problems.slice(0, 60)) console.log("  - " + p); if (problems.length) { console.log(`${problems.length} problem(s)`); process.exitCode = 1; } }
+
+/** A fix that was taken back here and may still be live at its target, or undefined. */
+export async function mayBeLive(role, user) {
+  for (let page = 1, pages = 1; page <= pages; page++) {
+    const d = (await get(`/desk/items?list=decided&page_size=200&page=${page}`, role, user)).body, f = d.items.find((x) => x.taken_back && x.taken_back.live !== false);
+    if (f) return f;
+    pages = d.pages;
+  }
+}

@@ -3,12 +3,12 @@
    It sends nothing. */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { axe, BASE, browser, finish, get, OUT, person, save, settled, WIDTHS } from "./lib.mjs";
+import { axe, BASE, browser, finish, get, mayBeLive, OUT, person, save, settled, WIDTHS } from "./lib.mjs";
 import { contrast } from "./contrast.mjs";
 
 const desk = (await get("/desk/items?page_size=200", "admin")).body, cases = (await get("/cases?page_size=100", "admin")).body.cases, fix = desk.items[0].fix_id, alike = desk.items.find((f) => f.group_size > 1);
 const review = cases.find((c) => c.state === "review")?.case_id || cases[0].case_id;
-const gone = (await get("/desk/items?list=decided&page_size=200", "admin")).body.items.find((f) => f.taken_back && f.taken_back.live !== false), torn = (await get("/ops/records", "admin")).body.seals?.may_settle;
+const gone = await mayBeLive("admin"), torn = (await get("/ops/records", "admin")).body.seals?.may_settle;
 const press = (name) => async (p) => p.getByRole("button", { name }).first().click();
 const LIST = [
   ["approve", `/desk/${fix}`, "approver", press(/^Approve$|^Approve /)], ["send back", `/desk/${fix}`, "approver", press(/^Send back/)], ["reject", `/desk/${fix}`, "approver", press(/^Reject/)], ["assign a fix", `/desk/${fix}`, "approver", press(/^(Assign|Change)$/)],
