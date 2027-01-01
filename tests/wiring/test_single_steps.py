@@ -6,7 +6,8 @@ import types
 
 import pytest
 
-from core import certified, controls, duties, erasure, living, llm, privacy, util
+from agents.repairer import figures
+from core import certified, controls, duties, erasure, learning, living, llm, privacy, util
 from core.log import set_setting, setting
 from core.store import StoreError
 from tests.adapter.conftest import _server, adapter, lake, workspace  # noqa: F401  (fixtures)
@@ -123,3 +124,41 @@ def test_the_outlook_of_a_domain_rises_with_what_is_known_against_it(store, cfg)
 def test_free_text_in_a_models_reply_is_counted_and_never_passed_on():
     value, notes = llm._typed({"value": "num", "kind": "enum:up|down", "why": "text:5"}, {"value": 3, "kind": "up", "why": "because"})
     assert value == {"value": 3.0, "kind": "up"} and notes == ["becau"]
+
+
+def test_a_rate_taken_from_nothing_says_that_nothing_is_known():
+    assert learning.weighted_rate([]) == {"n": 0, "wrong": 0, "rate": 0.0, "lower": 0.0, "upper": 1.0}
+
+
+def test_only_a_joined_table_whose_key_nobody_gave_is_asked_how_often_its_key_repeats():
+    """Of six tables one is asked about, once: the others are the source itself, have a known key, no name, or no plain join key."""
+    edge = lambda ref, known=True: (("o", "id", True), (ref, "cust", known))  # noqa: E731
+    variant = types.SimpleNamespace(owner="o", refs={"o": "a.b.orders", "c": "a.b.cust", "k": "a.b.keyed", "u": None, "x": "a.b.odd", "n": "a.b.loose"},
+                                    edges=[edge("c"), edge("k"), edge("u"), edge("x", None)])
+    asked = []
+    ctx = types.SimpleNamespace(platform=types.SimpleNamespace(join_max_rows=lambda t, keys: asked.append((t, keys)) or 3))
+    shape, route = types.SimpleNamespace(values=[[variant, variant], [variant]]), types.SimpleNamespace(unique_keys={"a.b.keyed": ["cust"]})
+    assert figures._repeats(ctx, shape, route) == {("a.b.cust", ("cust",)): 3} and asked == [("a.b.cust", ["cust"])]
+
+
+def test_rows_are_counted_by_their_key_or_all_of_them_where_none_is_known():
+    for keys, by in (({"a.b.t": ["id"]}, "id"), ({"a.b.t": ["id", "day"]}, "*"), ({}, "*")):
+        bench, asked = object.__new__(figures.Bench), []
+        bench.r, bench._kept = types.SimpleNamespace(route=types.SimpleNamespace(unique_keys=keys, source="a.b.t")), {}
+        bench.value = lambda c, at=None: asked.append((c["measure"], c["aggregate"])) or (None if c["aggregate"] == "avg" else 0)
+        bench.spec = lambda c: None
+        assert bench.empty({"measure": "price", "aggregate": "avg"}) is True and asked == [("price", "avg"), (by, "count")]
+
+
+def test_the_page_of_a_case_shows_the_region_as_it_was_found_its_earlier_verdicts_and_who_has_read_it(stage2):
+    from core import dossier
+    store, cfg = stage2.store, stage2.cfg
+    now = store.select("verdicts", {"superseded": False}, order="verdict_id asc", limit=1)[0]
+    case, before = dict(store.get("cases", now["case_id"]), state="review"), dict(now, rule="an_earlier_rule")
+    region = {"finding_id": "f1", "agent": "hunter", "claim": "failure_region", "confidence": 0.9, "created_at": util.iso(), "cost": 0.0, "evidence": [],
+              "value": {"tested": 7, "failed": 3, "rounds": 2, "assets": ["a.b.c"]}}
+    page = dossier.build(store, cfg, case, [region], [before, now])
+    assert {k: page["reach"][k] for k in ("tested", "failed", "rounds", "assets")} == region["value"]
+    assert [v["rule"] for v in page["decision"]["earlier"]] == ["an_earlier_rule"] and page["decision"]["rule"] == now["rule"]
+    read = lambda state, by: {s["sentence"]: s["done"] for s in dossier.what_next(cfg, dict(case, state=state), dict(now, reviewer=by), [])["steps"]}["Read by a person"]  # noqa: E731
+    assert read("review", None) is False and read("review", "a@example.invalid") is False and read("learn", "a@example.invalid") is True
