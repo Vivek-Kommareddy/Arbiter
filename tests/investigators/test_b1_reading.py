@@ -56,11 +56,16 @@ def read(text, question=Q, metric="net_revenue", unit="usd", segment=None, dates
     ("Last month refunds were $40. This month net revenue is $6,000.", Q, None),
     ("Against last month, it was $6,000 this month and $5,000 then.", Q, None),
     ("We stand at $6,000, last month it was $5,000, this month is not over.", Q, None),
+    ("Between last month and this month net revenue went from $5,000 to $6,000.", Q, None), ("Against last month, net revenue this month was $6,000.", Q, None),
+    ("In 2026, looking at net revenue last month, the figure is $5,000.", Q, 5000),
+    # a day is when something was read, and no period
+    ("As of 15 April 2026, net revenue last month was $5,000.", Q, 5000), ("As of April 15, 2026, net revenue last month was $5,000.", Q, 5000), ("Today, 15 April: net revenue last month was $5,000, up 4% on this month last year.", Q, 5000),
     # the only figure stated is still the answer, whatever period it names: the check then shows it is wrong
     ("This month net revenue is $6,000.", Q, 6000),
     ("Last month we handled 340 claims. Net revenue was $5,000.", Q, 5000)])
 def test_the_figure_taken_is_the_one_named_for_the_period_asked_about(text, question, figure):
     assert read(text, question) == figure
+    assert read(text, question, dates=DATES, asked=DATES("last_quarter" if "quarter" in question else "last_month" if "last" in question.split("compare")[0] else "this_month")) in (figure, *([5000] if figure is None and "before" in text else []))
 
 
 @pytest.mark.parametrize("text, figure", [("April so far is at $6,000. March came to $5,000.", 5000), ("February: $4,000. March: $5,000.", 5000), ("In March 2025 it was $4,000. In March 2026 it was $5,000.", 5000),

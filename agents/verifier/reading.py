@@ -109,7 +109,7 @@ class _Told:
 
 
 # ---- the periods a text names ------------------------------------------------------------------------
-ASKED, BEFORE = "asked", "before"
+ASKED, BEFORE, UNTOLD = "asked", "before", "untold"
 _UNIT = r"(?:day|week|month|quarter|half|year)"
 _ANY = r"(?:day|week|month|quarter|half|year|period|dates?|time|range|window|time ?frame)"
 _FULL = r"(?:(?:full|complete|completed|whole|entire|calendar) )*"
@@ -128,7 +128,7 @@ _TIMES = [(re.compile(p, re.I), name) for p, name in (
     (r"\b([wmqy])td\b", lambda m: "this_" + {"w": "week", "m": "month", "q": "quarter", "y": "year"}[m[1].lower()]),
     (rf"\bnext {_FULL}({_UNIT})\b", lambda m: f"next_{m[1]}".lower()),
     (r"(?<!as of )\b(today|yesterday)\b", lambda m: {"today": "this_day", "yesterday": "last_day"}[m[1].lower()]),
-    (rf"\b({answer._MONTH})\b\.?,?(?: (\d{{4}}))?(?![\w-]|,? \d{{1,2}}\b|\.\d)", lambda m: _month(m)),
+    (rf"(?<!\d )(?<!\dst )(?<!\dnd )(?<!\drd )(?<!\dth )\b({answer._MONTH})\b\.?,?(?: (\d{{4}}))?(?![\w-]|,? \d{{1,2}}\b|\.\d)", lambda m: _month(m)),
     (r"\bQ([1-4])(?:[ ,/-]+((?:19|20)\d\d))?\b", lambda m: f"{m[2]}_q{m[1]}" if m[2] else f"q{m[1]}"),
     (r"\b((?:19|20)\d\d)[- ]?Q([1-4])\b", lambda m: f"{m[1]}_q{m[2]}"),
     (r"\b(?:in|for|during|calendar|full-year|over) ((?:19|20)\d\d)\b(?![.,-]?\d)", lambda m: m[1]))]
@@ -161,7 +161,7 @@ def _periods(text: str) -> list[tuple[int, int, str]]:
 @dataclass
 class _Placed:
     figure: object
-    period: str                 # asked | other | before | ""
+    period: str                 # asked | other | before | untold: its sentence names several | ""
     piece: str                  # its own part of the sentence
     subject: bool = True        # whether the part says what the figure is, or leaves that to the part before
 
@@ -173,10 +173,10 @@ def _by_period(text: str, told: _Told) -> Figure | None:
     if len(told.periods) > 1:
         both = {t for _, _, t in _periods(text)} & told.periods
         return Figure(ambiguous=True, kind="number") if len(both) > 1 and len(placed) > 1 else None
-    if not named & {"asked", "other", "before"}:
+    if not named & {"asked", "other", "before", UNTOLD}:
         return None
     mine, rest = [p for p in placed if p.period == "asked"], [p for p in placed if p.period != "asked"]
-    open_ = [p for p in rest if not p.period and p.figure.role != "compared" and not _of_another(p, told)]
+    open_ = [p for p in rest if p.period in ("", UNTOLD) and p.figure.role != "compared" and not _of_another(p, told)]
     if mine and rest and not open_:
         if any(not p.subject for p in mine) or not told.metric and any(_foreign(p.piece, told) for p in mine) or answer._HEADER.search(text) or answer._IN_THOUSANDS.search(text):
             return Figure(ambiguous=True, kind="number")       # "gross revenue was 6,000 this month and 5,000 last month": the subject is left to the first part, and it is another one
@@ -187,7 +187,7 @@ def _by_period(text: str, told: _Told) -> Figure | None:
     at = {p.period for p in placed if any(abs(p.figure.value - v) <= 1e-9 * max(1.0, abs(v)) for v in got.readings())}
     if got.summed and not named & {"other", "before"}:
         return got
-    away = bool(at) and "asked" not in at and (at <= {"other", "before"} and (len(placed) > 1 or bool(answer._NOT_THERE.search(text)) or any(told.of(t) == "asked" for _, _, t in _periods(text))) or bool([p for p in mine if not _of_another(p, told)]))
+    away = bool(at) and "asked" not in at and (UNTOLD in at or at <= {"other", "before"} and (len(placed) > 1 or bool(answer._NOT_THERE.search(text)) or any(told.of(t) == "asked" for _, _, t in _periods(text))) or bool([p for p in mine if not _of_another(p, told)]))
     return Figure(ambiguous=True, kind="number") if away else got
 
 
@@ -219,15 +219,20 @@ def _placed(text: str, told: _Told) -> list[_Placed]:
         else:
             for t in ts:
                 near = next((i for i, f in enumerate(fs) if f.end <= t[0] and _NEXT.fullmatch(text[f.end:t[0]])), None)
-                near = next((i for i, f in enumerate(fs) if f.start >= t[1]), None) if near is None and t is ts[0] and turns[0] == "t" else near
+                near = next((i for i, f in enumerate(fs) if f.start >= t[1]), None) if near is None and t is ts[0] and turns[:2] == ["t", "f"] else near
                 if near is not None:
                     own[near] = ("", "", "") if own[near] and own[near][2] != t[2] else t
+            if len(fs) == 1 and not own[0]:          # "against last month, net revenue this month was 6,000": the last one named in the figure's own part
+                part = max([a, *(a + m.end() for m in re.finditer(r"[,;:]\s", text[a:fs[0].start]))])
+                own = [next((t for t in reversed(ts) if part <= t[0] and t[1] <= fs[0].start), None)]
+            elif len({t[2] for t in ts}) > 1:
+                own = [t or (0, 0, UNTOLD) for t in own]
         for i, f in enumerate(fs):
             others = [x for j, x in enumerate(fs) if j != i]
             marks = [(x.start, x.end) for x in others] + [(t[0], t[1]) for t in ts if t is not own[i]]
             start, end = max([a, *(e for _, e in marks if e <= f.start)]), min([b, *(s for s, _ in marks if s >= f.end)])
             piece = _JOINED.sub("", text[start:end]) if start > a else text[start:end]
-            p = _Placed(f, told.of(own[i][2]) if own[i] and own[i][2] else "", piece)
+            p = _Placed(f, UNTOLD if own[i] and own[i][2] == UNTOLD else told.of(own[i][2]) if own[i] and own[i][2] else "", piece)
             if start > a and not _said(piece, told) and told.metric:
                 lead = text[a:fs[0].end]
                 p.subject = not _another(lead, told)
