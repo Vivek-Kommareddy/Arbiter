@@ -58,6 +58,6 @@ def could_matter(agent: str, findings: list[dict], rules: dict, precedents: list
         fixed = {(c["cause"], c.get("asset")) for c in v["contributing"]} if v["verdict"] != "unresolved" else set()      # nothing is drafted for a case nobody settled
         return v["verdict"], v["sub_cause"], asked, fixed
     now = end(findings)
-    if agent in ("reconciler", "analyst") and now[0] == "unresolved" and not any(f["claim"] in ("context_cause", "minimal_repair", "definition_match") for f in findings):
+    if agent in ("reconciler", "analyst", *(["repairer"] if any(f["claim"] == "answer_incorrect" for f in findings) else [])) and now[0] == "unresolved" and not any(f["claim"] in ("context_cause", "minimal_repair", "definition_match") for f in findings):
         return True          # a person decides this one, with nothing to go on: what was tested and held is what they get
     return any(end([*findings, *more]) != now for more in answers)

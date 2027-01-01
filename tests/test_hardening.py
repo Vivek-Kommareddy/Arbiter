@@ -501,7 +501,7 @@ def test_a_rule_under_review_is_scored_the_way_the_pipeline_applies_it(world):
 def test_a_fix_that_was_never_measured_is_not_a_label(world):
     from core import learning
     world.investigate()
-    case = next(c for c in world.store.select("cases") if c["cause"] == "ai_wrong")
+    case = next(c for c in world.store.select("cases") if c["cause"] == "ai_wrong" and c["state"] == "prove")       # one that waits for a person has no fix yet
     world.store.update("verdicts", {"case_id": case["case_id"]}, {"reviewer": None, "review_outcome": None})
     fix = world.store.select("fixes", {"case_id": case["case_id"]})[0]
     world.store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "confirmed", "type": "ontology_page", "watch_result": {"helped": None}})

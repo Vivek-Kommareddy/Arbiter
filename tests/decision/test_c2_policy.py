@@ -71,10 +71,10 @@ def policy(b: dict, v2: bool) -> dict:
     figure, sick, limited = b["check"].removesuffix("_twice"), b["table"].startswith("bad"), b["seen"] == "filtered"
     if b["cause"] == "left_over" and b["sql"] == "undefined" and b["check"] == "incorrect_twice":
         basis = "experiment"      # nobody wrote down what was added up, all the rest is as certified, and two routes say the figure is wrong
-    blamed = b["table"] == "bad" if v2 else sick
+    blamed = b["table"] in ("bad", "bad_unproven") if v2 else sick      # the second set leaves out a table that was tested and did not matter
     if b["cause"] == "failed":
         verdict, base = "ai_wrong", 90
-    elif figure == "incorrect" and lead and not (v2 and limited):
+    elif figure == "incorrect" and lead:
         verdict, base = "ai_wrong", min(92, sure)
     elif figure == "correct" and blamed:
         verdict, base = "data_wrong", 80 if b["table"] == "bad_harmless" else 90
@@ -148,7 +148,8 @@ def test_the_engine_and_the_second_policy_agree_on_every_board(which):
         assert said == want, (b, got)
         why = holds.reasons(board, got)
         assert set(why) == reasons(b, want, v2) and len(set(why)) == len(why), (b, got, why)
-        asks = {"live": False, "v2": want["verdict"] == "ai_wrong" and bool({"cause_by_elimination", "cause_by_coincidence"} & set(why)) or b["check"] == "unverifiable" and b["teams"] == "split"}[which]
+        asks = {"live": False, "v2": want["verdict"] == "ai_wrong" and bool({"cause_by_elimination", "cause_by_coincidence"} & set(why)) or b["check"] == "unverifiable" and b["teams"] == "split"
+                or b["table"] == "bad_unproven" or b["seen"] == "filtered"}[which]      # a table nobody tied to the figure; a policy that may have hidden rows
         weak = v2 and want["verdict"] != "ai_wrong" and b["cause"] in ("left_over", "matched") and not (b["cause"] == "matched" and SHOWS[b["sql"]])
         assert got["needs_review"] == (want["verdict"] in ("belief_wrong", "unresolved") or want["confidence"] < 0.7 or asks or weak), (b, got)
         met.add((want["verdict"], want["sub_cause"], want["basis"], *sorted(why)))
