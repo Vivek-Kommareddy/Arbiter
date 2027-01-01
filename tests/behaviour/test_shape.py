@@ -60,12 +60,13 @@ TOTALS = {
     # the same sum in another order is the same sum, a difference is not
     "SUM(amount * qty)": {"measure": ("fn", "*", AMOUNT, col("qty"))}, "SUM(qty * amount)": {"measure": ("fn", "*", AMOUNT, col("qty"))}, "SUM(amount * 1 * qty)": {"measure": ("fn", "*", AMOUNT, col("qty"))}, "SUM(tax + amount + 0)": {"measure": ("fn", "+", AMOUNT, col("tax"))},
     "SUM(amount - tax)": {"measure": ("fn", "-", AMOUNT, col("tax"))}, "SUM(tax - amount)": {"measure": ("fn", "-", col("tax"), AMOUNT)}, "SUM(amount * 1)": {}, "SUM(`Amount`)": {}, "SUM(amount * 2)": {"measure": ("fn", "*", AMOUNT, ("lit", 2))},
+    "SUM(a + (b + c))": {"measure": ("fn", "+", col("a"), col("b"), col("c"))}, "SUM((c + a) + b)": {"measure": ("fn", "+", col("a"), col("b"), col("c"))}, "SUM(a - (b - c))": {"measure": ("fn", "-", col("a"), ("fn", "-", col("b"), col("c")))},
     # shown in thousands or cents
     "SUM(amount) / 1000": {"divisor": 1000}, "SUM(amount) / 1e6": {"divisor": 10**6}, "SUM(amount) * 100": {"divisor": Fraction(1, 100)}, "SUM(amount / 100)": {"divisor": 100}, "SUM(amount * 100)": {"divisor": Fraction(1, 100)}, "SUM(amount) * 0.001": {"divisor": 1000}, "0.001 * SUM(amount)": {"divisor": 1000},
     "100 * SUM(amount)": {"divisor": Fraction(1, 100)}, "SUM(amount) / 1000 / 1000": {"divisor": 10**6}, "SUM(amount / 100) / 1000": {"divisor": 10**5}, "AVG(amount / 100)": {"aggregate": "avg", "divisor": 100}, "SUM(CAST(amount AS DOUBLE) / 100)": {"divisor": 100},
     "SUM(amount) / 1": {}, "SUM(amount) / 1000000000000": {"divisor": 10**12},
     # rounded to where no reader sees a difference
-    "ROUND(SUM(amount), 2)": {}, "ROUND(SUM(amount))": {}, "BROUND(SUM(amount), 2)": {}, "CEIL(SUM(amount)) ": {"unknown": {"measure": "arithmetic_on_total"}}, "format_number(SUM(amount), 2)": {}, "CAST(SUM(amount) AS DECIMAL(18, 2))": {}, "CAST(SUM(amount) AS DOUBLE)": {}, "CAST(SUM(amount) AS BIGINT)": {}, "CAST(SUM(amount) AS DECIMAL(18))": {},
+    "ROUND(SUM(amount), 2)": {}, "ROUND(SUM(amount))": {}, "BROUND(SUM(amount), 2)": {}, "CEIL(SUM(amount)) ": {"unknown": {"measure": "arithmetic_on_total"}}, "format_number(SUM(amount), 2)": {}, "CAST(SUM(amount) AS DECIMAL(18, 2))": {}, "CAST(SUM(amount) AS DOUBLE)": {}, "CAST(SUM(amount) AS BIGINT)": {}, "CAST(SUM(amount) AS DECIMAL(18))": {}, "CAST(SUM(amount) AS DECIMAL(10, 2))": {}, "CAST(SUM(amount) AS DECIMAL(8))": {},
     "ROUND(SUM(amount) / 1000, 1)": {"divisor": 1000}, "ROUND(SUM(amount) / 1000000, 2)": {"divisor": 10**6}, "ROUND(SUM(amount) / 1000000000, 3)": {"divisor": 10**9}, "ROUND(SUM(amount)) / 1000": {"divisor": 1000}, "ROUND(AVG(amount), 1)": {"aggregate": "avg"}, "CAST(AVG(amount) AS DECIMAL(18, 2))": {"aggregate": "avg"},
     "COALESCE(SUM(amount), 0)": {}, "SUM(COALESCE(amount, 0))": {}, "SUM(COALESCE(amount, 1))": {"measure": ("fn", "coalesce", AMOUNT, ("lit", 1))}, "AVG(COALESCE(amount, 0))": {"aggregate": "avg", "measure": ("fn", "coalesce", AMOUNT, ("lit", 0))}, "SUM(ROUND(amount, 2))": {"measure": ("fn", "round", AMOUNT, ("lit", 2))},
     "SUM(amount) / COUNT(amount)": {"aggregate": "avg"}, "SUM(amount) / NULLIF(COUNT(amount), 0)": {"aggregate": "avg"}, "try_divide(SUM(amount), COUNT(amount))": {"aggregate": "avg"}, "SUM(amount) / 100 / COUNT(amount)": {"aggregate": "avg", "divisor": 100},
@@ -86,7 +87,7 @@ TOTALS = {
     # what the figure is made of is known, the figure is not that total
     **dict.fromkeys(["SUM(amount) / 3", "SUM(amount) + 5", "SUM(amount) * 1.2", "-SUM(amount)", "ABS(SUM(amount))", "SUM(amount) * 20", "SUM(amount) * 0", "SUM(amount) / 101"], {"unknown": {"measure": "arithmetic_on_total"}}),
     "ROUND(SUM(amount) / 1000)": {"divisor": 1000, "unknown": {"measure": "rounded"}}, "ROUND(SUM(amount) / 1000000, 1)": {"divisor": 10**6, "unknown": {"measure": "rounded"}}, "ROUND(SUM(amount) / 1000000000, 2)": {"divisor": 10**9, "unknown": {"measure": "rounded"}}, "ROUND(AVG(amount))": {"aggregate": "avg", "unknown": {"measure": "rounded"}},
-    "CAST(AVG(amount) AS INT)": {"aggregate": "avg", "unknown": {"measure": "rounded"}}, "CAST(SUM(amount) / 1000 AS INT)": {"divisor": 1000, "unknown": {"measure": "rounded"}}, "ROUND(MEDIAN(amount))": {"aggregate": "median", "unknown": {"measure": "rounded"}},
+    "CAST(AVG(amount) AS INT)": {"aggregate": "avg", "unknown": {"measure": "rounded"}}, "CAST(SUM(amount) / 1000 AS INT)": {"divisor": 1000, "unknown": {"measure": "rounded"}}, "CAST(AVG(amount) AS DECIMAL(18, 1))": {"aggregate": "avg", "unknown": {"measure": "rounded"}}, **dict.fromkeys(["CAST(SUM(amount) AS DECIMAL(9, 2))", "CAST(SUM(amount) AS DECIMAL(7))"], {"unknown": {"measure": "arithmetic_on_total", "aggregate": "narrow_cast"}}), "ROUND(MEDIAN(amount))": {"aggregate": "median", "unknown": {"measure": "rounded"}},
 }
 
 
@@ -98,7 +99,8 @@ def test_how_a_figure_is_added_up(total):
 
 NOT_FOLLOWED = {"my_udf(amount)": "unknown_function", "SUM(my_udf(amount))": "unknown_function", "SUM(amount) OVER (PARTITION BY region)": "window_function", "COUNT(CASE WHEN status = 'open' THEN 1 ELSE 0 END)": "conditional_value", "SUM(CASE WHEN status = 'open' THEN amount ELSE tax END)": "conditional_value",
                 "SUM(CASE WHEN status = 'open' THEN amount WHEN status = 'new' THEN tax END)": "conditional_value", "SUM(CASE status WHEN 'open' THEN amount END)": "conditional_value", "MAX(CASE WHEN status = 'open' THEN amount ELSE 0 END)": "conditional_value", "AVG(CASE WHEN status = 'open' THEN amount ELSE 0 END)": "conditional_value",
-                "MEDIAN(CASE WHEN status = 'open' THEN amount END)": "conditional_value", "SUM(:amount)": "bound_parameter", "SUM(CAST(amount AS DECIMAL(5, 2)))": "narrow_cast", "SUM(CAST(amount AS BOOLEAN))": "unknown_function", "SUM(SUM(amount))": "nested_aggregate", "SUM(COUNT(*) OVER ())": "window_function"}
+                "MEDIAN(CASE WHEN status = 'open' THEN amount END)": "conditional_value", "SUM(:amount)": "bound_parameter", "SUM(CAST(amount AS DECIMAL(5, 2)))": "narrow_cast", "SUM(CAST(amount AS BOOLEAN))": "unknown_function", "SUM(SUM(amount))": "nested_aggregate", "SUM(COUNT(*) OVER ())": "window_function",
+                **dict.fromkeys(["SKEWNESS(amount)", "CORR(amount, tax)", "COUNT(DISTINCT *)", "SUM(*)", "COUNT(* EXCEPT (region))"], "unknown_function")}
 
 
 @pytest.mark.parametrize("total", NOT_FOLLOWED)
@@ -140,6 +142,7 @@ CONDITIONS = {
     "coalesce(qty, 0) <> 0": {but("qty", 0)}, "coalesce(qty, 0) > 5": {limit("qty", ">", 5)}, "coalesce(region, 'none') = 'west'": {WEST}, "coalesce(region, 'none') IN ('west', 'east')": {one_of("region", "west", "east")},
     "region IN (SELECT region FROM s.stores)": {("region", "semi", frozenset(), False)}, "region NOT IN (SELECT region FROM s.stores)": {("region", "anti", frozenset(), False)}, "EXISTS (SELECT 1 FROM s.stores)": {("", "semi", frozenset(), False)}, "NOT EXISTS (SELECT 1 FROM s.stores)": {("", "anti", frozenset(), False)},
     **dict.fromkeys(["qty > tax", "qty + tax > 5", "qty * 2 = 10"], {("qty", "other", frozenset(), False)}), "NOT qty > tax": {("qty", "notother", frozenset(), False)}, "length(region) > 3": {("region", "other", frozenset(), False)}, "qty NOT BETWEEN 5 AND 10": {("qty", "other", frozenset(), False)},
+    "exists(tags, t -> t = 'a')": {("tags", "other", frozenset(), False)}, "NOT exists(tags, t -> t = 'a')": {("tags", "notother", frozenset(), False)}, "upper(region) LIKE 'WEST'": {one_of("region", "WEST", any_case=True)}, "qty > 5 OR qty > 7": {("qty", "other", frozenset(), False)}, "qty > 5 AND qty > 7": {limit("qty", ">", 5), limit("qty", ">", 7)},
 }
 
 
@@ -208,6 +211,7 @@ SPLIT = {"SELECT region, SUM(amount) FROM s.orders GROUP BY region": {"keys": [c
          "SELECT order_date, SUM(amount) FROM s.orders WHERE order_date = '2026-10-01' GROUP BY 1": {"period": (date(2026, 10, 1), date(2026, 10, 2))}, "SELECT order_date, SUM(amount) FROM s.orders WHERE order_date >= '2026-10-01' AND order_date < '2026-11-01' GROUP BY 1": {"period": OCTOBER, "keys": [col("order_date")]},
          "SELECT region, SUM(amount) FROM s.orders GROUP BY region HAVING region = 'west'": {"filters": {WEST}}, "SELECT region, SUM(amount) FROM s.orders GROUP BY region HAVING SUM(amount) > 5": {"keys": [col("region")], "rows": {"having": True}}, "SELECT region, SUM(amount) AS t FROM s.orders GROUP BY region HAVING t > 5": {"keys": [col("region")], "rows": {"having": True}},
          "SELECT region, SUM(amount) FROM s.orders GROUP BY region ORDER BY 2 DESC LIMIT 5": {"keys": [col("region")], "rows": {"top": 5}}, "SELECT region, SUM(amount) FROM s.orders GROUP BY region LIMIT 5 OFFSET 2": {"keys": [col("region")], "rows": {"top": 5, "offset": True}},
+         "SELECT region, SUM(amount) FROM (SELECT region, amount FROM s.orders) GROUP BY region": {"keys": [col("region")]}, "SELECT year(order_date), SUM(amount) FROM s.orders WHERE order_date >= '2026-01-01' AND order_date < '2027-01-01' GROUP BY 1": {"period": (date(2026, 1, 1), date(2027, 1, 1))},
          # some rows only
          "SELECT SUM(amount) FROM s.orders LIMIT 1": {}, "SELECT DISTINCT SUM(amount) FROM s.orders": {}, "SELECT SUM(amount) FROM s.orders ORDER BY 1": {}, "SELECT SUM(amount) FROM s.orders LIMIT 0": {"rows": {"offset": True}}, "SELECT SUM(amount) FROM s.orders OFFSET 1": {"rows": {"offset": True}},
          "SELECT SUM(amount) FROM (SELECT amount FROM s.orders LIMIT 100)": {"rows": {"limit": 100}}, "SELECT SUM(amount) FROM (SELECT amount FROM s.orders LIMIT 100 OFFSET 5)": {"rows": {"limit": 100, "offset": True}}, "SELECT SUM(amount) FROM (SELECT amount FROM s.orders LIMIT :n)": {"rows": {"limit": 0}},
@@ -307,13 +311,28 @@ def test_a_condition_on_the_joined_table_counts_only_where_it_can_remove_rows():
 def test_rows_kept_because_another_table_has_them():
     for word, op in (("LEFT SEMI JOIN", "semi"), ("LEFT ANTI JOIN", "anti")):
         shape = sqlshape.read(JOINED.format(word), AT)
-        assert figure(shape.values[0][0]) == PLAIN | {"filters": {("customer_id", op, frozenset(), False)}} and shape.tables == ["s.orders", "s.customers"]
+        v = shape.values[0][0]
+        assert figure(v) == PLAIN | {"filters": {("customer_id", op, frozenset(), False)}} and shape.tables == ["s.orders", "s.customers"] and v.filters[0].ref == v.owner
+    other = sqlshape.read("SELECT SUM(o.amount) FROM s.orders o LEFT SEMI JOIN s.customers c ON c.id = o.customer_id", AT).values[0][0]
+    assert [(f.ref, f.column) for f in other.filters] == [(other.owner, "customer_id")]
 
 
-@pytest.mark.parametrize("sql", ["SELECT SUM(amount) FROM s.orders, s.customers", "SELECT SUM(amount) FROM s.orders o JOIN s.customers c ON o.customer_id = c.customer_id", "SELECT SUM(amount) FROM s.orders CROSS JOIN s.customers"])
+@pytest.mark.parametrize("sql", ["SELECT SUM(amount) FROM s.orders, s.customers", "SELECT SUM(amount) FROM s.orders o JOIN s.customers c ON o.customer_id = c.customer_id", "SELECT SUM(amount) FROM s.orders CROSS JOIN s.customers",
+                                 "SELECT COUNT(*) FROM s.orders o JOIN s.customers c ON o.customer_id = c.customer_id", "SELECT AVG(CASE WHEN o.status = 'open' THEN 1 ELSE 0 END) FROM s.orders o JOIN s.customers c ON o.customer_id = c.customer_id"])
 def test_a_column_without_a_table_may_belong_to_either(sql):
     shape = sqlshape.read(sql, AT)
     assert [[v.tables for v in alts] for alts in shape.values] == [[["s.orders"], ["s.customers"]]] and shape.quality == "exact"
+
+
+def test_a_condition_without_a_table_holds_and_two_columns_without_one_join():
+    assert figure(sqlshape.read(JOINED.format("JOIN") + " WHERE region = 'west'", AT).values[0][0]) == PLAIN | {"filters": {WEST}}
+    assert sqlshape.read(JOINED.format("JOIN") + " WHERE region = tier", AT).values[0][0].unknown == {"join": "join_condition"}
+
+
+def test_branches_joined_in_two_ways():
+    branch = "SELECT o.amount FROM {} o {} s.customers c ON o.customer_id = c.{}"
+    both = lambda *second: sqlshape.read(f"SELECT SUM(amount) FROM ({branch.format('s.orders', 'JOIN', 'customer_id')} UNION ALL {branch.format(*second)})", AT).values[0][0].unknown  # noqa: E731
+    assert both("s.orders", "JOIN", "customer_id") == {} and both("s.orders", "LEFT JOIN", "customer_id") == both("s.orders", "JOIN", "old_id") == {"join": "union_branches"}
 
 
 CALENDAR = "SELECT SUM(o.amount) FROM s.orders o JOIN s.cal c ON {} WHERE c.cal_date >= '2026-10-01' AND c.cal_date < '2026-11-01'"
@@ -339,6 +358,8 @@ BRANCH = "SELECT {} FROM (SELECT amount FROM s.orders{} UNION ALL SELECT {} FROM
     (("SUM(amount)", " WHERE order_date >= '2026-10-01' AND order_date < '2026-10-11'", "amount", "s.orders", " WHERE order_date >= '2026-10-11' AND order_date < '2026-11-01'"), {"period": OCTOBER}),
     (("SUM(amount)", " WHERE order_date >= '2026-10-01' AND order_date < '2026-10-12'", "amount", "s.orders", " WHERE order_date >= '2026-10-11' AND order_date < '2026-11-01'"), {"period": OCTOBER, "rows": {"repeated": True}}),
     (("SUM(amount)", "", "tax", "s.old", ""), {"tables": ["s.orders", "s.old"], "unknown": {"measure": "union_branches"}}), (("SUM(amount)", "", "amount / 100", "s.old", ""), {"tables": ["s.orders", "s.old"], "unknown": {"measure": "union_branches"}}),
+    *[((f"{f}(amount)", "", "amount", "s.old", ""), {"tables": ["s.orders", "s.old"], "aggregate": name, "unknown": {"aggregate": "union_branches"}}) for f, name in (("MEDIAN", "median"),)], (("COUNT(DISTINCT amount)", "", "amount", "s.old", ""), {"tables": ["s.orders", "s.old"], "aggregate": "count_distinct", "unknown": {"aggregate": "union_branches"}}),
+    (("SUM(amount)", " WHERE order_date >= '2026-10-01'", "amount", "s.old", " WHERE ship_date >= '2026-10-01'"), {"tables": ["s.orders", "s.old"], "period": "open", "unknown": {"window": "union_branches"}}),
     (("SUM(amount)", " WHERE region = 'west'", "amount", "s.old", ""), {"tables": ["s.orders", "s.old"], "filters": {WEST}, "unknown": {"filter": "union_branches"}})])
 def test_one_figure_over_several_branches(parts, said):
     reads(BRANCH.format(*parts), said)
@@ -376,6 +397,7 @@ def test_what_else_a_shape_tells():
     assert shape.values[0][0].label is None or shape.values[0][0].label[1] == "last_month"
     assert sqlshape.read("SELECT SUM(amount) FROM s.orders WHERE period = 'last_30_days'", AT).values[0][0].label[1] == "last_30_days"
     assert sqlshape.read("SELECT SUM(amount) FROM s.orders WHERE period = 'last_30_days' AND order_date > '2026-10-01'", AT).values[0][0].label is None
+    assert sqlshape.read("SELECT SUM(amount) FROM s.orders WHERE region = 'last_30_days'", AT).values[0][0].label is None and sqlshape.read("SELECT SUM(amount) FROM s.orders WHERE period = 30", AT).values[0][0].label is None
 
 
 def test_a_relative_date_needs_to_know_when_it_was_asked():
