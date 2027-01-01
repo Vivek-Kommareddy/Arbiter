@@ -166,7 +166,7 @@ def meets(m: dict, rec: suite.Record, each: float) -> tuple[list[list[str]], int
     first = m["line"] if "line" in m else 1 + len(text[:text.index(m["old"])].splitlines()) - (not text[:text.index(m["old"])].endswith("\n") and text.index(m["old"]) > 0)
     could, how = rec.of_line(m["file"], first, suite.functions(text))
     steps, spent, size, broad, nth = [[]], 0.0, 10.0, rec.breadth(), Counter()
-    cost, ranked = {t: 0.05 + rec.cpu[t] + broad[t] / 200 for t in could - rec.failed}, []
+    cost, ranked = {t: 0.05 + rec.seconds([t]) + broad[t] / 200 for t in could - rec.failed}, []
     for t in sorted(cost, key=lambda t: (cost[t], t)):              # the quick and the pointed first, and not all from one file
         nth[t.split("::")[0]] += 1
         ranked.append((cost[t] * nth[t.split("::")[0]], t))

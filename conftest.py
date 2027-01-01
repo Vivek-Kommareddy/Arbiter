@@ -21,15 +21,15 @@ from core.store import SqliteStore  # noqa: E402
 
 
 class World:
-    """A fresh invented workspace: sources loaded, intake run. One whose board was worked is made once in a process, and every
-    other like it starts as a copy of it: the same rows, in a store of its own. `fresh`: work it anew, for a test that changed
-    how it is worked."""
+    """A fresh invented workspace: sources loaded, intake run. With `copied`, one whose board was worked is made once in a
+    process and every other like it starts as a copy of it: the same rows, in a store of its own. Not for a test that changes
+    or watches how a board is worked."""
     _made: dict = {}
 
-    def __init__(self, reruns=False, outbound=False, investigate=False, path=":memory:", fresh=False):
+    def __init__(self, reruns=False, outbound=False, investigate=False, path=":memory:", copied=False):
         from core import util
         self.base = Config.load()
-        kind, plain = (reruns, outbound), investigate and path == ":memory:" and not util._CLOCK_OFFSET and not fresh
+        kind, plain = (reruns, outbound), copied and investigate and path == ":memory:" and not util._CLOCK_OFFSET
         if plain and kind in self._made:
             db, kept = self._made[kind]
             self.store = SqliteStore(path)
@@ -119,7 +119,7 @@ def store():
 
 @pytest.fixture()
 def make_world():
-    return World
+    return lambda *a, **k: World(*a, **{"copied": True, **k})
 
 
 @pytest.fixture(scope="session")
@@ -131,10 +131,10 @@ def stage1():
 @pytest.fixture(scope="session")
 def stage2():
     """Verdicts with reruns and outbound off, exactly as shipped. Read-only tests."""
-    return World(investigate=True)
+    return World(investigate=True, copied=True)
 
 
 @pytest.fixture(scope="session")
 def stage3():
     """Reruns on, outbound off. Read-only tests."""
-    return World(reruns=True, investigate=True)
+    return World(reruns=True, investigate=True, copied=True)

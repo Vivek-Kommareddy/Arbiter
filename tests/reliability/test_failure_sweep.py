@@ -37,14 +37,9 @@ def _trial(board, scenario, at=(), kind="burst", mode="before", rate=0.0, seed=0
 def _kinds(clean, seen) -> set:
     """What is different, as (what, more or fewer)."""
     out = set()
-    for key, (a, b) in H.differences(clean, seen).items():
-        if not isinstance(a, dict):
-            out.add((key, "+" if b > a else "-"))
-            continue
-        for k in set(a) | set(b):
-            if a.get(k, 0) != b.get(k, 0):
-                name = key if key == "approvals" else f"{key}:{k}"
-                out.add((name, "+" if b.get(k, 0) > a.get(k, 0) else "-"))
+    for key, by in H.differences(clean, seen).items():
+        for k, (a, b) in (by if isinstance(by, dict) else {None: by}).items():
+            out.add((key if k is None or key == "approvals" else f"{key}:{k}", "+" if b > a else "-"))
     return out
 
 
