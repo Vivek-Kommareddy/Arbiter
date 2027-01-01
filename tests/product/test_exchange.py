@@ -2,6 +2,8 @@
 import re
 from collections import Counter, defaultdict
 
+import pytest
+
 from app.backend import exchange
 from core import reasoning
 from product.test_case_words import CODES
@@ -72,9 +74,16 @@ def test_what_moved_the_belief_is_counted_from_the_belief(stage3):
     print(f"\n{turned} changes of the lead, {quiet} quiet reports")
 
 
-def test_an_agents_worth_is_counted_from_the_verdicts_that_stand(stage3):
-    """By hand: a finding is used when its claim is in the list the verdict rests on. An agent counts once for a verdict."""
-    s, used, turned = stage3.store, defaultdict(set), defaultdict(int)
+@pytest.mark.parametrize("replaced", [False, True], ids=["as the rules left it", "after people replaced some"])
+def test_an_agents_worth_is_counted_from_the_verdicts_that_stand(replaced, make_world):
+    """By hand: a finding is used when its claim is in the list the verdict rests on. An agent counts once for a verdict, and a verdict
+    that was replaced counts for nobody: each one here rested on a finding of an agent that the verdict in its place does not rest on."""
+    s, used, turned = make_world(reruns=True, investigate=True).store, defaultdict(set), defaultdict(int)
+    if replaced:
+        rows = s.select("verdicts", {"superseded": False}, order="verdict_id asc")
+        for v in rows[::3]:
+            s.update("verdicts", {"verdict_id": v["verdict_id"]}, {"superseded": True, "created_at": "2099-01-01T00:00:00Z"})
+            s.insert("verdicts", {**v, "verdict_id": v["verdict_id"] + "_new", "verdict": "unresolved", "sub_cause": None, "rule": "human_review", "support": {"for": [], "against": []}})
     for v in s.select("verdicts", {"superseded": False}):
         mine = defaultdict(set)
         for f in s.select("findings", {"case_id": v["case_id"]}):
@@ -88,6 +97,7 @@ def test_an_agents_worth_is_counted_from_the_verdicts_that_stand(stage3):
             turned[trail[i]["after"]] += trail[i]["top"] == name and trail[i - 1]["top"] != name
     got = exchange.contribution(s)
     assert {a: r["used"] for a, r in got.items() if r["used"]} == {a: len(x) for a, x in used.items()} and {a: r["turned"] for a, r in got.items() if r["turned"]} == {a: n for a, n in turned.items() if n}
+    assert len({v["case_id"] for v in s.select("verdicts", {"superseded": True})}) > 5 or not replaced
     assert used["verifier"] and all(r["used"] <= r["cases"] for r in got.values())
 
 
@@ -102,3 +112,15 @@ def test_a_case_at_work_is_shown_with_what_is_found_so_far(make_world):
                           {"finding_id": "b", "case_id": case["case_id"], "agent": "verifier", "claim": "answer_incorrect", "value": {"answer_value": 2.0, "verified_value": 4.0}, "confidence": 1.0, "created_at": "2026-12-01T00:00:02Z"}])
     now = exchange.live(s)["now"]
     assert [(x["case_id"], x["agents"]) for x in now] == [(case["case_id"], ["reader", "verifier"])] and now[0]["last"].startswith("Recomputed 4")
+
+
+def test_what_waits_for_a_service_is_not_counted_with_what_waits_its_turn(store):
+    work = lambda i, **more: store.insert("work", {"work_id": f"w{i}", "kind": "advance", "subject": f"case_{i}", "state": "queued", "attempts": 0, "updated_at": "2026-12-01T00:00:00Z", "created_at": "2026-12-01T00:00:00Z", **more})      # noqa: E731
+    for i in range(5):
+        work(i)
+    for i in range(5, 8):
+        work(i, waiting_on="warehouse")
+    work(8, waiting_on="warehouse", kind="watch", subject="fix_1")             # not an investigation
+    work(9, state="leased", waiting_on="warehouse")                            # on its way again
+    out = exchange.live(store)
+    assert (out["waiting"], out["held_up"]) == (5, 3)

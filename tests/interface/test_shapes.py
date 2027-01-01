@@ -1,12 +1,15 @@
 """What the app sends is what the interface expects: every address, as every role, held against src/shapes.json."""
 import copy
 import json
+import os
+import random
 import shutil
 import subprocess
 
 import pytest
 
 from interface import shapes
+from product import stores as made
 
 KNOWN = json.loads(shapes.FILE.read_text())
 
@@ -27,6 +30,44 @@ def test_every_answer_has_the_shape_the_interface_expects():
     assert not wrong, "\n".join(wrong[:20]) + "\nIf the change is meant, write the file anew (see shapes.py)."
     assert routes == set(KNOWN), routes ^ set(KNOWN)
     print(f"\n{n} answers of {len(routes)} addresses")
+
+
+def test_workspaces_the_file_was_not_learned_from_are_read_whole():
+    """The file is only as good as what it has seen, so here it meets what it has not: made-up workspaces of other sizes, and one
+    investigated question of each family the learning never reads. What is null or missing in one of these and was there in every
+    world above is a part that the page would call unreadable. ARBITER_DEEP=1 reads more of both."""
+    deep = os.environ.get("ARBITER_DEEP") == "1"
+    wrong, n = [], 0
+
+    def read(s, what):
+        nonlocal n
+        ask, done = shapes.asked(s)
+        try:
+            for route, path, role in shapes.answers(ask, s) if what == "made up" else ((r, p, role) for c in s.select("cases") for role in ("admin", "approver") for r, p in (
+                    ("/cases/:id", f"/cases/{c['case_id']}"), ("/cases/:id/investigation", f"/cases/{c['case_id']}/investigation"), ("/overview", "/overview"), ("/desk/items", "/desk/items"))):
+                status, body = ask(path, role)
+                if status == 200:
+                    n += 1
+                    wrong.extend(f"{what}, {path} as {role}{e}" for e in shapes.fits(KNOWN[route], body))
+        finally:
+            done()
+
+    for seed in range(40 if deep else 2):
+        s, r = made.empty(), random.Random(900 + seed)
+        made.fill(s, r.choice((1, 4, 25)), r)
+        read(s, "made up")
+    for name, _, s in made.scenarios(6 if deep else 1, 515):
+        read(s, name)
+    assert not wrong, f"{len(wrong)} parts of {n} answers:\n" + "\n".join(wrong[:20])
+    print(f"\n{n} answers of workspaces the file was not learned from")
+
+
+def test_what_goes_wrong_only_once_was_seen():
+    """The two places where a guess had stood for knowledge, and the states in which they are filled."""
+    alert, suspended = KNOWN["/ops/records"]["seals"]["alert"], KNOWN["/approval-modes"]["types"][0]["suspended"]
+    assert set(alert) == {"message", "time", ""} and set(suspended) == {"at", "reason", "subject", ""}
+    now = KNOWN["/board"]["live"]["now"][0]
+    assert isinstance(now, dict) and {"case_id", "agents"} <= {k.removesuffix("?") for k in now}
 
 
 def test_a_changed_answer_is_noticed():

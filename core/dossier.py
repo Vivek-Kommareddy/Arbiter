@@ -363,7 +363,7 @@ def sql_parts(rows: list[dict]) -> list[dict]:
             name = _filter(want or got, sum(x.get("part") == "filter" for x in rows) > 1)
         said = {"same": f"{name}: the same as in the certified route.", "different": f"{name}: " + _departs(v.get("part"), want, got, rel)}
         out.append({"part": v.get("part"), "label": name, "outcome": how if how in said else "cannot_tell", "relation": rel, "expected": want, "found": got,
-                    "sentence": said.get(how, f"{name}: not read. Nothing is concluded from it" + (f" ({RELATION.get(rel, W(rel))})." if rel else "."))})
+                    "sentence": said.get(how, f"{name}: not read. Nothing is concluded from it" + (f" ({RELATION.get(rel, W(rel))})." if rel not in (None, "other") else "."))})
     order = {"different": 0, "cannot_tell": 1, "same": 2}
     return sorted(out, key=lambda r: order[r["outcome"]])
 
