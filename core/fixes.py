@@ -9,6 +9,7 @@ import logging
 
 from agents.base import Ctx, rerun
 from core.platform import LostLease
+from core.store import StoreUnavailable
 from board import cases
 from core import approvals, controls, effect, intents, privacy, util
 from core.log import activity
@@ -31,8 +32,8 @@ def prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
     store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "proving"})
     try:
         return _prove(ctx, fix, verdict)
-    except LostLease:
-        raise           # the case is another worker's now, and so is this fix: touch nothing
+    except (LostLease, StoreUnavailable):
+        raise           # another worker's now, or the store may hold the finished proof as a step to complete (core/intents.py): touch nothing
     except BaseException:
         # A proof that could not finish leaves the fix as it was, so the retry proves it again.
         store.update("fixes", {"fix_id": fix["fix_id"], "state": "proving"}, {"state": "drafted"})

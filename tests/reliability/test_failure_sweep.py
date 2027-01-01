@@ -16,8 +16,6 @@ SCENARIOS = ["B1", "B2", "D1", "D2", "D3", "D4", "D5", "D6", "N1", "O1", "S1", "
 # A person's own click can be cut short as well. What they are about to decide is written to the log before it is decided
 # (core/approvals.py), so a click that failed and was repeated leaves two announcements of the one decision.
 REPEATED_CLICK = {("log:fix.deciding", "+")}
-# One module changes a row first and logs it afterwards. A stop between the two loses the entry, never the row.
-LOGGED_AFTERWARDS = {(f"log:{a}", "-") for a in ("steward.drafted", "steward.follow_up")}
 # A send whose reply was lost is never repeated by itself: somebody looks at the target. That is one alert, and the
 # entry the worker did not get to write, with one about the interruption in its place.
 LOOKED_UP = {("alerts:handoff_interrupted", "+"), ("log:fix.sent", "-")} | {(f"log:fix.{a}", "+") for a in ("handoff_interrupted", "found_at_target", "handoff_retried")}
@@ -52,7 +50,7 @@ def _kinds(clean, seen) -> set:
 
 def _judge(clean, store, out, seen, where) -> set:
     """The differences that nothing explains. `where` is only for the message."""
-    left = _kinds(clean, seen) - LOGGED_AFTERWARDS
+    left = _kinds(clean, seen)
     if left & {("alerts:handoff_interrupted", "+"), ("log:fix.handoff_interrupted", "+"), ("log:fix.handoff_retried", "+")}:
         left -= LOOKED_UP
     if out["people"]:
