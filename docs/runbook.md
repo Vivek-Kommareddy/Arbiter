@@ -364,7 +364,7 @@ Invented data only; none of it needs a workspace.
 |---|---|---|
 | Before a merge | `python -m jobs.suite gate` | Every test of a changed test file, the quickest tests that run a changed function, and with the time left the tests that reach the most other functions. On four free cores it took 4.2, 4.1 and 3.7 minutes for a change of one function, of the configuration, and of 70 files. |
 | Every night, and before a deploy | `python -m jobs.suite night` | Every test, on four processes: 10.3 minutes on four free cores. |
-| Every night | `ARBITER_DEEP=1 python -m jobs.suite night` | The same tests with the large generated inputs. The reliability and control proofs alone take four and a half hours of one process. |
+| Every night | `ARBITER_DEEP=1 python -m jobs.suite night` | The same tests with the large generated inputs. The reliability and control proofs alone took nearly five hours of one process on a busy machine. |
 | Every night | `python -m jobs.mutate --random 120 --seed <a new number>` | Breaks the product in 120 places drawn by chance and says which breaks no test noticed. |
 | After a change to a fault's place | `python -m jobs.mutate --jobs 4` | The known faults of `tests/mutants.yaml`. |
 

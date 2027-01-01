@@ -560,6 +560,9 @@ def test_the_watch_as_it_is_today_leaves_no_old_draft_in_the_way(one):
     store.update("cases", {"case_id": case}, {"state": "investigate", "reopened": 1, "closed_at": None, "updated_at": util.iso()})
     before = {f["fix_id"] for f in store.select("fixes")}
     pipeline.run(store, H.BASE, platform)
+    if store.get("cases", case)["state"] == "review":           # whether a person looks first is the evidence's business, not this test's
+        pipeline.review(store, H.BASE, platform, case, "reviewer@example.invalid", "confirmed", "Reviewed and the verdict is right.")
+        pipeline.run(store, H.BASE, platform)
     c, new = store.get("cases", case), [f for f in store.select("fixes") if f["fix_id"] not in before]
     assert c["state"] == "prove" and c["reopened_at"] and c["reopened_by_fix"] == fix["fix_id"] and {"ontology_page", "reply"} <= {f["type"] for f in new}
 
