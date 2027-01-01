@@ -205,3 +205,17 @@ def test_an_agent_with_nothing_to_do_gives_the_reason_of_this_case(name):
 @pytest.mark.parametrize("share, said", [(1.0, "100% of the gap"), (0.25, "25% of the gap"), (0.004, "less than 1% of the gap"), (-0.004, "less than 1% of the gap"), (0.0, "less than 1% of the gap"), (-0.3, "30% of the gap, in the other direction"), (1.3, "130% of the gap")])
 def test_a_share_of_the_gap_says_its_direction(share, said):
     assert dossier.told_share(share) == said
+
+
+@pytest.mark.parametrize("about", ["period", "breakdown", "source", "format"])
+def test_a_remark_that_was_not_about_the_figure_is_not_said_to_expect_one(about):
+    said = dossier.describe({"claim": "stated_expectation", "value": {"direction": "none", "expected_value": None, "about": about}})
+    assert about in said and "another figure" not in said
+
+
+def test_an_experiment_that_hints_is_not_said_to_have_shown_it():
+    asked = {"point": "sql_shows_another_cause", "kind": "measure", "cause": "should_have_asked", "outcome": "upheld", "because": "an_experiment_showed_it"}
+    found = lambda basis: [{"claim": "context_cause", "agent": "diagnoser", "value": {"sub_cause": "should_have_asked", "basis": basis}}]      # noqa: E731
+    assert "showed it directly" in dossier.reply(asked, found("experiment"))
+    for basis in ("coincidence", "elimination"):
+        assert dossier.reply(asked, found(basis)) == "I stand by it. An experiment points to it as well. It is a hint and no proof."

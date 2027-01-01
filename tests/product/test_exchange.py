@@ -124,3 +124,10 @@ def test_what_waits_for_a_service_is_not_counted_with_what_waits_its_turn(store)
     work(9, state="leased", waiting_on="warehouse")                            # on its way again
     out = exchange.live(store)
     assert (out["waiting"], out["held_up"]) == (5, 3)
+
+
+def test_rules_that_settled_nothing_are_not_said_to_have_cleared_anybody():
+    """A verdict that settles nothing is counted as "nobody was at fault". The rules did not say that, and the thread must not."""
+    agreed = exchange.says({"kind": "consensus", "payload": {"verdict": "unresolved", "sub_cause": None, "rule": "none", "p": 0.1}})
+    not_so = exchange.says({"kind": "dissent", "payload": {"rules": "no_fault", "belief": "ai_wrong:wrong_source", "p": 0.9, "rule": "none"}})
+    assert all("settle nothing" in x and "at fault" not in x for x in (agreed, not_so)) and "Read from the wrong table" in not_so

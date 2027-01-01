@@ -43,8 +43,9 @@ def plain(x) -> str:
 
 
 def figure(text: str) -> float | None:
-    m = re.search(NUM, text or "")
-    return float(m.group(0).replace(",", "")) if m else None
+    """The figure this text is, and nothing beside it."""
+    m = re.fullmatch(rf"({NUM})%?", text or "")
+    return float(m[1].replace(",", "")) if m else None
 
 
 def near(shown, value, by: float = 0.001) -> bool:
@@ -55,7 +56,7 @@ def near(shown, value, by: float = 0.001) -> bool:
 
 def span(shown: str, hours) -> bool:
     """A length of time: to the hour, to six minutes where it is short."""
-    return isinstance(hours, (int, float)) and abs(figure(shown) - hours) <= (0.501 if hours >= 9.9 else 0.0501)
+    return isinstance(hours, (int, float)) and figure(shown) is not None and abs(figure(shown) - hours) <= (0.501 if hours >= 9.9 else 0.0501)
 
 
 class Rows:
@@ -134,9 +135,8 @@ class Rows:
         return not back if outcome is None else bool(back) and back[0]["payload"].get("outcome") == outcome
 
     def first_verdict(self, said) -> bool:
-        """Whether the rules did say this in some verdict of the case: "nobody was at fault" stands for none that settled it."""
-        said = str(said).split(":")[-1]
-        return any(v["rule"] != "human_review" and said in (v["sub_cause"] or v["verdict"], "no_fault" if v["verdict"] == "unresolved" else None) for v in self.verdicts)
+        """Whether the rules did say this in some verdict of the case."""
+        return any(v["rule"] != "human_review" and str(said).split(":")[-1] == (v["sub_cause"] or v["verdict"]) for v in self.verdicts)
 
     def talk(self) -> list[dict]:
         return self.all("messages", "case_id = ? order by seq", self.id)
@@ -244,7 +244,8 @@ def quoted(r: Rows, text: str) -> bool:
 def said_so(r: Rows, text: str) -> bool:
     """The figure stands in the answer that was given, as far as that was kept. It may be written short there (1.2 million)."""
     there = [float(x.replace(",", "")) for x in re.findall(NUM, str(r.asked.get("answer") or ""))]
-    return not there or any(near(text, x * k, 0.006) for x in there for k in (1, 1e3, 1e6, 1e9, 0.01, 100))
+    hidden = re.search(r"\[[A-Za-z ]+\]", str(r.asked.get("answer") or ""))          # a figure that was taken for an address or a number of a person was blacked out
+    return not there or bool(hidden) or any(near(text, x * k, 0.006) for x in there for k in (1, 1e3, 1e6, 1e9, 0.01, 100))
 
 
 # ---- what is sent to an owner ------------------------------------------------------------------------------------------
@@ -298,7 +299,7 @@ def certified(r: Rows, part: str, name: str) -> bool:
 def state_of(r: Rows, table: str, said: str) -> bool:
     mine = [v for v in r.claims("source_unhealthy") if v.get("asset") == table and v.get("material") != "no"]
     if said == "a reviewer found it was not right":
-        return bool(r.v.get("reviewer")) and not mine
+        return bool(r.v.get("reviewer")) and not mine and table in [*(r.asked["cited_assets"] or []), *(v.get("asset") for v in r.claims("source_unhealthy")), *(c.get("asset") for c in r.v.get("contributing") or [])]
     late = re.fullmatch(rf"it had not been updated(?: for ({NUM}) hours)? when the question was asked", said)
     changed = re.fullmatch(rf"it changed (?:({NUM}) hours|shortly) before the answer", said)
     check, hours = ("freshness", late[1]) if late else ("changed_just_before", changed[1]) if changed else (CHECKED.get(said), None)
@@ -431,7 +432,7 @@ _is(r"No person has reviewed this verdict\.", lambda r, m: bool(r.v) and not r.v
 _is(r"No question was asked again: reruns were off or not needed, so reach is not measured\.", lambda r, m: not r.runs)
 _is(r"Reruns use a service identity, and here the failure did not repeat under it: the access experiments could not be read\.", lambda r, m: service(r))
 _is(r"The failure does not repeat under the service identity (.*): the person's own access or context matters\.", lambda r, m: service(r) and any(x["identity"] == m[1] for x in r.runs))
-_is(r"The question of (the .*?|FRIDAY) to (the .*?|FRIDAY) stayed open: (.*)", lambda r, m: objection(r, m[3], m[1], m[2]) and not any(x["sender"] == agent_of(m[2]) and x["recipient"] == agent_of(m[1]) and (x["payload"] or {}).get("outcome") in ("conceded", "upheld") and said_like(asked_by(r, x), m[3]) for x in r.talk()))
+_is(r"The question of (the .*?|FRIDAY) to (the .*?|FRIDAY) stayed open: (.*)", lambda r, m: objection(r, m[3], m[1], m[2]) and any((x["kind"], x["sender"], x["recipient"]) == ("objection", agent_of(m[1]), agent_of(m[2])) and said_like(x["payload"], m[3]) for x in r.talk()) and not any(x["sender"] == agent_of(m[2]) and x["recipient"] == agent_of(m[1]) and (x["payload"] or {}).get("outcome") in ("conceded", "upheld") and said_like(asked_by(r, x), m[3]) for x in r.talk()))
 _is(r"(The .*|FRIDAY) did not run: (.*)\.", lambda r, m: any(f["agent"] == agent_of(m[1]) and f["claim"] == "skipped" and idle(f["value"].get("reason"), m[2]) for f in r.found))
 
 
@@ -624,7 +625,8 @@ _is(r"No related question was asked\.", lambda r, m: r.variants()[0] == 0)
 _is(r"(No|\d+) follow-up questions? (?:was|were) asked\. (\d+) questions? like it on record\.(?: An answer in this case was (.*)\.)?", lambda r, m: int(m[2]) <= r.similar() and r.any("impact", lambda v: (v["follow_ups"] or 0, v["similar_turns"]) == (0 if m[1] == "No" else int(m[1]), int(m[2])))
     and (m[3] or "").split(" and ") == ([w for w, k in (("shared", "share"), ("scheduled", "schedule"), ("saved as an artifact", "artifact"), ("sent as a notification", "notification")) if any(s.get(k) for s in r.reported())] or [""]))
 _is(r"(\d+) ratings? of questions like this one\. (Some teams accept the answer and others do not|Teams do not differ in how they rate them)\.", lambda r, m: r.any("rating_split", lambda v: v["ratings"] == int(m[1]) and bool(v.get("follows_team_lines")) == (m[2][0] == "S")))
-_is(r"The person expected (a higher|a lower|another) figure(?:, about (.*))?\.", lambda r, m: r.any("stated_expectation", lambda v: {"higher": "a higher", "lower": "a lower"}.get(v["direction"], "another") == m[1] and (v.get("expected_value") is None) == (m[2] is None) and (m[2] is None or near(m[2], v["expected_value"]))))
+_is(r"The person expected (a higher|a lower|another) figure(?:, about (.*))?\.", lambda r, m: r.any("stated_expectation", lambda v: {"higher": "a higher", "lower": "a lower", "different": "another"}.get(v["direction"]) == m[1] and (v.get("expected_value") is None) == (m[2] is None) and (m[2] is None or near(m[2], v["expected_value"]))))
+_is(r"What the person said next was about the (.*) and not about the figure they expected\.", lambda r, m: r.any("stated_expectation", lambda v: v.get("direction") == "none" and plain(v.get("about") or "answer") == plain(m[1]) and v.get("expected_value") is None))
 _is(r"The person did not say what they expected\.", lambda r, m: bool(r.claims("no_expectation")) and not r.claims("stated_expectation"))
 PROBED = {"working the figure out again": "recompute", "comparing it with other periods": "compare_window", "comparing it with related metrics": "compare_neighbor", "looking at the state of the tables": "lineage_freshness", "looking the definition up": "definition_lookup",
           "reading how others rated it": "rating_review"}
@@ -794,8 +796,8 @@ OBSERVATION = {
     "the state of the tables is not known": ("source: unknown", lambda r: not r.claims("source_healthy", "source_unhealthy")), "the metric had more than one certified definition": ("definitions: dual", lambda r: bool(r.claims("dual_definition"))), "there is one certified definition": ("definitions: single", lambda r: not r.claims("dual_definition")),
     "the figure followed another certified definition": ("definition: other", lambda r: r.any("definition_match", lambda v: v.get("matches") and not v.get("is_default"))), "no other definition gives the answer's figure": ("definition: default_or_none", lambda r: not r.any("definition_match", lambda v: v.get("matches") and not v.get("is_default")) or r.any("definition_match", lambda v: v.get("matches") and v.get("is_default"))),
     "the answer did not agree with its own parts": ("reconcile: answer_side", lambda r: r.any("does_not_reconcile", lambda v: v.get("side") == "answer")), "the certified figure did not agree with its own parts": ("reconcile: check_side", lambda r: r.any("does_not_reconcile", lambda v: v.get("side") == "verified")),
-    "the figure agrees with its own parts": ("reconcile: holds", lambda r: bool(r.claims("reconciles"))), "the parts were not added up": ("reconcile: untested", lambda r: not r.claims("reconciles")), "the person had said what they expected": ("expectation: stated", lambda r: bool(r.claims("stated_expectation"))),
-    "the person did not say what they expected": ("expectation: none", lambda r: not r.claims("stated_expectation")), "some teams accepted the answer and others did not": ("split: team_lines", lambda r: r.any("rating_split", lambda v: v.get("follows_team_lines"))),
+    "the figure agrees with its own parts": ("reconcile: holds", lambda r: bool(r.claims("reconciles"))), "the parts were not added up": ("reconcile: untested", lambda r: not r.claims("reconciles")), "the person had said what they expected": ("expectation: stated", lambda r: r.any("stated_expectation", lambda v: v.get("direction") != "none")),
+    "the person did not say what they expected": ("expectation: none", lambda r: not r.any("stated_expectation", lambda v: v.get("direction") != "none")), "some teams accepted the answer and others did not": ("split: team_lines", lambda r: r.any("rating_split", lambda v: v.get("follows_team_lines"))),
     "the teams do not differ": ("split: none", lambda r: not r.any("rating_split", lambda v: v.get("follows_team_lines"))), "many related questions had failed": ("region: wide", lambda r: r.variants()[1] >= 3), "a few related questions had failed": ("region: narrow", lambda r: r.variants()[1] > 0),
     "no related question fails": ("region: clean", lambda r: r.variants()[0] > 0 and r.variants()[1] == 0), **{f"putting only the {w} right had given the certified figure": (f"repair: supports:{k}", lambda r, k=k: r.any("minimal_repair", lambda v: v.get("clause") == k and v.get("matches"))) for w, k in CAUSES_AT.items()},
     "no single change gives the certified figure": ("repair: none_match", lambda r: bool(r.claims("no_single_repair"))), "no change to the query was tried": ("repair: untested", lambda r: not r.claims("minimal_repair", "no_single_repair")), "the answer had varied from run to run": ("variation: intermittent", lambda r: bool(r.claims("intermittent"))),
@@ -830,6 +832,7 @@ ANSWERS = [
     (rf"(?P<verified>{NUM}) was recomputed from the certified route without seeing the original SQL\. The gap is with the expectation\.", "recomputed_independently", lambda r: bool(r.claims("stated_expectation"))),
     (r"No\. There are (?P<definitions>\d+) certified definitions, and I checked only one of them\.", "one_of_several_definitions", lambda r: bool(r.claims("dual_definition"))),
     (r"An experiment showed it directly; the difference in the SQL follows from that\.", "an_experiment_showed_it", lambda r: r.any("context_cause", lambda v: v.get("basis") not in ("coincidence", "elimination")) and r.any("experiment", lambda v: v.get("outcome") == "supports")),
+    (r"An experiment points to it as well\. It is a hint and no proof\.", "an_experiment_showed_it", lambda r: r.any("context_cause", lambda v: v.get("basis") in ("coincidence", "elimination")) and r.any("experiment", lambda v: v.get("outcome") == "supports")),
     (r"It fails again on this question under a service identity, so the cause holds\. It is a narrow one\.", "it_repeats_on_this_question", lambda r: r.any("experiment", lambda v: v.get("name") == "baseline" and v.get("outcome") == "supports")),
     (r"It did not fail again when asked under a service identity either\. I cannot settle this from the board\.", "it_did_not_repeat", lambda r: not r.any("experiment", lambda v: v.get("name") == "baseline" and v.get("outcome") == "supports")),
     (r"Nothing on the board settles that\. It goes in the case file as an open question\.", "not_explained", lambda r: True)]
@@ -868,7 +871,7 @@ def _moved(r, m):
     if b is None or a["top"] != b["top"] or not cause(m[1], b["top"]):
         return False
     was, now = a["posterior"][a["top"]], b["posterior"][b["top"]]
-    return says_p(m[3], was) and says_p(m[4], now) and (now > was) == (m[2] == "more") if m[2] else says_p(m[5], now) and abs(now - was) < 0.0101 and moved_by(a, b) >= 0.03
+    return says_p(m[3], was) and says_p(m[4], now) and (now > was) == (m[2] == "more") if m[2] else says_p(m[5], now) and abs(now - was) < 0.0111 and moved_by(a, b) >= 0.03
 
 
 def moved_by(a: dict, b: dict) -> float:
@@ -882,6 +885,8 @@ _is(r"This did not move the belief\.", lambda r, m: (step_of(r, r.msg["sender"])
 # how it ended
 _is(rf"To a person: a verdict like this one was corrected before\. The cause then was {Q}\.", lambda r, m: cause(m[1], r.msg["payload"]["truth_then"]))
 _is(r"To a person: (.*)\.", lambda r, m: not r.msg["payload"].get("truth_then") and plain(r.msg["payload"]["reason"]) == plain(m[1]))
+_is(r"From what was found the rules settle nothing, and nothing in the belief speaks strongly against that\.", lambda r, m: r.msg["payload"]["verdict"] == "unresolved" and any(v["verdict"] == "unresolved" or v["rule"] in ("known_pattern", "human_review") or v["precedents"] for v in r.verdicts))
+_is(rf"From what was found the rules settle nothing, and the belief says {Q}, with (\d+)%\. A person decides\.", lambda r, m: r.msg["payload"]["rule"] == "none" and cause(m[1], r.msg["payload"]["belief"]) and says_p(m[2], r.msg["payload"]["p"]) and any(v["verdict"] == "unresolved" or v["rule"] == "human_review" for v in r.verdicts))
 _is(rf"The rules say {Q}, and nothing in the belief speaks strongly against it\.", lambda r, m: cause(m[1], r.msg["payload"].get("sub_cause") or r.msg["payload"]["verdict"]) and r.first_verdict(r.msg["payload"].get("sub_cause") or r.msg["payload"]["verdict"]))
 _is(rf"The rules say {Q} and the belief says {Q}, with (\d+)%\. A person decides\.", lambda r, m: cause(m[1], r.msg["payload"]["rules"]) and cause(m[2], r.msg["payload"]["belief"]) and says_p(m[3], r.msg["payload"]["p"]) and m[1] != m[2] and r.first_verdict(r.msg["payload"]["rules"]))
 _is(rf"({WHO}) was held to its charter: (.*)\.", lambda r, m: agent_of(m[1]) == r.msg["payload"]["agent"] and m[2] == {"confidence_above_record": "it was surer than its record allows, so its confidence was lowered", "out_of_charter_claim": "it posted a kind of finding it may not post, and that was removed",

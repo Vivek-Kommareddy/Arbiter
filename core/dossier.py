@@ -84,6 +84,14 @@ def spoken(payload: dict) -> dict:
     return {**p, **({"cause": f'"{called(p["cause"])}"'} if p.get("cause") else {}), **({"kind": KIND_PART.get(p["kind"], W(p["kind"]))} if p.get("kind") else {})}
 
 
+def reply(payload: dict, findings: list[dict]) -> str:
+    """What an agent answers when it is questioned. An experiment that only hints at the cause is not said to have shown it."""
+    hint = [f for f in findings if f["claim"] == "context_cause" and (f["value"] or {}).get("basis") in ("coincidence", "elimination")]
+    if payload.get("because") == "an_experiment_showed_it" and hint:
+        return "I stand by it. An experiment points to it as well. It is a hint and no proof."
+    return crossexam.answer(spoken(payload))
+
+
 def agent_name(name: str | None) -> str:
     return "FRIDAY" if name == "friday" else W(name).title()
 
@@ -255,6 +263,8 @@ def describe(f: dict, among=()) -> str:
         return f"{after}. {many(v['similar_turns'], 'question')} like it on record." + (f" An answer in this case was {' and '.join(used)}." if used else "")
     if c == "rating_split":
         return f"{many(v['ratings'], 'rating')} of questions like this one. " + ("Some teams accept the answer and others do not." if v.get("follows_team_lines") else "Teams do not differ in how they rate them.")
+    if c == "stated_expectation" and v["direction"] == "none":
+        return f"What the person said next was about the {W(v.get('about') or 'answer')} and not about the figure they expected."
     if c == "stated_expectation":
         what = {"higher": "a higher figure", "lower": "a lower figure"}.get(v["direction"], "another figure")
         return f"The person expected {what}" + (f", about {num(v['expected_value'])}." if v.get("expected_value") is not None else ".")
@@ -534,7 +544,7 @@ def build(store, cfg, case: dict, findings: list[dict], verdicts: list[dict], fi
                     "ruled_out": [h for h, p in ranked if p < 0.02][:8], "steps": len(beliefs)}
 
     debate = [{k: x[k] for k in ("sender", "recipient", "outcome")} | {"asks": crossexam.objection(spoken({"point": x["point"], **x["values"]})),
-               "answers": crossexam.answer({**spoken(x["values"]), "outcome": x["outcome"], "because": x["because"]})} for x in crossexam.examine(findings)]
+               "answers": reply({**x["values"], "outcome": x["outcome"], "because": x["because"]}, findings)} for x in crossexam.examine(findings)]
     gaps = [f"The question of {the(x['sender'])} to {the(x['recipient'])} stayed open: {x['asks']}" for x in debate if x["outcome"] == "open"]
     # An agent that has no work yet, or none on this case, is not a gap in this case.
     skipped = {f["agent"]: (f["value"] or {}).get("reason") for f in by.get("skipped", []) if (f["value"] or {}).get("reason") not in ("not_built", "not_applicable")}

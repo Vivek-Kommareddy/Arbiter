@@ -15,7 +15,7 @@ AGENT_ORDER = ["friday", "context_keeper", "access_steward", "reader", "forensic
 
 def _msg(m: dict, found: dict | None = None) -> dict:
     """A message as a person reads it. A report says what was found, in figures, from the agent's typed findings."""
-    out = {**m, "text": messages.render(m) if m["kind"] == "report" else exchange.says(m)}
+    out = {**m, "text": messages.render(m) if m["kind"] == "report" else exchange.says(m, (found or {}).get((m["case_id"], "diagnoser"), ()))}
     if m["kind"] == "report" and found is not None:
         claims = set((m.get("payload") or {}).get("claims") or [])
         mine = [f for f in found.get((m["case_id"], m["sender"]), []) if f["claim"] in claims]

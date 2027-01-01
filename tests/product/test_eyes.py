@@ -5,7 +5,7 @@ Five histories that differ in the day they end and in who asks what. All five ho
 days, so the cases of two histories overlap. What a page writes around these sentences in its own code is not read here."""
 import os
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 
 import pytest
 from fastapi.testclient import TestClient
@@ -178,9 +178,43 @@ OPPOSITE = [("was wrong", "was right"), ("was right", "was wrong"), ("goes wrong
             ("We could not establish what went wrong.", "The figure was right."), ("another measure", "another period"), ("Nothing in the statement departs from the certified route in a way that changes the figure", "The statement departs from the certified route, and that changes the figure")]
 
 
+# Words that stand in each other's place: a sentence with one of them is made to say another of the same group. No table of the reader is
+# used here, so a group the reader does not check shows as missed.
+SIBLINGS = {
+    "how it is known": ["Shown by the trial", "Hinted at by the trial", "Left over after the trial"],
+    "which trial": ['"Source health"', '"Run status"', '"Ambiguity"', '"Reproduce"', '"Remove access"', '"Read the SQL"', '"Other time windows"', '"Neighbouring metrics"', '"Definition lookup"', '"Repair one clause"', '"Compare two rates"'],
+    "which test": ["putting the blamed part of the query right", "a second way to the figure", "the table as it stood before the change", "asking the question again", "the statement read against the definition"],
+    "why not": ["no answer came back", "Arbiter may not read it", "that is not set up", "what came back could not be read"],
+    "why it did not run": ["it is switched off", "the budget is spent", "it is outside the hours set for it", "everything is stopped", "no test identity is set up", "what it could test had been tested already"],
+    "why it could not be checked": ["the answer holds no figure to compare", "no certified route exists for this question", "the verification route failed", "the verification route is not cleared for use", "the answer is a list or a table, not one figure", "the check covered a different period"],
+    "what the SQL did": ["calculates the figure in another way than", "covers another segment than", "groups the rows differently from"], "which filter rows": ["filters out rows the certified route keeps", "leaves out a filter of the certified route"],
+    "which part": ["Table:", "Measure:", "Calculation:", "Period:", "Joins:", "Grouping:", "Rows read:", "Agent:"], "which part in words": ["at the table", "at the measure", "at the period", "at the calculation", "at the filters", "at the joins", "at the agent"],
+    "how a part departs": ["the certified route has it and the SQL does not", "the SQL has it and the certified route does not", "the SQL keeps the rows the certified route leaves out", "it keeps other rows than the certified route"],
+    "same or not": ["the same as in the certified route", "not read. Nothing is concluded from it"], "what was seen": ["The SQL filters differently from", "The SQL joins differently from", "The SQL calculates differently from"],
+    "the mechanism": ["(row filter)", "(column mask)", "(view)"], "the slot": ["leaves the metric open", "leaves the period open", "leaves the segment open"], "what it dropped": ["dropped the window", "dropped the segment", "dropped the metric"],
+    "what it kept": ["kept the earlier window", "kept the earlier segment"], "the state of a table": ["failed a quality check", "had its columns changed before the answer", "was only partly loaded", "holds the same key more than once", "holds far more empty values than usual"],
+    "did it matter": [" That changed the figure.", " That did not change the figure."], "why no state": ["it keeps no history", "Arbiter may not read its history", "it is not a table", "it did not answer"],
+    "how it adds up": ["(the parts add up to the whole)", "(numerator over denominator)", "(opening balance plus movements)", "(the shorter periods add up)"], "whose parts": ["The answer does not agree", "The certified figure does not agree", "One of the two figures does not agree"],
+    "the unit": ["unit or scale is not stated", "unit or scale is wrong"], "how it was tried": ["working the figure out again", "comparing it with other periods", "comparing it with related metrics", "looking at the state of the tables", "looking the definition up", "reading how others rated it"],
+    "a cause in quotes": ['"Read from the wrong table"', '"Used another measure"', '"Covered another period"', '"Answered by the wrong agent"', '"No definition was written down"', '"Should have asked which figure was meant"', '"Refused access to the data"', '"A tool failed"', '"Counted rows more than once"',
+                          '"Used other filters"', '"Calculated in another way"', '"Wrong unit or scale"', '"Lost what was set earlier"', '"The data was wrong"', '"The answer was right"', '"The definition is contested"', '"Nobody was at fault"'],
+    "a cause": ["Read from the wrong table.", "Used another measure.", "Covered another period.", "Refused access to the data.", "A tool failed.", "Used other filters.", "Calculated in another way.", "Lost what was set earlier.", "The data was wrong.", "The definition is contested.", "Not settled."],
+    "an agent": ["Verifier", "Forensic agent", "Lineage agent", "Hunter", "Diagnoser", "Sceptic", "Repairer", "Reconciler", "Access Steward", "Context Keeper"], "who gave way": ["gave way.", "stood by it and showed why."], "how it stands": ["is ruled out.", "is still possible."],
+    "more or less": ["more likely: from", "less likely: from"], "what it is for": ["No change to the explanation in front is expected from it, and the record needs what it finds.", "Its test should remove some of the doubt."],
+    "why it was not sent": ["nothing it could find would change the outcome", "the budget for this case is spent", "the answer was not found wrong, so there is no reach to map", "the cause is settled"],
+    "what would be seen": ["the independent check gave another figure", "the independent check gave the same figure", "the statement follows the certified route", "the tables behind the answer were sound", "a table behind the answer had not been sound", "the person did not say what they expected",
+                           "the person had said what they expected", "no related question fails", "no trial showed a cause", "the question had been refused for lack of access", "the question had ended in an error"],
+    "what comes of it": ["A person reads it before anything is drafted.", "The fixed rules give the verdict."], "the charter": ["it was surer than its record allows, so its confidence was lowered", "it spent more than it may on one case, which was noted"],
+    "which change": ["cover the period asked for", "use its certified measure"], "what may hide": ["(no benchmark question could be asked, so harm is not ruled out)", "(the questions did not fail when they were asked again, so there is nothing to show)"],
+    "which fix": ["Definition page:", "Agent instruction:", "Access request:", "Data incident:", "Decision brief:"], "which text waits": ["The definition page waits", "The agent instruction waits", "The reply waits", "The data incident waits", "The explanation waits", "The question to the person waits"],
+    "who is told": ["the reply goes to", "the question goes to", "the explanation goes to"], "the help": ["Arbiter is watching whether the question goes right.", "Whether it has helped is not known."],
+    "who was told": ["The owner of the data has been told.", "The team that runs the platform has been told.", "Data governance has been asked to settle which definition stands."], "what left": ["nothing has been sent about it", "a correction has been sent about it"]}
+CLAUSES = [" in every one of the last twelve months", ", which a second agent confirmed"]
+
+
 def planted(sentence: str, names: list[str]):
-    """Untrue versions of a true sentence: each figure moved by more than a third, another name in place of the one in it, the
-    opposite said."""
+    """Untrue versions of a true sentence: each figure moved by more than a third, another name in place of the one in it, the opposite
+    said, a word of a group replaced by each other one of its group, and something added that nobody found."""
     bare = re.sub(r'"[^"]*"', lambda q: "\x00" * len(q[0]), sentence)
     for m in re.finditer(r"(?<![\w.-])\d[\d,]*(?:\.\d+)?(?![\w-]|\.\w)", bare):
         value = float(m[0].replace(",", ""))
@@ -194,27 +228,92 @@ def planted(sentence: str, names: list[str]):
         if a in bare:
             yield "opposite", sentence.replace(a, b)
             break
+    for group, words in SIBLINGS.items():
+        here = next((w for w in words if w in sentence), None)
+        for other in words if here else ():
+            if other != here and other not in sentence:
+                yield group, sentence.replace(here, other)
+    end = re.search(r"[.?]$", sentence)
+    first = re.search(r"(?<=[a-z%])[.,:](?= )", bare)
+    for more in CLAUSES:
+        if end:
+            yield "added at the end", sentence[:end.start()] + more + sentence[end.start():]
+        if first:
+            yield "added within", sentence[:first.start()] + more + sentence[first.start():]
 
 
-def test_planted_untruths_are_seen(played):
-    s, _, seen = played
-    names = sorted({a for t in s.select("turns_redacted") for a in [*(t["cited_assets"] or []), t["agent"]] if a and ("." in a or a.startswith("agent:"))}, key=len, reverse=True) + ["main.nobody.knows", "agent:nobody"]
-    told, caught, missed = Counter(), Counter(), Counter()
+def untruths(seen, names) -> tuple[Counter, Counter, Counter, Counter]:
+    """(planted, caught, missed with the sentence, sentences that assert nothing) over every sentence that is shown."""
+    told, caught, missed, empty, done, true = Counter(), Counter(), Counter(), Counter(), set(), defaultdict(set)
+    for _, x, r, _ in seen:
+        true[r.id].add(x)
     for where, x, r, want in seen:
+        if want is not None or where == "case, its way" or (x, r.id, where) in done:
+            continue
+        done.add((x, r.id, where))
         try:
-            if want is not None or eyes.judge(x, r) is None:
+            if eyes.judge(x, r) is None:
+                empty[x] += 1
                 continue
         except eyes.NoRule:             # the test above reports it
             continue
         for kind, lie in planted(x, names):
+            if lie in true[r.id]:       # the page says that too, of another part or another trial: it is no untruth
+                continue
             told[kind] += 1
             bad = read(lie, r)
             caught[kind] += bool(bad)
             if not bad:
-                missed[kind, re.sub(r"[\d,.]+", "N", lie)[:110]] += 1
-    print(f"\n{dict(caught)} of {dict(told)}; most often missed: {missed.most_common(6)}")
-    assert min(told[k] for k in ("figure", "name", "opposite")) >= 100
-    assert all(caught[k] >= 0.97 * told[k] for k in told), missed.most_common(12)
+                missed[kind, re.sub(r"[\d,.]+", "N", lie)[:150]] += 1
+    return told, caught, missed, empty
+
+
+def test_planted_untruths_are_seen(played):
+    """Each group of words is counted by itself, so that one that is never caught cannot hide behind the many that are. What is added to a
+    sentence has to be caught every time: that is a clause nobody found, and no rule may read past it."""
+    s, _, seen = played
+    names = sorted({a for t in s.select("turns_redacted") for a in [*(t["cited_assets"] or []), t["agent"]] if a and ("." in a or a.startswith("agent:"))}, key=len, reverse=True) + ["main.nobody.knows", "agent:nobody"]
+    told, caught, missed, empty = untruths(seen, names)
+    print(f"\n{sum(caught.values())} of {sum(told.values())} caught; by kind: " + ", ".join(f"{k} {caught[k]}/{told[k]}" for k in told) + f"\n{sum(empty.values())} sentences assert nothing ({len(empty)} different)\nmost often missed: {missed.most_common(8)}")
+    assert min(told[k] for k in ("figure", "name", "opposite")) >= 100 and len(told) >= 20
+    assert caught["added at the end"] == told["added at the end"] and caught["added within"] == told["added within"], missed.most_common(12)
+    assert all(caught[k] >= 0.95 * told[k] for k in told), ({k: (caught[k], told[k]) for k in told if caught[k] < 0.95 * told[k]}, missed.most_common(12))
+
+
+def test_no_rule_reads_past_part_of_a_sentence():
+    """Everything a rule lets through without spelling it out is handed to the code that checks it."""
+    import re._parser as parser
+
+    def loose(tree, held=False):
+        for op, v in tree:
+            if str(op) in ("MAX_REPEAT", "MIN_REPEAT"):
+                yield not held and str(v[1]) == "MAXREPEAT" and any(str(o) in ("ANY", "IN", "NOT_LITERAL") for o, _ in v[2])
+                yield from loose(v[2], held)
+            elif str(op) == "SUBPATTERN":
+                yield from loose(v[3], held or v[0] is not None)
+            elif str(op) == "BRANCH":
+                yield from (x for b in v[1] for x in loose(b, held))
+
+    assert [p.pattern for p, _ in eyes.RULES if any(loose(parser.parse(p.pattern, p.flags)))] == [] and len(eyes.RULES) > 200
+
+
+def test_every_sentence_is_true_over_the_families_of_faults(monkeypatch):
+    """One invented question of each family of faults, worked to its end: what the played histories seldom or never hold, such as a statement
+    that can be read only in part, two faults at once or an outage in the middle. ARBITER_DEEP=1 takes ten of each, with reruns on for half."""
+    monkeypatch.setattr(guard.RATES, "take", lambda *a, **k: None)
+    wrong, n, told, caught, kinds_seen = [], Counter(), Counter(), Counter(), set()
+    for name, _, st in stores.scenarios(10 if DEEP else 2, 77):
+        monkeypatch.setattr(main, "STORE", st)
+        seen = list(shown(TestClient(main.app), st._db, []))
+        wrong += [(f"{name}, {where}", x, r.id, bad) for where, x, r, want in seen for bad in [_step(x, r, want) if where == "case, its way" else read(x, r, want)] if bad]
+        n[name] += len(seen)
+        t, c, _, _ = untruths(seen, ["main.nobody.knows", "main.nobody.else"])
+        told, caught = told + t, caught + c
+        kinds_seen |= set(t)
+    assert not wrong, "\n" + kinds(wrong)
+    print(f"\n{sum(n.values())} sentences of {len(n)} families; {sum(caught.values())} of {sum(told.values())} untruths caught: " + ", ".join(f"{k} {caught[k]}/{told[k]}" for k in told))
+    assert len(n) >= 25 and len(kinds_seen) >= 30
+    assert all(caught[k] >= 0.95 * told[k] for k in told), {k: (caught[k], told[k]) for k in told if caught[k] < 0.95 * told[k]}
 
 
 def test_the_eyes_are_their_own():

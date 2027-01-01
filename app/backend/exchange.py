@@ -59,8 +59,8 @@ def _pc(v) -> str:
     return f"{float(v or 0):.0%}"
 
 
-def says(m: dict) -> str:
-    """One message as a sentence, with every code in words. The report of an agent is said by its findings instead (`story`)."""
+def says(m: dict, findings=()) -> str:
+    """One message as a sentence, with every code in words. `findings` are those of its case: what an answer rests on. The report of an agent is said by its findings instead (`story`)."""
     p, k = m.get("payload") or {}, m["kind"]
     if k == "plan":
         why = {"playbook": "what settled earlier cases like this one comes first", "precedent": "a ruling covers this case, so only what the record needs is run", "known_pattern": "a fix for this was sent before, so only what the record needs is run"}
@@ -76,7 +76,7 @@ def says(m: dict) -> str:
     if k == "objection":
         return crossexam.objection(dossier.spoken(p))
     if k == "answer":
-        return crossexam.answer(dossier.spoken(p))
+        return dossier.reply(p, findings)
     if k == "challenge":
         return f"If it were {_q(p.get('alternative'))} and not {_q(p.get('against'))}, one would expect that {_seen(p.get('would_show'))}. Is that so?"
     if k == "rebuttal":
@@ -84,6 +84,10 @@ def says(m: dict) -> str:
                 "untestable": f"{the(p['needs'], True) if p.get('needs') else 'The agent that could tell'} has not settled it, so {_q(p.get('alternative'))} stays possible."}.get(p.get("outcome"), "No answer came.")
     if k == "escalate":
         return "To a person: " + ("a verdict like this one was corrected before. The cause then was " + _q(p["truth_then"]) + "." if p.get("truth_then") else f"{W(p.get('reason'))}.")
+    if k == "consensus" and p.get("verdict") == "unresolved":         # what was found settles it for no rule. A fix that was sent before may still name the cause afterwards
+        return "From what was found the rules settle nothing, and nothing in the belief speaks strongly against that."
+    if k == "dissent" and p.get("rule") == "none":                     # kept in a form for counting, as if nobody had been at fault
+        return f"From what was found the rules settle nothing, and the belief says {_q(p.get('belief'))}, with {_pc(p.get('p'))}. A person decides."
     if k == "consensus":
         return f"The rules say {_q(p.get('sub_cause') or p.get('verdict'))}, and nothing in the belief speaks strongly against it."
     if k == "dissent":
@@ -141,7 +145,7 @@ def story(rows: list[dict], beliefs: list[dict], findings: list[dict]) -> dict:
         p, back = m["payload"] or {}, (r or {}).get("payload") or {}
         outcome = back.get("outcome") or "unanswered"
         gave = m["recipient"] if outcome == "conceded" else m["sender"] if outcome in ("upheld", "refuted") else None
-        exchanges.append({"message_id": m["message_id"], "kind": m["kind"], "from": m["sender"], "to": m["recipient"], "asks": says(m), "by": (r or {}).get("sender"), "answers": says(r) if r else None, "outcome": outcome, "gave_way": gave,
+        exchanges.append({"message_id": m["message_id"], "kind": m["kind"], "from": m["sender"], "to": m["recipient"], "asks": says(m), "by": (r or {}).get("sender"), "answers": says(r, findings) if r else None, "outcome": outcome, "gave_way": gave,
                           "about": p.get("alternative"), "sentence": _ended(m, outcome)})
     turning = [{"agent": t["agent"], "from": t["before"], "to": t["after"], "sentence": t["sentence"], "evidence": t["found"][:2] or [x["sentence"] for x in t["trials"][:1]]} for t in turns if t["changed"]]
     return {"turns": turns, "exchanges": exchanges, "turning": turning, "quiet": [t["agent"] for t in turns if t["quiet"]]}
