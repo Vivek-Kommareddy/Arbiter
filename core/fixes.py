@@ -18,6 +18,8 @@ WATCH_LOOKS = 2         # an unclear watch runs once more for the same time; eac
 CONTROL_MIN = 30        # answers people reacted to, before and after, that a comparison group needs
 BENCH_ITEMS, FIRST_SETS, MOST_SETS = 12, 2, 72       # questions of the benchmark, sets of runs each gets with the fix, and what all of them may cost together
 ROUNDS = 10             # how often a question in doubt is asked again, without the fix and with it
+SURE, MOST_RUNS = 20, 60        # a question is settled when its runs are this many times likelier without harm than with half of its right answers lost
+BROKEN_AFTER = 12       # so many runs without the fix, and fewer than a third of them right: that question has little to lose, and no more runs go to it
 CHANGES = (*approvals.PROVABLE, "access_request", "data_incident")      # what is sent to change answers; the other types only tell somebody something
 
 
@@ -107,13 +109,23 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
             status, reason = "inconclusive", trouble or "no benchmark question could be asked, so harm is not ruled out"
     proof = {"status": status, "reason": reason, "failing": failing, "benchmark": bench,
              "improved": measured["verdict"] == "passed", "cost": round(cost, 3), "questions": rows, "identity": cfg.get("identities.hunter"),
-             "caution": "Reruns use a service identity, so answers can differ from the original person's. "
-                        "The benchmark finds a question that now fails half of the time or more. One that fails less often can pass unnoticed."
+             "caution": "Reruns use a service identity, so answers can differ from the original person's. " + _limits(bench)
                         + (" No question in it uses a source this case is about, so harm close to the fix was not looked for." if bench and bench["total"] and not bench["near"] else "")}
     intents.run(store, "fix.proved", ctx.case["case_id"], None, [           # never over a fix that moved on
         {"do": "move", "table": "fixes", "where": {"fix_id": fix["fix_id"], "state": "proving"}, "values": {"proof": proof, "state": "drafted"}},
         intents.log("prover", "fix.proved", fix["fix_id"], {"status": status, "reason": reason, "failing": failing, "benchmark": bench}, cost)])
     return proof
+
+
+def _limits(bench: dict | None) -> str:
+    """What this benchmark could miss, in the approver's words. docs/statistics.md has the numbers behind them."""
+    if not bench or not bench["total"]:
+        return "No benchmark question was asked, so harm to other questions was not looked for."
+    if n := bench["unsettled"]:
+        return (f"{n} of the {bench['total']} benchmark questions {'does' if n == 1 else 'do'} not always give the same answer, and the runs ran out before "
+                f"{'it was' if n == 1 else 'they were'} settled: {'it' if n == 1 else 'one of them'} can have lost half of its right answers.")
+    return ("A benchmark question that is mostly right today and lost half of its right answers is found about 19 times in 20. "
+            "One that lost less can pass unnoticed.")
 
 
 def _benchmark(ctx: Ctx, ask) -> tuple[dict, list[dict], str | None]:
@@ -122,7 +134,8 @@ def _benchmark(ctx: Ctx, ask) -> tuple[dict, list[dict], str | None]:
     Each is asked six times with the fix, and one that is right every time is done: without the fix it could be no better.
     One that fails is in doubt, and from there on it is asked in pairs, without and with the fix, until the pairs say that it
     got worse, or that it did not, or the runs are used up. So the runs go where something can be wrong, those a question near the
-    fix needs first, and a question that now fails half of the time is found, which three runs each way mostly missed."""
+    fix needs first. What is left of them goes to the questions whose answers vary anyway: a few runs of such a question look
+    alike whether or not it lost half of its right answers. Those that stay open are counted (`unsettled`), and the approver is told."""
     store, cfg = ctx.store, ctx.cfg
     items = store.select("benchmark", {"state": "active"})
     mine, own = set(ctx.case["assets"] or []), ctx.asked().question
@@ -154,12 +167,30 @@ def _benchmark(ctx: Ctx, ask) -> tuple[dict, list[dict], str | None]:
         together = bool(pairs) and effect.harm_together([(_score(b), _score(a)) for b, a in pairs.values()])
         if stop or together or "worse" in doubt.values() or sets + 2 > MOST_SETS or "unclear" not in doubt.values():
             break
+    sure = lambda k: effect.halved(_score(seen[k][1]), *map(_score, pairs[k]))  # noqa: E731
+
+    def unsettled(k, below=SURE) -> bool:
+        right, runs = _score(pairs[k][0])
+        return doubt[k] == "same" and sure(k) < below and (3 * right >= runs or runs < BROKEN_AFTER)
+    while not (stop or together) and set(doubt.values()) == {"same"} and sets + 2 <= MOST_SETS and not controls.reruns_allowed(store, cfg):
+        open_ = [i for i in items if i["benchmark_id"] in pairs and unsettled(i["benchmark_id"]) and _runs(pairs[i["benchmark_id"]][0]) < MOST_RUNS]
+        if not open_:
+            break
+        item = min(open_, key=lambda i: sure(i["benchmark_id"]))
+        k = item["benchmark_id"]
+        pairs[k] = ask(item["question"], item["verified_value"], "benchmark", pairs[k])
+        sets += 2
+        if effect.harm(_score(seen[k][1]), *map(_score, pairs[k])) == "worse":
+            doubt[k] = "worse"
+        together = effect.harm_together([(_score(b), _score(a)) for b, a in pairs.values()])
+    for k in [k for k in pairs if unsettled(k, 1)]:          # what came after the first look speaks for harm rather than against it
+        doubt[k] = "unclear"
     results = list(doubt.values())
     rows = [{"key": i["pattern_key"], "set": "benchmark", "before": _majority(pairs[k][0]) if k in pairs else None, "after": _majority(pairs[k][1] if k in pairs else seen[k][1]),
              "near": near(i), "checked": doubt.get(k, "same")} for i in items for k in [i["benchmark_id"]]]
     out = {"total": len(items), "near": sum(r["near"] for r in rows), "before_pass": sum(r["before"] == "pass" for r in rows) if all(r["before"] for r in rows) and rows else None,
            "after_pass": sum(r["after"] == "pass" for r in rows), "regressions": results.count("worse"), "unclear": results.count("unclear"), "asked_again": len(pairs),
-           "worse_overall": together, "sets": sets}
+           "worse_overall": together, "sets": sets, "unsettled": sum(map(unsettled, pairs))}
     trouble = None
     if stop:
         left = asked - len(items) + results.count("unclear")

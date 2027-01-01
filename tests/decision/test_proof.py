@@ -3,6 +3,7 @@
 The real `fixes._prove` runs. Only the platform's answers are replaced: each run of a question passes with that
 question's true chance, with and without the fix."""
 import random
+import re
 from collections import Counter
 from types import SimpleNamespace
 
@@ -93,7 +94,71 @@ def test_partial_harm_rarely_passes(name, worse):
     """It passed in 27%, 55%, 31% and 31% of worlds when every question got three runs each way."""
     out = _play(size(60, 10_000), 15_000_000, lambda r: ([(0.0, 1.0)] * 4, [(1.0, p) for p in worse] + [(1.0, 1.0)] * (12 - len(worse))))
     at_most(f"proof: passes although {name}", sum(p["status"] == "passed" for p, _ in out), len(out), 0.05)
-    assert "can pass unnoticed" in out[0][0]["caution"]
+    assert all("can pass unnoticed" in p["caution"] or p["benchmark"]["unsettled"] for p, _ in out)
+
+
+VARY = lambda r, low, n: [(p, p) for p in (r.uniform(low, 1) for _ in range(n))]  # noqa: E731
+HALVED = {"one right 90% of the time, the others always": lambda r: [(0.9, 0.45)] + [(1, 1)] * 11, "one right 80%, the others always": lambda r: [(0.8, 0.4)] + [(1, 1)] * 11,
+          "one right 70%, the others always": lambda r: [(0.7, 0.35)] + [(1, 1)] * 11, "all right 90%": lambda r: [(0.9, 0.45)] + [(0.9, 0.9)] * 11,
+          "all right 80%": lambda r: [(0.8, 0.4)] + [(0.8, 0.8)] * 11, "all between 90% and 100%": lambda r: [(p, p / 2) for p in [r.uniform(0.9, 1)]] + VARY(r, 0.9, 11),
+          "all between 70% and 100%": lambda r: [(p, p / 2) for p in [r.uniform(0.7, 1)]] + VARY(r, 0.7, 11)}
+
+
+@pytest.mark.parametrize("name", HALVED)
+def test_the_approver_hears_what_the_benchmark_could_not_settle(name):
+    """One question loses half of its right answers, and answers varied before the fix too. Eleven others change nothing. It passes one
+    time in twenty at most, unless the approver is told that the runs did not settle every question."""
+    def bench(r):
+        b = HALVED[name](r)
+        r.shuffle(b)
+        return [(0.0, 1.0)] * 4, b
+    out = [p for p, _ in _play(size(60, 10_000), 18_000_000, bench)]
+    passed = [p for p in out if p["status"] == "passed"]
+    told = [p for p in passed if p["benchmark"]["unsettled"]]
+    assert all("can have lost half of its right answers" in p["caution"] for p in told) and all("19 times in 20" in p["caution"] for p in passed if p not in told)
+    note(f"proof: passes although one question lost half of its right answers, {name}", len(passed), len(out))
+    at_most(f"proof: the same, and nobody is told, {name}", len(passed) - len(told), len(out), 0.05)
+
+
+def test_how_much_the_runs_say_against_a_loss_of_half():
+    """Worked out here by trying every rate, in place of the formula."""
+    def best(k, n, j, m, f):
+        tried = (x / 2000 for x in range(1, 2001))
+        return max((p ** k) * ((1 - p) ** (n - k)) * ((f * p) ** j) * ((1 - f * p) ** (m - j)) for p in tried)
+    rng, seen = random.Random(5), set()
+    for _ in range(300):
+        nb, na = 3 * rng.randint(1, 8), 3 * rng.randint(1, 8)
+        kb, ka, first = rng.randint(0, nb), rng.randint(0, na), rng.randint(0, 3)
+        got = effect.halved((first, 3), (kb, nb), (ka, na))
+        seen.add(got > 1)
+        assert got == pytest.approx(best(kb, nb, first + ka, 3 + na, 1) / best(kb, nb, first + ka, 3 + na, 0.5), rel=0.01)
+    assert seen == {True, False}
+
+
+def test_a_question_that_is_wrong_anyway_gets_no_more_runs():
+    """Right once in twelve without the fix and never with it: it has little to lose, and it does not hold up the fix."""
+    one = (1, 2, 0)
+    b = Script({"q": ([one] + [LOST] * 3, [LOST] * 5)})
+    p = b.prove()
+    assert p["status"] == "passed" and b.asked_for["b0", "before"] == 4 and p["benchmark"]["unsettled"] == 0
+
+
+def test_the_runs_that_are_left_go_to_the_question_that_is_least_settled(monkeypatch):
+    """After one round each, both look alike with and without the fix. The second says 3 to 1 against a loss of half, the first 16 to 1.
+    Runs are left for one more round: the second gets it, and both are still told as open."""
+    monkeypatch.setattr(fixes, "MOST_SETS", 9)
+    some = (2, 1, 0)
+    b = Script({"a": ([GOOD] * 2, [GOOD, some] + [GOOD] * 2), "b": ([GOOD] * 2, [some] + [GOOD] * 2)})
+    p = b.prove()
+    assert p["status"] == "passed" and p["benchmark"]["unsettled"] == 2 and (b.asked_for["b0", "before"], b.asked_for["b1", "before"]) == (1, 2)
+
+
+def test_what_comes_after_a_question_looked_alike_can_still_stop_the_fix(monkeypatch):
+    """It looked alike after one round. The two rounds that were left say that it lost half, though chance is not ruled out: the fix waits."""
+    monkeypatch.setattr(fixes, "MOST_SETS", 8)
+    some, few = (2, 1, 0), (1, 2, 0)
+    p = Script({"q": ([some, GOOD, GOOD], [some, some, few, few])}).prove()
+    assert p["status"] == "inconclusive" and p["benchmark"]["unclear"] == 1 and p["benchmark"]["regressions"] == 0
 
 
 def test_a_fix_that_breaks_the_benchmark_does_not_pass():
@@ -129,17 +194,38 @@ def test_harm_below_the_limit_of_what_the_runs_can_show_is_measured():
     for name, bench in (("one of twelve falls to 70%", [(1.0, 0.7)] + [(1.0, 1.0)] * 11), ("all twelve fall to 90%", [(1.0, 0.9)] * 12)):
         out = _play(size(60, 10_000), 17_000_000, lambda r, bench=bench: ([(0.0, 1.0)] * 4, bench))
         note(f"proof: passes although {name}", sum(p["status"] == "passed" for p, _ in out), len(out))
-        assert "less often can pass unnoticed" in out[0][0]["caution"]
+        assert all("lost less can pass unnoticed" in p["caution"] or p["benchmark"]["unsettled"] for p, _ in out)
 
 
 def test_the_proof_says_what_is_missing():
     """More runs of the same kind where those would settle it, the questions left where the budget ran out, and a benchmark with nothing near the fix."""
     b = Bench(random.Random(3), [(0.4, 0.62)] * 4, [(1, 1)])
     p = b.prove()
-    assert p["status"] == "inconclusive" and "more runs would settle it" in p["reason"]
+    assert p["status"] == "inconclusive"
+    runs = [sum(x[1] for x in p["failing"]["runs"].values()), int(re.search(r"About (\d+) more runs would settle it", p["reason"])[1])]
+    assert runs[1] % runs[0] == 0, "whole repeats of what was asked"
     even = Script({"q": ([GOOD], [GOOD] * 2)}, failing=((2, 1, 0), (2, 1, 0))).prove()
     assert even["status"] == "inconclusive" and "would not change that" in even["reason"]
     assert "No question in it uses a source this case is about" in Bench(random.Random(1), [(0, 1)] * 3, [(1, 1)]).prove()["caution"]
+
+
+@pytest.mark.parametrize("before,after", [((3, 9), (6, 9)), ((4, 12), (7, 12)), ((10, 36), (17, 36)), ((1, 9), (4, 9))])
+def test_so_many_more_runs_and_the_proof_passes(before, after):
+    """The number the approver reads, tried out: with that many more runs of the same kind the proof passes, and with one repeat fewer it does not."""
+    more, made = effect.more_runs([(before, after)]), before[1] + after[1]
+    times = lambda m: effect.proof_verdict([((before[0] * m, before[1] * m), (after[0] * m, after[1] * m))], len(effect.LOOKS) - 1)["verdict"]  # noqa: E731
+    assert more and times(1 + more // made) == "passed" and times(more // made) != "passed"
+
+
+def test_questions_near_the_fix_are_asked_first(monkeypatch):
+    """The benchmark has more questions than a proof asks, and the day's budget ends after the first: it was the one that reads the case's table."""
+    b = Bench(random.Random(1), [(0, 1)] * 8, [(1, 1)] * 20)
+    b.case["assets"] = ["main.claims.denials"]
+    rows = lambda table, where=None, real=b.select, **kw: [{**r, "assets": ["main.claims.denials"] if r.get("benchmark_id") == "b17" else ["main.hr.people"]} for r in real(table, where, **kw)]  # noqa: E731
+    monkeypatch.setattr(b, "select", rows)
+    monkeypatch.setattr(controls, "reruns_allowed", lambda *a: "budget_spent" if b.calls >= 8 * 2 * N + 2 * N else None)
+    p = b.prove()
+    assert [q["key"] for q in p["questions"] if q["set"] == "benchmark"] == ["b17"] and p["benchmark"]["near"] == 1
 
 
 def test_a_benchmark_cut_short_names_what_is_left(monkeypatch):
@@ -203,11 +289,11 @@ GOOD, LOST = (3, 0, 0), (0, 3, 0)
 
 def test_only_the_runs_made_after_the_doubt_count_against_a_fix():
     """The first three runs with the fix all failed and the next twelve all passed: that was chance. They cannot convict the fix, but it
-    takes that many good ones to clear it."""
-    b = Script({"q": ([GOOD] * 4, [LOST] + [GOOD] * 4)})
+    takes that many good ones to clear it, and six more before a loss of half is ruled out as well."""
+    b = Script({"q": ([GOOD] * 6, [LOST] + [GOOD] * 6)})
     p = b.prove()
     assert p["status"] == "passed" and p["benchmark"]["asked_again"] == 1 and p["benchmark"]["regressions"] == p["benchmark"]["unclear"] == 0
-    assert b.asked_for["b0", "after"] == 5 and b.asked_for["b0", "before"] == 4
+    assert b.asked_for["b0", "after"] == 7 and b.asked_for["b0", "before"] == 6
 
 
 def test_a_question_that_is_right_every_time_with_the_fix_is_not_asked_without_it():
