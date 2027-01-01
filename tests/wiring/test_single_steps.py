@@ -488,3 +488,27 @@ def test_what_an_investigation_cost_leaves_out_the_looks_at_a_waiting_case(store
         store.insert("work_runs", {"run_id": f"r{n}", "work_id": f"w{n}", "subject": f"c{n}", "result": "done", "attempt": 1, "duration_ms": 10 * n, "statements": statements, "finished_at": util.ago(hours=1)})
     seen = health.snapshot(store, cfg)
     assert seen["cost"]["statements_p50"] in (51, 125.5, 200) and seen["cost"]["statements_p95"] == 200 and seen["latency"]["work_p95_ms"] == 40
+
+
+@pytest.mark.parametrize("found,hyp,said", [({}, "belief_wrong", "supports"), ({"answer_incorrect": {"answer_value": 90.0}}, "belief_wrong", "refutes"), ({"answer_correct": {"answer_value": 100.0}}, "belief_wrong", "supports")])
+def test_a_probe_reads_the_answer_itself_when_no_check_has_named_its_figure(cfg, found, hyp, said):
+    from agents.analyst.agent import Analyst
+    ctx = types.SimpleNamespace(turn={}, cfg=cfg, platform=None, context=lambda: None, first=found.get, answer_value=lambda: 100.0)
+    bench = types.SimpleNamespace(mix=lambda *a: "", value=lambda sql: 100.0)
+    assert Analyst()._probe(ctx, hyp, "recompute", types.SimpleNamespace(parts=[], quality="exact", route="certified"), bench) == (said, 0.0)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_closing_the_store_closes_its_connection_once_and_never_fails(cfg, monkeypatch, fails):
+    from core.store import DatabricksStore
+    monkeypatch.setenv("ARBITER_CATALOG", "arbiter_test")
+    closed = []
+
+    def close():
+        closed.append(1)
+        if fails:
+            raise OSError("already gone")
+    with DatabricksStore(cfg) as store:
+        store._conn = types.SimpleNamespace(close=close)
+    store.close()
+    assert closed == [1] and store._conn is None
