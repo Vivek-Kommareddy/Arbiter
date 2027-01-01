@@ -278,12 +278,12 @@ def test_what_it_did_for_people():
         t = b.add("turns_redacted", time=util.ago(days=days), question="q", person_hash="p")["turn_id"]
         b.add("scores", turn_id=t, satisfaction=sat), b.add("signals", turn_id=t, thumb=thumb, impact_tier=tier)
     b.add("activity_log", action="x", subject="", cost=1.0, time=util.ago(days=1)), b.add("activity_log", action="x", subject="", cost=5.0, time=util.ago(days=31))
-    for state, days in (("notified", 1), ("acknowledged", 1), ("awaiting_signoff", 1), ("notified", 31)):
+    for state, days in (("notified", 1), ("acknowledged", 1), ("acknowledged", 2), ("acknowledged", 3), ("awaiting_signoff", 1), ("notified", 31)):
         b.add("recalls", case_id="c", turn_id="t", state=state, notified_at=util.ago(days=days) if state != "awaiting_signoff" else None)
     settled = lambda state="learn", planted=False, **v: b.verdict(b.case(state, planted=planted), **v)  # noqa: E731
     settled(), settled("close"), settled("act"), settled(planted=True), settled(reviewer="ann"), settled(verdict="unresolved"), settled(created_at=util.ago(days=31)), settled(superseded=True)
     out = living.value(b.store, b.cfg)
-    assert out == {"days": 30, "turns": 3 + 8, "trusted_answers": 2, "spend": 1.0, "cost_per_trusted_answer": 0.5, "recall_notices_sent": 2, "recall_notices_read": 1, "decisions_protected": 2, "recalls_pending": 1, "settled_without_analyst": 2, "valued_answers": 1}
+    assert out == {"days": 30, "turns": 3 + 8, "trusted_answers": 2, "spend": 1.0, "cost_per_trusted_answer": 0.5, "recall_notices_sent": 4, "recall_notices_read": 3, "decisions_protected": 4, "recalls_pending": 1, "settled_without_analyst": 2, "valued_answers": 1}
     assert living.value(Board().store, BASE)["cost_per_trusted_answer"] is None and living.value(b.store, b.cfg, days=0.5)["spend"] == 0
 
 

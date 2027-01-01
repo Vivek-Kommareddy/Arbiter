@@ -236,6 +236,19 @@ def test_safe_mode():
     d.act("setting.changed", "safe_mode", 20, value={"on": False})
     i = d.one("safe_mode")
     assert (i["active"], i["resolved_at"]) == (False, d.at(20)) and words(i)[-1] == "Safe mode ended: no reason recorded" and offered(i) == {"run_pulse": False}
+    d.alert("safe_mode", "", 5, "Arbiter went into safe mode")
+    i = d.one("safe_mode")
+    assert "Arbiter went into safe mode" in words(i) and offered(i) == {"run_pulse": False, "alerts_seen": True}
+
+
+def test_an_agent_the_log_alone_remembers():
+    """Its health row is gone. What was only dropped suspends nobody."""
+    d = Desk()
+    d.act("guard.bad_evidence", "case_1", 1, agent="tracer", action="dropped")
+    assert d.read(kind="agent_suspended") == []
+    d.act("guard.bad_evidence", "case_1", 2, agent="tracer", action="suspended")
+    i = d.one("agent_suspended")
+    assert (i["key"], i["active"], i["affected"]["cases"]) == ("tracer", False, ["case_1"])
 
 
 # ---- services, records, a backup, evaluation ------------------------------------------------------------------------------------------

@@ -156,3 +156,14 @@ def test_incidents_are_reused_for_a_moment_and_no_longer(monkeypatch):
         enterprise._incidents_for_search(main, user)
         assert len(calls) == n, (moment, user)
     enterprise._incident_cache.clear()
+
+
+def test_of_cases_as_like_the_question_one_keeps_being_named():
+    """Two cases resemble the question to the same degree: the one on record first is named, and a third makes no difference."""
+    from core import privacy
+    b, key = Board(), privacy.key("What was net revenue for EMEA last month by sales team?")
+    first = b.case("act", cause="ai_wrong", pattern_key=key)
+    for _ in range(2):
+        b.case("act", cause="data_wrong", pattern_key=key)
+        got = living.known_issue(b.store, b.cfg, "What was net revenue for EMEA last month by sales team and region?")
+        assert got["known_issue"] and 0.75 <= got["match"] < 1 and got["case_id"] == first["case_id"]

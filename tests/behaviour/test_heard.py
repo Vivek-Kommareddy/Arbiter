@@ -18,7 +18,7 @@ M = 1e6
 # ---- remarks ------------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("text, said", {
     "I expected 13M": Remark("lower", 13 * M), "too high, I expected 13M": Remark("lower", 13 * M), "I expected 13M and got 15.2M": Remark("lower", 13 * M), "Too low. I expected 20M": Remark("higher", 20 * M), "the real number is 12M": Remark("lower", 12 * M), "I expected 13": Remark("different"),
-    "It should be higher": Remark("higher"), "too high. Wrong": Remark("lower"), "wrong": Remark("different"), "not what I expected": Remark("different"), "You forgot EMEA": Remark("different"), "I expected something else": Remark("different"), "I did not expect 15.2M": Remark("different"),
+    "It should be higher": Remark("higher"), "too high. Wrong": Remark("lower"), "wrong": Remark("different"), "not what I expected": Remark("different"), "You forgot EMEA": Remark("different"), "I expected something else": Remark("different"), "I did not expect 15.2M": Remark("different"), "It should be different": Remark("different"), "The correct number is off": Remark("different"),
     "finance has it at 12M": Remark("lower", 12 * M), "finance has it at 12": None, "finance has it at 15.2M": None, "we expected 40 people": None, "I expected 15.2M": None, "It can't be under 16M": Remark("higher"), "It should be at least 15M": None, "it should be under 15M": Remark("lower"),
     "not lower than 16M": None, "it should not be over 15M": Remark("lower"), "wrong table": Remark(about="source"), "I meant last month": Remark(about="period"), "I wanted it by region": Remark(about="breakdown"), "I wanted a chart": Remark(about="format"), "I meant last month. Wrong": Remark(about="period"),
     "the last period was wrong": Remark(about="period"), "not wrong": None, "looks fine": None, "I expected it to look fine": None, "I expect the report by Friday": None, "as I expected": None, "The plan is wrong": None, "the wrong person": None, "is this right?": None, "too high but never mind": None,
@@ -123,7 +123,7 @@ def test_old_findings_are_no_evidence_about_a_new_failure(monkeypatch, known, ke
     from core import pipeline
     from tests.behaviour.test_supervised import WRONG, Room
     r = Room(monkeypatch, verifier=[WRONG])
-    r.add("findings", case_id=r.c["case_id"], agent="lineage", claim="source_unhealthy", value={"asset": "old.table", "check": "quality"}, evidence=[], confidence=0.9)
+    r.add("findings", case_id=r.c["case_id"], agent="an_agent_not_sent", claim="source_unhealthy", value={"asset": "old.table", "check": "quality"}, evidence=[], confidence=0.9)
     monkeypatch.setattr(pipeline, "covering_case", lambda store, case: r.c if known else None)
     r.go()
     assert bool([f for f in r.store.select("findings", {"claim": "source_unhealthy"}) if f["value"]["asset"] == "old.table"]) is kept
