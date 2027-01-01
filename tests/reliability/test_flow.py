@@ -745,7 +745,7 @@ def test_a_cause_without_a_draft_is_named_even_when_the_first_try_was_cut_short_
     from rules import engine
     real, move, draft, cut, drafted = engine.decide, pipeline.set_state, pipeline.steward.draft, [], []
     monkeypatch.setattr(engine, "decide", lambda *a, **k: {**real(*a, **k), "contributing": [{"cause": "ai_wrong:wrong_time_window", "asset": None, "basis": "experiment"}]})
-    monkeypatch.setattr(pipeline.steward, "draft", lambda *a, **k: drafted.append(1) or draft(*a, **k))
+    monkeypatch.setattr(pipeline.steward, "draft", lambda *a, **k: drafted.append(1) or [r for r in draft(*a, **k) if "wrong_time_window" not in str(r["cause"])])
 
     def once(st, cid, state, *a, **k):
         if state == "prove" and not cut:
