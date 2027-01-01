@@ -625,19 +625,26 @@ def record_rollback(store, fix: dict, again: bool = False) -> dict:
     check when the first run was cut short; nobody then knows whether the target was undone, so a person is told to look.
     Whoever pressed the button may never have seen its answer, so what is left to do by hand is an alert and not only a reply."""
     fix_id, asked, undone = fix["fix_id"], fix["undo"]["rollback"], fix["undo"]["undone_at_target"]
-    by = asked["by"]
-    store.update("fixes", {"fix_id": fix_id}, {"undo": fix["undo"]})
+    by, hand = asked["by"], None
+    for _ in range(5):      # the target may have taken its time, and a person may have undone it there and said so meanwhile: their word stays
+        now = store.get("fixes", fix_id)["undo"]
+        hand = (now or {}).get("by_hand")
+        if intents.EFFECTS["move"](store, table="fixes", where={"fix_id": fix_id, "undo": now}, values={"undo": {**fix["undo"], **({"undone_at_target": True, "by_hand": hand} if hand else {})}}):
+            break
     if fix["type"] not in TELLING:          # a reply that says it was made would no longer be true
         withdraw_unsent(store, fix["case_id"], by, "the fix it announced was rolled back", types=("reply",))
     case = store.get("cases", fix["case_id"])
     if case and case["state"] in ("prove", "close", "learn") and not (again and (case["updated_at"] or "") > asked["at"]):       # the problem is open again: a person decides what follows
         from board.cases import set_state
         set_state(store, case["case_id"], "review", by, note="a shipped fix was rolled back", closed_at=None)
-    if undone is not True and not any(a["time"] >= asked["at"] for a in store.select("alerts", {"kind": "undo_by_hand", "subject": fix_id}, columns=["time"])):
+    if undone is not True and not hand and not any(a["time"] >= asked["at"] for a in store.select("alerts", {"kind": "undo_by_hand", "subject": fix_id}, columns=["time"])):
         alert(store, "undo_by_hand", LIVE_STILL if undone is False else LIVE_PERHAPS, fix_id)
+        if ((store.get("fixes", fix_id) or {}).get("undo") or {}).get("by_hand"):       # said between the two writes above
+            store.update("alerts", {"kind": "undo_by_hand", "subject": fix_id, "seen": False}, {"seen": True, "seen_by": by})
     # Last, so that a run cut short anywhere above is found by what is missing here.
     intents.EFFECTS["log"](store, **{k: v for k, v in intents.log(by, "fix.rolled_back", fix_id, {"reason": asked["reason"], "undone_at_target": undone}, once=asked["token"]).items() if k != "do"})
-    return {**store.get("fixes", fix_id), "undone_at_target": undone is True}
+    out = store.get("fixes", fix_id)
+    return {**out, "undone_at_target": (out["undo"] or {}).get("undone_at_target") is True}
 
 
 LIVE = {True: LIVE_STILL, None: LIVE_PERHAPS}

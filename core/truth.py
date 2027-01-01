@@ -128,6 +128,9 @@ def sees_all(f) -> bool:
     return bool(_found(f, "visibility_full")) and not _found(f, "visibility_scoped") and not _found(f, "visibility_unknown")
 
 
+DOUBTS = ("check_conflict", "source_unhealthy", "sql_diff")      # the findings `doubt` reads
+
+
 def doubt(f) -> str | None:
     """Why the figure that was checked is not stated as the certified one, even where a person agreed with the verdict. `disputed`: two
     checks gave two figures, and nobody has said which is the certified one. `unsound`: the certified table it was read from is shown to

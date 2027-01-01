@@ -20,7 +20,7 @@ from core import approvals, breaker, controls, fixes as fixlib, intents, obs, re
 from core.config import effective
 from core.log import activity, setting
 from core.platform import TRANSIENT, LostLease, asked
-from core.store import StoreUnavailable
+from core.store import StoreUnavailable, WriteConflict
 from core.review import review, second_look  # noqa: F401  (a person's part of the lifecycle; called as pipeline.review)
 from rules import engine, precedents
 
@@ -77,6 +77,7 @@ def _enrich(store, cfg, platform, case) -> bool:
     return True
 
 
+FINE = ("ok", "success", "succeeded", "completed")
 THE_SAME = 0.005      # two figures this close are one figure: the wrong one of before, given again
 
 
@@ -84,9 +85,9 @@ def _again(store, turn: dict, case: dict, other: dict) -> bool:
     """Did this answer go wrong the way the other case was ruled on? The question alone does not say so: Genie One may have answered it
     right this time, or wrong in a new way. So the answer has to state the very figure that was found wrong, or has to have failed the same way."""
     from agents.verifier import reading
-    fine, was = ("ok", "success", "succeeded", "completed"), store.get("turns", other["turn_id"]) or {}
+    was = store.get("turns", other["turn_id"]) or {}
     status, before = turn.get("status") or "ok", was.get("status") or "ok"
-    if status not in fine or before not in fine:
+    if status not in FINE or before not in FINE:
         return status == before and turn.get("error") == was.get("error")
     wrong = [r["answer_value"] for r in store.select("reruns", {"case_id": other["case_id"], "pattern_key": case["pattern_key"], "judge": "fail"})]
     if case["pattern_key"] == other["pattern_key"]:
@@ -96,7 +97,33 @@ def _again(store, turn: dict, case: dict, other: dict) -> bool:
 
 
 def covering_case(store, case) -> dict | None:
-    """A case whose shipped fix covers this answer: the same question, asked before that fix left, and gone wrong in the same way."""
+    """A case whose shipped fix covers this answer: the same question, asked before that fix left, gone wrong in the same way, and wrong
+    for this person too. The same words ask for another figure on another day ("last month"), so the one that was wrong then may be right
+    now: the checker has to have found this very answer wrong (`_check_first`). One that failed needs no such check."""
+    other, turn = _candidate(store, case), store.get("turns", case["turn_id"]) or {}
+    if other is None or (turn.get("status") or "ok") not in FINE:
+        return other
+    checked = store.select("findings", {"case_id": case["case_id"], "claim": "answer_incorrect"}, columns=["evidence"])
+    return other if any(isinstance(e, dict) and e.get("table") == "turns" and e.get("id") == case["turn_id"] for f in checked for e in f["evidence"] or []) else None
+
+
+def _check_first(store, cfg, platform, case) -> None:
+    """Where a known fix looks as if it covered this case, the Verifier reads the answer before anything is settled: as of when this person
+    asked. Without an answer from it nothing is taken over, and the case is investigated like any other."""
+    from agents.friday import agent as friday
+    ctx, who = Ctx(store, cfg, platform, case), "verifier"
+    if case["planted"] or _candidate(store, case) is None or ctx.failed_turn() or controls.halted(store) or store.count("agent_health", {"agent": who, "state": ("!=", "active")}):
+        return
+    try:
+        friday.inspect(store, case["case_id"], who, friday.ROSTER[who].execute(ctx))
+    except (*TRANSIENT, LostLease, WriteConflict):
+        raise
+    except Exception:       # the investigation runs it again, and deals with one that falls over
+        store.delete("findings", {"case_id": case["case_id"], "agent": who})
+
+
+def _candidate(store, case) -> dict | None:
+    """A case whose shipped fix may cover this answer, by the question, the time and the figure or the failure."""
     turn = store.get("turns", case["turn_id"]) or {}
     for fix in store.select("fixes"):
         if fix["state"] not in approvals.DONE or fix["type"] not in steward.PROVABLE or fix["case_id"] == case["case_id"]:
@@ -121,6 +148,7 @@ def _investigate(store, cfg, platform, case) -> bool:
         about = {e.get("id") for f in store.select("findings", {"case_id": case["case_id"]}, columns=["evidence"]) for e in f["evidence"] or [] if isinstance(e, dict) and e.get("table") == "turns"}
         if about and case["turn_id"] not in about:      # what was found about somebody else's answer is no evidence about this one, not even where a known fix settles it
             store.delete("findings", {"case_id": case["case_id"]})
+    _check_first(store, cfg, platform, case)
     from agents.friday import agent as friday
     result = friday.supervise(store, cfg, platform, case)
     known = result["known"]
@@ -321,8 +349,8 @@ def _learn(store, cfg, platform, case) -> list[dict]:
     shipped = [f for f in store.select("fixes", {"case_id": case["case_id"]}) if f["state"] in approvals.DONE and f["type"] not in ("reply", "follow_up", "recall_notice")]     # a notice tells people about the decision, it is not part of it
     decision = "; ".join(f"{f['type'].replace('_', ' ')} → {f['target']}" for f in shipped) or "no fix shipped"
     precedents.record(store, case, verdict, decision)
-    found = store.select("findings", {"case_id": case["case_id"], "claim": ("in", ["answer_incorrect", "check_conflict", "source_unhealthy", "sql_diff"])})
-    if verdict["verdict"] == "ai_wrong" and not truth.doubt({"findings": found}):        # a figure that is itself in doubt would be taught as the right answer
+    found = store.select("findings", {"case_id": case["case_id"], "claim": ("in", ["answer_incorrect", *truth.DOUBTS])})
+    if verdict["verdict"] == "ai_wrong" and verdict["rule"] != "known_pattern" and not truth.doubt({"findings": found}):        # a figure that is itself in doubt would be taught as the right answer, and for a known pattern nobody looked at the tables behind it
         for f in [f for f in found if f["claim"] == "answer_incorrect"]:
             from core import benchmark
             turn = store.get("turns", case["turn_id"])

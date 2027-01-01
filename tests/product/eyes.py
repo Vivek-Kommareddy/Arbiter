@@ -438,11 +438,18 @@ def step(r: Rows, name: str, done: bool) -> bool:
 _is(r"Nothing more is planned\. The case opens again if the same question goes wrong\.", lambda r, m: _open(r, "close", "learn") and not any(f["state"] in ("awaiting_approval", "approved", "watching", "check_at_target", "failed") for f in current(r)))
 _is(r"A reviewer reads the evidence and confirms the verdict or gives another one\.( One question to the person waits for approval first\.)?", lambda r, m: _open(r, "review") and bool(m[1]) == any(f["type"] == "follow_up" and f["state"] == "awaiting_approval" for f in current(r)))
 _is(r"The fix has been sent\. Arbiter watches whether the question goes right until (\S+)\.", lambda r, m: m[1] == max([(f["watch_until"] or "")[:10] for f in r.fixes if f["state"] == "watching"] or [""]))
+def loose(r):
+    """Taken back here, and nobody has said that it is gone where it went."""
+    return [f for f in r.fixes if f["state"] == "reverted" and (f["undo"] or {}).get("undone_at_target") is not True]
+
+
+_is(r"A fix that was taken back may still be live at its target: somebody has to look there\.", lambda r, m: bool(loose(r)))
+_is(r"A fix was taken back here and may still be live at its target\. Somebody has to look there, undo it by hand, and say so\.", lambda r, m: bool(loose(r)) and not _open(r, "review") and not waiting(r))
 _is(r"The (.*?) waits for a decision(?:, and (\d+) more)?\.", lambda r, m: m[1] in {TITLE[f["type"]] for f in waiting(r)} and len(waiting(r)) == 1 + int(m[2] or 0))
 _is(r"The (.*?) is approved and has not left(?:, because (everything is stopped|sending is switched off)\. An admin can change that|\. It is being sent)\.", lambda r, m: m[1] in {TITLE[f["type"]] for f in r.fixes if f["state"] == "approved"} and m[2] == r.halted())
 _is(r"Arbiter is drafting and testing what to send\.", lambda r, m: _open(r, "act", "prove") and not waiting(r))
 _is(r"Arbiter is looking into it again: what was sent before did not hold\.", lambda r, m: _open(r, "open", "enrich", "investigate", "verdict") and r.case["reopened"] > 0)
-_is(r"Arbiter is looking into it\. Nobody has to do anything yet\.", lambda r, m: _open(r, "open", "enrich", "investigate", "verdict"))
+_is(r"Arbiter is looking into it\.( Nobody has to do anything yet\.)?", lambda r, m: _open(r, "open", "enrich", "investigate", "verdict") and bool(m[1]) != bool(loose(r)))
 
 
 def waiting(r: Rows) -> list[dict]:

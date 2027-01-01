@@ -253,6 +253,105 @@ def test_a_right_answer_to_a_question_that_used_to_go_wrong_is_looked_into(make_
     assert tried >= 3
 
 
+def _known(make_world):
+    w = make_world(reruns=True)
+    _auto(w, "ontology_page")
+    w.investigate()
+    return w, [c for c in w.store.select("cases") if (c["note"] or "").startswith("known pattern")]
+
+
+def _again_from_the_start(w, c):
+    """The same case, looked into once more with an empty board."""
+    for table in ("findings", "fixes", "verdicts"):
+        w.store.delete(table, {"case_id": c["case_id"]})
+    w.store.update("cases", {"case_id": c["case_id"]}, {"state": "investigate", "note": None, "related_cases": [], "cause": None, "sub_cause": None})
+    pipeline.advance(w.store, w.cfg, w.platform, c["case_id"])
+    return w.store.get("cases", c["case_id"]), w.verdict(c["case_id"])
+
+
+def test_a_figure_that_was_wrong_for_one_person_can_be_right_for_the_next(make_world, monkeypatch):
+    """"Last month" answered with the running month is wrong on the 31st. Two days later the same figure is the right answer to the same words.
+    Only a check as of this person's own time tells, so a known fix settles nothing without one."""
+    from dataclasses import replace
+    w, known = _known(make_world)
+    kind, tried = type(w.platform), 0
+    real = kind.verify
+    for c in known:
+        turn = w.store.get("turns", c["turn_id"])
+        said = w.store.select("findings", {"case_id": c["case_id"], "claim": "answer_incorrect"})[0]["value"]["answer_value"]
+        monkeypatch.setattr(kind, "verify", lambda self, q, at=None, asked=None: replace(real(self, q, at, asked), value=said) if at == turn["time"] else real(self, q, at, asked))
+        case, v = _again_from_the_start(w, c)
+        claims = {f["claim"] for f in w.store.select("findings", {"case_id": c["case_id"]})}
+        assert "answer_correct" in claims and "answer_incorrect" not in claims and not (case["note"] or "").startswith("known pattern")
+        assert v["rule"] != "known_pattern" and v["verdict"] != "ai_wrong"
+        assert not [f for f in w.store.select("fixes", {"case_id": c["case_id"]}) if "was wrong" in f["draft"]]
+        tried += 1
+    assert tried >= 3
+
+
+def test_a_known_fix_settles_nothing_when_this_answer_could_not_be_checked(make_world, monkeypatch):
+    from core.platform import Verified
+    w, known = _known(make_world)
+    kind, c = type(w.platform), known[0]
+    assert _again_from_the_start(w, c)[1]["rule"] == "known_pattern"
+    for why in ("no answer", "falls over", "stopped for costs", "suspended"):
+        with monkeypatch.context() as m:
+            if why == "suspended":
+                w.store.upsert("agent_health", {"agent": "verifier", "state": "suspended", "strikes": 5, "runs": 1, "updated_at": util.iso()})
+            elif why == "stopped for costs":
+                m.setattr(controls, "halted", lambda store: True)
+            else:
+                m.setattr(kind, "verify", lambda *a, **k: Verified() if why == "no answer" else 1 / 0)
+                m.setattr(kind, "recompute", lambda *a, **k: Verified())
+            case, v = _again_from_the_start(w, c)
+            assert v["rule"] != "known_pattern" and not (case["note"] or "").startswith("known pattern") and case["state"] == "review", why
+
+
+def test_a_checker_that_is_away_puts_a_known_pattern_back_in_the_queue(make_world, monkeypatch):
+    from core.platform import Unavailable
+    w, known = _known(make_world)
+    c = known[0]
+
+    def away(*a, **k):
+        raise Unavailable("verifier", "no answer")
+    monkeypatch.setattr(type(w.platform), "verify", away)
+    with pytest.raises(Unavailable):
+        _again_from_the_start(w, c)
+    assert w.store.get("cases", c["case_id"])["state"] == "investigate" and not w.store.count("verdicts", {"case_id": c["case_id"]})
+
+
+def test_an_answer_that_failed_like_the_one_before_it_needs_no_figure_to_be_covered(make_world):
+    w, known = _known(make_world)
+    c = known[0]
+    other = w.store.get("cases", c["related_cases"][0])
+    for t in (c["turn_id"], other["turn_id"]):
+        w.store.update("turns", {"turn_id": t}, {"status": "error", "error": "TIMEOUT"})
+    w.store.delete("findings", {"case_id": c["case_id"]})
+    assert pipeline.covering_case(w.store, w.store.get("cases", c["case_id"]))["case_id"] == other["case_id"]
+
+
+def test_what_a_known_pattern_was_checked_against_is_not_taught(make_world):
+    """Nobody looked at the tables behind that figure. The case it was taken over from taught its own, or held it back."""
+    w, known = _known(make_world)
+    w.store.delete("benchmark", {"state": "active"})
+    for c in known:
+        pipeline._learn(w.store, w.cfg, w.platform, c)
+    assert known and not w.store.count("benchmark", {"state": "active"})
+
+
+def test_only_the_very_figure_that_was_wrong_is_that_figure_again(make_world):
+    """Rounding may differ. Three in a hundred is another figure, and may be the right one."""
+    w, known = _known(make_world)
+    c = known[0]
+    other = w.store.get("cases", c["related_cases"][0])
+    wrong = w.store.select("reruns", {"case_id": other["case_id"], "pattern_key": c["pattern_key"], "judge": "fail"})[0]["answer_value"]
+    for r in w.store.select("reruns", {"case_id": other["case_id"], "pattern_key": c["pattern_key"], "judge": "fail"}):
+        w.store.update("reruns", {"rerun_id": r["rerun_id"]}, {"answer_value": wrong})
+    for off, same in ((1.0, True), (1.004, True), (1.01, False), (1.03, False), (1.06, False)):
+        w.store.update("turns", {"turn_id": c["turn_id"]}, {"answer": f"The figure was {wrong * off:,.2f}."})
+        assert (pipeline.covering_case(w.store, c) is not None) is same, off
+
+
 def test_what_was_found_about_an_earlier_question_says_nothing_about_this_one(make_world):
     """A case opened again by somebody else's question, which a shipped fix covers, used to keep the figures of the first: the reply then
     quoted an answer this person never got."""

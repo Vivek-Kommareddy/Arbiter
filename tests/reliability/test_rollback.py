@@ -251,3 +251,45 @@ def test_whoever_undoes_it_by_hand_says_so_once_and_it_ends_there(shipped, store
     assert {a["subject"] for a in store.select("alerts", {"kind": "undo_by_hand", "seen": False})} == {"another"}
     with pytest.raises(approvals.AlreadyDecided):
         approvals.undone_by_hand(store, fix["fix_id"], ONE, WHY)
+
+
+@pytest.mark.parametrize("answer", [False, True, None], ids=["cannot", "could after all", "no answer"])
+def test_what_a_person_undid_while_the_rollback_still_waited_for_the_target_stays_on_record(shipped, answer):
+    """The desk offers "I undid it by hand" from the moment the fix is taken back. A slow connector answers after the person did."""
+    path, fix = shipped
+    store = H.copy_of(path)
+    target = Target(H.platform_for(store))
+
+    def slow(f):
+        approvals.undone_by_hand(store, fix["fix_id"], TWO, "I put the page back as it was.")
+        return answer if answer is not None else _raise(TimeoutError("no answer"))
+    target.undo = slow
+    out = approvals.rollback(store, H.BASE, target, fix["fix_id"], ONE, WHY)
+    back = approvals.taken_back(store.get("fixes", fix["fix_id"]))
+    assert out["undone_at_target"] is True and (back["live"], back["by"]) == (False, TWO) and back["at"]
+    assert out["undo"]["rollback"]["by"] == ONE and out["undo"]["by_hand"]["by"] == TWO
+    assert not store.count("alerts", {"kind": "undo_by_hand", "seen": False})
+    entry = store.select("activity_log", {"action": "fix.rolled_back"})
+    assert len(entry) == 1 and entry[0]["detail"]["undone_at_target"] is answer, "the log says what the connector said"
+    H.later(45)
+    reconcile.run(store, H.BASE, H.platform_for(store))
+    assert approvals.taken_back(store.get("fixes", fix["fix_id"])) == back and not store.count("alerts", {"kind": "undo_by_hand", "seen": False})
+    H.later(-45)
+
+
+@pytest.mark.parametrize("at", ["before the answer is written", "before the alert is written"])
+def test_a_word_that_arrives_between_two_writes_of_the_rollback_is_not_lost(shipped, at, monkeypatch):
+    path, fix = shipped
+    store, said = H.copy_of(path), []
+    target = Target(H.platform_for(store), able=False)
+    name = "move" if at.startswith("before the answer") else "alert"
+    do = approvals.intents.EFFECTS["move"] if name == "move" else approvals.alert
+
+    def first(*a, **k):
+        if not said and (name == "alert" or "state" not in k["where"]):
+            said.append(approvals.undone_by_hand(store, fix["fix_id"], TWO, "I put the page back as it was."))
+        return do(*a, **k)
+    monkeypatch.setitem(approvals.intents.EFFECTS, "move", first) if name == "move" else monkeypatch.setattr(approvals, "alert", first)
+    approvals.rollback(store, H.BASE, target, fix["fix_id"], ONE, WHY)
+    assert said and approvals.taken_back(store.get("fixes", fix["fix_id"]))["live"] is False
+    assert not store.count("alerts", {"kind": "undo_by_hand", "seen": False})
