@@ -206,8 +206,8 @@ class _Work:
             if rebuilt is not None:
                 self.trail.append(trial("clause_repair", "inconclusive" if effect[c] is None else "supports" if c in moved else "refutes", CAUSE[c], c, self.ev, value=bench.value(bench.mix([x for x in changed if x != c])), compared_with=target))
         if rebuilt is not None and not vague and figures.exact(rebuilt, self.answer):      # the very answer, with this part as certified or left out: so it is as certified, or moves nothing
-            for c in dict.fromkeys(p.part for p in r.parts if p.outcome == "cannot_tell" and p.part not in parts and r.taken_as_certified(p.part)):
-                self.trail.append(trial("clause_repair", "refutes", CAUSE.get(c, "wrong_join_grain" if c == "grain" else ""), c, self.ev, value=rebuilt, compared_with=self.answer))
+            for c in dict.fromkeys(p.part for p in r.parts if p.outcome == "cannot_tell" and p.part in figures.CLAUSES and p.part not in parts and r.taken_as_certified(p.part)):
+                self.trail.append(trial("clause_repair", "refutes", CAUSE[c], c, self.ev, value=rebuilt, compared_with=self.answer))
         self._name(moved, parts, "agent" in other, asked_first)
         self._no_page(asked_first, changed)
         if {"measure", "aggregate"} <= set(moved) and not asked_first:
