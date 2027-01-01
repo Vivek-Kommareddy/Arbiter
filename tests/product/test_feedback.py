@@ -215,3 +215,12 @@ def test_a_reply_that_was_held_back_or_has_grown_old_is_said_to_be_so():
     assert views.my_feedback(s, "ann")["feedback"][0]["note"] is None
     s.update("fixes", {"fix_id": "f1"}, {"state": "handed_off", "handed_off_at": "2026-11-26T00:00:00+00:00"})
     assert views.my_feedback(s, "ann")["feedback"][0]["note"] is None
+
+
+@pytest.mark.parametrize("second,reopened,want", [
+    ({"helped": True}, None, "fixed"), (None, None, "fix_sent"), ({"helped": None}, None, "fix_sent"),
+    ({"helped": True}, "2026-02-01T00:00:00+00:00", "fix_sent"), ({"helped": True}, "2026-01-01T00:00:00+00:00", "fixed")])
+def test_fixed_is_said_only_when_every_correction_held_and_none_is_older_than_the_last_reopening(second, reopened, want):
+    """Two corrections left. One that helped does not speak for the other, and a case opened again after both says that they did not do."""
+    sent = [{"type": "ontology_page", "state": "confirmed", "handed_off_at": f"2026-01-1{i}T00:00:00+00:00", "watch_result": r} for i, r in enumerate(({"helped": True}, second))]
+    assert outcome.status("down", {"state": "learn", "reopened": 1 if reopened else 0, "reopened_at": reopened}, {"verdict": "ai_wrong"}, sent) == want

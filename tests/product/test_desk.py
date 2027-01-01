@@ -174,7 +174,9 @@ def test_a_draft_that_changed_is_refused_and_the_rest_goes_on(api):
 def test_who_is_looking_changes_what_may_be_done_and_nothing_else(api):
     one = api("GET", "/desk/items/f0", "approver", APP).json()
     assert one["may_decide"] and one["why_not"] is None and one["item"]["draft"] == "Table 0." and one["next_id"] == "f1"
-    two = api("GET", "/desk/items/f0", "reviewer", REV).json()
+    two = api("GET", "/desk/items/f0", "reviewer", REV)
+    assert two.status_code == 200, two.text
+    two = two.json()
     assert not two["may_decide"] and two["why_not"].endswith(".") and {k: v for k, v in one.items() if k not in ("may_decide", "why_not")} == {k: v for k, v in two.items() if k not in ("may_decide", "why_not")}
     log = api.store.count("activity_log")
     api("GET", "/desk/items/f0", "approver", APP)
