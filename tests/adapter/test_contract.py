@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from core import platform as P
-from core import util
+from core import review, util
 from core.platform import Interval, RecomputeSpec
 from fixtures import world as W
 from tests.adapter.conftest import VIEW
@@ -106,7 +106,9 @@ def reads():
     for c in TYPES:
         c.__getattribute__ = watched(c)
     try:
-        World(reruns=True, investigate=True)
+        w = World(reruns=True, investigate=True)
+        for c in w.store.select("cases", {"state": "review", "cause": "ai_wrong", "sub_cause": "should_have_asked"}):      # only the proof of this cause looks for a question asked back
+            review.review(w.store, w.cfg, w.platform, c["case_id"], "reviewer@example.invalid", "confirmed", "The measure was never named.")
     finally:
         for c in TYPES:
             if plain[c] is object.__getattribute__:

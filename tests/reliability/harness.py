@@ -24,7 +24,8 @@ from core.platform import Unavailable, get_platform
 from core.store import SqliteStore, StoreUnavailable
 
 DEEP = os.environ.get("ARBITER_DEEP") == "1"
-BASE = Config.load()
+# How many cases go to a person follows from the evidence and is measured in tests/scenarios. Here its target would raise the same alert with and without a fault.
+BASE = Config.load(overrides={"slo": {"held_for_person_share_max": None}})
 SCENARIOS = None        # filled by `scenarios`
 
 
