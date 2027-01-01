@@ -230,6 +230,7 @@ def read_out() -> dict:
     from agents.verifier import reading
     from core import answer, periods, privacy, sqldiff, sqlshape, util
     from core.platform import CertifiedRoute, Interval
+    from intake import signals
     from tests.record import routes, words
     from tests.reading import generator, golden, test_answer, test_golden, test_periods, test_rewrites
     out: dict = {"statements": {}, "sentences": {}, "spelt": {}, "generated": {}, "dates": {}, "texts": {}, "windows": {}}
@@ -258,6 +259,9 @@ def read_out() -> dict:
         out["spelt"][f"joined {sql}"] = [plain(shape), *([plain(p) for p in sqldiff.compare(shape, r)] for r in (joined, test_golden.route()))]
     out["columns"] = {f"{name} beside {stated}": [periods.shown(name, stated), periods.timely(name), [periods.timely(name, [v]) for v in ("2026-11", 11, True, "north", None)], periods.personal(name), periods.role(name), periods.event(name)]
                       for name in routes.COLUMNS for stated in (None, "order_date", "ship_date", "period")}
+    pairs = [(a, None) for a in words.SAID] + [(a, words.SAID[(7 * n + k * 13) % len(words.SAID)]) for n, a in enumerate(words.SAID) for k in range(4)]
+    out["remarks"] = {f"{a} / {b} / {given} {unit}": [str(signals.follow(None, a if b is None else f"{a}, but {b}", given, unit)), str(signals.follow(signals.remark(a, given, unit), b, given, unit)), str(signals.remark(a if b is None else f"{a}. {b}", given, unit))]
+                      for a, b in pairs for given, unit in ((15_200_000.0, "usd"), (12.0, "percent"), (None, None))}
     for name in routes.NAMES:
         shape = sqlshape.read(f"SELECT SUM(net_revenue) AS v FROM {routes.R} WHERE order_date >= '2026-11-01' AND order_date < '2026-12-01' AND plan = '{name}'", test_golden.AT, "UTC", 1)
         out["spelt"][f"plan is {name!r}"] = {f"{kept!r}{told}": " ".join(f"{p.outcome} {p.relation} {p.why}" for p in sqldiff.compare(shape, test_golden.route(kept and str(kept), told, **({"filters": {"plan": kept}} if told else {}))) if p.part == "filter") for kept in routes.VALUES + routes.NAMES[6:] for told in (True, False)}

@@ -874,3 +874,80 @@ def test_what_the_agents_said_is_kept_when_an_investigation_breaks_but_not_by_a_
     except (ValueError, LostLease):
         pass
     assert store.count("messages", {"case_id": "case_1"}) == kept
+
+
+def test_a_list_a_model_sends_is_cut_at_twelve():
+    assert [len(llm._typed(["int"], list(range(n)))[0]) for n in (0, 12, 13, 400)] == [0, 12, 12, 12]
+
+
+@pytest.mark.parametrize("team,shown", [(None, None), ("", ""), ("unknown", "unknown"), ("big", "big"), ("four", "a small team"), ("nobody knows it", "a small team")])
+def test_a_teams_name_is_shown_from_five_people_on(store, monkeypatch, team, shown):
+    monkeypatch.setattr(privacy, "team_sizes", lambda store: {"big": 5, "four": 4})
+    assert privacy.safe_team(store, team, 5) == shown
+
+
+@pytest.mark.parametrize("cond,yes,no", [(3, [3], [2, None]), (("!=", 3), [2], [3]), (("<", 3), [2], [3, 4]), (("<=", 3), [2, 3], [4]), ((">", 3), [4], [3, 2]), ((">=", 3), [3, 4], [2]), (("in", [1, 2]), [1, 2], [3]), (None, [None], [1]), (("!=", None), [1], [None])])
+def test_whether_a_row_still_meets_a_condition(cond, yes, no):
+    from core.store import _meets
+    assert [_meets(cond, v) for v in yes + no] == [True] * len(yes) + [False] * len(no)
+
+
+def test_a_write_says_how_many_rows_it_changed_and_none_is_a_number(store):
+    store.insert("alerts", [{"alert_id": f"s{n}", "time": util.iso(), "kind": "one", "seen": False} for n in range(2)])
+    assert [store.update("alerts", {"alert_id": x}, {"kind": "two"}) for x in (("in", ["s0", "s1"]), "s0", "none")] == [2, 1, 0]
+
+
+@pytest.mark.parametrize("now,said", [(0.25, False), (0.40, False), (0.41, True), (None, False)])
+def test_what_a_change_costs_in_reviews_is_said_where_it_costs_any(now, said):
+    from core import evals
+    base = {"n": 100, "accuracy": 0.9, "cause_accuracy": 0.9, "escaped": 0, "escaped_rate": 0.0, "escaped_upper": 0.01, "review_rate": 0.25, "by_verdict": {}, "right_ids": [], "escaped_ids": []}
+    passed, why = evals._judge_change({**base, "review_rate": now}, base, 0.5, None)
+    assert passed and any("sent to a person rise" in w for w in why) is said
+
+
+def test_forty_things_fit_into_a_message_and_one_more_does_not():
+    from board import messages
+    messages._check("assets", ["a"] * 40)
+    with pytest.raises(messages.MessageError, match="too many items"):
+        messages._check("assets", ["a"] * 41)
+
+
+@pytest.mark.parametrize("hours,fresh", [(36.0, True), (36.01, False)])
+def test_a_table_is_late_only_after_the_last_moment_it_was_allowed(adapter, lake, hours, fresh):
+    from datetime import datetime, timedelta, timezone
+    at = datetime(2026, 11, 10, 12, tzinfo=timezone.utc)
+    lake.commits["main.finance.orders"] = [{"version": n, "timestamp": at - timedelta(hours=h), "operation": "WRITE", "operationMetrics": {"numOutputRows": "5"}} for n, h in enumerate((96.0, 72.0, hours))]
+    util.set_now(at + timedelta(minutes=1))
+    assert adapter().asset_health("main.finance.orders", "2026-11-10T12:00:00Z").fresh is fresh
+
+
+@pytest.mark.parametrize("verified,shown", [(None, 0), ("the same", 0), ("another", 1)])
+def test_a_checker_beside_the_certified_source_is_shown_only_when_it_says_something_else(store, cfg, verified, shown):
+    from agents.repairer.agent import Repairer
+    from tests.investigators.test_b2_figures import RIGHT, STATEMENTS, ran, rows, scene, spec, total, values, wrong
+    sql, change = STATEMENTS["the month before"]
+    told = total(rows(), spec(**change))
+    found = ran(Repairer(), scene(store, cfg, sql, told, [wrong(told, {"the same": RIGHT, "another": RIGHT * 1.3}.get(verified))]))
+    assert sum(v["outcome"] == "inconclusive" and v["name"] == "clause_repair" and v.get("compared_with") is not None for v in values(found, "experiment")) == shown
+
+
+@pytest.mark.parametrize("flags,runs", [({}, False), ({"genie_code_task": True}, True), ({"metric_view_verifier": True}, True)])
+def test_either_way_of_checking_is_enough_in_a_workspace(flags, runs):
+    from agents.verifier.agent import Verifier
+    from tests.investigators.b1_desk import desk, run
+    found = run(Verifier(), desk("Net revenue was $1,000.", config={"deployment": {"mode": "databricks"}, "features": {"genie_code_task": False, "metric_view_verifier": False, **flags}}))
+    assert ({"reason": "not_cleared"} not in found.get("answer_unverifiable", [])) is runs
+
+
+def test_a_note_on_an_earlier_try_stands_in_a_fix_and_never_in_a_reply(make_world, monkeypatch):
+    from core import pipeline
+    w = make_world(investigate=True)
+    fix = w.store.select("fixes", {"state": "awaiting_approval", "type": "ontology_page"}, order="fix_id asc")[0]
+    case = w.store.get("cases", fix["case_id"])
+    w.store.update("fixes", {"case_id": case["case_id"]}, {"state": "drafted"})
+    w.store.insert("fixes", {**fix, "fix_id": "a_reply", "type": "reply", "state": "drafted", "draft": "It is being put right.", "created_at": util.iso()})
+    w.store.update("cases", {"case_id": case["case_id"]}, {"state": "act", "reopened": 1})
+    monkeypatch.setattr(approvals, "did_not_hold", lambda store, case_id: [{"fix_id": "old", "handed_off_at": "2026-12-01T10:00:00Z"}])
+    pipeline._act(w.store, w.cfg, w.platform, w.store.get("cases", case["case_id"]))
+    texts = {f["fix_id"]: f["draft"] for f in w.store.select("fixes", {"case_id": case["case_id"]})}
+    assert "Tried before: 1 earlier fix for this case, the last sent on 2026-12-01" in texts[fix["fix_id"]] and texts["a_reply"] == "It is being put right."
