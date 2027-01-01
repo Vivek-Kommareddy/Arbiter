@@ -580,3 +580,13 @@ def test_what_a_checker_found_is_read_from_its_last_report_once_the_findings_exp
         store.insert("messages", {"message_id": f"m{n}", "seq": n, "case_id": "c1", "sender": "verifier", "kind": "report", "time": f"2026-12-0{n + 1}T00:00:00.000Z", "payload": {"claims": claims}})
     ruling = {"verdict_id": "v1", "reviewed_at": "2026-12-20T00:00:00.000Z"}
     assert learning._checked_right(store, {"case_id": "c1", "turn_id": "t1"}, ruling) is right
+
+
+@pytest.mark.parametrize("state,ref,refused", [("failed", "interrupted", True), ("check_at_target", "error: TimeoutError", True), ("failed", "error: TimeoutError", False)])
+def test_a_fix_that_may_have_arrived_is_not_sent_again_blindly(api, monkeypatch, state, ref, refused):
+    from app.backend import main
+    fix = api.store.select("fixes", {"state": "awaiting_approval"}, order="fix_id asc")[0]["fix_id"]
+    api.store.update("fixes", {"fix_id": fix}, {"state": state, "handoff_ref": ref})
+    monkeypatch.setattr(main, "retry_handoff", lambda fix_id, user: {"sent": fix_id})
+    said = api("POST", f"/fixes/{fix}/retry-handoff", "approver", "app@example.invalid", {})
+    assert said.status_code == (409 if refused else 200) and (refused or said.json() == {"sent": fix})

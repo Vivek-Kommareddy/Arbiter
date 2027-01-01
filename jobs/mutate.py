@@ -199,11 +199,19 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
             try:
                 whole = (copy / m["file"]).read_text()
                 (copy / m["file"]).write_text(planted(whole, m))
-                met = lambda ids: _pytest(str(copy), sorted({t.split("::")[0] for t in ids}), 60 + 6 * sum(rec.cpu[t] for t in ids), ids)  # noqa: E731
+                met = lambda ids: _pytest(str(copy), sorted({t.split("::")[0] for t in ids}), 60 + 6 * rec.seconds(ids), ids)  # noqa: E731
                 result, why, tried, never = "green", "", 0, set()
                 for ids in steps:
                     while ids := [t for t in ids if t not in never]:
                         result, why = met(ids)
+                        if result == "hung":                               # so it is without the break: a limit that was too short, not a break that was seen
+                            (copy / m["file"]).write_text(whole)
+                            same = met(ids)[0] == "hung"
+                            (copy / m["file"]).write_text(planted(whole, m))
+                            if same:
+                                never.update(ids)
+                                result = "green"
+                                continue
                         if result != "killed":
                             break
                         by = max((t for t in ids if why.startswith((f"FAILED {t}", f"ERROR {t}"))), key=len, default=None)
