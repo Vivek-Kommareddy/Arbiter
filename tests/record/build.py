@@ -169,7 +169,7 @@ def read_out() -> dict:
     from core.platform import CertifiedRoute, Interval
     from tests.record import words
     from tests.reading import generator, golden, test_answer, test_golden, test_periods, test_rewrites
-    out: dict = {"statements": {}, "sentences": {}, "generated": {}, "dates": {}, "texts": {}, "windows": {}}
+    out: dict = {"statements": {}, "sentences": {}, "spelt": {}, "generated": {}, "dates": {}, "texts": {}, "windows": {}}
     for text in words.TEXTS:
         out["texts"][text] = [privacy.redact(text), privacy.redact(text, tags=True), privacy.leftovers(text), util.pattern_key(text), privacy.key(text)]
     for name in words.WINDOWS:
@@ -185,6 +185,9 @@ def read_out() -> dict:
         route.time_column = "order_date"
         shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
         out["statements"][f"{facts} {sql}"] = [plain(shape), [plain(p) for p in sqldiff.compare(shape, route)]]
+    for sql in words.STATEMENTS:
+        shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
+        out["spelt"][sql] = [plain(shape), [plain(p) for p in sqldiff.compare(shape, test_golden.route("hmo" if "'hmo'" in sql else None))]]
     rng = random.Random(41)
     for n in range(160):
         plan = generator.base(rng)

@@ -129,7 +129,7 @@ def _pytest(where: str, files: list[str], seconds: float, only: list[str] | None
         return "hung", f"no end after {10 * seconds:.0f}s"
     if r.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
         return "hung", f"no end after {seconds:.0f}s of work"
-    why = next((line[:400] for line in r.stdout.splitlines() if line.startswith(("FAILED", "ERROR"))), (r.stdout + r.stderr).strip().splitlines()[-1][:200] if r.stdout + r.stderr else "")
+    why = next((line[:400] for line in r.stdout.splitlines() if line.startswith(("FAILED tests/", "FAILED agents/", "ERROR tests/", "ERROR agents/"))), (r.stdout + r.stderr).strip().splitlines()[-1][:200] if r.stdout + r.stderr else "")
     if r.returncode == 1:               # a test that failed, or what it needs could not be set up. What cannot be imported ends with 2
         return "killed", why
     return ("green", "") if r.returncode == 0 else ("broken", why)
