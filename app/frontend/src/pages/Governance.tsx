@@ -24,7 +24,7 @@ export function Beliefs() {
   );
 }
 
-/* A ruling: which definition holds. It decides nothing until an admin has approved it. */
+/* A ruling: which definition holds. It decides nothing before it is approved. */
 function Rule({ m, onClose, done }: { m: any; onClose: () => void; done: () => void }) {
   const [text, setText, forget] = useKept(`rule:${m.metric}`, ""), [wide, setWide] = useState(false), [from, setFrom] = useState(""), [until, setUntil] = useState("");
   const only = m.ruling_scope?.kind === "pattern", iso = (d: string) => (d ? new Date(d + "T00:00:00").toISOString() : null);
@@ -32,7 +32,7 @@ function Rule({ m, onClose, done }: { m: any; onClose: () => void; done: () => v
     <Ask title={`Which definition of ${m.label || words(m.metric)} holds`} go="Put it to an admin" icon="scale" keep={`ruling:${m.metric}`} ready={text.trim().length >= 10} onClose={onClose} wide
       send={async (reason) => {
         const r = only ? (await call(`/contested/${m.cases[0]}/decide`, { method: "POST", body: { decision: text.trim(), reason } })).body : await post("/governance/rulings", { metric: m.metric, domain: wide ? null : m.domain, decision: text.trim(), reason, effective_from: iso(from), expires_at: iso(until) });
-        forget(); done(); return r?.sentence || (only ? "Recorded. It holds for this question." : "Recorded. An admin has to approve it before it decides anything."); }}>
+        forget(); done(); return r?.sentence || (only ? "Recorded. It holds for this question." : "Recorded. It decides nothing before it is approved."); }}>
       {m.ruling_scope?.sentence && <Banner tone={only ? "warning" : "info"}>{only && <b>Only this exact question is settled. </b>}{m.ruling_scope.sentence}</Banner>}
       <Field label="The definition that holds from now on"><textarea className="textarea" value={text} onChange={(e) => setText(e.target.value)} placeholder="For example: net revenue is after refunds, from the certified table." rows={3} maxLength={4000} /></Field>
       {!only && <><div className="grid cols-2" style={{ gap: 12 }}><Field label="Holds from" hint="Empty: at once"><input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field><Field label="Holds until" hint="Empty: until replaced"><input className="input" type="date" value={until} onChange={(e) => setUntil(e.target.value)} /></Field></div>
@@ -43,7 +43,7 @@ function Rule({ m, onClose, done }: { m: any; onClose: () => void; done: () => v
 
 export function Metrics() {
   const me = useMe(), r = useApi("/governance/metrics"), d = r.data, [pick, setPick] = useState<any>(null), [show, setShow] = useState<"open" | "all">("open");
-  const head = <PageHead title="Metric definitions" actions={d && <Segmented label="Which metrics" value={show} onChange={setShow} options={[{ value: "open", label: "Not settled" }, { value: "all", label: "All" }]} />}>When teams rate the same answer differently, neither the answer nor the data is wrong: the organization has two definitions. Arbiter does not pick one. Data governance rules, and an admin approves the ruling.</PageHead>;
+  const head = <PageHead title="Metric definitions" actions={d && <Segmented label="Which metrics" value={show} onChange={setShow} options={[{ value: "open", label: "Not settled" }, { value: "all", label: "All" }]} />}>When teams rate the same answer differently, neither the answer nor the data is wrong: the organization has two definitions. Arbiter does not pick one. Data governance rules, and admins approve the ruling.</PageHead>;
   if (!d) return <div className="page">{head}{pending(r)}</div>;
   const list = d.metrics.filter((m: any) => show === "all" || !m.ruling);
   return (

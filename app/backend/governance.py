@@ -72,7 +72,7 @@ def scope(metric: str | None, domain: str | None, rows: list[dict], opened: list
         return {"kind": "pattern", "cases_now": len(opened), "sentence": f"{why}, so a ruling made here settles only this exact question, and not other questions about the same figure."}
     now, where = sum(1 for c in bound if c["state"] in views.OPEN), f" in {W(domain)}" if domain else " in every subject area"
     return {"kind": "metric", "cases_now": now, "sentence": f"A ruling applies to every question about {W(metric)}{where} whose evidence comes down to which definition stands, from the day it starts. "
-            f"{_n(now, 'open case')} now. An admin has to approve it first. Closed cases do not change."}
+            f"{_n(now, 'open case')} now. It has to be approved first. Closed cases do not change."}
 
 
 def _n(n: int, what: str) -> str:
@@ -104,7 +104,7 @@ def _definitions(platform, question: str | None, found: list[dict]) -> list[dict
 
 
 def rule(store, seen, base, user: dict, metric: str, domain: str | None, decision: str, reason: str, effective_from: str | None, expires_at: str | None) -> dict:
-    """Propose which definition of a metric stands. It decides nothing until an admin has approved it. `seen` is what this person
+    """Propose which definition of a metric stands. It decides nothing before it is approved, which takes two admins. `seen` is what this person
     may see: a refusal must not tell them that somebody disputes a metric."""
     metric = metric.strip()
     for text in (decision, reason):
@@ -121,7 +121,7 @@ def rule(store, seen, base, user: dict, metric: str, domain: str | None, decisio
     pid = precedents.record_ruling(store, metric, domain, privacy.staff_text(store, subject, user["email"], decision), user["email"], privacy.staff_text(store, subject, user["email"], reason),
                                    _date(effective_from), _date(expires_at))
     made = next(p for p in store.select("proposals", {"kind": "metric_ruling", "state": "proposed"}, order="created_at desc") if (p["change"] or {}).get("precedent_id") == pid)
-    return {"state": "waiting", "precedent_id": pid, "proposal_id": made["proposal_id"], "sentence": "An admin has to approve it before it decides anything."}
+    return {"state": "waiting", "precedent_id": pid, "proposal_id": made["proposal_id"], "sentence": f"{'Two admins have' if duties.two_person(base) else 'An admin has'} to approve it before it decides anything."}
 
 
 def _date(text: str | None) -> str | None:
