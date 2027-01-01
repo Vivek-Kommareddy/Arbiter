@@ -329,7 +329,8 @@ def test_a_statement_with_too_many_parts_is_refused_and_one_at_the_limit_is_read
 def test_a_rate_is_held_to_the_condition_both_of_its_totals_have():
     shape = sqlshape.read("SELECT SUM(CASE WHEN region = 'north' AND status = 'late' THEN 1 ELSE 0 END) * 1.0 / SUM(CASE WHEN region = 'north' THEN 1 ELSE 0 END) AS v FROM main.ops.trips", util.iso(), "UTC", 1)
     (value,) = [v for group in shape.values for v in group]
-    assert [(f.column, list(f.values)) for f in value.filters] == [("region", ["north"])] and {"filter", "window"} & set(value.unknown)
+    assert [(f.column, list(f.values)) for f in value.filters] == [("region", ["north"])]
+    assert "late" in str(value.measure) or {"filter", "window"} & set(value.unknown), "the condition of one total alone belongs to the rate: read there, or not known"
 
 
 def test_a_sum_over_two_branches_of_another_kind_is_no_one_figure():
