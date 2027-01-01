@@ -187,11 +187,17 @@ def check_confirmed(b: Board) -> bool:
     return any((v.get("routes_agree") or 0) > 1 for v in b.lists.get("answer_incorrect", []))
 
 
+def metric_matched(b: Board) -> bool:
+    """Is the answer another metric's own figure, asked for by name?"""
+    return any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in b.lists.get("experiment", []))
+
+
 def shown_causes(b: Board) -> dict[str, dict]:
     """{sub-cause: the row that shows it}: what a full reading of the statement proves by itself.
 
     One mistake can show in two places. The wrong agent brings its own table; a count of rows where people should be
-    counted is a wrong calculation, not also a wrong metric; and what a person set earlier and Genie One dropped is
+    counted is a wrong calculation, not also a wrong metric; another metric, whose figure the answer is, comes with its own
+    way of adding up; and what a person set earlier and Genie One dropped is
     missing from the statement because it was dropped."""
     seen = departures(b)
     out = {PART_CAUSES[p]: rows[0] for p, rows in seen.items() if p in PART_CAUSES and (read_whole(b) or p == "agent")}
@@ -199,6 +205,8 @@ def shown_causes(b: Board) -> dict[str, dict]:
         out.pop("wrong_source", None)
     if "wrong_aggregation" in out and out.get("wrong_metric_definition", {}).get("found") in ROW_COUNT:
         out.pop("wrong_metric_definition")
+    elif {"wrong_aggregation", "wrong_metric_definition"} <= set(out) and metric_matched(b):
+        out.pop("wrong_aggregation")
     for claim in ("context_lost", "context_overcarried"):
         for v in b.lists.get(claim, []):
             out.pop(PART_CAUSES.get(SLOT_PARTS.get(v.get("slot"), ""), ""), None)
@@ -217,7 +225,7 @@ def basis_of(cause: dict, b: Board) -> str | None:
     sub, given = cause.get("sub_cause"), cause.get("basis")
     if sub in shown_causes(b) or sub in repaired(b):
         return "experiment"
-    other = any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in b.lists.get("experiment", []))
+    other = metric_matched(b)
     if other and cause.get("experiment") == "ambiguity":
         return "experiment"      # the figure is the one the other reading gives
     if sub == "missing_knowledge" and cause.get("experiment") == "ontology_lookup":

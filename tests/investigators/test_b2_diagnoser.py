@@ -170,6 +170,34 @@ def test_missing_knowledge_is_shown_by_a_figure_and_refuted_by_one(store, cfg):
     assert causes(ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told)], route=NOBODY, context=NO_PAGE))) == {("wrong_time_window", "experiment")}
 
 
+def test_the_figure_of_another_metric_proves_missing_knowledge_and_a_broken_checker_does_not(store, cfg):
+    """Nobody wrote the metric down, and the statement adds up gross sales. The checker's own figure for gross sales is the answer:
+    the statement took that metric, and the checker is right about a question like this one. One that is out by a factor is not."""
+    sql, told = STATEMENTS["gross"][0], total(rows(), spec(measure="gross"))
+    unwritten = QuestionContext("net_sales", has_definition_page=False, variants=[Variant("neighbor_metric", "What was gross sales last month for north?")])
+    for checker, outcome in ((lambda q: told, "supports"), (lambda q: 2 * told, "refutes"), (lambda q: None, None)):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told)], route=NOBODY, context=unwritten, checker=checker))
+        match = [v for v in values(found, "experiment") if v["name"] == "metric_match"]
+        assert causes(found) == {("missing_knowledge", "experiment")} and [m["outcome"] for m in match] == ([outcome] if outcome else [])
+    _again(store)               # another month as well: the answer is not that metric's figure for this question, and the checker is not asked
+    told = total(rows(), spec(measure="gross", window=JUNE))
+    sql = STATEMENTS["gross"][0].replace("2025-07", "2025-06").replace("2025-08", "2025-07")
+    ctx = scene(store, cfg, sql, told, [wrong(told)], route=NOBODY, context=unwritten, checker=lambda q: told)
+    assert not [v for v in values(ran(Diagnoser(), ctx), "experiment") if v["name"] == "metric_match"]
+
+
+def test_another_metric_that_is_also_worked_out_otherwise_is_one_choice(store, cfg):
+    """The certified figure counts buyers and the statement adds up gross sales: one other metric, not a wrong column and a wrong sum."""
+    buyers = CertifiedRoute(T, "buyer_id", "count_distinct", JULY, {"status": "paid", "region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+    sql, told, right = STATEMENTS["gross"][0], total(rows(), spec(measure="gross")), total(rows(), spec(measure="buyer_id", aggregate="count_distinct"))
+    for checker, hit in ((lambda q: told, True), (lambda q: 3 * told, False)):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told, right)], route=buyers, checker=checker))
+        assert causes(found) == {("wrong_metric_definition", "experiment")}
+        assert ("supports" in [v["outcome"] for v in values(found, "experiment") if v["name"] == "metric_match"]) is hit
+
+
 def test_with_no_certified_route_missing_knowledge_is_what_is_left_and_says_so(store, cfg):
     page = QuestionContext("net_sales", has_definition_page=False, source=T, measure="net", window="2025-07", segment="north", agent=OWN, variants=[])
     found = ran(Diagnoser(), scene(store, cfg, None, 5.0, [wrong(5.0)], route=None, context=page))

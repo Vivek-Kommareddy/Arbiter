@@ -68,6 +68,8 @@ BOARDS = {
     "two differences, both approved causes": (WINDOW + [part("source", expected=T, found=RAW)], set()),
     "two differences, and a part the route does not describe": (WINDOW + [part("source", expected=T, found=RAW), part("aggregate", "cannot_tell", found="sum")], set()),
     "two differences, and a described part that could not be told": (WINDOW + [part("source", expected=T, found=RAW), part("filter", "cannot_tell", "region", "region")], {"compound_cause"}),
+    "another metric's column and its way of adding up, and nothing that shows it is that metric": ([WRONG, diff("measure"), TABLE, part("measure", found="gross"), part("aggregate", found="sum"), cause("wrong_metric_definition")], {"compound_cause"}),
+    "the same, and the answer is that metric's own figure": ([WRONG, diff("measure"), TABLE, part("measure", found="gross"), part("aggregate", found="sum"), cause("wrong_metric_definition"), MATCH], set()),
     "a difference no admin has approved a cause for": (WINDOW + [part("filter", expected="region")], {"compound_cause"}),
     "a period the route gives and nobody could place": (SOURCE + [unread("window", expected_start="2025-07-01", expected_end="2025-08-01")], {"compound_cause"}),
     "a second part that could not be told": (WINDOW + [part("filter", "cannot_tell", "region", "region")], {"compound_cause"}),

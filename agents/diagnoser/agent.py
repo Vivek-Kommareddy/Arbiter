@@ -175,6 +175,8 @@ class _Work:
                 self.trail.append(trial("clause_repair", "inconclusive" if effect[c] is None else "supports" if c in moved else "refutes", CAUSE[c], c, self.ev, value=bench.value(bench.mix([x for x in changed if x != c])), compared_with=target))
         self._name(moved, parts, "agent" in other, asked_first)
         self._no_page(asked_first, changed)
+        if {"measure", "aggregate"} <= set(moved) and not asked_first:
+            self._other_metric(changed, "wrong_metric_definition")
         self._scale(rebuilt, elsewhere)
         if other & {"rows"}:
             self.unnamed.append("rows")
@@ -291,6 +293,8 @@ class _Work:
         if r.used.get("measure") and r.used.get("aggregate"):
             # Everything as certified, and the statement's own measure. When that is the certified figure, the statement knew what to add up.
             others = [c for c in changed if c not in ("measure", "aggregate")]
+            if not others:
+                self._other_metric(changed, "missing_knowledge")
             v = self.bench.value(self.bench.mix(["measure", "aggregate"]))
             if v is not None and self.verified is not None:
                 self.experiments += 1
@@ -307,6 +311,16 @@ class _Work:
             self.causes.append(Cause("missing_knowledge", self.target, "ontology_lookup", "elimination", "none", HALF))
         else:
             self.whole = False
+
+    def _other_metric(self, changed: list[str], sub: str) -> None:
+        """The statement adds up what another metric is made of. Is the answer that metric's figure, by the checker's own account?
+        Then the other metric is what was taken, whole, and the checker is right about a question like this one. A checker that is
+        always out by the same factor gives another number here. Nothing is asked when anything else was changed as well."""
+        if set(changed) - {"measure", "aggregate"} or figures.kin(self.ctx, self.r) != "neighbour":
+            return
+        v = self._checked({"measure", "aggregate"})
+        if v is not None:
+            self.trail.append(trial("metric_match", "supports" if figures.same(v, self.answer, self.tol) else "refutes", sub, self.target, self.ev, value=v, compared_with=self.answer))
 
     def _scale(self, rebuilt: float | None, elsewhere: bool) -> None:
         """The right figure said in thousands, or as a fraction: exactly a power of ten off."""
