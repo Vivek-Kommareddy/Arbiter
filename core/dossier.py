@@ -255,7 +255,7 @@ def trial(v: dict) -> str:
         return {"supports": "Asked again under the service identity, it goes wrong again", "refutes": "Asked again under the service identity, it does not go wrong"}.get(out, "Asked again under the service identity, it goes wrong some of the time") + votes + "."
     if name == "access_removed":
         gone = f"Without {about or 'one source'}"
-        return {"supports": f"{gone} the answer comes right{votes}: that is where it goes wrong.", "refutes": f"{gone} the answer is still wrong{votes}: not the cause."}.get(out, f"{gone} the answer comes right too seldom to prove anything{votes}.")
+        return {"supports": f"{gone} the answer comes right{votes}: that is where it goes wrong.", "refutes": f"{gone} the answer is still wrong{votes}: not the cause."}.get(out, f"{gone} {passed or 0} of {many(runs, 'run')} gave the right figure. That does not settle whether it is the cause." if runs else f"Whether the answer comes right without {about or 'one source'} could not be told.")
     if name == "rate_comparison":
         sides = f" ({many(passed, 'right answer')} without it, {many(runs, 'run')} on both sides together)" if runs and passed is not None else ""
         return f"Asked with and without {about or 'one source'}{sides}: " + {"supports": "without it the answer is right more often.", "refutes": "without it the answer is right no more often."}.get(out, "the difference is too small to prove anything.")

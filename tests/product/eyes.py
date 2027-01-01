@@ -113,8 +113,12 @@ class Rows:
                 by.setdefault(r["question"], []).append(r["judge"] == "fail")
         return len(by), sum(sum(x) * 2 > len(x) for x in by.values())
 
+    def reported(self) -> list[dict]:
+        """The signals of the answers the case held when it was looked into. Others can have joined it since."""
+        return [s for t in self.case["turn_ids"] or [self.turn] for x in self.all("turns_redacted", "turn_id = ?", t) if x["time"] <= (self.since or "9") for s in self.all("signals", "turn_id = ?", t)]
+
     def similar(self) -> int:
-        return self.db.execute("select count(*) from turns_redacted where pattern_key = ?", (self.asked.get("pattern_key"),)).fetchone()[0]
+        return self.db.execute("select count(*) from turns_redacted where pattern_key = ?", (self.case["pattern_key"] or self.asked.get("pattern_key"),)).fetchone()[0]
 
 
 RULES: list[tuple] = []
@@ -134,7 +138,7 @@ def _is(pattern: str, fn) -> None:
 ADVICE = lambda r, m: None      # noqa: E731    it asserts nothing about the case
 
 # ---- what is sent to a person ------------------------------------------------------------------------------------------
-_is(r"(If you (still|expected)|If it still|Until it is in place|Ask the question again|Please check anything|Open My feedback|Say which|You will find|Choose Still wrong|The same question can go wrong|Until then, check).*", ADVICE)
+_is(r"(If you (still|expected|say)|If it still|Until it is in place|Ask the question again|Please check anything|Open My feedback|Say which|You will find|Choose Still wrong|The same question can go wrong|Until then, check|Check the figure).*", ADVICE)
 _is(r'Thank you for flagging the answer to "(.*)"\.', lambda r, m: r.signal.get("thumb") == "down" and quoted(r, m[1]))
 _is(r'You marked the answer to "(.*)" as unhelpful\.', lambda r, m: r.signal.get("thumb") == "down" and quoted(r, m[1]))
 _is(r'(?:You asked|Your question:) "(.*)"\.', lambda r, m: quoted(r, m[1]))
@@ -148,7 +152,7 @@ _is(r"Corrected figure: not shown here.*", lambda r, m: bool(r.recall) and r.rec
 _is(r"Corrected figure: (.*)\.", lambda r, m: bool(r.recall) and r.for_all() and near(m[1], r.recall["corrected_value"]))
 _is(r"An answer you received was wrong\.", lambda r, m: bool(r.recall) and r.recall["corrected_value"] is not None and not near(r.recall["wrong_value"], r.recall["corrected_value"]) and r.verdict in ("ai_wrong", "data_wrong"))
 _is(r"An answer you received was read from data that was not right\.", lambda r, m: bool(r.recall) and r.verdict == "data_wrong")
-_is(r"A correction to the (.*) has been sent to the people who keep it\.", lambda r, m: bool(r.left(next(k for k, t in {"ontology_page": "definition page", "agent_instruction": "instructions of the agent", "clarification_rule": "rule to ask first"}.items() if t == m[1]))))
+_is(r"A correction to the (.*) has been sent to (?:the people who keep it|its owner)\.", lambda r, m: bool(r.left(next(k for k, t in {"ontology_page": "definition page", "agent_instruction": "instructions of the agent", "clarification_rule": "rule to ask first"}.items() if t == m[1]))))
 _is(r"A rule to ask first has been sent.*", lambda r, m: bool(r.left("clarification_rule")))
 _is(r"The owner of the data has been asked to decide about access\.", lambda r, m: bool(r.left("access_request")))
 _is(r"Data governance has been asked to settle which definition stands\.", lambda r, m: bool(r.left("decision_brief")))
@@ -267,7 +271,8 @@ _is(r"A correction has been sent, and since then the question has gone wrong les
 _is(r"(The data behind the answer was not right|People do not agree on what this figure should mean)\.( .*)?", lambda r, m: r.verdict == ("data_wrong" if m[1].startswith("The") else "org_disagrees") and _open(r, "close", "learn")
     and (not m[2] or bool(r.left("data_incident" if "owner" in m[2] else "decision_brief"))))
 _is(r"It could not be established what went wrong\.", lambda r, m: r.verdict in (None, "unresolved") and _open(r, "close", "learn"))
-_is(r"Something went wrong with this answer, and nothing has been sent about it\.", lambda r, m: r.verdict == "ai_wrong" and not any(f["state"] == "watching" or (f["watch_result"] or {}).get("helped") is True for f in corrections(r)) and all((f["watch_result"] or {}).get("helped") is False for f in mine_since(r)))
+_is(r"Something went wrong with this answer, and nothing has been sent about it\.", lambda r, m: r.verdict == "ai_wrong" and not any((f["watch_result"] or {}).get("helped") is not False for f in corrections(r)))
+_is(r"A correction had been sent before you asked, and this answer still went wrong\.", lambda r, m: r.verdict == "ai_wrong" and any(f["handed_off_at"] < r.asked["time"] for f in corrections(r)) and not any((f["watch_result"] or {}).get("helped") is not False for f in mine_since(r)))
 _is(r"The case was opened again after this was sent, so it may no longer be the last word\.", lambda r, m: bool(r.case["reopened_at"]) and any(f["type"] in ("reply", "explanation") and f["handed_off_at"] and f["handed_off_at"] < r.case["reopened_at"] for f in r.fixes))
 _is(r"A reply to you was written and held back.*", lambda r, m: any(f["type"] in ("reply", "explanation") and f["state"] == "rejected" and str(f["reason"]).startswith("withdrawn") for f in r.fixes))
 _is(r"The table behind this answer was out of date\. Whether the figure itself was wrong is not known\..*", lambda r, m: r.recall["reason"] == "source_was_stale" and r.recall["corrected_value"] is None)
@@ -331,8 +336,16 @@ _is(r"No person has reviewed this verdict\.", lambda r, m: bool(r.v) and not r.v
 _is(r"No question was asked again: reruns were off or not needed, so reach is not measured\.", lambda r, m: not r.runs)
 _is(r"Reruns use a service identity, and here the failure did not repeat under it: the access experiments could not be read\.", lambda r, m: service(r))
 _is(r"The failure does not repeat under the service identity (.*): the person's own access or context matters\.", lambda r, m: service(r) and any(x["identity"] == m[1] for x in r.runs))
-_is(r"The question of (.*) to (.*) stayed open: .*", lambda r, m: True)
+_is(r"The question of (.*) to (.*) stayed open: (.*)", lambda r, m: objection(r, m[3]))
 _is(r"(.*) did not run: .*\.", lambda r, m: r.any("skipped"))
+
+
+def objection(r: Rows, asks: str) -> bool:
+    """What one agent held against another rests on figures, tables and counts that are on record."""
+    n = [float(x.replace(",", "")) for x in re.findall(rf"(?<![\w.]){NUM}(?![\w])", re.sub(r'"[^"]*"', "", asks))]
+    figures = [x for v in r.claims("answer_incorrect", "answer_correct", "stated_expectation", "failure_region") for x in v.values() if isinstance(x, (int, float))]
+    tables = re.findall(r"\b(?:\w+\.){2}\w+", asks)
+    return all(any(near(x, y) for y in figures) for x in n) and all(t in str(r.found) for t in tables)
 
 
 def service(r: Rows) -> bool:
@@ -343,7 +356,7 @@ def service(r: Rows) -> bool:
     return not r.claims("answer_correct") and sum(x["judge"] == "pass" for x in again) > 0
 
 
-_is(r"Recomputed (.*) from the certified route; the answer said (.*?)(?:\. They agree|, (.*)% apart \(tolerance (.*)%\))?\.", lambda r, m: any(near(m[1], v.get("verified_value")) and near(m[2], v.get("answer_value")) and (not m[3] or abs(float(m[3]) / 100 - abs(v["answer_value"] - v["verified_value"]) / max(abs(v["answer_value"]), abs(v["verified_value"]))) < 0.0051)
+_is(r"Recomputed (.*) from the certified route; the answer said (.*?)(?:\. They agree|, (.*)% apart \(tolerance (.*)%\))?\.", lambda r, m: any(near(m[1], v.get("verified_value")) and near(m[2], v.get("answer_value")) and (not m[3] or abs(float(m[3]) / 100 - abs(v["answer_value"] - v["verified_value"]) / max(abs(v["answer_value"]), abs(v["verified_value"]))) < 0.0051 and abs(float(m[4]) / 100 - (v.get("tolerance") or 0)) < 0.0051)
     for v in r.claims("answer_incorrect" if "agree" not in m[0] else "answer_correct")) and said_so(r, m[2]))
 _is(r"Could not recompute the answer: (.*)\.", lambda r, m: r.any("answer_unverifiable") and not r.claims("answer_correct", "answer_incorrect") and ("holds no figure" not in m[1] or not re.search(r"(?<![\w-])\d[\d,.]*(?![\w-])", str(r.asked.get("answer") or "")) or r.any("answer_unverifiable", lambda v: v.get("reason") == "no_number")))
 _is(r"Sources healthy at the time of the answer: (.*)\.", lambda r, m: r.any("source_healthy", lambda v: m[1].split(", ") == v.get("assets")))
@@ -376,7 +389,7 @@ _is(r"The SQL matches the certified route: (.*) from (\S+)\.", lambda r, m: r.an
 _is(r"The SQL used (.*?) (\S+); the certified route uses (\S+)\.", lambda r, m: r.any("sql_diff", lambda v: (v.get("found"), v.get("expected")) == (m[2], m[3]) and plain(v.get("kind")) == plain(m[1])))
 _is(r"The question was answered by (\S+); the certified route sends it to (\S+)\.", lambda r, m: r.any("sql_diff", lambda v: (v.get("found"), v.get("expected")) == (m[1], m[2])) and m[1] in (r.asked.get("agent"), *(r.asked["cited_assets"] or [])))
 _is(r"Part of the SQL could not be compared.*", lambda r, m: r.any("sql_diff", lambda v: v.get("kind") == "unclear"))
-_is(r"The (?:trace holds no SQL for this turn|SQL .*|statement is not a query)\.|No certified route exists to compare.*|No SQL to read\.", lambda r, m: bool(r.claims("sql_unavailable", "sql_diff")))
+_is(r"The (?:trace holds no SQL for this turn|SQL (?:could not|uses syntax|holds a parameter|picks its table|is too long) .*|statement is not a query)\.|No certified route exists to compare.*|No SQL to read\.", lambda r, m: bool(r.claims("sql_unavailable", "sql_diff")))
 
 
 def _depart(r, m):
@@ -408,7 +421,7 @@ _is(r"No single change could be tried: .*|There is no certified route for this q
 _is(r"(?:(\d+) of (\d+) related questions? fails?|Not one of (\d+) related questions? fails) the same way(?: \(.*\))?, asked in (\d+) rounds?\.", lambda r, m: r.variants() == (int(m[2] or m[3]), int(m[1] or 0)) and r.any("failure_region", lambda v: v["rounds"] == int(m[4])))
 _is(r"No related question was asked\.", lambda r, m: r.variants()[0] == 0)
 _is(r"(No|\d+) follow-up questions? (?:was|were) asked\. (\d+) questions? like it on record\.(.*)", lambda r, m: int(m[2]) <= r.similar() and r.any("impact", lambda v: (v["follow_ups"] or 0, v["similar_turns"]) == (0 if m[1] == "No" else int(m[1]), int(m[2])))
-    and all((w in m[3]) == any(s.get(k) for t in r.case["turn_ids"] or [r.turn] for s in r.all("signals", "turn_id = ?", t)) for w, k in (("shared", "share"), ("scheduled", "schedule"), ("artifact", "artifact"), ("notification", "notification"))))
+    and all((w in m[3]) == any(s.get(k) for s in r.reported()) for w, k in (("shared", "share"), ("scheduled", "schedule"), ("artifact", "artifact"), ("notification", "notification"))))
 _is(r"(\d+) ratings? of questions like this one\. (Some teams|Teams do not).*", lambda r, m: r.any("rating_split", lambda v: v["ratings"] == int(m[1]) and bool(v.get("follows_team_lines")) == (m[2] == "Some teams")))
 _is(r"The person expected (a higher|a lower|another) figure(?:, about (.*))?\.", lambda r, m: r.any("stated_expectation", lambda v: {"higher": "a higher", "lower": "a lower"}.get(v["direction"], "another") == m[1] and (v.get("expected_value") is None) == (m[2] is None) and (m[2] is None or near(m[2], v["expected_value"]))))
 _is(r"The person did not say what they expected\.", lambda r, m: bool(r.claims("no_expectation")) and not r.claims("stated_expectation"))
@@ -420,7 +433,8 @@ _is(r"Did not run: .*\.", lambda r, m: bool(r.claims("skipped")))
 # the trials
 _is(r"Asked again under the service identity, it (goes wrong again|does not go wrong|goes wrong some of the time)(?: \((\d+) of (\d+) runs? gave the right figure\))?\.", lambda r, m: r.any("experiment", lambda v: v.get("name") == "baseline" and {"supports": "goes wrong again", "refutes": "does not go wrong"}.get(v["outcome"], "goes wrong some of the time") == m[1]
     and (not m[3] or (v["passed"] or 0, v["runs"]) == (int(m[2]), int(m[3])) and counted(r, int(m[2]), int(m[3])) and (int(m[2]) < int(m[3]) or "goes wrong" not in m[1]) and (int(m[2]) > 0 or "not go" not in m[1]))))
-_is(r"Without (\S+) the answer (comes right|is still wrong|comes right too seldom to prove anything)(?: \((\d+) of (\d+) runs? gave the right figure\))?.*", lambda r, m: r.any("experiment", lambda v: v.get("name") == "access_removed" and v.get("subject") == m[1] and {"supports": "comes right", "refutes": "is still wrong"}.get(v["outcome"], "comes right too seldom to prove anything") == m[2] and (not m[4] or (v["passed"] or 0, v["runs"]) == (int(m[3]), int(m[4])))))
+_is(r"Without (\S+) the answer (comes right|is still wrong)(?: \((\d+) of (\d+) runs? gave the right figure\))?.*", lambda r, m: r.any("experiment", lambda v: v.get("name") == "access_removed" and v.get("subject") == m[1] and {"supports": "comes right", "refutes": "is still wrong"}.get(v["outcome"]) == m[2] and (not m[4] or (v["passed"] or 0, v["runs"]) == (int(m[3]), int(m[4])))))
+_is(r"Without (\S+) (\d+) of (\d+) runs? gave the right figure\. That does not settle whether it is the cause\.", lambda r, m: r.any("experiment", lambda v: v.get("name") == "access_removed" and v["outcome"] == "inconclusive" and v.get("subject") == m[1] and (v["passed"] or 0, v["runs"]) == (int(m[2]), int(m[3]))))
 _is(r"Asked with and without (\S+) \((\d+) right answers? without it, (\d+) runs? on both sides together\): (.*)", lambda r, m: r.any("experiment", lambda v: v.get("name") == "rate_comparison" and v.get("subject") == m[1] and (v["passed"], v["runs"]) == (int(m[2]), int(m[3])) and {"supports": "without it the answer is right more often.", "refutes": "without it the answer is right no more often."}.get(v["outcome"], "the difference is too small to prove anything.") == m[4]))
 _is(r"The statement departs from the certified route(?: \((.*)\))?, and that changes the figure\.", lambda r, m: trial(r, "sql_forensics", "supports", m[1]) and r.any("sql_part", lambda v: v["outcome"] == "different"))
 _is(r"Nothing in the statement departs from the certified route in a way that changes the figure\.", lambda r, m: trial(r, "sql_forensics", "refutes"))
@@ -428,13 +442,18 @@ _is(r"Whether the statement departs from the certified route in a way that matte
 _is(r"The state of (\S+) does not explain the figure\.", lambda r, m: trial(r, "source_health", "refutes", m[1]))
 _is(r"(\S+) was not sound when the answer was given(, and that changed the figure)?\.(?: Whether that changed the figure is not known\.)?", lambda r, m: trial(r, "source_health", "supports" if m[2] else "inconclusive", m[1]))
 _is(r"The ontology holds (no|a) definition of (.*?)(?:, so a missing one is not the cause)?\.", lambda r, m: any(v.get("name") == "ontology_lookup" and v["outcome"] == ("supports" if m[1] == "no" else "refutes") and plain(v.get("subject")) in (plain(m[2]), "") for v in r.claims("experiment")))
-_is(r"The question ended in an error before it gave an answer(?:: .*)?\.", lambda r, m: trial(r, "status") and not r.claims("answer_correct", "answer_incorrect"))
+_is(r"The question ended in an error before it gave an answer(?:: (.*))?\.", lambda r, m: trial(r, "status", None, m[1]) and not r.claims("answer_correct", "answer_incorrect"))
 _is(r"With only the (.*?) put right the figure changes(?:, to (.*?)|(\. The new figure is not on record))\.", lambda r, m: r.any("experiment", lambda v: v.get("name") == "clause_repair" and v["outcome"] == "supports" and part_is(m[1], v.get("subject")) and (near(m[2], v.get("value")) if m[2] else v.get("value") is None)))
 _is(r"Putting the (.*?) right does not change the figure\.", lambda r, m: r.any("experiment", lambda v: v.get("name") == "clause_repair" and v["outcome"] == "refutes" and part_is(m[1], v.get("subject"))))
 _is(r"Whether putting the (.*?) right changes the figure could not be told\.", lambda r, m: r.any("experiment", lambda v: v.get("name") == "clause_repair" and v["outcome"] == "inconclusive" and part_is(m[1], v.get("subject"))))
 _is(r"(?:The measure the statement used, on the certified table,|The certified query, run as it is written,) (?:could not be run|gives (.*?)(?:\. The check gave (.*))?)\.", lambda r, m: r.any("experiment", lambda v: v.get("name") == "clause_repair" and (near(m[1], v.get("value")) if m[1] else v.get("value") is None) and (not m[2] or near(m[2], v.get("compared_with")))))
+_is(r"The figure for another (period|metric) is (.*?)\. The answer, (.*), is not that\.", lambda r, m: r.any("experiment", lambda v: v.get("name") == BY[m[1]] and v["outcome"] == "refutes" and near(m[2], v.get("value")) and near(m[3], v.get("compared_with")) and not near(m[2], v["compared_with"])))
+_is(r"The answer, (.*), is also the figure for another (period|metric)\.", lambda r, m: r.any("experiment", lambda v: v.get("name") == BY[m[2]] and v["outcome"] == "supports" and near(m[1], v.get("compared_with") if v.get("compared_with") is not None else v.get("value"))))
 _is(r"On (.*?) as it stood at the time (?:the figure is (.*?)(?:, against (.*) today)?|no figure could be worked out)\.", lambda r, m: r.any("experiment", lambda v: v.get("name") == "value_as_of" and (near(m[2], v.get("value")) if m[2] else v.get("value") is None)))
 _is(r"(?:\"(.*)\"|The question) has more than one meaning, and no question was asked about which one was meant\.", lambda r, m: trial(r, "ambiguity") and not r.signal.get("clarifying_question"))
+
+
+BY = {"period": "window_match", "metric": "metric_match"}
 
 
 def trial(r: Rows, name: str, outcome: str | None = None, subject: str | None = None) -> bool:

@@ -15,7 +15,7 @@ AT = "2026-11-20T10:00:00.000Z"
 OPEN = {"open", "enrich", "investigate", "verdict", "review", "act", "prove"}
 
 
-def _expected(thumb, case, verdict, fixes, asked):
+def _expected(thumb, case, verdict, fixes, asked, before=False):
     """The same rules, written by hand from the plan and not from the code: what may be claimed, as a set of allowed words."""
     if not case:
         return {"received"} if thumb == "down" else {"thanks"}
@@ -29,7 +29,7 @@ def _expected(thumb, case, verdict, fixes, asked):
     out = [f for f in fixes if f["state"] in ("handed_off", "watching", "confirmed") and f["type"] not in ("reply", "explanation", "follow_up", "recall_notice")]
     good = [f for f in out if not (f["watch_result"] and f["watch_result"]["helped"] is False)]
     if not good:
-        return {"no_action"}
+        return {"wrong_again"} if before else {"no_action"}
     if [f for f in good if f["state"] == "watching"]:
         return {"watching"}
     changes = [f for f in good if f["type"] in ("ontology_page", "agent_instruction", "clarification_rule")]
@@ -39,12 +39,12 @@ def _expected(thumb, case, verdict, fixes, asked):
 def test_every_state_verdict_and_fix_has_one_plain_status():
     n, seen = 0, set()
     kinds = [None, "ontology_page", "access_request", "data_incident", "decision_brief", "reply"]
-    for thumb, state, reopened, v, kind, fstate, helped, asked in itertools.product(("down", "up"), [None, *CASE_STATES], (0, 1), [None, *VERDICTS], kinds, FIX_STATES, (None, True, False), (False, True)):
+    for thumb, state, reopened, v, kind, fstate, helped, asked, before in itertools.product(("down", "up"), [None, *CASE_STATES], (0, 1), [None, *VERDICTS], kinds, FIX_STATES, (None, True, False), (False, True), (False, True)):
         case = state and {"state": state, "reopened": reopened, "reopened_at": AT if reopened else None}
         fixes = [{"type": kind, "state": fstate, "handed_off_at": AT if fstate in ("handed_off", "watching", "confirmed", "reverted") else None, "watch_result": {"helped": helped}}] if kind else []
         verdict = v and {"verdict": v, "sub_cause": SUB_CAUSES[n % 13]}
-        got = outcome.status(thumb, case, verdict, fixes, asked)
-        assert got in _expected(thumb, case, verdict, fixes, asked), (thumb, case, v, fixes, got)
+        got = outcome.status(thumb, case, verdict, fixes, asked, before)
+        assert got in _expected(thumb, case, verdict, fixes, asked, before), (thumb, case, v, fixes, got)
         sentence, then = outcome.say(got, fixes)
         assert sentence.endswith(".") or sentence.endswith("?")
         assert ("owner of the data" in sentence) == (got == "table_was_wrong" and kind == "data_incident" and fstate in truth.SENT)
@@ -142,7 +142,7 @@ def test_a_fix_sent_before_the_question_is_not_credited_with_it():
     _person(s, "2", "p_2", time="2026-11-25T10:00:00.000Z")
     _case(s, 1, ["t1", "t2"], "t1")
     s.insert("fixes", {"fix_id": "f1", "case_id": "case_1", "type": "ontology_page", "state": "confirmed", "watch_result": {"helped": True}, "created_at": AT, "handed_off_at": "2026-11-21T10:00:00.000Z"})
-    assert [views.my_feedback(s, p)["feedback"][0]["status"] for p in ("p_1", "p_2")] == ["fixed", "no_action"]
+    assert [views.my_feedback(s, p)["feedback"][0]["status"] for p in ("p_1", "p_2")] == ["fixed", "wrong_again"]
 
 
 def test_still_wrong_opens_the_case_once_about_that_persons_question():

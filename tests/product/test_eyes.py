@@ -92,9 +92,9 @@ def played(request):
 
     def update(self, table, where, values, *a, **k):
         n = real(self, table, where, values, *a, **k)
-        if self is s and table == "fixes" and values.get("state") == "handed_off" and where.get("fix_id"):
+        if self is s and table == "fixes" and values.get("handed_off_at") and where.get("fix_id"):
             f = self.get("fixes", where["fix_id"])
-            if f["state"] == "handed_off":
+            if f["state"] in eyes.OUT:
                 r = eyes.Rows(self._db, f["case_id"])
                 r = eyes.Rows(self._db, f["case_id"], next(x for x in r.fixes if x["fix_id"] == f["fix_id"]))
                 sent.extend((f["fix_id"], f["type"], x, read(x, r)) for x in eyes.cut(f["draft"]))

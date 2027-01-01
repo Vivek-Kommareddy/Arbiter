@@ -413,7 +413,8 @@ def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
                 row["note"] = outcome.OLDER
             elif not told and any(f["type"] in ("reply", "explanation") and f["state"] == "rejected" and str(f["reason"] or "").startswith("withdrawn:") and truth.about(c, log[c["case_id"], False], f["created_at"]) == tid for f in fixes[c["case_id"]]):
                 row["note"] = outcome.HELD_BACK
-        row["status"] = outcome.status(s["thumb"], c, verdicts.get(c["case_id"]) if c else None, own, asked)
+        row["status"] = outcome.status(s["thumb"], c, verdicts.get(c["case_id"]) if c else None, own, asked,
+                                       bool(c) and any(f["type"] not in approvals.TELLING and f["state"] in approvals.DONE and f not in own for f in fixes[c["case_id"]]))
         row["may_say_still_wrong"] = bool(c) and (row["status"] == "question_for_you" or (c["state"] in outcome.CLOSED and not (row["still_wrong"] and row["still_wrong"]["time"] > (c["closed_at"] or ""))))
         row["sentence"], row["next"] = outcome.say(row["status"], own)
         out.append(row)

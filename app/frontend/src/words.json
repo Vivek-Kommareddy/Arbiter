@@ -413,6 +413,7 @@
   "definitions_differ": "The definition is contested",
   "not_settled": "Not settled",
   "no_action": "Nothing was sent",
+  "wrong_again": "Went wrong again",
   "looking_again": "Being looked into again",
   "question_for_you": "A question for you",
   "fix_sent": "Passed on"
