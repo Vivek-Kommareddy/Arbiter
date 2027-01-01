@@ -86,6 +86,13 @@ def test_a_label_is_the_period_only_when_it_alone_sets_it(where, same):
     assert (next(p for p in found if p.part == "window").outcome == "same") is same and (not same or quality == "exact")
 
 
+def test_a_period_asked_for_by_name_does_not_make_up_for_anything_else_that_was_not_read():
+    route = CertifiedRoute(T, "amount", "sum", Interval(date(2025, 7, 2), date(2025, 8, 1)), {"state": "settled"}, time_column="day", unknown=["filters"])
+    for more, quality in (("", "exact"), (" AND my_rule(region)", "partial")):
+        shape = sqlshape.read(f"SELECT SUM(amount) FROM {T} AS o WHERE period = 'last_30_days'{more}", AT, "UTC", 2)
+        assert sqldiff.by_name(shape, sqldiff.compare(shape, route), "last_30_days") == quality, (shape.reasons, shape.quality)
+
+
 def test_a_label_counts_on_the_table_that_is_counted_and_on_no_other():
     """`COUNT(*)` over a join names no table: the label is on one of the two that may be counted. On a table that is only looked up it says nothing."""
     sql = "SELECT {} AS v FROM main.sales.orders AS o JOIN main.sales.accounts AS a ON a.account_id = o.account_id WHERE {}.period = 'last_30_days'"

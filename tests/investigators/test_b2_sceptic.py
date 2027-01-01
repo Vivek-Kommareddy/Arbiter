@@ -109,6 +109,8 @@ def test_an_explanation_by_elimination_is_shown_or_stays_what_it_was(store, cfg)
         ctx = scene(store, cfg, STATEMENTS["gross"][0], told, [wrong(told, 2 * RIGHT), guess], route=NOBODY, context=UNWRITTEN)
         found = ran(Sceptic(), ctx)
         assert [(v["name"], v["outcome"], v["value"]) for v in values(found, "experiment")] == ([("metric_match", "supports", gross)] if shown else []) and bool(verdicts(found)) is not shown
+    _again(store)               # another explanation is not one by elimination: the same figure says nothing for it
+    assert not values(ran(Sceptic(), scene(store, cfg, STATEMENTS["gross"][0], gross, [wrong(gross, 2 * RIGHT), blames("wrong_source")], route=NOBODY, context=UNWRITTEN)), "experiment")
     _again(store)               # the Diagnoser had that figure already
     known = ("diagnoser", "experiment", {"name": "metric_match", "outcome": "supports"}, 0.9)
     assert not values(ran(Sceptic(), scene(store, cfg, STATEMENTS["gross"][0], gross, [wrong(gross, 2 * RIGHT), known, guess], route=NOBODY, context=UNWRITTEN)), "experiment")

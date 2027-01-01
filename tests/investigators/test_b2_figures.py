@@ -336,6 +336,10 @@ def test_an_answer_is_another_metrics_only_as_a_whole_and_to_the_digit(store, cf
         sql = STATEMENTS[name][0] if name != "another region" else STATEMENTS["gross"][0].replace("'north'", "'south'")
         got = figures.taken(scene(_new(store), cfg, sql, told, route=UNWRITTEN, context=OTHER), told, 1.0)
         assert (got is not None) is hit and (not hit or got[1] == gross), (name, told)
+    _new(store)                 # the very figure, and a statement that cannot have given it, or that nobody can say gave it
+    for sql in (STATEMENTS["gross"][0].replace("'north'", "'south'"), STATEMENTS["gross"][0] + " AND is_last_month = true"):
+        ctx = scene(_new(store), cfg, sql, gross, route=UNWRITTEN, context=OTHER)
+        assert figures.meant(ctx).quality == "exact" and figures.taken(ctx, gross, 1.0) is None, sql
 
 
 def test_an_outage_is_not_a_figure(store, cfg):
