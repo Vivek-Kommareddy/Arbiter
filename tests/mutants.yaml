@@ -475,12 +475,8 @@ mutants:
 - name: diagnoser_variants_as_of_now
   file: agents/diagnoser/agent.py
   about: another period is checked as of now and not of the day of the question
-  old: |-
-    got = ctx.platform.verify(v.question, ctx.turn["time"])
-                        self.cost
-  new: |-
-    got = ctx.platform.verify(v.question, None)
-                        self.cost
+  old: self.ctx.platform.verify(question, self.ctx.turn["time"])
+  new: self.ctx.platform.verify(question, None)
   source: attack
 - name: rollback_never_undoes
   file: core/approvals.py

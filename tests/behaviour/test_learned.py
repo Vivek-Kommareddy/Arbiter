@@ -341,11 +341,11 @@ def test_another_set_of_rules_and_the_way_back(scored):
     shipped = engine.load_rules()
     with pytest.raises(ValueError):
         learning.propose_rule_set(b.store, b.cfg, shipped)
-    result.update(metrics={"n": 9, "accuracy": 0.9}, baseline={"n": 9, "accuracy": 0.8}, changes=[{"review": 1, "review_now": 0, "escapes_now": True, "escapes": False}, {"review": 1, "review_now": 0, "escapes_now": True, "escapes": True}, {"review": 0, "review_now": 1, "escapes_now": False, "escapes": False}])
+    result.update(metrics={"n": 9, "accuracy": 0.9}, baseline={"n": 9, "accuracy": 0.8}, changes=[{"review": 1, "review_now": 0, "escapes_now": True, "escapes": False}, {"review": 0, "review_now": 0, "escapes_now": True, "escapes": False}, {"review": 1, "review_now": 0, "escapes_now": True, "escapes": True}, {"review": 0, "review_now": 1, "escapes_now": False, "escapes": False}])
     new = {**shipped, "version": "test-2"}
     assert learning.propose_rule_set(b.store, b.cfg, new, "ann", ["wrong_filter"]) == 1 and learning.propose_rule_set(b.store, b.cfg, new, "ann", ["wrong_filter"]) == 0
     p = proposals(b, "rule_set")[0]
-    assert p["evidence"]["now"]["accuracy"] == 0.8 and p["evidence"]["then"]["accuracy"] == 0.9 and (p["replay"]["cases"], p["replay"]["extra_reviews"], p["replay"]["overturns_caught"], p["replay"]["overturns_seen"]) == (9, 1, 1, 2)
+    assert p["evidence"]["now"]["accuracy"] == 0.8 and p["evidence"]["then"]["accuracy"] == 0.9 and (p["replay"]["cases"], p["replay"]["extra_reviews"], p["replay"]["overturns_caught"], p["replay"]["overturns_seen"]) == (9, 1, 2, 3)
     assert "rules" not in b.log("proposal.made")[0]["detail"]["change"]
     learning.decide_proposal(b.store, b.cfg, p["proposal_id"], "ann", True, "long enough a reason")
     assert engine.active_rules(b.store)["version"] == "test-2" and setting(b.store, "rules.sub_causes") == ["wrong_filter"]

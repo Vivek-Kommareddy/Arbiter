@@ -151,6 +151,16 @@ def test_a_send_that_went_through_later_ends_it():
     assert words(i)[-1] == "Fix fix_gone was delivered to wiki." and i["unseen_alerts"] == 0
 
 
+def test_only_what_still_fails_is_counted():
+    """Two sends failed and one went through on the next try: what somebody has to look at is the other."""
+    d = Desk(outbound=True)
+    stuck, sent = failed(d, "error: E", 1), failed(d, "sent: page 4", 1, state="watching")
+    for f in (stuck, sent):
+        d.act("fix.handoff_failed", f["fix_id"], 3, error="E", tries=3)
+    i = d.one()
+    assert i["active"] and [f["fix_id"] for f in i["affected"]["fixes"]] == [stuck["fix_id"]] and i["title"].startswith("1 fix ")
+
+
 @pytest.mark.parametrize("n, active, severity", [(4, True, "major"), (5, True, "critical"), (4, False, "major"), (5, False, "critical")])
 def test_many_sends_failing_together(n, active, severity):
     for ref, action in (("error: E", "fix.handoff_failed"), ("interrupted", "fix.handoff_interrupted")):

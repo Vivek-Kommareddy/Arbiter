@@ -91,7 +91,7 @@ def test_a_condition_inside_a_total(total, said):
 
 
 @pytest.mark.parametrize("total", ["SUM(CASE WHEN status = 'open' THEN NULL ELSE 0 END)", "SUM(CASE WHEN status = 'open' THEN tax ELSE amount END)", "foo_sum(amount)", "my_sum(amount, 2)", "SUM(amount) RESPECT NULLS", "FIRST(amount) IGNORE NULLS", "SUM(SUM(amount))", "format_number(SUM(amount), '#.#')",
-                                   "foo(SUM(amount), 2)", "MEDIAN(CASE WHEN status = 'open' THEN amount END)"])
+                                   "foo(SUM(amount), 2)", "floor(SUM(amount), 2)", "SUM(amount) + 1", "MEDIAN(CASE WHEN status = 'open' THEN amount END)"])
 def test_a_total_that_cannot_be_followed(total):
     got, shape = one(f"SELECT {total} FROM s.orders")
     assert {"measure", "aggregate"} & set(got["unknown"])
