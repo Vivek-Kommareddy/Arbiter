@@ -143,6 +143,14 @@ UNDER_WAY = ["awaiting_approval", "approved", "sending", "failed", "check_at_tar
 def people(store, platform, tries: list) -> None:
     """A reviewer and an approver who do whatever waits for them. A click that ends in an error is made again at once:
     whoever reviewed the case before the fix was approved would withdraw it, and that is another story, not a fault."""
+    def look(table, where):
+        """What the person sees on the screen. That the page could not be read is not the fault under trial."""
+        armed, store.armed = store.armed, False
+        try:
+            return store.select(table, where)
+        finally:
+            store.armed = armed
+
     def attempt(call, *a, **k):
         for _ in range(2):
             try:
@@ -152,12 +160,12 @@ def people(store, platform, tries: list) -> None:
                 tries.append(type(exc).__name__)
             finally:
                 store.down = False
-    for f in store.select("fixes", {"state": "awaiting_approval"}):
+    for f in look("fixes", {"state": "awaiting_approval"}):
         if (f["reason"] or "").startswith("A backup was put back") and f["fix_id"] in platform.delivered:       # they read the warning, look, and find it there
             attempt(approvals.decide, store, BASE, platform, f["fix_id"], "approver@example.invalid", "rejected", "Already at the target, sent before the restore.")
         else:
             attempt(approvals.decide, store, BASE, platform, f["fix_id"], "approver@example.invalid", "approved", "Proof reviewed and the draft is correct.")
-    doubt = store.select("fixes", {"state": "failed", "handoff_ref": "interrupted"}) + store.select("fixes", {"state": "check_at_target"})
+    doubt = look("fixes", {"state": "failed", "handoff_ref": "interrupted"}) + look("fixes", {"state": "check_at_target"})
     for f in doubt:             # a person looks at the target, then says what is there
         there = f["fix_id"] in platform.delivered
         if hasattr(approvals, "at_target"):
@@ -166,11 +174,11 @@ def people(store, platform, tries: list) -> None:
             attempt(store.update, "fixes", {"fix_id": f["fix_id"]}, {"state": "watching" if f["type"] in approvals.PROVABLE else "handed_off", "handed_off_at": util.iso()})
         else:
             attempt(store.update, "fixes", {"fix_id": f["fix_id"]}, {"state": "approved", "handoff_ref": None, "undo": {**(f["undo"] or {}), "handoff_tries": 0, "sending_since": None}})
-    for c in store.select("cases", {"state": "review"}):
-        if store.count("fixes", {"case_id": c["case_id"], "type": "follow_up", "state": ("in", UNDER_WAY)}):
+    for c in look("cases", {"state": "review"}):
+        if look("fixes", {"case_id": c["case_id"], "type": "follow_up", "state": ("in", UNDER_WAY)}):
             continue            # a question to the owner is on its way: a reviewer waits for the answer. Who does not is in test_failure_sweep.py
         attempt(pipeline.review, store, BASE, platform, c["case_id"], "reviewer@example.invalid", "confirmed", "Reviewed and the verdict is right.")
-    for w in store.select("work", {"state": "dead"}):
+    for w in look("work", {"state": "dead"}):
         attempt(queue.retry, store, w["work_id"], "admin@example.invalid")
 
 
