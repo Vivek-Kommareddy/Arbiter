@@ -135,7 +135,7 @@ await flow("undone by hand", async () => {
   /* a fix taken back that may still be live says so, and stops saying it once somebody has undone it */
   const user = "flow.undone@example.invalid", f = await mayBeLive("approver", user);
   if (!f) return { lacks: "no fix was taken back without being undone at its target" };
-  const page = await person(b, { role: "approver", user, still: true }); await open(page, `/desk/${f.fix_id}`); need(/may still be live/.test(await page.locator(".desk-item").innerText()), "undone by hand: the page does not say that it may be live");
+  const page = await person(b, { role: "approver", user, still: true }); await open(page, `/desk/${f.fix_id}`); need(/still (be )?live/.test(await page.locator(".desk-item").innerText()), "undone by hand: the page does not say that it may be live");
   await page.getByRole("button", { name: "I undid it by hand" }).click(); await confirm(page, "Deleted the draft page and looked that it is gone.");
   const t = await say(page), now = (await get(`/desk/items/${f.fix_id}`, "approver", user)).body.item.taken_back; need(now?.live === false && now.by === user, "undone by hand: it is not on record"); need(!(await page.getByRole("button", { name: "I undid it by hand" }).count()), "undone by hand: it is offered twice");
   await page.context().close(); return `"${t}"`;

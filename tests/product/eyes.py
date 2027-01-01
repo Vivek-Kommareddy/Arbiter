@@ -310,7 +310,7 @@ _is(r"- Certified definitions on record: (\d+)", lambda r, m: r.any("dual_defini
 _is(r"- `(.*?)`( \(the default\))?(?: gives (.*))?", lambda r, m: r.any("definition_match", lambda v: v.get("definition") == m[1] and bool(v.get("is_default")) == bool(m[2]) and (not m[3] or near(m[3], v.get("value")))))
 _is(r"The answer that was given: (.*)\.", lambda r, m: any(near(m[1], v.get("answer_value")) for v in r.claims("answer_correct", "answer_incorrect")))
 _is(r"Tried before: (\d+) earlier fix(?:es)? for this case, the last sent on (\S+), did not hold\.", lambda r, m: int(m[1]) == len(tried(r)) and m[2] == max(f["handed_off_at"] for f in tried(r))[:10])
-_is(r"(It was|All of them were|(\d+) of them (?:was|were)) taken back\.", lambda r, m: (n := sum(f["state"] == "reverted" for f in tried(r))) > 0 and (int(m[2]) == n < len(tried(r)) if m[2] else n == len(tried(r)) and (n == 1) == (m[1] == "It was")))
+_is(r"(It was|All of them were|Of these, (\d+) (?:was|were)) taken back\.", lambda r, m: (n := sum(f["state"] == "reverted" for f in tried(r))) > 0 and (int(m[2]) == n < len(tried(r)) if m[2] else n == len(tried(r)) and (n == 1) == (m[1] == "It was")))
 _is(r"The same question failed again afterwards\.", lambda r, m: (r.case["reopened"] or 0) > 0)
 
 

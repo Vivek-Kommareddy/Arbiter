@@ -118,8 +118,8 @@ All off as shipped. Arbiter works without them.
 
 ## Not needed for this build
 
-U8 (Arbiter does not edit a Genie agent's instructions, it hands over a draft), U12 (now U27, U34 and U35), U16 (the statistical layer in
-`rules/statistical.py` is used by nothing until there are a few hundred ratings), U17 (managed agent memory is not used).
+U8 (Arbiter does not edit a Genie agent's instructions, it hands over a draft), U12 (now U27, U34 and U35), U16 (the statistical layer it named
+was replaced by the test in `core/stats.py`, [statistics.md](statistics.md)), U17 (managed agent memory is not used).
 
 ## Limits that are not about the workspace
 

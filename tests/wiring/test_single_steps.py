@@ -402,7 +402,7 @@ def test_a_fix_that_was_taken_back_was_tried_as_well(store):
 @pytest.mark.parametrize("states, said", [
     (["confirmed"], "did not hold. The same question failed again afterwards. Check that the earlier change is still in place before approving this one."),
     (["reverted"], "did not hold. It was taken back. The same question failed again afterwards."),
-    (["reverted", "confirmed"], "did not hold. 1 of them was taken back. The same question failed again afterwards. Check that the earlier change is still in place before approving this one."),
+    (["reverted", "confirmed"], "did not hold. Of these, 1 was taken back. The same question failed again afterwards. Check that the earlier change is still in place before approving this one."),
     (["reverted", "reverted"], "did not hold. All of them were taken back. The same question failed again afterwards.")])
 def test_the_note_on_earlier_tries_says_which_of_them_were_taken_back(make_world, monkeypatch, states, said):
     from core import pipeline

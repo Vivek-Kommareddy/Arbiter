@@ -77,8 +77,26 @@ def _enrich(store, cfg, platform, case) -> bool:
     return True
 
 
+THE_SAME = 0.005      # two figures this close are one figure: the wrong one of before, given again
+
+
+def _again(store, turn: dict, case: dict, other: dict) -> bool:
+    """Did this answer go wrong the way the other case was ruled on? The question alone does not say so: Genie One may have answered it
+    right this time, or wrong in a new way. So the answer has to state the very figure that was found wrong, or has to have failed the same way."""
+    from agents.verifier import reading
+    fine, was = ("ok", "success", "succeeded", "completed"), store.get("turns", other["turn_id"]) or {}
+    status, before = turn.get("status") or "ok", was.get("status") or "ok"
+    if status not in fine or before not in fine:
+        return status == before and turn.get("error") == was.get("error")
+    wrong = [r["answer_value"] for r in store.select("reruns", {"case_id": other["case_id"], "pattern_key": case["pattern_key"], "judge": "fail"})]
+    if case["pattern_key"] == other["pattern_key"]:
+        wrong += [f["value"].get("answer_value") for f in store.select("findings", {"case_id": other["case_id"], "claim": "answer_incorrect"})]
+    said = reading.read(turn.get("answer"), turn.get("question") or "", case.get("metric")).value
+    return any(util.same_number(said, w, THE_SAME) for w in wrong)
+
+
 def covering_case(store, case) -> dict | None:
-    """A shipped fix whose failure region already covers this case's question, given before the fix."""
+    """A case whose shipped fix covers this answer: the same question, asked before that fix left, and gone wrong in the same way."""
     turn = store.get("turns", case["turn_id"]) or {}
     for fix in store.select("fixes"):
         if fix["state"] not in approvals.DONE or fix["type"] not in steward.PROVABLE or fix["case_id"] == case["case_id"]:
@@ -89,7 +107,7 @@ def covering_case(store, case) -> dict | None:
         keys = {other["pattern_key"]}
         for f in store.select("findings", {"case_id": other["case_id"], "claim": "failure_region"}):
             keys.update(f["value"].get("failing_keys") or [])
-        if case["pattern_key"] in keys:
+        if case["pattern_key"] in keys and _again(store, turn, case, other):
             return other
     return None
 
@@ -100,6 +118,9 @@ def _investigate(store, cfg, platform, case) -> bool:
         failed = [f for f in store.select("fixes", {"case_id": case["case_id"], "state": "confirmed"}) if (f["watch_result"] or {}).get("helped") is False and (f["handed_off_at"] or "") > (case["reopened_at"] or "")]
         if failed:
             store.update("cases", {"case_id": case["case_id"]}, {"reopened_at": case["updated_at"], "reopened_by_fix": failed[-1]["fix_id"]})
+        about = {e.get("id") for f in store.select("findings", {"case_id": case["case_id"]}, columns=["evidence"]) for e in f["evidence"] or [] if isinstance(e, dict) and e.get("table") == "turns"}
+        if about and case["turn_id"] not in about:      # what was found about somebody else's answer is no evidence about this one, not even where a known fix settles it
+            store.delete("findings", {"case_id": case["case_id"]})
     from agents.friday import agent as friday
     result = friday.supervise(store, cfg, platform, case)
     known = result["known"]
@@ -225,7 +246,7 @@ def _act(store, cfg, platform, case) -> bool:
     before = approvals.did_not_hold(store, case["case_id"]) if mine and case["reopened"] else []
     if before:      # the approver must see that this has been tried
         sent, one, back = before[-1]["handed_off_at"][:10], len(before) == 1, sum(f["state"] == "reverted" for f in before)
-        taken = "" if not back else " It was taken back." if one else " All of them were taken back." if back == len(before) else f" {back} of them {'was' if back == 1 else 'were'} taken back."
+        taken = "" if not back else " It was taken back." if one else " All of them were taken back." if back == len(before) else f" Of these, {back} {'was' if back == 1 else 'were'} taken back."
         look = "" if back == len(before) else " Check that the earlier change is still in place before approving this one."
         for f in mine:
             store.update("fixes", {"fix_id": f["fix_id"]}, {"draft": f["draft"] + f"\n\nTried before: {len(before)} earlier fix{'' if one else 'es'} for this case, the last sent on {sent}, "

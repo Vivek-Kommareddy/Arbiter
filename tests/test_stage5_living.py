@@ -3,7 +3,7 @@ import pytest
 
 from agents.auditor import agent as auditor
 from agents.librarian import agent as librarian
-from core import approvals, controls, living, pipeline
+from core import approvals, controls, living, pipeline, util
 from core.log import set_setting, setting
 from rules import engine, precedents
 
@@ -228,3 +228,43 @@ def test_a_known_pattern_is_closed_in_one_step_once_its_fix_has_shipped(make_wor
         assert v["rule"] == "known_pattern" and v["verdict"] == "ai_wrong"
         assert {f["type"] for f in w.store.select("fixes", {"case_id": c["case_id"]})} == {"reply"}      # no second fix is drafted
         assert not w.store.select("findings", {"case_id": c["case_id"], "agent": "hunter"})
+
+
+def test_a_right_answer_to_a_question_that_used_to_go_wrong_is_looked_into(make_world):
+    """Somebody complains about an answer that gave the certified figure, before the fix for that question had left. It is not one more
+    of the same failure, and nobody may tell them that it was wrong."""
+    w = make_world(reruns=True)
+    _auto(w, "ontology_page")
+    w.investigate()
+    s, tried = w.store, 0
+    for c in s.select("cases"):
+        if not (c["note"] or "").startswith("known pattern"):
+            continue
+        turn, other = s.get("turns", c["turn_id"]), s.get("cases", c["related_cases"][0])
+        assert pipeline.covering_case(s, c)["case_id"] == other["case_id"]
+        run = s.select("reruns", {"case_id": other["case_id"], "pattern_key": c["pattern_key"], "judge": "fail"})[0]
+        for figure in (f"{run['expected_value']:,}", f"{run['answer_value'] * 3:,}", "not available"):        # the certified one, another wrong one, none
+            s.update("turns", {"turn_id": turn["turn_id"]}, {"answer": f"The figure was {figure}."})
+            assert pipeline.covering_case(s, c) is None, figure
+        s.update("turns", {"turn_id": turn["turn_id"]}, {"answer": turn["answer"], "status": "error"})
+        assert pipeline.covering_case(s, c) is None        # it failed in another way
+        s.update("turns", {"turn_id": turn["turn_id"]}, {"status": turn["status"]})
+        tried += 1
+    assert tried >= 3
+
+
+def test_what_was_found_about_an_earlier_question_says_nothing_about_this_one(make_world):
+    """A case opened again by somebody else's question, which a shipped fix covers, used to keep the figures of the first: the reply then
+    quoted an answer this person never got."""
+    w = make_world(reruns=True)
+    _auto(w, "ontology_page")
+    w.investigate()
+    s, c = w.store, next(c for c in w.store.select("cases") if (c["note"] or "").startswith("known pattern"))
+    s.delete("findings", {"case_id": c["case_id"]})
+    old = {"case_id": c["case_id"], "agent": "verifier", "agent_version": "1", "confidence": 0.9, "cost": 0.0, "created_at": c["opened_at"]}
+    s.insert("findings", [{**old, "finding_id": "fnd_old", "claim": "answer_incorrect", "value": {"answer_value": 5.0, "verified_value": 4.0}, "evidence": [{"table": "turns", "id": "turn_before"}]},
+                          {**old, "finding_id": "fnd_region", "claim": "failure_region", "value": {"failed": 3}, "evidence": [{"table": "reruns", "id": c["case_id"]}]}])
+    s.update("cases", {"case_id": c["case_id"]}, {"state": "investigate", "reopened": 1, "reopened_at": util.iso()})
+    pipeline.advance(s, w.cfg, w.platform, c["case_id"])
+    left = s.select("findings", {"case_id": c["case_id"]})
+    assert left and not {"fnd_old", "fnd_region"} & {f["finding_id"] for f in left}

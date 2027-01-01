@@ -17,15 +17,15 @@ A good figure here shows that the logic holds. It does not show that the platfor
 
 | Question | Measured | Basis |
 |---|---|---|
-| Does a wrong verdict close without a person? | 0 in 18,000 distinct cases, 600 in each of 30 kinds of fault; 0 in another 3,100 on the merged code | Reruns off, rules as shipped |
+| Does a wrong verdict close without a person? | 0 in 18,000 distinct cases, 600 in each of 30 kinds of fault; 0 in another 3,100 on the merged code. With reruns on: 0 in 3,100 | Rules as shipped |
 | Is a wrong "certified" figure told to somebody? | 0 in the same 18,000 | The same |
 | How many cases need a person? | 62% of the 3,100. One plain fault with all its evidence there: 4% | Most kinds of fault are hard on purpose, so this is not the share to expect in use |
 | How often is the cause right before a person looks? | 70.2% of the 18,000. One plain fault: 100% of 100 on the merged code, 99.7% of 600 before | The same |
 
 What to keep in mind:
 
-- **Zero is not never.** Zero in 600 still allows a true rate of about 0.5% for one kind of fault. Two kinds of case invented
-  by a reviewer get past by design of the evidence: a table a few hours late that the workspace reports as fresh, and a
+- **Zero is not never.** Zero in 600 still allows a true rate of about 0.5% for one kind of fault. Two kinds of case that
+  a reviewer invented still get past, because nothing Arbiter can read shows them: a table a few hours late that the workspace reports as fresh, and a
   question that fits two metrics, one of them with no page, while the checker is out as well.
 - **The same people wrote the faults and the agents.** How faults nobody has shown us will do is not known.
 - **Two faults at once are only half solved.** The system asks a person rather than miss one, but it names both causes in
@@ -37,9 +37,8 @@ What each agent adds is measured in [agents.md](agents.md). The Verifier, the Di
 of it. Without the Lineage agent wrong verdicts do get through. Some agents change no verdict: they say how far a failure reaches and who relied on it.
 
 **A better set of rules waits for an admin.** Version 2027.01-3 was no worse than the present rules in any kind of fault and
-better where there is no checker or a metric has two certified definitions: 74.9% right instead of 70.2%, with no more cases
-for a person (the 18,000).
-It lets Arbiter name a cause without a checked figure, only when two certified queries show it. Nothing changes until an
+better where there is no checker or a metric has two certified definitions: 74.9% right instead of 70.2%, with no more
+cases for a person (the 18,000). It lets Arbiter name a cause without a checked figure, only when two certified queries show it. Nothing changes until an
 admin approves it.
 
 ## How the rest holds up
@@ -51,7 +50,7 @@ admin approves it.
 | **The log** | 5,000 of 5,000 changes made behind Arbiter's back were found and located. When the daily check has found one, the page says "broken" until an admin writes down how it came about; a further difference opens it again | [security.md](security.md) |
 | **Failures** | A write that fails at any position, and outages from five minutes to twelve hours, end like the run without them | The demo cases, both modes |
 | **What people read** | A second reader, written apart from the product, judges every sentence sent or shown on the case, desk and my-feedback pages from the database alone. @EYES@ | `tests/product/eyes.py` |
-| **Screens** | @SCREENS@ | `app/frontend/checks` |
+| **Screens** | 540 views (27 addresses, five roles, dark and light, 1480 and 390 pixels wide) without an accessibility violation or sideways scrolling; lowest contrast of text 4.6. Approve, send back, reject and review work by keyboard alone. When a part of an answer cannot be read, the page names that part and keeps the rest | `app/frontend/checks` |
 | **Cost** | At most 228 statements and 5.4 cost units for a case, reruns on. The limits are 260 and 8 | Before the last changes to the agents |
 | **Tests** | The bar for the tests themselves, 95%, is **not met**: of 130 breaks put into the code by chance, 98 were noticed (75%) | [test-honesty.md](test-honesty.md) |
 
@@ -97,8 +96,8 @@ states it and the benchmark does not learn it, even after a person approved the 
 - **Source tables are attached in the app** (Admin, Sources) with a column mapping, at your request.
 - **Folders and tables were added:** `core/`, `jobs/`, `migrations/` and `tests/`; tables for settings, the redacted copy of a
   turn, the queue, the seals of the log and others. `board/schema.py` lists them all.
-- **Known pattern.** When a fix for the same question has already shipped, a new report gets the earlier verdict and a reply, and is
-  not investigated again.
+- **Known pattern.** When a fix for the same question has already been sent, and a new report is about an answer from before it that
+  states the very same wrong figure, it gets the earlier verdict and a reply. Any other answer is investigated.
 - **Order of the rules.** "The definition is contested" is tried before "the person was mistaken", so a split between teams is
   never told to one team as its mistake.
 - **Arbiter edits nothing by itself.** It drafts an instruction and hands it to the owner's queue.
