@@ -903,7 +903,7 @@ def test_every_job_in_the_bundle_exists_ships_paused_and_the_restore_is_never_sc
     for name, j in _bundle().items():
         for t in j["tasks"]:
             assert f'"{t["spark_python_task"]["parameters"][0]}"' in source, t
-        if name in ("arbiter_setup", "arbiter_restore"):
+        if name in ("arbiter_setup", "arbiter_restore", "arbiter_accept_evidence"):       # started by a person only
             assert "schedule" not in j
         else:
             assert j["schedule"]["pause_status"] == "PAUSED"

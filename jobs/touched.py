@@ -1,7 +1,7 @@
 """Which lines of the product each test runs, and how long it takes. A pytest plugin that `jobs.suite` and `jobs.mutate` load.
 
     python -m pytest -p jobs.touched tests/wiring      with ARBITER_TOUCHED=out.json: write what each test touched
-                                                       with ARBITER_ONLY=ids.json: run these tests only
+                                                       with ARBITER_ONLY=ids.json: run these tests, or test files, only
 
 Lines are noted through `sys.monitoring`, once per test, which costs a few percent. What a shared fixture runs counts for
 every test that uses it, though it runs once. What a cache answers counts only for the test that filled it, and what a test
@@ -28,6 +28,7 @@ _names: dict[str, str | None] = {}
 _hits: dict[str, set] = defaultdict(set)        # owner -> {(file, line)}. An owner is a test, a shared fixture, or "import"
 _owner: list[str] = ["import"]
 _tests: dict[str, dict] = {}
+_failed: set[str] = set()
 
 
 def product(path: str) -> str | None:
@@ -77,10 +78,10 @@ def pytest_configure(config):
 
 def pytest_collection_modifyitems(config, items):
     if ONLY:
-        want = json.loads(Path(ONLY).read_text())
-        want = set(want)
-        config.hook.pytest_deselected(items=[i for i in items if i.nodeid not in want])
-        items[:] = [i for i in items if i.nodeid in want]
+        want = set(json.loads(Path(ONLY).read_text()))
+        wanted = lambda i: i.nodeid in want or i.nodeid.split("::")[0] in want  # noqa: E731
+        config.hook.pytest_deselected(items=[i for i in items if not wanted(i)])
+        items[:] = [i for i in items if wanted(i)]
 
 
 @pytest.hookimpl(wrapper=True)
@@ -93,8 +94,13 @@ def pytest_runtest_protocol(item, nextitem):
         return (yield)
     finally:
         fixtures = {_key(d[-1]) for d in getattr(item, "_fixtureinfo").name2fixturedefs.values() if _shared(d[-1])}
-        _tests[item.nodeid] = {"cpu": round(time.process_time() - cpu, 3), "wall": round(time.perf_counter() - wall, 3), "fixtures": sorted(fixtures)}
+        _tests[item.nodeid] = {"cpu": round(time.process_time() - cpu, 3), "wall": round(time.perf_counter() - wall, 3), "fixtures": sorted(fixtures), "failed": item.nodeid in _failed}
         _hand_over(None)
+
+
+def pytest_runtest_logreport(report):
+    if report.failed:
+        _failed.add(report.nodeid)
 
 
 @pytest.hookimpl(wrapper=True)

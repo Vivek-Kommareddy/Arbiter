@@ -2,7 +2,7 @@
 
     python -m jobs.mutate --jobs 4 --out mutants.json
     python -m jobs.mutate --only quality_check_removed --full
-    python -m jobs.mutate --random 60 --seed 3 --jobs 4
+    python -m jobs.mutate --random 120 --seed 3 --jobs 4
 
 Takes the faults of tests/mutants.yaml one at a time. Each is put into a fresh copy of the code outside the repository,
 and the tests run there and stop at the first failure: the scenario tests, and the test files the fault names. With
@@ -14,9 +14,11 @@ that cannot be imported, a fault whose place in the code is gone, and a suite th
 reported as such and count for nothing. Needs no workspace and no network.
 
 The list was written, or added to, by people who then wrote tests for it, so its rate says how well the tests hold what is on
-the list and not how good they are. `--random` answers that: it draws places in the product's code by chance, breaks each
-(a comparison, a condition, a number, a step left out) and runs the whole suite. Some of those change nothing anybody could
-see, so its rate is a lower bound. Every survivor is printed with its line.
+the list and not how good they are. `--random` answers that: it draws places in the product's code by chance and breaks each
+(a comparison, a condition, a number, a step left out). A test that never runs the broken line cannot notice it, so each break
+meets only the tests that run its line, by the record of `jobs.suite night --map`: a few of every test file first, then more,
+for at most `--each` seconds of processor time. Some breaks change nothing anybody could see and some tests are never reached,
+so the rate is a lower bound. Every survivor is printed with its line, and how many of the tests that run it were tried.
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ import argparse
 import ast
 import json
 import os
+import queue
 import random
 import shutil
 import subprocess
@@ -35,6 +38,8 @@ from datetime import date
 from pathlib import Path
 
 import yaml
+
+from jobs import suite
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tests" / "mutants.yaml"
@@ -50,7 +55,8 @@ def load(path: Path = MANIFEST) -> list[dict]:
     return yaml.safe_load(path.read_text())["mutants"]
 
 
-PRODUCT = ("core", "agents", "rules", "board", "intake", "app")
+PRODUCT = suite.PRODUCT
+TOOLS = ("jobs/mutate.py", "jobs/suite.py", "jobs/touched.py", "jobs/loadtest.py")        # they test the product and are no part of it
 OPPOSITE = {ast.Lt: "<=", ast.LtE: "<", ast.Gt: ">=", ast.GtE: ">", ast.Eq: "!=", ast.NotEq: "==", ast.In: "not in", ast.NotIn: "in", ast.Is: "is not", ast.IsNot: "is"}
 
 
@@ -86,9 +92,9 @@ def breakable(text: str) -> list[dict]:
 def drawn(n: int, seed: int, root: Path = ROOT) -> list[dict]:
     """`n` places in the product's code, each place as likely as any other. The same seed on the same code gives the same places."""
     places = []
-    for f in sorted(p for folder in PRODUCT for p in (root / folder).rglob("*.py") if not p.name.startswith("test_") and "node_modules" not in p.parts):
-        name = f.relative_to(root).as_posix()
-        places += [{**b, "file": name} for b in breakable(f.read_text())]
+    for name in suite.product_files(root):
+        if name not in TOOLS:
+            places += [{**b, "file": name} for b in breakable((root / name).read_text())]
     out = []
     for b in random.Random(seed).sample(places, n):
         out.append({**b, "name": f"{b['file']}:{b['line']}", "source": "random", "about": f"{b['kind']}: {b['new'][:80]}"})
@@ -103,15 +109,19 @@ def planted(text: str, m: dict) -> str | None:
     return text.replace(m["old"], m["new"]) if text.count(m["old"]) == 1 and m["old"] != m["new"] else None
 
 
-def _pytest(where: str, files: list[str], seconds: float) -> tuple[str, str]:
-    """(green, killed, broken or hung, the first line that says why)"""
-    env = {**os.environ, "PYTHONPATH": where, "ARBITER_MODE": "sim", "ARBITER_PLANTED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+def _pytest(where: str, files: list[str], seconds: float, only: list[str] | None = None) -> tuple[str, str]:
+    """(green, killed, broken or hung, the first line that says why). `only`: these tests of the files, in this order of files."""
+    if only is not None:
+        ids = Path(where) / ".only.json"
+        ids.write_text(json.dumps(only))
+        files = ["-p", "jobs.touched", *files]
+    env = {**os.environ, **({"ARBITER_ONLY": str(ids)} if only is not None else {}), "PYTHONPATH": where, "ARBITER_MODE": "sim", "ARBITER_PLANTED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     env.pop("ARBITER_DEEP", None)
     try:
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--rootdir", where, *files], cwd=where, env=env, capture_output=True, text=True, timeout=seconds)
     except subprocess.TimeoutExpired:
         return "hung", f"no end after {seconds:.0f}s"
-    why = next((line[:200] for line in r.stdout.splitlines() if line.startswith(("FAILED", "ERROR"))), (r.stdout + r.stderr).strip().splitlines()[-1][:200] if r.stdout + r.stderr else "")
+    why = next((line[:400] for line in r.stdout.splitlines() if line.startswith(("FAILED", "ERROR"))), (r.stdout + r.stderr).strip().splitlines()[-1][:200] if r.stdout + r.stderr else "")
     if r.returncode == 1 and not why.startswith("ERROR"):
         return "killed", why
     return ("green", "") if r.returncode == 0 else ("broken", why)
@@ -145,6 +155,65 @@ def trial(m: dict | None, full: bool, seconds: float, also: list[str] = ()) -> d
         shutil.rmtree(where, ignore_errors=True)
 
 
+def meets(m: dict, rec: suite.Record, each: float) -> tuple[list[list[str]], int, str]:
+    """The tests a break drawn by chance meets, in steps of growing size, how many tests run its line at all, and how well that is known."""
+    text = (ROOT / m["file"]).read_text()
+    first = m["line"] if "line" in m else 1 + len(text[:text.index(m["old"])].splitlines()) - (not text[:text.index(m["old"])].endswith("\n") and text.index(m["old"]) > 0)
+    could, how = rec.of_line(m["file"], first, suite.functions(text))
+    steps, spent, size = [[]], 0.0, 15.0
+    for t in suite.spread(could - rec.failed, rec.cpu, len(could)):
+        if spent + rec.cpu[t] > each:
+            continue
+        if steps[-1] and sum(rec.cpu[x] for x in steps[-1]) + rec.cpu[t] > size:
+            steps.append([])
+            size *= 2
+        steps[-1].append(t)
+        spent += rec.cpu[t]
+    return [s for s in steps if s], len(could), how
+
+
+def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, say=print) -> list[dict]:
+    """Every break in turn, each worker in a copy of its own, which is put right again afterwards."""
+    with tempfile.TemporaryDirectory(prefix="arbiter-chance-") as tmp:
+        spare = queue.Queue()
+        for k in range(jobs):
+            shutil.copytree(ROOT, Path(tmp) / str(k), ignore=LEAVE)
+            spare.put(Path(tmp) / str(k))
+
+        def one(m):
+            steps, could, how = meets(m, rec, each)
+            out, began, copy = {k: m.get(k) for k in ("name", "source", "about")} | {"kind": m.get("kind"), "known_by": how, "tests_that_run_it": could}, time.time(), spare.get()
+            try:
+                whole = (copy / m["file"]).read_text()
+                (copy / m["file"]).write_text(planted(whole, m))
+                result, why, tried, never = "green", "", 0, set()
+                for ids in steps:
+                    while ids := [t for t in ids if t not in never]:
+                        result, why = _pytest(str(copy), sorted({t.split("::")[0] for t in ids}), 300 + 20 * sum(rec.cpu[t] for t in ids), ids)
+                        if result != "killed":
+                            break
+                        (copy / m["file"]).write_text(whole)               # the same test without the break: one that fails there as well has noticed nothing
+                        by = max((t for t in ids if why.startswith(f"FAILED {t}")), key=len, default=None)
+                        if by is None or _pytest(str(copy), [by.split("::")[0]], 600, [by])[0] == "green":
+                            break
+                        never.add(by)
+                        result = "green"
+                        (copy / m["file"]).write_text(planted(whole, m))
+                    tried += len(ids)
+                    if result != "green":
+                        break
+                return {**out, "result": "survived" if result == "green" else result, "why": why if result != "green" else "", "fails_anyway": sorted(never), "tests_tried": tried, "seconds": round(time.time() - began, 1)}
+            finally:
+                (copy / m["file"]).write_text(whole)
+                spare.put(copy)
+        results = []
+        with ThreadPoolExecutor(jobs) as pool:
+            for r in pool.map(one, mutants):
+                results.append(r)
+                say(f"{r['result']:9} {r['name']:44} {r['seconds']:>6}s  {r['tests_tried']}/{r['tests_that_run_it']} by {r['known_by']}  {r['about'][:90]}  {r['why'][:110]}", flush=True)
+    return results
+
+
 def summary(results: list[dict]) -> dict:
     count = {k: sum(r["result"] == k for r in results) for k in ("killed", "hung", "survived", "broken", "gone")}
     caught, tried = count["killed"] + count["hung"], len(results)
@@ -156,7 +225,9 @@ def main(argv=None) -> int:
     a = argparse.ArgumentParser(prog="python -m jobs.mutate", description="Plant known faults one at a time and see whether the tests notice.")
     a.add_argument("--jobs", type=int, default=2)
     a.add_argument("--only", action="append", help="only this fault; may be repeated")
-    a.add_argument("--random", type=int, default=0, metavar="N", help="break N places of the product's code drawn by chance, against the whole suite, in place of the list")
+    a.add_argument("--random", type=int, default=0, metavar="N", help="break N places of the product's code drawn by chance, in place of the list")
+    a.add_argument("--map", default=str(suite.MAP), help="--random: the record of which test runs which line")
+    a.add_argument("--each", type=float, default=240, help="--random: processor seconds of tests one break may meet")
     a.add_argument("--seed", type=int, default=0, help="which places --random draws")
     a.add_argument("--full", action="store_true", help="a fault the quick tests miss meets the whole suite")
     a.add_argument("--seconds", type=float, default=1800, help="how long one step may take before it counts as hung")
@@ -165,18 +236,29 @@ def main(argv=None) -> int:
     mutants = [m for m in load() if not o.only or m["name"] in o.only]
     if o.only and len(mutants) != len(set(o.only)):
         a.error("no such fault: " + ", ".join(sorted(set(o.only) - {m["name"] for m in mutants})))
+    rec = suite.Record.load(Path(o.map)) if Path(o.map).exists() else None
     if o.random:
-        mutants, o.full = drawn(o.random, o.seed), True
-    clean = trial(None, o.full, o.seconds, sorted({f for m in mutants for f in m.get("tests") or []}))
+        if rec is None:
+            a.error("no record of which test runs which line: python -m jobs.suite night --map")
+        results = by_chance(drawn(o.random, o.seed), rec, o.jobs, o.each)
+        rep = {"measured": date.today().isoformat(), "record": rec.data["made"], "places": f"random, seed {o.seed}", "each": o.each, **summary(results), "results": results}
+        print(json.dumps({k: v for k, v in rep.items() if k != "results"}))
+        if o.out:
+            Path(o.out).write_text(json.dumps(rep, indent=1))
+        return 0 if rep["met"] else 1
+    # Python faults meet the tests that run their line. What they miss, and the faults in YAML, meet the scenario tests and the files they name.
+    placed = [m for m in mutants if m["file"].endswith(".py") and planted((ROOT / m["file"]).read_text(), m) is not None] if rec and not o.full else []
+    results = [r for r in by_chance(placed, rec, o.jobs, o.each) if r["result"] != "survived"]
+    mutants = [m for m in mutants if m["name"] not in {r["name"] for r in results}]
+    clean = trial(None, o.full, o.seconds, sorted({f for m in mutants for f in m.get("tests") or []})) if mutants else {"result": "survived", "seconds": 0}
     if clean["result"] != "survived":
         print(f"the tests do not pass without any fault, so nothing can be learned: {clean['result']} {clean['why']}")
         return 2
-    results = []
     with ThreadPoolExecutor(o.jobs) as pool:
         for r in pool.map(lambda m: trial(m, o.full, o.seconds), mutants):
             results.append(r)
             print(f"{r['result']:9} {r['name']:36} {r.get('seconds', 0):>6}s  {r['why'][:120]}", flush=True)
-    rep = {"measured": date.today().isoformat(), "suite": "whole" if o.full else "quick", "places": f"random, seed {o.seed}" if o.random else MANIFEST.name, "clean_seconds": clean["seconds"], **summary(results), "results": results}
+    rep = {"measured": date.today().isoformat(), "suite": "whole" if o.full else "quick", "places": MANIFEST.name, "clean_seconds": clean["seconds"], **summary(results), "results": results}
     print(json.dumps({k: v for k, v in rep.items() if k != "results"}))
     if o.out:
         Path(o.out).write_text(json.dumps(rep, indent=1))
