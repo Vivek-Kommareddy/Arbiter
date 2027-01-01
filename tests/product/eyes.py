@@ -739,7 +739,7 @@ def counted(r: Rows, right: int, runs: int) -> bool:
 GOES = {"reply": "the reply goes to the person who gave the feedback", "follow_up": "the question goes to the person who gave the feedback", "explanation": "the explanation goes to the person who gave the feedback", "recall_notice": "the notice goes to the person who used the answer"}
 _is(r"If you approve, (?:nothing leaves yet\. (Everything is stopped|Safe mode is on|Sending is switched off): once that changes, )?(.*?)\.( Arbiter then watches whether the question goes right\.)?( The reply to the person waits until every correction has been sent\.)?", lambda r, m:
     m[2] == GOES.get(r.to["type"], f"it goes to: {r.to['target']}") and bool(m[3]) == (r.to["type"] in ("ontology_page", "agent_instruction", "clarification_rule")) and (m[1] or "").lower() == (r.halted(True) or "") and bool(m[4]) == (not m[1] and r.to["type"] not in TO_PEOPLE))
-_is(r"(The questions that had failed went right more often with the fix|The fix did not pass its test|The test did not settle whether the fix works|The fix was not tested)(?:: (\d+) of (\d+) runs were right with it, (\d+) of (\d+) without it)?(?: \((.*)\))?\.(?: Of (\d+) benchmark questions, (\d+) got worse(?: and (\d+) could not be judged)?\.)?", lambda r, m: proven(r, m))
+_is(r"(The questions that had failed went right more often with the fix|The fix did not pass its test|The test did not settle whether the fix works|The fix was not tested)(?:: (\d+) of (\d+) runs were right with it, (\d+) of (\d+) without it)?(?: \((.*)\))?\.(?: Of (\d+) benchmark questions, (\d+) got worse(?: and (\d+) could not be judged)?\.(?: For (\d+) of them the answers vary so much that the runs did not settle whether (?:it|they) got worse\.)?)?", lambda r, m: proven(r, m))
 
 
 def proven(r: Rows, m) -> bool:
@@ -750,7 +750,7 @@ def proven(r: Rows, m) -> bool:
     seen = {k: [x["judge"] == "pass" for x in runs if x["phase"] == k and x["purpose"] != "benchmark"] for k in ("after", "before")}
     had, marks = (p.get("failing") or {}).get("runs") or {}, p.get("benchmark") or {}
     return (not m[3] or [[int(m[2]), int(m[3])], [int(m[4]), int(m[5])]] == [list(had["after"]), list(had["before"])] and (not seen["after"] or len(seen["after"]) >= int(m[3]) and sum(seen["after"]) >= int(m[2]))) and \
-        ((int(m[7]), int(m[8]), int(m[9] or 0)) == (marks.get("total"), marks.get("regressions") or 0, marks.get("unclear") or 0) if m[7] else not marks.get("total"))
+        ((int(m[7]), int(m[8]), int(m[9] or 0), int(m[10] or 0)) == (marks.get("total"), marks.get("regressions") or 0, marks.get("unclear") or 0, marks.get("unsettled") or 0) if m[7] else not marks.get("total"))
 
 
 CHANGES = {"follow a definition that is written down": "page", "begin with a question when more than one figure fits": "ask", "join on a key that is unique on one side": "join", "use the filters of the certified definition": "filter",
