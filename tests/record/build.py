@@ -28,6 +28,9 @@ PEOPLE = {"admin": "admin.one@example.invalid", "reviewer": "rev.one@example.inv
 WHY = "Checked by hand against the source."
 CALLS = ("ask", "verify", "recompute", "value_as_of", "join_max_rows", "investigate", "complete", "send", "undo")
 
+ASKED = ["/api/cases?state=review", "/api/cases?cause=ai_wrong&page_size=5", "/api/cases?q=revenue&page=2&page_size=3", "/api/cases?state=nothing", "/api/search?q=revenue", "/api/search?q=", "/api/known-issues/lookup?q=net%20revenue%20last%20month", "/api/audit?page_size=20",
+         "/api/audit?actor=intake&page_size=5", "/api/audit?action=verdict.issued&page_size=5", "/api/audit/export?format=csv", "/api/incidents?status=open", "/api/incidents?status=resolved", "/api/recalls?page_size=3", "/api/ledger?by=region", "/api/desk/items?queue=held", "/api/desk/items?queue=waiting", "/api/governance/metrics"]
+
 
 @contextmanager
 def still():
@@ -54,14 +57,13 @@ def lines(value, at="") -> dict[str, str]:
 
 def _pages(api, out: dict, when: str, cases: int = 1) -> None:
     """Every page as three people see it, and the pages of every `cases`-th case."""
-    from fastapi.routing import APIRoute
     store = api.store
-    ids = {"case_id": [c["case_id"] for c in store.select("cases", order="case_id asc")][::cases], "fix_id": [f["fix_id"] for f in store.select("fixes", {"state": "awaiting_approval"}, order="fix_id asc", limit=8)],
+    ids = {"case_id": [c["case_id"] for c in store.select("cases", order="case_id asc")][::cases], "fix_id": [f["fix_id"] for f in store.select("fixes", {"state": "awaiting_approval"}, order="fix_id asc", limit=8)] + [f["fix_id"] for f in store.select("fixes", {"state": ("!=", "awaiting_approval")}, order="fix_id asc")][::12],
            "incident_id": [i["id"] for i in api("GET", "/incidents").json().get("incidents", [])], "activity_id": [a["activity_id"] for a in store.select("activity_log", order="activity_id asc", limit=3)]}
-    for r in sorted((r for r in api.main.app.routes if isinstance(r, APIRoute) and "GET" in r.methods and r.path.startswith("/api/")), key=lambda r: r.path):
-        name = next((n for n in ids if "{" + n + "}" in r.path), None)
+    for route in sorted([p for p, by in api.main.app.openapi()["paths"].items() if "get" in by and p.startswith("/api/")] + ASKED):
+        name = next((n for n in ids if "{" + n + "}" in route), None)
         for some in ids[name] if name else [""]:
-            path = r.path.replace("{" + name + "}", some) if name else r.path
+            path = route.replace("{" + name + "}", some) if name else route
             whole = None
             for role, email in PEOPLE.items() if not name else [("admin", PEOPLE["admin"])]:
                 said = api("GET", path[4:], role, email)

@@ -394,3 +394,25 @@ def test_a_case_page_has_its_turns_with_their_scores(api):
     page = views.case_detail(store, api.main.BASE, case["case_id"])
     assert [t["turn_id"] for t in page["turns"]] == case["turn_ids"] and all(t["score"]["turn_id"] == t["signals"]["turn_id"] == t["turn_id"] for t in page["turns"])
     assert not any("person_hash" in t for t in page["turns"])
+
+
+@pytest.mark.parametrize("reply,raised", [({"error": {"code": c}}, "NotConfigured") for c in (-32600, -32601, -32602, -32700)] + [({"error": {"code": -32000}}, "Unavailable"), ({"error": "gone"}, "Unavailable"), ({}, "Malformed"), ({"result": [1]}, "Malformed"),
+                                          ({"id": "another", "result": {}}, "Unavailable")])
+def test_a_tool_the_server_does_not_know_is_set_up_wrong_and_any_other_error_is_an_outage(store, cfg, monkeypatch, reply, raised):
+    from core.databricks_platform import DatabricksPlatform
+    p = DatabricksPlatform(cfg, store)
+    monkeypatch.setattr(p, "_call", lambda *a, **k: reply)
+    with pytest.raises(Exception) as e:
+        p._mcp("/api/2.0/mcp/x", "ask", {})
+    assert type(e.value).__name__ == raised
+
+
+def test_the_page_of_a_fix_lists_the_other_fixes_of_its_case(api):
+    from app.backend import desk
+    store, several = api.store, {}
+    for f in store.select("fixes", order="created_at asc"):
+        several.setdefault(f["case_id"], []).append(f["fix_id"])
+    case, ids = next((c, ids) for c, ids in several.items() if len(ids) > 1)
+    for fix_id in ids:
+        page = desk.item(store, store, api.main.BASE, {"email": ADMIN, "roles": ["admin"]}, fix_id)
+        assert [s["fix_id"] for s in page["siblings"]] == [i for i in ids if i != fix_id] and page["item"]["fix_id"] == fix_id
