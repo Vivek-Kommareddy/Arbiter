@@ -96,6 +96,34 @@ def test_an_answer_is_read_with_what_was_asked(adapter, lake, workspace):
     assert [(r["turn_id"], r["wrong_value"], r["corrected_value"]) for r in lake.select("recalls")] == [("t0", 1250.0, 900.0)]
 
 
+@pytest.mark.parametrize("said,found,liked,taken", [
+    ("The denial rate last month was 12.5%.", Verified(0.125, unit="fraction"), "added", None),                     # one figure, held as a share of one
+    ("The denial rate last month was 12.5%.", Verified(0.125), "added", None),                                      # the same, and the checker names no unit
+    ("The denial rate last month was 12.5%.", Verified(12.5, unit="percent"), "added", None),
+    ("The denial rate last month was 12.5%.", Verified(0.4, unit="fraction"), "disagreed", (12.5, 40.0)),           # wrong, and both figures as the answer wrote its own
+    ("The denial rate last month was 12.5%.", Verified(40.0, unit="percent"), "disagreed", (12.5, 40.0)),
+    ("The denial rate last month was 250 bps.", Verified(2.5, unit="percent"), "added", None),
+    ("The denial rate last month was 0.5%.", Verified(0.5), "not_compared", None),                                  # half a percent, or a half? Nobody can tell
+    ("The denial rate last month was 12.5.", Verified(12500.0), "not_compared", None),                              # a scale apart: in thousands, or a thousand times wrong?
+])
+def test_an_answer_and_a_check_in_other_terms_are_compared_as_the_verifier_compares_them(store, cfg, said, found, liked, taken):
+    turn = {"turn_id": "t1", "time": util.iso(), "question": "What was the denial rate last month?", "answer": said, "cited_assets": [TABLE], "person_hash": "p", "team": "finance", "status": "ok", "pattern_key": "k"}
+    store.insert("turns", turn)
+    store.insert("signals", {"turn_id": "t1", "thumb": "up", "impact_tier": 0, "follow_ups": 0})
+    assert benchmark.harvest(store, cfg, Checker(cfg, store, found)).get(liked) == 1
+    store.insert("cases", {"case_id": "c0", "trigger": "thumbs_down", "state": "close", "turn_id": "x", "turn_ids": ["x"], "pattern_key": "k", "cause": "ai_wrong", "opened_at": util.iso(), "updated_at": util.iso()})
+    recalls.sweep(store, cfg, Checker(cfg, store, found), store.get("cases", "c0"))
+    assert [(r["wrong_value"], pytest.approx(r["corrected_value"])) for r in store.select("recalls")] == ([taken] if taken else [])
+
+
+def test_an_answer_a_thousand_times_too_small_is_taken_back_once_that_is_what_the_case_is_about(store, cfg):
+    store.insert("turns", {"turn_id": "t1", "time": util.iso(), "question": "What was churn last month?", "answer": "It was 7.02.", "cited_assets": [TABLE], "person_hash": "p", "team": "finance", "status": "ok", "pattern_key": "k"})
+    store.insert("cases", {"case_id": "c0", "trigger": "thumbs_down", "state": "close", "turn_id": "x", "turn_ids": ["x"], "pattern_key": "k", "cause": "ai_wrong", "opened_at": util.iso(), "updated_at": util.iso()})
+    store.insert("findings", {"finding_id": "f0", "case_id": "c0", "agent": "verifier", "claim": "unit_or_scale_mismatch", "value": {"factor": 1000.0, "stated": "missing"}, "confidence": 0.9, "created_at": util.iso()})
+    recalls.sweep(store, cfg, Checker(cfg, store, Verified(7020.0)), store.get("cases", "c0"))
+    assert [(r["wrong_value"], r["corrected_value"]) for r in store.select("recalls")] == [(7.02, 7020.0)]
+
+
 def test_with_no_checker_switched_on_nothing_is_retired(store, cfg):
     off = cfg.with_overrides({"deployment": {"mode": "databricks"}})
     benchmark.add(store, "What was net revenue last month?", 100.0, "correction")

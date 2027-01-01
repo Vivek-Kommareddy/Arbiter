@@ -113,9 +113,16 @@ def failed(name: str, result: dict) -> str | None:
     return None
 
 
-ACCEPT = "evals.accept_asked"       # a setting the app writes for an admin: {"by": who, "reason": the note's id, "at": when}
+ACCEPT = "evals.accept_asked"       # a setting that `ask_for_evidence` writes for an admin: {"by": who, "reason": the note's id, "at": when}
 
 NOBODY = "no admin has asked for it in the app"
+
+
+def ask_for_evidence(store, by: str, note: str) -> None:
+    """What the button of an admin leaves behind for the job (`accept_evidence`). `note` is the id of the written reason."""
+    from core import util
+    from core.log import set_setting
+    set_setting(store, ACCEPT, {"by": by, "reason": note, "at": util.iso()}, by)
 
 
 def accept_evidence(store, cfg, platform) -> dict:

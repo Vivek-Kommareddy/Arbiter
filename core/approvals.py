@@ -594,6 +594,10 @@ def release_held(store, cfg, platform) -> int:
     return n
 
 
+LIVE_STILL = "A fix was taken back here, and Arbiter could not undo it at its target. The change is live there until somebody undoes it by hand."
+LIVE_PERHAPS = "A fix was taken back here, and it is not known whether that reached its target. Look there: if the change is still live, undo it by hand."
+
+
 def rollback(store, cfg, platform, fix_id: str, by: str, reason: str) -> dict:
     fix = store.get("fixes", fix_id)
     if not fix or fix["state"] not in DONE:
@@ -602,21 +606,22 @@ def rollback(store, cfg, platform, fix_id: str, by: str, reason: str) -> dict:
         raise ApprovalError("this fix type cannot be undone once sent")
     # Whoever moves the fix undoes it, and nobody else does: two people press the button at once, and some changes cannot be undone twice.
     asked = {"by": by, "reason": privacy.staff_text(store, fix_id, by, reason), "at": util.iso(), "token": util.new_id("undo")}
-    kept = {**(fix.get("undo") or {}), "undone_at_target": False, "rollback": asked}
+    kept = {**(fix.get("undo") or {}), "undone_at_target": None, "rollback": asked}          # None: nobody knows yet
     if not intents.EFFECTS["move"](store, table="fixes", where={"fix_id": fix_id, "state": fix["state"]}, values={"state": "reverted", "undo": kept}):
         raise AlreadyDecided("Somebody else changed this fix first. Read it again before you roll it back.")
-    # Arbiter can only undo what its connector can undo. Where it cannot, the rollback is still recorded, and the
-    # person is told plainly that the change must be undone at the target by hand.
+    # Arbiter can only undo what its connector can undo. Where it cannot, the rollback is still recorded, and an alert
+    # says plainly that the change must be undone at the target by hand.
     try:
         undone = bool(platform.undo(fix))
-    except Exception:
-        undone = False
+    except Exception:           # it may have reached the target all the same
+        undone = None
     return record_rollback(store, {**fix, "undo": {**kept, "undone_at_target": undone}})
 
 
 def record_rollback(store, fix: dict, again: bool = False) -> dict:
     """What follows once a fix was taken back: its log entry, the reply that announced it, and its case. Run again by the hourly
-    check when the first run was cut short; nobody then knows whether the target was undone, so a person is told to look."""
+    check when the first run was cut short; nobody then knows whether the target was undone, so a person is told to look.
+    Whoever pressed the button may never have seen its answer, so what is left to do by hand is an alert and not only a reply."""
     fix_id, asked, undone = fix["fix_id"], fix["undo"]["rollback"], fix["undo"]["undone_at_target"]
     by = asked["by"]
     store.update("fixes", {"fix_id": fix_id}, {"undo": fix["undo"]})
@@ -626,9 +631,11 @@ def record_rollback(store, fix: dict, again: bool = False) -> dict:
     if case and case["state"] in ("prove", "close", "learn") and not (again and (case["updated_at"] or "") > asked["at"]):       # the problem is open again: a person decides what follows
         from board.cases import set_state
         set_state(store, case["case_id"], "review", by, note="a shipped fix was rolled back", closed_at=None)
+    if undone is not True and not any(a["time"] >= asked["at"] for a in store.select("alerts", {"kind": "undo_by_hand", "subject": fix_id}, columns=["time"])):
+        alert(store, "undo_by_hand", LIVE_STILL if undone is False else LIVE_PERHAPS, fix_id)
     # Last, so that a run cut short anywhere above is found by what is missing here.
     intents.EFFECTS["log"](store, **{k: v for k, v in intents.log(by, "fix.rolled_back", fix_id, {"reason": asked["reason"], "undone_at_target": undone}, once=asked["token"]).items() if k != "do"})
-    return {**store.get("fixes", fix_id), "undone_at_target": undone}
+    return {**store.get("fixes", fix_id), "undone_at_target": undone is True}
 
 
 # ---- admin: modes, thresholds, suspension ----------------------------------------

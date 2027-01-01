@@ -194,7 +194,7 @@ HOLD_REASONS = ["agent_suspended", "agent_crashed", "contradiction", "alternativ
 ALERT_KINDS = ["overturn_rate", "agent_suspended", "trust_drop", "eval_regression", "work_dead", "safe_mode", "handoff_failed",
                "handoff_interrupted", "auto_suspended", "service_target", "planted_missed",
                "dependency_down", "invariant_broken", "audit_chain_broken", "approval_text_changed", "restricted_read_volume",
-               "human_target_missed", "one_person_mode"]
+               "human_target_missed", "one_person_mode", "undo_by_hand"]
 
 
 def active_sub_causes(store) -> list[str]:

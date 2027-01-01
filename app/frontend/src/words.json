@@ -319,7 +319,8 @@
   "approval_text_changed": "A text changed after it was approved",
   "restricted_read_volume": "Somebody opened many raw records",
   "human_target_missed": "A person's decision is overdue",
-  "one_person_mode": "One person made a change that takes two"
+  "one_person_mode": "One person made a change that takes two",
+  "undo_by_hand": "A change taken back may still be live"
  },
  "incident": {
   "set_aside": "Case set aside",

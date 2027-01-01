@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core import approvals, intents, reconcile, util
+from core import approvals, incidents, intents, reconcile, util
 from core.config import effective
 from core.store import StoreUnavailable
 from tests.reliability import harness as H
@@ -97,11 +97,46 @@ def test_a_rollback_cut_short_is_finished_by_the_hourly_check(shipped):
             continue
         assert now["state"] == "reverted" and target.undone <= 1
         assert len(entries) == 1 and entries[0]["actor"] == ONE and entries[0]["detail"]["undone_at_target"] is now["undo"]["undone_at_target"]
+        told = [a["message"] for a in store.select("alerts", {"kind": "undo_by_hand", "subject": fix["fix_id"]})]
+        assert now["undo"]["undone_at_target"] is True and not told or now["undo"]["undone_at_target"] is None and told == [approvals.LIVE_PERHAPS]
         assert store.get("staff_notes", entries[0]["detail"]["reason"])["text"] == WHY
         assert store.get("cases", fix["case_id"])["state"] == "review"
         assert not reconcile.run(store, H.BASE, H.platform_for(store))["repaired"].get("a_rollback_is_on_record"), "it is finished once"
         H.later(-45)
     assert cuts >= 4
+
+
+class Dies(BaseException):
+    """The process is gone: nothing after it runs."""
+
+
+def _raise(exc):
+    raise exc
+
+
+@pytest.mark.parametrize("undo,stored,says", [(lambda f: True, True, None), (lambda f: False, False, approvals.LIVE_STILL), (lambda f: _raise(TimeoutError("no answer")), None, approvals.LIVE_PERHAPS),
+                                              (lambda f: _raise(Dies()), None, approvals.LIVE_PERHAPS)], ids=["undone", "cannot", "no answer", "died"])
+def test_a_change_that_may_still_be_live_is_an_alert_until_somebody_has_read_it(shipped, undo, stored, says):
+    """Every page says "Rolled back". Whoever did not see the reply to their click learns it here, and from the incident."""
+    path, fix = shipped
+    store = H.copy_of(path)
+    target = Target(H.platform_for(store))
+    target.undo = undo
+    try:
+        out = approvals.rollback(store, H.BASE, target, fix["fix_id"], ONE, WHY)
+        assert out["undone_at_target"] is (stored is True), "the reply says undone only when it is known"
+    except Dies:
+        assert store.get("fixes", fix["fix_id"])["state"] == "reverted"
+    H.later(45)
+    for _ in range(2):
+        reconcile.run(store, H.BASE, H.platform_for(store))
+    assert store.get("fixes", fix["fix_id"])["undo"]["undone_at_target"] is stored
+    assert [a["message"] for a in store.select("alerts", {"kind": "undo_by_hand"})] == [says] * bool(says)
+    mine = lambda: [i for i in incidents.derive(store, H.BASE) if "undo by hand" in i["title"].lower()]  # noqa: E731
+    assert [(i["status"], i["severity"]) for i in mine()] == [("open", "major")] * bool(says)
+    approvals.alerts_seen(store, TWO)
+    assert [i["status"] for i in mine()] == ["resolved"] * bool(says)
+    H.later(-45)
 
 
 def test_finishing_a_rollback_late_leaves_a_case_that_moved_on(shipped):

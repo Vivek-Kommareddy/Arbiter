@@ -270,3 +270,38 @@ def test_no_ruling_is_in_force_that_the_log_does_not_name(bare, cfg, monkeypatch
     for case_id in ("case_1", "nobody"):
         with pytest.raises(ValueError, match="no contested definition"):
             review.rule_on_definition(bare, cfg, case_id, WHO, "Net revenue excludes refunds.", WHY)
+
+
+def test_the_button_rules_by_the_step_that_logs_first(make_world):
+    """The same through the app: where the log cannot be written, the click fails and nothing binds. Pressed again, one ruling binds."""
+    from tests.control.people import GOV, Api
+    s = make_world(investigate=True).store
+    case, api, real = s.select("cases", {"cause": "org_disagrees"})[0]["case_id"], Api(s), s.insert
+    press = lambda: api("POST", f"/contested/{case}/decide", "governance", GOV, {"decision": "Net revenue excludes refunds.", "reason": WHY})  # noqa: E731
+
+    def no_log(table, rows):
+        if table == "activity_log" and (rows if isinstance(rows, list) else [rows])[0]["action"] == "governance.decided":
+            raise StoreUnavailable("gone")
+        return real(table, rows)
+    try:
+        s.insert = no_log
+        assert press().status_code >= 400 and not s.count("precedents", {"binding": True})
+        s.insert = real
+        pid = press().json()["precedent_id"]
+        said = s.select("activity_log", {"action": "governance.decided"})
+        assert [a["actor"] for a in said] == [GOV] and s.get("precedents", pid)["decision"] == said[0]["detail"]["decision"] and s.count("precedents", {"binding": True}) == 1
+        assert press().status_code == 200 and s.count("precedents", {"binding": True, "state": "active"}) == 1, "ruled again, the new ruling replaces the old"
+    finally:
+        s.insert = real
+        api.close()
+
+
+def test_who_complained_does_not_rule(make_world):
+    """The step itself looks at separation of duties, whoever calls it."""
+    from core import duties, privacy, review
+    w = make_world(investigate=True)
+    case = w.store.select("cases", {"cause": "org_disagrees"})[0]
+    w.store.update("turns_redacted", {"turn_id": case["turn_id"]}, {"person_hash": privacy.hash_person(WHO, w.base)})
+    with pytest.raises(duties.NotAllowed, match="complaints"):
+        review.rule_on_definition(w.store, w.base, case["case_id"], WHO, "Net revenue excludes refunds.", WHY)
+    assert not w.store.count("precedents", {"binding": True}) and not w.store.count("activity_log", {"action": "governance.decided"})

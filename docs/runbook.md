@@ -27,8 +27,11 @@ incident.)
 
 Approval desk, Decided, **Roll back** (with a reason). The fix is marked
 reverted and its case goes back to a reviewer. Arbiter can undo at the target
-only what its connector can undo; when it cannot, the message says so and you
-undo the change at the target by hand. If the fix type was in auto mode it has
+only what its connector can undo. When it cannot, or when the step was cut
+short and nobody knows, an alert stays open under Incidents: **the change may
+still be live**, although the fix reads "Rolled back". Look at the target, undo
+the change there by hand, then mark the alert as seen. (No connector for a real
+workspace can undo anything yet, so there every rollback ends this way.) If the fix type was in auto mode it has
 already returned to manual by itself and raised an alert.
 
 ## A verdict was wrong
@@ -97,6 +100,7 @@ variable `notify`) is the only thing that reaches you without opening the app.
 | A service target was missed | System health; alert, once a day per target | failure mail from the hourly job |
 | The nightly evaluation got worse | Quality; alert | failure mail from the nightly job |
 | A fix could not be sent, or a send was interrupted | alert; the fix shows `failed` | **nothing** |
+| A fix was taken back and may still be live at its target | alert; Incidents | **nothing** |
 | An agent or an auto mode was suspended | alert; FRIDAY, Approval modes | **nothing** |
 | A fix is waiting for approval, a verdict for review | Approval desk, Cases | **nothing** |
 
@@ -156,9 +160,12 @@ After an upgrade that reads statements or answers better, the stored turns read
 differently and the evaluation waits for an admin: Quality, **Accept the new
 reading**. In a workspace the app writes the request down and a job carries it
 out, the nightly one or at once `databricks bundle run arbiter_accept_evidence`
-(`python -m jobs.run accept_evidence`). It is refused when the rules would do
-worse on the new reading, and when the request is more than two days old; the
-job is then red and says why.
+(`python -m jobs.run accept_evidence`). It is refused when an agent crashed on
+a stored turn, and when the request is more than two days old; the job is then
+red and says why. It is **not** refused because the rules decide worse on the
+new reading: look at the comparison on Quality before you ask. Accepting hides
+nothing, though: the night after still compares with the runs accepted before,
+and is red when cases they got right are now wrong.
 
 ## A fix could not be sent
 

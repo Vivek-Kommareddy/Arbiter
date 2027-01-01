@@ -9,7 +9,7 @@ import re
 
 from core import controls, util
 from core.log import activity
-from core.platform import Asked, Verified, asked, stated
+from core.platform import Asked, Verified, asked, compared, stated
 
 RELATIVE = re.compile(r"\b(last|this|current|previous|past|year to date|ytd|today|yesterday|recent)\b", re.I)
 
@@ -67,7 +67,6 @@ def harvest(store, cfg, platform, limit: int = 150) -> dict:
         return stats
     have = {b["pattern_key"] for b in store.select("benchmark", columns=["pattern_key"])}
     ups = [s["turn_id"] for s in store.select("signals", {"thumb": "up"})]
-    tol = cfg.threshold("judge_tolerance", 0.02)
     cost = 0.0
     for turn in store.select("turns", {"turn_id": ("in", ups)}, order="time desc"):
         if stats["considered"] >= limit:
@@ -82,14 +81,14 @@ def harvest(store, cfg, platform, limit: int = 150) -> dict:
         stats["considered"] += 1
         have.add(turn["pattern_key"])
         v = platform.verify(question.question, turn["time"], question)
-        answer = stated(cfg, question, turn["answer"], v.unit)
         cost += v.cost
-        if answer is None or not same_request(question, v):
+        agrees = compared(cfg, question, turn["answer"], v)[0]
+        if v.value is None or agrees is None or not same_request(question, v):
             stats["not_compared"] = stats.get("not_compared", 0) + 1
-        elif util.same_number(v.value, answer, tol) and not privacy_risk(question.question):
+        elif agrees and not privacy_risk(question.question):
             add(store, question.question, v.value, "thumbs_up", turn["cited_assets"])
             stats["added"] += 1
-        elif v.value is not None:
+        else:
             stats["disagreed"] += 1
     activity(store, "benchmark", "benchmark.harvest", "", stats, cost)
     return stats

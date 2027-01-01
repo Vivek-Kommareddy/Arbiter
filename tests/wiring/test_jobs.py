@@ -134,3 +134,25 @@ def test_jobs_started_by_hand_have_no_schedule():
     b = BUNDLE["resources"]["jobs"]
     assert {n for n, j in b.items() if "schedule" not in j} == {"arbiter_setup", "arbiter_restore", "arbiter_accept_evidence"}
     assert all(j["schedule"]["pause_status"] == "PAUSED" for j in b.values() if "schedule" in j)
+
+
+def test_what_an_admin_asks_for_in_the_app_is_what_the_job_carries_out(make_world, monkeypatch):
+    """In a workspace the app may not read stored questions again. The button used to send the admin to the job, and the job back to the button."""
+    from core import evals
+    from tests.control.people import A1, WHY, Api
+    w = make_world(investigate=True)
+    assert evals.freeze(w.store, w.base)["size"] > 0
+    api = Api(w.store)
+    monkeypatch.setattr(api.main, "BASE", w.base.with_overrides({"deployment": {"mode": "databricks"}}))
+    monkeypatch.setattr(api.main.app.state, "cfg", lambda: w.cfg)         # who signs in is another matter
+    try:
+        assert api("POST", "/quality/accept-evidence", "reviewer", body={"reason": WHY}).status_code == 403
+        assert jobs.job("accept_evidence", w.store, w.base)["why"] == jobs.NOBODY
+        asked = api("POST", "/quality/accept-evidence", "admin", A1, {"reason": WHY})
+    finally:
+        api.close()
+    assert asked.status_code == 202 and "Nothing has changed yet" in asked.json()["sentence"] and not w.store.count("activity_log", {"action": "eval.evidence_accepted"})
+    done = jobs.job("accept_evidence", w.store, w.base)
+    said = w.store.select("activity_log", {"action": "eval.evidence_accepted"})
+    assert isinstance(done["accepted"], int) and len(said) == 1 and said[0]["actor"] == A1 and w.store.get("staff_notes", said[0]["detail"]["reason"])["text"] == WHY
+    assert jobs.job("accept_evidence", w.store, w.base)["why"] == jobs.NOBODY

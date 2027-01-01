@@ -306,3 +306,14 @@ def test_what_the_nightly_search_found_is_not_brought_back_after_a_decision(stor
     assert (ask(), ask()) == (1, 0)
     store.update("proposals", {"kind": "threshold"}, {"state": "rejected"})
     assert ask() == 0
+
+
+def test_a_worse_reading_that_was_accepted_turns_the_next_night_red(labelled, monkeypatch):
+    """Accepting is an admin's decision and is not refused for it. It hides nothing: the night compares with the runs accepted before."""
+    w, cls = labelled, type(ROSTER["tracer"])
+    assert evals.run(w.store, w.cfg, "before", "current", by="t")["passed"]
+    split = {"teams_up": ["alpha"], "teams_down": ["beta"], "ratings": 8, "follows_team_lines": True, "strength": "clear", "p_value": 0.03}
+    monkeypatch.setattr(cls, "run", _inventing("rating_split", split, 0.95)(cls.run))
+    evals.accept_evidence(w.store, w.cfg, w.platform, ADMIN, "The split is meant to be found.")
+    after = evals.run(w.store, w.cfg, "after", "current", by="t")
+    assert not after["passed"] and any("that an accepted run got right are now wrong" in r or "now skip review" in r for r in after["reasons"]), after["reasons"]

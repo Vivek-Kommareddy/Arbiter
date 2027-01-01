@@ -147,7 +147,8 @@ RUNBOOK: dict[str, dict] = {
 _ALERT_KINDS = {"work_dead": "set_aside", "handoff_failed": "send_failed", "handoff_interrupted": "send_interrupted", "agent_suspended": "agent_suspended",
                 "safe_mode": "safe_mode", "eval_regression": "eval_regression", "service_target": "service_target", "auto_suspended": "auto_suspended",
                 "dependency_down": "dependency_down", "invariant_broken": "invariant_broken"}
-_MAJOR_ALERTS = ("planted_missed", "overturn_rate")
+_MAJOR_ALERTS = {"planted_missed": "the quality of verdicts is in question", "overturn_rate": "the quality of verdicts is in question",
+                 "undo_by_hand": "a change that was found harmful may still be live"}
 _ACTIONS = ["work.dead", "work.requeued", "work.retry", "work.lease_expired", "fix.handoff_failed", "fix.handoff_interrupted", "fix.handoff_retried",
             "fix.handed_off", "agent.suspended", "agent.reinstated", "stop_switch.on", "stop_switch.off", "eval.run", "intake.skipped",
             "approval.auto_suspended", "approval.mode_set", "alerts.seen", "job.started",
@@ -798,9 +799,11 @@ def _other_alerts(bucket, by_action, alerts) -> None:
         b.title = f"{_words(b.key).capitalize()}: {_plural(b.unseen, 'unread alert')}" if b.active else f"{_words(b.key).capitalize()}: {_plural(n, 'alert')}, all read"
         b.cause = {"planted_missed": "A planted bad case went through without being caught. The rules or the Verifier let a known-wrong answer pass.",
                    "overturn_rate": "People are overturning more reviewed verdicts than the threshold allows. The rules need tuning (Operations, Auditor shows which rule).",
+                   "undo_by_hand": "A fix was taken back, and Arbiter's connector did not undo it or nobody knows whether it did. Every page says that it was rolled back, and the change may still be live at its target. "
+                                   "Look there, undo it by hand, then mark the alert as seen.",
                    "trust_drop": "Trust in an asset fell in the ledger, often after a table change. Open the Trust ledger for the asset."}.get(
                        b.key, "Arbiter raised an alert of this kind. It stays open until someone marks the alerts as seen.")
-        b.severity, b.why = ("major", "the quality of verdicts is in question") if b.key in _MAJOR_ALERTS else ("minor", "an alert nobody has read yet")
+        b.severity, b.why = ("major", _MAJOR_ALERTS[b.key]) if b.key in _MAJOR_ALERTS else ("minor", "an alert nobody has read yet")
 
 
 def _finish(b: _Bucket, people: list[dict], unseen_total: int) -> dict:
