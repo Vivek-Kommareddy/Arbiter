@@ -8,9 +8,9 @@ from datetime import timedelta
 import pytest
 
 from agents.base import Ctx
-from core import fixes, learning, sqlscan, util
+from core import fixes, learning, sqldiff, sqlshape, util
 from core.config import effective
-from core.platform import Answer
+from core.platform import Answer, CertifiedRoute
 from fixtures.foundry import harness, oracle
 from fixtures.foundry.plan import Intent
 from fixtures.foundry.spec import Scenario, plant
@@ -146,7 +146,8 @@ def test_a_cause_reached_only_by_elimination_waits_for_a_person(how):
 
 def test_a_segment_that_is_not_the_one_asked_for_is_seen_in_the_sql():
     sql = "SELECT SUM(amount) FROM main.sales.orders WHERE region = 'south' AND status = 'complete'"
-    assert sqlscan.diff(sqlscan.scan(sql), {"source": "main.sales.orders", "measure": "amount", "window": None, "segment": "north"})["kind"] == "segment"
+    found = {asked: sqldiff.headline(sqldiff.compare(sqlshape.read(sql, util.now(), "UTC", 1), CertifiedRoute("main.sales.orders", "amount", "sum", segment=asked, filters={"status": "complete"}))) for asked in ("north", "south")}
+    assert found["north"] == "segment" and found["south"] not in ("segment", "extra_filter", "missing_filter")
 
 
 # ---- small readers, and what is remembered ----------------------------------------------------------
@@ -175,7 +176,7 @@ def test_only_a_verdict_that_a_person_confirmed_is_learned_as_the_truth(store, o
 
 @pytest.mark.parametrize("breaks", [False, True])
 def test_a_fix_that_breaks_a_question_that_worked_fails_its_proof(breaks):
-    """The draft puts the complaint right each time. What differs is one other question, which was answered rightly before."""
+    """The draft puts the complaint and the questions like it right each time. What differs is one other question, which was answered rightly before."""
     s = Scenario(faults=plant("measure:neighbour"))
     r = harness.run(s, True, keep=True)
     st, p = r.detail["store"], r.detail["platform"]
@@ -187,9 +188,9 @@ def test_a_fix_that_breaks_a_question_that_worked_fails_its_proof(breaks):
         real = p.ask
 
         def ask(question, identity=None, candidate_fix=None):
-            if not candidate_fix or question not in right:
+            if not candidate_fix:
                 return real(question, identity)
-            v = right[question] * (3 if breaks and question == beside else 1)
+            v = (right[question] if question in right else p.verify(question).value) * (3 if breaks and question == beside else 1)
             return Answer(f"{v:,.2f}", v)
         p.ask = ask
         case = next(c for c in st.select("cases") if c["turn_id"] == "t1")

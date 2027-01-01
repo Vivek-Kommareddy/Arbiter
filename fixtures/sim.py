@@ -1,11 +1,14 @@
 """The platform, simulated over the invented world. Used by tests and the local demo."""
 from __future__ import annotations
 
-from core import util
+import dataclasses
+
+from core import periods, util
 from core.log import setting, set_setting
-from core.platform import Answer, Health, Platform, QuestionContext, Variant, Verified
+from core.platform import Answer, CertifiedRoute, Health, Platform, QuestionContext, Variant, Verified
 from fixtures import world as W
 
+MEMBERS, LINES = "main.members.enrollment", "main.finance.revenue_lines"        # a lookup the claims tables may join, and the table under the revenue view
 PROVABLE = {"ontology_page", "agent_instruction", "clarification_rule"}
 
 
@@ -47,6 +50,20 @@ class SimPlatform(Platform):
         v = W.certified_value(question)
         cost = self.cfg.get("budget.cost_per_verification", 0.1)
         return Verified(v, "sim", None if v is not None else "no_route", cost)
+
+    def certified_route(self, question, at=None) -> CertifiedRoute | None:
+        """The whole route, as the invented agents write their SQL (fixtures/world.py, sql_for)."""
+        r = W.certified_route(question)
+        if r is None:
+            return None
+        spec, segment = W.METRICS[r["measure"]], r["segment"]
+        how = "avg" if spec["unit"] == "%" or spec.get("rate") else "max" if spec.get("stock") else "sum"
+        route = CertifiedRoute(r["source"], r["measure"], how, periods.window(r["window"], at or util.iso()), {"segment": segment} if segment else {}, segment, r["agent"],
+                               [{"table": MEMBERS, "keys": ["member_id"], "on": ["member_id"], "kind": "left", "optional": True}] if r["source"].startswith("main.claims.") else [],
+                               {MEMBERS: ["member_id"]}, "sim", [] if r["agent"] else ["agent"], "period")
+        if W.ASSETS[route.source]["type"] == "metric_view":
+            route.base, route.on_base = LINES, dataclasses.replace(route, source=LINES)
+        return route
 
     def describe(self, question) -> QuestionContext:
         self._takes(0.3, 1.2, question)

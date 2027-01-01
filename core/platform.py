@@ -87,12 +87,14 @@ class CertifiedRoute:
     filters: dict = field(default_factory=dict)
     segment: str | None = None
     agent: str | None = None
-    joins: list = field(default_factory=list)          # table names, or {table, keys, on, kind, optional}
+    joins: list = field(default_factory=list)          # table names, or {table, keys, on, kind, optional}. With `base`, the view makes them itself
     unique_keys: dict = field(default_factory=dict)     # table -> the columns that identify one row
     provenance: str | None = None
     unknown: list = field(default_factory=list)
     time_column: str | None = None                      # the column the certified period is on
     base: str | None = None                             # the table under a certified metric view; reading it directly is no wrong source
+    on_base: "CertifiedRoute | None" = None             # the same figure written on `base`: its columns, and the conditions the view adds by itself
+    already: dict = field(default_factory=dict)         # column of `source` -> the value a certified view keeps by itself, None when how it does so was not read. Saying it again changes nothing
 
 
 @dataclass

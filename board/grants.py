@@ -9,6 +9,8 @@ from board.schema import ANALYTICS, RESTRICTED, TABLES
 
 # Restricted tables the app reads and writes, named one by one: a new one is a decision made here, never a side effect.
 APP_RESTRICTED = ("activity_log", "benchmark", "deliberations", "eval_set", "findings", "recalls", "reruns", "spans", "staff_notes")
+# What the erasure job reads and changes beyond the tables core/erasure.py names itself: who is to be erased, and its own log entry.
+ERASURE_ALSO = ("activity_log", "settings")
 
 
 def statements(cfg) -> list[str]:
@@ -42,7 +44,15 @@ def statements(cfg) -> list[str]:
     seal = ids.get("seal")
     if seal:  # signs summaries of the log: it can add a seal and can never write the log it vouches for
         out += [f"-- {seal}: seals the log. Others hold MODIFY on the schema `seals` is in, so what makes a seal count is its signature, not its row.",
-                *use(seal), f"GRANT SELECT ON TABLE {r}.`activity_log` TO {q(seal)}", f"GRANT SELECT, MODIFY ON TABLE {a}.`seals` TO {q(seal)}"]
+                *use(seal), f"GRANT SELECT ON TABLE {r}.`activity_log` TO {q(seal)}", f"GRANT SELECT ON TABLE {a}.`approvals` TO {q(seal)}",
+                *(f"GRANT SELECT, MODIFY ON TABLE {a}.`{t}` TO {q(seal)}" for t in ("seals", "alerts"))]
+        out.append(f"-- {seal} alone may write the folder ARBITER_SEAL_HEADS names (bundle variable `seal_heads`), for example a volume. Whoever may write both the table and that folder could remove the newest seals unseen.")
+    erasure = ids.get("erasure")
+    if erasure:
+        from core.erasure import BY_CASE, BY_TURN, CHANGED
+        out += [f"-- {erasure}: removes one person's records once two admins have agreed. Named table by table: nothing else is within its reach.", *use(erasure)]
+        for t in sorted({*BY_TURN, *BY_CASE, *CHANGED, *ERASURE_ALSO}):
+            out.append(f"GRANT SELECT, MODIFY ON TABLE {r if TABLES[t]['tier'] == RESTRICTED else a}.`{t}` TO {q(erasure)}")
     for t in cfg.get("identities.test") or []:
         out.append(f"-- {t['name']}: read-only test identity that must NOT hold access to {', '.join(t.get('lacks', []))}")
     for group in cfg.get("roles.reviewers") or []:   # named reviewers see restricted evidence

@@ -350,7 +350,10 @@ def test_a_send_whose_reply_was_lost_is_not_repeated(answering, adapter):
         assert len(answering.calls("ontology")) == 1, f"{kind}: the draft may be saved already"
         assert e.value.maybe_applied is True
     answering.reset()
-    answering.fail("ontology", "http_429", 0, 1)          # certainly not applied: safe to send again
+    answering.fail("ontology", "http_429", 0, 1)          # certainly not applied: the approval desk may send it again, the connector does not
+    with pytest.raises(Unavailable) as e:
+        adapter().send(fix, {"case_id": "c1"})
+    assert e.value.maybe_applied is False and len(answering.calls("ontology")) == 1
     assert adapter().send(fix, {"case_id": "c1"})["ref"] == "ontology-draft:page-1"
     answering.reset()
     answering.fail("ontology", "isError", retry_after="PERMISSION_DENIED")

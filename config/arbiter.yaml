@@ -104,7 +104,8 @@ identities:
   verifier: arbiter-verifier          # read-only, no connectors, runs the Genie Code task
   app: arbiter-app
   hunter: arbiter-test-full           # read-only test identity with normal access
-  seal: arbiter-seal                  # signs summaries of the activity log; reads the log, writes only `seals`
+  seal: arbiter-seal                  # signs summaries of the activity log; reads the log and the approvals, writes only `seals` and its alert
+  erasure: arbiter-erasure            # removes one person's records after two admins agreed; the only identity that needs to delete raw questions
   test:                               # Diagnoser: each lacks exactly one asset
     # - name: arbiter-test-no-bookings
     #   lacks: [main.finance.bookings_raw]
@@ -181,6 +182,7 @@ privacy:
     - New Mexico
     - New Hampshire
   retention_days: 90         # time-to-live of the restricted tier
+  staff_notes_days: 365      # how long the words staff typed are kept once their case is closed; never shorter than the line above
   hash_salt_env: ARBITER_HASH_SALT
 
 # ---- Feature flags ------------------------------------------------------------
@@ -291,11 +293,12 @@ slo:
   time_to_verdict_p95_minutes: 30     # from a case opening to its first verdict
   intake_age_minutes: 45              # intake runs every 15 minutes; three missed runs is a miss
   oldest_queued_minutes: 20           # nothing waits in the queue longer than this
-  set_aside_max: 0                    # cases that failed every retry
+  set_aside_max: 0                    # cases that failed every retry; the same limit holds for checks of benchmark questions
   held_for_person_share_max: 0.35     # share of investigations FRIDAY sends to a person
   design_rate_per_hour: 500           # responses an hour this deployment is sized for
   decide_hours: 48                    # a fix waiting on the approval desk
   review_hours: 24                    # a verdict waiting for a reviewer
+  watch_overdue_hours: 24             # a watch that has ended and whose result nobody has read yet (job `watch`)
 
 # ---- Reading periods, figures and tables ----------------------------------------
 calendar:

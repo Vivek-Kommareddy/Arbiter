@@ -14,6 +14,9 @@ What the route has to say, or a part stays `cannot_tell`:
   - `joins` names the tables the certified figure joins: a table name, or {"table": name, "keys": [its columns], "on": [the
     figure's columns], "kind": "left", "optional": True}. `optional` is a lookup that may be joined or left out: every row has
     one match in it on that key, so it changes nothing.
+  - `base` is the table under a certified metric view, and `on_base` the same figure written on it. A statement is compared
+    with the side it reads: on the view it needs neither the view's joins nor the conditions the view adds by itself. Those are
+    in `already`: a statement on the view may say one again.
   - `unique_keys` lists what identifies a row, for the source as well: that a count of orders is a count of order ids.
   - The certified figure is one number. When it is a breakdown, `unknown` names `grain`.
 
@@ -23,7 +26,7 @@ that lets in too much is not called wrong, and the condition is not called too m
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 
 from core import periods, sqlshape
@@ -98,12 +101,23 @@ def _agree(figures: list[list[Part]]) -> list[Part]:
     return out
 
 
+def _side(v: Value, route: CertifiedRoute) -> CertifiedRoute:
+    """The route as a statement has to meet it that reads the certified view, or the table under it. A statement on some third
+    table is most like one on the table under it: it cannot count on what the view adds."""
+    if not route.base or not v.tables or any(_table(t, route.source) for t in v.tables):
+        return replace(route, joins=[], unknown=[n for n in route.unknown if n != "joins"]) if route.base and v.tables else route
+    if not any(_table(t, route.base) for t in v.tables):
+        return replace(route.on_base, source=route.source) if route.on_base else replace(route, already={})
+    return route.on_base or replace(route, source=route.base, time_column=None, already={}, unknown=[*route.unknown, "measure", "aggregate", "filters"])
+
+
 def _figure(alts: list[Value], shape: QueryShape, route: CertifiedRoute, repeats: dict) -> list[Part]:
     if len(alts) > 1:
         # An unqualified column belongs to one of several tables. The route says its measure is a column of its source, and a
         # statement that ran cannot have it in two of them, so then it is that table's.
-        wanted, near = _measure(route), [v for v in alts if len(v.tables) == 1 and _table(v.tables[0], route.source) is True]
-        if len(near) == 1 and wanted and wanted[1] == alts[0].measure:
+        near = [v for v in alts if len(v.tables) == 1 and _table(v.tables[0], _side(v, route).source) is True]
+        wanted = _measure(_side(near[0], route)) if len(near) == 1 else None
+        if wanted and wanted[1] == alts[0].measure:
             alts = near
     if len(alts) == 1:
         return _value(alts[0], shape, route, repeats)
@@ -111,6 +125,7 @@ def _figure(alts: list[Value], shape: QueryShape, route: CertifiedRoute, repeats
 
 
 def _value(v: Value, shape: QueryShape, route: CertifiedRoute, repeats: dict) -> list[Part]:
+    under_a_view, route = bool(route.base), _side(v, route)
     source = _source(v, route)
     if not v.tables and not v.refs:      # the figure comes from something that was not read, so nothing else was either
         return [Part(name, why=next(iter(v.unknown.values()), "not_read")) for name in PARTS[:-1]]
@@ -119,7 +134,7 @@ def _value(v: Value, shape: QueryShape, route: CertifiedRoute, repeats: dict) ->
     if window.outcome == "different" and _may_be_elsewhere(v, route, spare):
         window.outcome, window.relation, window.why = "cannot_tell", "none", "may_be_in_a_condition"
         filters = [Part("filter", expected=p.expected, found=p.found, why="may_be_the_period") if p.outcome == "different" and p.relation in ("extra", "missing", "other") else p for p in filters]
-    return [source, _measured(v, shape, route, source), _aggregate(v, route), window, *filters, _join(v, route, repeats), _grain(v, route), _rows(v)]
+    return [source, _measured(v, shape, route, source), _aggregate(v, route), window, *filters, _join(v, route, repeats, under_a_view), _grain(v, route), _rows(v)]
 
 
 def _may_be_elsewhere(v: Value, route: CertifiedRoute, spare: list) -> bool:
@@ -370,12 +385,18 @@ def _filters(v: Value, route: CertifiedRoute) -> tuple[list[Part], list[Filter]]
     left, out = [f for f in v.filters if not _harmless(f, v)], []
     if "filter" in v.unknown or v.mixed:
         return [Part("filter", expected=_label(route), why=v.unknown.get("filter", "mixed_conditions"))], []
+    already = {_name(k): x for k, x in (route.already or {}).items()}
+    kept = lambda f: already.get(_name(f.column)) if f.ref == v.owner else None  # noqa: E731
+    left = [f for f in left if kept(f) is None or not _adds_nothing(f, kept(f))]
     segment = route.segment if "segment" not in route.unknown else None
     for column, value in (route.filters or {}).items():
         wanted = list(value) if isinstance(value, (list, tuple, set, frozenset)) else [value]
         is_segment = "segment" if segment and any(_same(segment, x) for x in wanted) else None
         mine = [f for f in left if _name(f.column) == _name(column)]
-        if not mine and (coded := [f for f in left if any(_same(a, b) is not False for a in f.values for b in wanted)]):      # the same condition on another column?
+        if not mine and _name(column) in already:       # the view may see to it
+            sure = already[_name(column)] is not None and [already[_name(column)]] == wanted
+            out.append(Part("filter", "same" if sure else "cannot_tell", expected=column, why=None if sure else "the_view_may_apply_it"))
+        elif not mine and (coded := [f for f in left if any(_same(a, b) is not False for a in f.values for b in wanted)]):      # the same condition on another column?
             left = [f for f in left if f not in coded]
             out.append(Part("filter", expected=column, found=coded[0].column, why="other_column"))
         elif not mine:
@@ -405,15 +426,24 @@ def _filters(v: Value, route: CertifiedRoute) -> tuple[list[Part], list[Filter]]
             out.append(Part("filter", "different", "missing", why="segment"))
     silent = {"filters", "segment"} & set(route.unknown)
     for f in left:
-        if silent or f.op in ("notnull", "semi", "like") or _version(f, v):
+        if silent or f.op in ("notnull", "semi", "like") or _version(f, v) or f.ref == v.owner and _name(f.column) in already and (kept(f) is None or _held(f, [kept(f)])[0] == "cannot_tell"):
             out.append(Part("filter", found=f.column or None, why="not_known" if silent else "may_change_nothing"))
         elif f.op != "null" and _timely(f, v):
             out.append(Part("filter", found=f.column, why="may_be_the_period"))
         else:
             out.append(Part("filter", "different", "extra", None, f.column or None))
-    if silent and not out:
+    if silent and all(p.why != "not_known" for p in out):       # the segment may be right and another condition missing: nobody can say
         out.append(Part("filter", why="not_known"))
     return out or [Part("filter", "same")], [f for f in left if f.op not in ("null", "notnull")]
+
+
+def _adds_nothing(f: Filter, value) -> bool:
+    """A condition on what a certified view keeps already, that lets that value through."""
+    if f.op == "notnull":
+        return not f.values
+    if f.op == "not in":
+        return all(_same(x, value) is False for x in f.values)
+    return _held(f, [value]) in (("same", "none"), ("different", "wider"))
 
 
 def _label(route: CertifiedRoute) -> str | None:
@@ -434,7 +464,7 @@ def _version(f: Filter, v: Value) -> bool:
     return f.ref != v.owner and (bool(_CURRENT & set(periods.words(f.column))) or (f.op == "null" and periods.words(f.column)[-1:] in (["to"], ["end"], ["date"], ["at"])))
 
 
-def _join(v: Value, route: CertifiedRoute, repeats: dict) -> Part:
+def _join(v: Value, route: CertifiedRoute, repeats: dict, under_a_view: bool = False) -> Part:
     others = [r for r in v.refs if r != v.owner]
     if "join" in v.unknown:
         return Part("join", relation="fan_out_possible" if others else "none", found=next((t for t in v.tables if t), None), why=v.unknown["join"])
@@ -442,6 +472,8 @@ def _join(v: Value, route: CertifiedRoute, repeats: dict) -> Part:
     left_out = next((j["table"] for j in joins if not j.get("optional") and not any(_table(v.refs[r], j["table"]) for r in others)), None)
     if left_out:
         return Part("join", expected=left_out, why="certified_join_left_out")
+    if under_a_view and "joins" in route.unknown:       # the view joins something, and what was not read
+        return Part("join", relation="fan_out_possible" if others else "none", why="not_known")
     seen, waiting, doubt = {v.owner}, list(others), None
     while waiting:
         ready = [r for r in waiting if any({a[0], b[0]} & seen and r in (a[0], b[0]) for a, b in v.edges)] or waiting[:1]

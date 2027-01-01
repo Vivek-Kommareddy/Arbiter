@@ -13,9 +13,14 @@
 
 ## Stop everything
 
-Operations, stop switch (admin, with a reason). Reruns stop, auto mode stops,
-approved fixes are held. Intake keeps reading so nothing is lost. Release it
-the same way; held fixes then go out if outbound is on.
+Operations, stop switch. Anyone on staff may press it, with a reason, and it
+works at once. Reruns stop, auto mode stops, approved fixes are held. Intake
+keeps reading so nothing is lost.
+
+Releasing it takes two admins: one asks, another approves the request. Held
+fixes then go out if outbound is on. (With `duties.two_person: false` in the
+configuration file one admin can release it; that is logged and shown as an
+incident.)
 
 ## A fix made things worse
 
@@ -57,9 +62,11 @@ re-enables itself.
 | setup | by hand, after each deploy | setup (creates tables, adds new columns, records the schema version), gate |
 | intake | every 15 minutes | intake |
 | workers | every 10 minutes | `worker_1`, `worker_2`, `worker_3` side by side; each takes no new case after 8 minutes |
-| hourly | hourly, at :07 | pulse, sentinel, watch, reconcile, health |
+| hourly | hourly, at :07 | pulse, sentinel, watch, reconcile, health. `sentinel` only puts the benchmark questions that are due in the queue. A worker takes one only when no case is due |
 | nightly | 02:20 UTC | benchmark, ledger, then two branches: learning, evals; and librarian, auditor, retention, backup |
-| seal | hourly, at :45 | seal, verify_audit. Runs under its own identity (`seal_sp`) with its own secret scope |
+| seal | hourly, at :45 | seal. Runs under its own identity (`seal_sp`) with its own secret scope |
+| verify_audit | 04:15 UTC | verify_audit: reads the whole log again and checks every seal and every decision. Same identity |
+| erasure | 03:30 UTC | erasure: removes the records of people whose erasure two admins approved. Runs under its own identity (`erasure_sp`) |
 | restore | by hand only, with a `backup_id` | restore |
 
 The workers are a job of their own, so a long queue never holds up intake. In
@@ -85,7 +92,7 @@ variable `notify`) is the only thing that reaches you without opening the app.
 | A job crashed | Jobs screen | failure mail |
 | Something Arbiter depends on is down | alert, once per outage; System health; Incidents | **nothing**, unless a case waits longer than `queue.max_wait_hours` (12): then failure mail from the hourly job |
 | The records do not agree and could not be repaired | alert, once a day per rule; Incidents | failure mail from the hourly job |
-| A case was set aside after every retry | System health, Set aside; alert | failure mail from the worker task |
+| A case or a check was set aside after every retry | System health, Set aside; alert | failure mail from the worker task |
 | A service target was missed | System health; alert, once a day per target | failure mail from the hourly job |
 | The nightly evaluation got worse | Quality; alert | failure mail from the nightly job |
 | A fix could not be sent, or a send was interrupted | alert; the fix shows `failed` | **nothing** |
@@ -95,9 +102,14 @@ variable `notify`) is the only thing that reaches you without opening the app.
 Rows marked **nothing** need someone to open the app. Where notices should go
 was left open on purpose and is the first thing to settle before production.
 
-## A case was set aside
+## A case or a check was set aside
 
-System health, Set aside. A case lands here after four failed attempts, or
+System health, Set aside. The list holds cases and the nightly checks of
+benchmark questions; the row says which. A set-aside check has no case to open:
+press **Retry** once the cause is put right, and until then only that one
+benchmark question is not being watched.
+
+A case lands here after four failed attempts, or
 after its worker died four times while holding it. An outage does not bring a
 case here: an attempt that failed because something did not answer is not
 counted. The row shows the kind of error and its reference (`err_...`). The
@@ -119,8 +131,10 @@ Nothing is lost while a case is set aside. It is simply not being worked.
 |---|---|---|
 | Oldest case waiting to be worked | The workers job is paused or failing; or more distinct problems than three workers can clear | Check the workers job's last runs. If it is healthy and the queue keeps growing, add `worker_4`, `worker_5` in `databricks.yml` and deploy. |
 | Time to a verdict (cases an outage held up are shown but not counted: the outage has its own alert) | Slow reruns or a slow warehouse | System health, "Working time of one investigation". If one investigation takes minutes, see `docs/scale.md`, "If the warehouse is too slow". |
-| Cases set aside | See above | |
+| Cases set aside; checks of benchmark questions set aside | See "A case or a check was set aside" | |
 | Longest a case has waited for something outside Arbiter | An outage of more than 12 hours, or one case whose own request always times out | System health names the service. If it answers others, open the case and review it by hand. |
+| Longest a check of a benchmark question has waited | The workers have more cases than they can clear, the checker does not answer, or no checker may run | System health, Checks, says what they wait for. `no_checker`: reruns are on and no checker is switched on or cleared (Admin, Feature switches). The checks go on by themselves within the hour after that is put right. With reruns off, or the day's budget spent, they wait on purpose and this target is not counted. |
+| Longest a fix has waited for its result after its watch ended | The `watch` task fails for one fix | Search its log for the fix. The job stays red and one alert names the fix until it is solved. |
 | Records that do not agree and could not be repaired | See "The records do not agree" | |
 | Share held for a person | Evidence is missing (reruns off, an agent suspended) or the review threshold is high | FRIDAY page for suspensions; Admin, Feature switches for reruns. |
 | Peak responses in one hour | Real volume passed the design rate | Nothing breaks at once. Re-run the load test at the new rate before trusting the targets. |
@@ -194,6 +208,30 @@ short. Every hour the **reconcile** task checks ten rules about the tables
 
 A repair now and then is normal after an outage. The same rule every hour is a bug.
 
+## The activity log does not verify
+
+`verify_audit` shows red and an alert names the first thing it found. It is red
+for three reasons:
+
+1. **A seal no longer fits the log.** Rows were changed, removed or added in a
+   stretch that had been sealed. Treat it as an incident: compare with a
+   backup copy and with the table history (`DESCRIBE HISTORY`), and find out who
+   wrote. Nothing repairs this by itself, on purpose.
+2. **A decision has no matching entry**, or the other way round: the
+   `approvals` table and the log disagree.
+3. **The decisions could not be checked at all**, because the seal identity
+   may not read `approvals`. Run the grants the setup job prints.
+
+`seal` refuses to go on when a head kept in the folder `seal_heads` is no longer
+in the chain of the table. After a restore that is expected: the copy is older
+than the folder. Anything else means that somebody removed seals. Look into it
+first; only then move the head files that are missing from the chain out of the
+folder **by hand**, keep them with the incident, and run `seal` again. No job
+moves them.
+
+Without `seal_heads`, somebody who removes the newest seals together with the
+newest log rows is not noticed. Set it (`docs/setup.md`, step 1).
+
 ## Put a backup back
 
 The nightly job copies every table beside itself (`<table>__copy_<id>`) and
@@ -234,6 +272,8 @@ and the next backup or retention run removes it.
    reason and unpause the rest.
 7. If someone's data was erased after the copy was made, erase it again. The
    incident says how many erasures the log holds since then.
+8. The next `seal` run refuses when the copy is older than the newest head in
+   `seal_heads`. See "The activity log does not verify".
 
 To take a copy before a risky change, run `python -m jobs.run backup`.
 
@@ -280,7 +320,10 @@ learned from the confirmed cases it still holds, and reports how many
 - The retention job deletes raw and redacted turns, findings, reruns and model
   notes older than `privacy.retention_days`, blanks the question text on closed
   cases of that age, trims the attempt log, read alerts, the spend ledger and
-  old agent threads, and removes backup copies that are too old. Kept: verdicts, fixes and their drafts, recalls,
+  old agent threads, and removes backup copies that are too old. What staff
+  typed is blanked after `privacy.staff_notes_days` (365), once its case is
+  closed. What a legal hold covers is left alone, and the job's log entry says
+  so. Kept: verdicts, fixes and their drafts, recalls,
   precedents, the labelled set, the benchmark and the activity log
   (`docs/security.md`).
 - The nightly evaluation fails for two different reasons, and the alert says
@@ -400,4 +443,10 @@ the page's memory and are gone on reload.
 - No screen shows a group smaller than `privacy.min_group_size` (5).
 - Belief verdicts are shown by team and topic only. There is no per-person view
   and none should be added.
-- The retention job deletes turns older than `privacy.retention_days`.
+- The retention job deletes turns older than `privacy.retention_days`, except
+  what a legal hold covers.
+- Erasing one person: Admin, Privacy, asked for by one admin and approved by
+  another. The `erasure` job carries it out at its next run. Which cases a
+  person's questions became is kept by hash after the questions are gone, so
+  this works past retention too. Cases opened before that was recorded cannot
+  be placed; the result says how many there are.

@@ -154,6 +154,7 @@ _ACTIONS = ["work.dead", "work.requeued", "work.retry", "work.lease_expired", "f
             "breaker.opened", "breaker.closed", "reconcile.repaired", "backup.restored"]
 # Targets that already have an incident of their own: they raise its severity instead of opening a second one.
 _TARGET_SET_ASIDE, _TARGET_INTAKE = "Cases set aside after every retry failed", "Minutes since intake last read the sources"
+_TARGET_CHECKS = "Checks of benchmark questions set aside after every retry failed"
 _TARGET_PEAK, _TARGET_OLDEST = "Peak responses in one hour, against the design rate", "Oldest case waiting to be worked"
 
 
@@ -356,12 +357,15 @@ def _set_aside(store, bucket, by_action, alerts) -> None:
     dead = store.select("work", {"state": "dead"}, order="updated_at desc")
     error_of: dict[str, str] = {}                  # case -> the kind of error it was last set aside with
     died: dict[str, dict[str, str]] = {}           # incident -> case -> when it was last set aside
+    named = {a["subject"] for a in by_action.get("work.dead", [])} | {a["subject"] for a in alerts.values() if a["kind"] == "work_dead"} | {w["subject"] for w in dead}
+    checks = {w["subject"] for w in store.select("work", {"kind": ("!=", "advance"), "subject": ("in", sorted(named - {None}))}, columns=["subject"])} if named else set()     # not a case: a check of a benchmark question
     for a in by_action.get("work.dead", []):
         err = str((a["detail"] or {}).get("error") or "unknown")
         error_of[a["subject"]] = err
         b = bucket("set_aside", err)
         died.setdefault(b.id, {})[a["subject"]] = a["time"]
-        b.cases[a["subject"]] = None
+        if a["subject"] not in checks:
+            b.cases[a["subject"]] = None
         b.event(a["time"], "activity", a["actor"], a["action"], _say(a), a["subject"], a["activity_id"], signal=True)
     for w in dead:
         err = str(w["error"] or "unknown")
@@ -377,22 +381,25 @@ def _set_aside(store, bucket, by_action, alerts) -> None:
     for a in alerts.values():
         if a["kind"] == "work_dead":
             b = bucket("set_aside", error_of.get(a["subject"], "unknown"))
-            if a["subject"]:
+            if a["subject"] and a["subject"] not in checks:
                 b.cases[a["subject"]] = None
             _alert_event(b, a)
     for b in bucket.of("set_aside"):
         work = list(b.work.values())
         if b.active:
             b.cases = {w["label"]: None for w in work if w["case_id"]}        # what is set aside now, not what once was
-        n = len(work) if b.active else len(b.cases)
+        n = len(work) if b.active else len(b.cases) or len(died.get(b.id) or {})
         together = n if b.active else _burst(died.get(b.id) or {})
-        b.title = f"{_plural(n, 'case')} set aside after every retry failed ({b.key})"
-        b.cause = (f"Each of these cases failed {'' if b.key == 'lease expired' else 'with the same kind of error, '}"
+        what = "case" if any(w["case_id"] for w in work) or b.cases else "check"
+        others = sum(1 for w in work if not w["case_id"]) if what == "case" else 0
+        also = f" and {_plural(others, 'check')}" if others else ""
+        b.title = f"{_plural(n - others, what)}{also} set aside after every retry failed ({b.key})"
+        b.cause = (f"Each of these {what}s failed {'' if b.key == 'lease expired' else 'with the same kind of error, '}"
                    f"{b.key}, on every attempt, so the queue stopped retrying. " +
                    ("The worker holding the case stopped answering each time: the case may be killing its worker (too slow, too large) or the workers are being stopped."
                     if b.key == "lease expired" else
                     "When many cases fail together the cause is usually outside Arbiter: the warehouse, Genie One or a model endpoint was down or throttling. One case failing alone is more likely a bug in how that case is handled."))
-        b.severity, b.why = ("critical", f"{together} cases were set aside together for the same reason: an outage, not one bad case") if together >= MANY else ("major", "work failed every retry and waits for a person")
+        b.severity, b.why = ("critical", f"{together} {what}s were set aside together for the same reason: an outage, not one bad case") if together >= MANY else ("major", "work failed every retry and waits for a person")
         b.remedies = [_remedy("retry_work", work, b.active, "" if b.active else "nothing is set aside any more")]
 
 
@@ -714,8 +721,8 @@ def _targets(store, cfg, bucket, alerts) -> None:
         if a["kind"] == "service_target":
             m = re.match(r"Service target missed: (.+?) is ", a["message"] or "")
             past.setdefault(m.group(1) if m else "unknown", []).append(a)
-    # Two targets describe incidents that already exist. Their alerts join that incident instead of opening another.
-    for name, kind in ((_TARGET_SET_ASIDE, "set_aside"), (_TARGET_INTAKE, "intake")):
+    # Three targets describe incidents that already exist. Their alerts join that incident instead of opening another.
+    for name, kind in ((_TARGET_SET_ASIDE, "set_aside"), (_TARGET_CHECKS, "set_aside"), (_TARGET_INTAKE, "intake")):
         own = [b for b in bucket.of(kind) if b.active] or bucket.of(kind)
         if own:
             for a in past.pop(name, []):
@@ -733,7 +740,7 @@ def _targets(store, cfg, bucket, alerts) -> None:
                  "Time to a verdict, 95th percentile": "The usual cause: slow reruns or a slow warehouse.",
                  "Share of investigations held for a person": "The usual cause: evidence is missing (reruns are off, or an agent is suspended) or the review threshold is high.",
                  _TARGET_PEAK: "Real volume passed the rate this deployment is sized for. Nothing breaks at once.",
-                 _TARGET_SET_ASIDE: "Cases failed every retry and wait for a person.", _TARGET_INTAKE: "Intake has not read the sources recently."}.get(name, "")
+                 _TARGET_SET_ASIDE: "Cases failed every retry and wait for a person.", _TARGET_CHECKS: "What changed under these benchmark questions was not checked.", _TARGET_INTAKE: "Intake has not read the sources recently."}.get(name, "")
         b.cause = reading + usual
         b.severity, b.why = ("minor", "above the design rate; nothing breaks at once") if name == _TARGET_PEAK else ("major", "a service target in the configuration is missed")
         if name == _TARGET_OLDEST:

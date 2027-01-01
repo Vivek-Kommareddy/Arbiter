@@ -9,7 +9,8 @@ unverified assumption points to its entry in [untested.md](untested.md).
    reads the **current** HIPAA feature list for the workspace's cloud and
    region, and sets `cleared: true` only for the features on it. The shipped
    file clears nothing.
-2. Agree the retention period (`privacy.retention_days` in `config/arbiter.yaml`).
+2. Agree the retention period (`privacy.retention_days` in `config/arbiter.yaml`),
+   and how long the reasons staff type are kept (`privacy.staff_notes_days`).
 3. Inspect the grants on the trace table and the annotations table and tick
    the two checks. The annotations table's access rules are not documented, so
    this must be looked at, not assumed.
@@ -28,7 +29,8 @@ Create these service principals. None of them is an admin.
 | `arbiter-intake` | read the source tables; write Arbiter's two schemas | call Genie One |
 | `arbiter-verifier` | read certified sources | write anywhere; use connectors |
 | `arbiter-app` (the app's own) | read the analytics schema; append to the activity log | read the restricted schema |
-| `arbiter-seal` (nothing uses it yet) | read the activity log; add seals | write the log |
+| `arbiter-seal` | read the activity log and the approvals; add seals and alerts; write the folder `seal_heads` | write the log or the approvals; read questions |
+| `arbiter-erasure` | remove one person's records, once two admins agreed | send anything; call Genie One |
 | `arbiter-test-full` | read what a normal analyst reads | write anywhere |
 | `arbiter-test-no-<asset>` | as above, minus one asset | write anywhere |
 
@@ -37,11 +39,50 @@ go in a secret scope and reach the jobs as `ARBITER_SP_<NAME>_CLIENT_ID` and
 `ARBITER_SP_<NAME>_CLIENT_SECRET`. Create a secret scope `arbiter` with a key
 `hash_salt` holding a long random value; people are hashed with it.
 
+**Sealing the log.** `arbiter-seal` vouches for the activity log, so nothing
+else may share what it uses:
+
+- a secret scope of its own, `arbiter-seal`, holding `ARBITER_SEAL_KEY` (a long
+  random value) and nothing else, readable by this principal only;
+- a folder that only this principal may write, for example a Unity Catalog
+  volume, given as `seal_heads`. The newest seal is also kept there, so removing
+  the last seals from the table shows.
+
+```bash
+databricks secrets create-scope arbiter-seal
+databricks secrets put-secret arbiter-seal ARBITER_SEAL_KEY
+databricks secrets put-acl arbiter-seal <seal application id> READ
+```
+
+**Two admins.** Turning on outbound or auto mode, unlocking a fix type, lowering
+a threshold, clearing a compliance check, releasing the stop switch and erasing
+a person take one admin who asks and another who approves. Name at least two
+under `roles.admins`. A team of one sets `duties.two_person: false` in the
+configuration file: each use is logged and shown as an incident.
+
 ## 2. Configure
 
 Edit `config/arbiter.yaml`: catalog, schema names, identities, and the people
 or groups under `roles` (admins, approvers, reviewers, governance). Leave the
-source locations empty if you prefer to attach them in the app. Then:
+source locations empty if you prefer to attach them in the app.
+
+To let Arbiter compute certified figures by itself, name what it may read.
+Nothing is read that is not listed here:
+
+```yaml
+endpoints:
+  verifier_metric_views:             # metric: its view, measure and time dimension
+    net_revenue: {view: <catalog.schema.view>, measure: net_revenue, time: order_date, dates: true}
+verify:
+  certified_sources:                 # tables that hold one certified row per fact
+    <catalog.schema.table>: {time: booked_on, dates: true, keys: [order_id]}
+```
+
+`time` is the column a period is cut on, `dates` says that it holds dates and
+not moments, and `keys` is what makes a row unique: without it a join that
+doubles rows cannot be told from one that does not. (untested.md: U44)
+
+Then:
 
 ```bash
 python -m dashboards.build      # regenerates the dashboard for your catalog
@@ -81,7 +122,9 @@ GRANT USE CATALOG, CREATE SCHEMA ON CATALOG <catalog> TO `<intake application id
 ```bash
 databricks bundle validate -t azure_dev \
   --var catalog=<catalog> --var warehouse_id=<id> --var notify=<address for failure mail> \
-  --var intake_sp=<application id> --var verifier_sp=<application id>
+  --var intake_sp=<application id> --var verifier_sp=<application id> \
+  --var seal_sp=<application id> --var erasure_sp=<application id> \
+  --var seal_heads=/Volumes/<catalog>/<schema>/<volume>/heads
 databricks bundle deploy -t azure_dev --var ...   # same variables
 databricks bundle run arbiter_setup -t azure_dev  # creates the tables, prints the grants, runs the gate
 databricks bundle run arbiter -t azure_dev        # starts the app
@@ -94,9 +137,9 @@ are wired.
 The app runs as its own service principal, which Databricks creates with the
 app. Read its application id from the app's page, then deploy again with
 `--var app_sp=<that id>` and run setup again: the grants it prints now name the
-right principal. `--var seal_sp=<application id>` does the same for the identity that
-seals the activity log; nothing runs as it yet. Run them as a catalog owner. They give the app the analytics
-schema and the typed evidence tables, and **not** the raw `turns` table.
+right principals, the seal and erasure identities included. Run them as a
+catalog owner. They give the app the analytics schema and the typed evidence
+tables, and **not** the raw `turns` table.
 (untested.md: U33, U37)
 
 Source tables, roles and the model endpoint can be given here as variables.
@@ -141,14 +184,17 @@ raise it before the first run; at 500 responses an hour each day is about
 
 ## 6. Start
 
-Unpause the intake job. Stages 1 and 2 now run: cases, verdicts and drafts
-appear, and nothing is rerun or sent.
+Unpause intake, workers, hourly and nightly. Stages 1 and 2 now run: cases,
+verdicts and drafts appear, and nothing is rerun or sent. Unpause seal and
+verify_audit on the same day: what was written before the first seal cannot be
+vouched for. Unpause erasure before anyone is promised that their records can
+be removed.
 
 ## 7. Later, one switch at a time (Admin, Feature switches)
 
 | Switch | Needs first |
 |---|---|
-| `genie_code_task` | The manual step in [genie-code-task.md](genie-code-task.md) |
+| `genie_code_task` | The manual step in [genie-code-task.md](genie-code-task.md). A checker job made for an earlier version must be made again: it takes the parameters `question`, `as_of` and `probe` |
 | `genie_one_mcp`, then `reruns` | Test identities; the two-identity test (U4); a small spend cap |
 | `ontology_mcp`, then `outbound` | The ontology draft tool confirmed (U6); webhook addresses for tickets and notices |
 | `auto_mode` | Outbound on, a rehearsed rollback per fix type, and a decision by the admin |

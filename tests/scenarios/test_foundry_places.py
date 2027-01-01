@@ -76,28 +76,33 @@ def test_only_an_answer_seen_to_be_right_proves_a_fix(after, status, passes, mak
     text = {"right": "It was 100.", "wrong": "It was 250.", "no figure": "That depends on what you mean."}[after]
     monkeypatch.setattr(p, "verify", lambda *a: Verified(100.0))
     answer = lambda said: Answer(said, util.extract_number(said))  # noqa: E731
-    monkeypatch.setattr(p, "ask", lambda q, identity, candidate=None: answer(text if candidate else "It was 250."))
+    monkeypatch.setattr(p, "ask", lambda q, identity, candidate=None: answer("It was 7." if q == "beside" else text if candidate else "It was 250."))
     w.store.delete("benchmark", {"state": "active"})
+    w.store.insert("benchmark", {"benchmark_id": "b1", "question": "beside", "pattern_key": "beside", "verified_value": 7.0, "assets": [], "state": "active", "created_at": util.iso()})
     case = w.store.get("cases", fix["case_id"])
     proof = fixes._prove(Ctx(w.store, cfg, p, case), fix, w.verdict(case["case_id"]))
     assert proof["status"] == status and proof["failing"]["after_pass"] == passes * proof["failing"]["total"] and proof["failing"]["before_pass"] == 0
 
 
-@pytest.mark.parametrize("later, helped", [([0.9], None), ([0.9, 0.9], None), ([0.1, 0.1], None), ([0.9, 0.9, 0.9], True), ([0.1, 0.1, 0.1], False)])
-def test_a_fix_is_judged_on_three_answers_or_not_at_all(later, helped, make_world):
+@pytest.mark.parametrize("people, liked, helped", [(1, 1, None), (2, 2, None), (2, 0, None), (3, 3, None), (40, 36, True), (40, 4, False)])
+def test_a_fix_is_judged_on_enough_people_or_not_at_all(people, liked, helped, make_world):
+    """Half of the answers failed before. The questions the fix does not touch fail as often after it as before."""
     w = make_world(outbound=True, investigate=True)
     fix = next(f for f in w.store.select("fixes") if f["type"] in approvals.PROVABLE)
     case = w.store.get("cases", fix["case_id"])
     like, score = w.store.select("turns_redacted", {"pattern_key": case["pattern_key"]}, limit=1)[0], w.store.select("scores", limit=1)[0]
-    # nothing but the invented answers after the hand-off, and one before it
+    # nothing but the invented answers, before the hand-off and after it, each by another person
+    w.store.delete("turns_redacted", {"time": (">", days(-10))})
     w.store.update("turns_redacted", {"pattern_key": case["pattern_key"]}, {"pattern_key": "elsewhere"})
     w.store.delete("findings", {"case_id": case["case_id"], "claim": "failure_region"})
-    for k, (when, s) in enumerate([(-9, 0.5), *((-3 + i / 10, s) for i, s in enumerate(later))]):
-        w.store.insert("turns_redacted", {**like, "turn_id": f"seen-{k}", "pattern_key": case["pattern_key"], "time": days(when)})
-        w.store.insert("scores", {**score, "turn_id": f"seen-{k}", "satisfaction": s})
+    own, other = case["pattern_key"], "untouched"
+    answers = [(own, -9, i < 20) for i in range(40)] + [(own, -3, i < liked) for i in range(people)] + [(other, at, i < 20) for at in (-9, -3) for i in range(40)]
+    for k, (key, when, good) in enumerate(answers):
+        w.store.insert("turns_redacted", {**like, "turn_id": f"seen-{k}", "pattern_key": key, "time": days(when), "person_hash": f"p{k}", "conversation_id": f"s{k}"})
+        w.store.insert("scores", {**score, "turn_id": f"seen-{k}", "basis": ["thumb_up" if good else "thumb_down"]})
     w.store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "watching", "handed_off_at": days(-5), "watch_until": days(-1), "mode": "manual"})
     out = next(x for x in fixes.watch(w.store, w.cfg, w.platform) if x["fix_id"] == fix["fix_id"])
-    assert (out["helped"], out["turns_before"], out["turns_after"]) == (helped, 1, len(later))
+    assert (out["helped"], out["turns_before"], out["turns_after"]) == (helped, 40, people)
     assert (w.store.get("cases", case["case_id"])["state"] == "investigate") == (helped is False), "only a fix that was seen not to help opens the case again"
 
 

@@ -53,6 +53,41 @@ def held(store, person_hash: str | None = None) -> str | None:
     return "a legal hold covers this person's records" if person_hash in people else None
 
 
+def on_hold(store) -> dict | None:
+    """What the nightly retention must leave alone: None (nothing), {"all": True}, or the turns and cases of the people a hold names."""
+    if held(store) is None:
+        return None
+    if held(store, "") is not None:         # nobody is called that: a hold that covers them covers everyone
+        return {"all": True, "turns": [], "cases": []}
+    people = sorted((setting(store, HOLD) or {}).get("people") or {})
+    links = store.select("staff_notes", {"author": ("in", people), "note_id": ("like", privacy.ASKER + "%")}, columns=["subject", "digest"])
+    turns = {x["digest"] for x in links} | {t["turn_id"] for table in ("turns", "turns_redacted") for t in store.select(table, {"person_hash": ("in", people)}, columns=["turn_id"])}
+    cases = {x["subject"] for x in links} | {c["case_id"] for c in store.select("cases", columns=["case_id", "turn_id", "turn_ids"]) if turns & {c["turn_id"], *(c["turn_ids"] or [])}}
+    return {"all": False, "turns": sorted(turns), "cases": sorted(cases)}
+
+
+def expire_notes(store, cfg, held_back: dict | None) -> int:
+    """Take the words out of old notes. What staff typed is the reason behind a decision, so it outlives the question by a
+    time of its own (`privacy.staff_notes_days`), counted from the note, and never goes while its case is open. The row
+    stays, because the log, the approvals and the verdicts name it. Rows that say who asked are no notes: only an erasure
+    removes those, or the person could not be found again. What still stands keeps its words: a hold, and a ruling that
+    decides later cases."""
+    days = max(float(cfg.get("privacy.staff_notes_days", 365) or 365), float(cfg.get("privacy.retention_days", 90) or 90))
+    old = [n for n in store.select("staff_notes", {"created_at": ("<", util.ago(days=days)), "erased": False}, columns=["note_id", "subject"]) if not n["note_id"].startswith(privacy.ASKER)]
+    if not old:
+        return 0
+    about = {f["fix_id"]: f["case_id"] for f in store.select("fixes", {"fix_id": ("in", sorted({n["subject"] for n in old if n["subject"]}))}, columns=["fix_id", "case_id"])}
+    ids = sorted({about.get(n["subject"], n["subject"]) for n in old if n["subject"]})
+    keep = {c["case_id"] for c in store.select("cases", {"case_id": ("in", ids)}, columns=["case_id", "state"]) if c["state"] not in ("learn", "close")} | set((held_back or {}).get("cases") or [])
+    if setting(store, HOLD) not in (None, {}):
+        keep.add(HOLD)
+    standing = {p["decision"] for p in store.select("precedents", {"state": ("in", ["active", "proposed"])}, columns=["decision"])}
+    go = [n["note_id"] for n in old if about.get(n["subject"], n["subject"]) not in keep and n["note_id"] not in standing]
+    if go:
+        store.update("staff_notes", {"note_id": ("in", go)}, {"text": None, "digest": None, "erased": True})
+    return len(go)
+
+
 def hold(store, cfg, by: str, on: bool, reason: str, person_hash: str | None = None) -> dict:
     """Place or lift a hold, for one person or for everyone. Anyone who may place one
     places it at once; the route lets only governance lift one, so that the admins who erase cannot."""

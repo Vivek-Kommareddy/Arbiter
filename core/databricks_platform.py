@@ -246,7 +246,7 @@ class DatabricksPlatform(Platform):
         except ValueError as e:
             raise NotConfigured("the workspace login is not set up", "no_access") from e
         except Exception as e:
-            raise _down(dependency, f"sign-in {type(e).__name__}") from e
+            raise _down(dependency, f"sign-in {type(e).__name__}", maybe_applied=False) from e
         data = json.dumps(body).encode() if body is not None else None
         raw = self._send(sdk.host.rstrip("/") + path, data, headers, method, timeout, dependency=dependency, budget=budget, resend=resend).text
         if not raw.strip():
@@ -282,9 +282,9 @@ class DatabricksPlatform(Platform):
         if they persist, raised as `Unavailable`: that is never recorded as an answer or as evidence.
 
         `budget` caps the seconds all tries may take together. `resend=False` is for a request that must not happen
-        twice: it is sent again only when the first one certainly did nothing, and otherwise the exception says
-        `maybe_applied`."""
-        tries = int(tries or self.cfg.get("endpoints.retries", 4))
+        twice: it is sent once, and the exception always says `maybe_applied`. That is False only when the target
+        certainly did nothing: nobody was there to take it, or it said that it would not."""
+        tries = int(tries or self.cfg.get("endpoints.retries", 4)) if resend else 1
         timeout = float(timeout or self.cfg.get("endpoints.timeout_seconds", 120))
         wait, until = float(self.cfg.get("endpoints.retry_seconds", 1.0)), time.monotonic() + (budget if budget is not None else tries * (timeout + 60))
         opener = urllib.request.build_opener(_NoRedirect)
@@ -300,7 +300,9 @@ class DatabricksPlatform(Platform):
                 if 300 <= code < 400 and not resend:
                     raise _down(dependency, f"HTTP {code}", maybe_applied=True) from None         # many a server redirects once it has done the work
                 if code < 500 and code not in RETRY_STATUS:
-                    raise NotConfigured(f"{dependency}: HTTP {code}", "no_access" if code in (401, 403) else "not_configured") from None
+                    exc = NotConfigured(f"{dependency}: HTTP {code}", "no_access" if code in (401, 403) else "not_configured")
+                    exc.maybe_applied = code == 409         # "I have that already"
+                    raise exc from None
                 last, unclear = f"HTTP {code}", code not in (425, 429)
             except (http.client.HTTPException, urllib.error.URLError, UnicodeDecodeError, OSError) as e:     # a timeout, a refused or a dropped connection, a reply cut short
                 reason = getattr(e, "reason", None)
@@ -311,10 +313,10 @@ class DatabricksPlatform(Platform):
                 wait = min(60.0, after)
             pause = wait * (1 + random.random() * 0.25)         # workers that were refused together do not all come back together
             if attempt == tries or time.monotonic() + pause >= until:
-                raise _down(dependency, last, retry_after=after)
+                raise _down(dependency, last, retry_after=after, maybe_applied=unclear)
             time.sleep(pause)
             wait = min(60.0, max(wait, 0.05) * 2)
-        raise _down(dependency, "no attempt made")
+        raise _down(dependency, "no attempt made", maybe_applied=False)
 
     @staticmethod
     def _body(resp, until: float) -> str:
@@ -658,7 +660,7 @@ class DatabricksPlatform(Platform):
         views = {m.source for m in certified.metrics(self.cfg).values()}
         source = s.metric.source if s.metric else next((d["source"] for d in named if len(named) == 1 or d["is_default"]), None)
         shape = self._view(source) if source in views else None
-        route = certified.route(s, certified.dates(self.cfg, s.window, at), named, shape)
+        route = certified.route(s, certified.dates(self.cfg, s.window, at), named, shape, certified.sources(self.cfg))
         if route is None or not (route.source or route.measure or route.agent):
             self._gap("route", "not_configured")
             return None
@@ -1047,18 +1049,23 @@ class DatabricksPlatform(Platform):
 
     # -- outbound connectors, only after approval ----------------------------------------
     def send(self, fix, case) -> dict:
-        """Sent once. When the reply was lost the exception says `maybe_applied`: a person looks before it is sent again."""
+        """Sent once. Whatever goes wrong, the exception says whether the target may have it (`maybe_applied`): then a person
+        looks before it is sent again. Only a request that never left, or that was refused, may be sent again by itself."""
+        try:
+            return self._deliver(fix, case)
+        except Exception as e:
+            if getattr(e, "maybe_applied", None) is None:
+                e.maybe_applied = not isinstance(e, (NotConfigured, ImportError))
+            raise
+
+    def _deliver(self, fix, case) -> dict:
         ftype = fix["type"]
         if ftype == "ontology_page":
             if not self.cfg.flag("ontology_mcp"):
                 raise NotConfigured("the ontology MCP flag is off")
             # The ontology tool only saves drafts. A person still publishes the page.
-            try:
-                out = self._mcp(self.cfg.get("endpoints.ontology_mcp_path"), self.cfg.get("endpoints.ontology_draft_tool"), {"title": fix["title"], "content": fix["draft"]},
-                                dependency="ontology", resend=False)
-            except Malformed as e:      # it answered, so it was asked: the draft may be there
-                e.maybe_applied = True
-                raise
+            out = self._mcp(self.cfg.get("endpoints.ontology_mcp_path"), self.cfg.get("endpoints.ontology_draft_tool"), {"title": fix["title"], "content": fix["draft"]},
+                            dependency="ontology", resend=False)
             if out.get("isError") is True:
                 if not self._own_error(self._text(out)):
                     raise _down("ontology", "the tool reported an error", maybe_applied=True)         # it may have timed out after it saved
@@ -1075,7 +1082,7 @@ class DatabricksPlatform(Platform):
             raise NotConfigured(f"the connector address in {env} is not https")
         body = {"kind": ftype, "title": fix["title"], "target": fix["target"], "body": fix["draft"], "case": case["case_id"], "fix": fix["fix_id"]}
         # The fix id travels as an idempotency key: a receiver that honours it files one ticket however often it is sent.
-        reply = self._send(url, json.dumps(body).encode(), {"Content-Type": "application/json", "Idempotency-Key": fix["fix_id"]}, "POST", 30, tries=2,
+        reply = self._send(url, json.dumps(body).encode(), {"Content-Type": "application/json", "Idempotency-Key": fix["fix_id"]}, "POST", 30,
                            dependency="connector", resend=False)
         return {"ref": f"{ftype}:{reply.location or reply.status}", "undo": {}}
 

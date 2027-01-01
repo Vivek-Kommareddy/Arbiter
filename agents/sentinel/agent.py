@@ -114,7 +114,7 @@ def owe(store, changes: list[dict]) -> dict[str, int]:
             subject = f"{subject}#{mark}"
         elif state is not None:
             store.update("work", {"work_id": f"{KIND}:{subject}", "state": state}, {"state": waiting, "priority": priority, "attempts": 0, "not_before": None, "error": None,
-                                                                                    "lease_owner": None, "lease_until": None, "updated_at": util.iso()})
+                                                                                    "lease_owner": None, "lease_until": None, "waiting_on": None, "created_at": util.iso(), "updated_at": util.iso()})
             continue
         new.append({"work_id": f"{KIND}:{subject}", "kind": KIND, "subject": subject, "state": waiting, "priority": priority, "attempts": 0, "created_at": util.iso(), "updated_at": util.iso()})
     if new:
@@ -128,8 +128,8 @@ def queue_state() -> str:
 
 def backlog(store) -> dict:
     """Checks still owed, and how long the oldest has waited. For System health."""
-    rows = store.select("work", {"kind": KIND, "state": ("in", [OWED, HELD, "queued", "leased"])}, columns=["updated_at"], order="updated_at asc")
-    return {"owed": len(rows), "oldest_hours": round((util.now() - util.parse_ts(rows[0]["updated_at"])).total_seconds() / 3600, 1) if rows else 0.0}
+    rows = store.select("work", {"kind": KIND, "state": ("in", [OWED, HELD, "queued", "leased"])}, columns=["created_at"], order="created_at asc")      # when it became owed: trying and waiting change `updated_at`
+    return {"owed": len(rows), "oldest_hours": round((util.now() - util.parse_ts(rows[0]["created_at"])).total_seconds() / 3600, 1) if rows else 0.0}
 
 
 def run_check(store, cfg, platform, item: dict) -> str:

@@ -81,7 +81,9 @@ def test_demand_map_hides_small_groups(stage3):
 def test_sentinel_reruns_the_benchmark_when_something_changes(make_world):
     w = make_world(reruns=True, investigate=True)
     out = sentinel.run(w.store, w.base, w.platform)
-    assert out["changes"] == 3 and out["checked"] > 0
+    assert out["changes"] == 3 and out["pending"] > 0          # written down here, run by the queue's workers
+    pipeline.run(w.store, w.base, w.platform)
+    assert w.store.count("activity_log", {"action": "sentinel.check"}) == out["pending"]
     assert w.store.select("activity_log", {"action": "sentinel.change"})
     assert sentinel.run(w.store, w.base, w.platform)["changes"] == 0        # watermark: nothing new
     off = make_world(investigate=True)

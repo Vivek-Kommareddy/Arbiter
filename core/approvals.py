@@ -25,7 +25,7 @@ import time
 from datetime import timedelta
 
 from board.schema import DECISIONS
-from core import controls, duties, privacy, truth, util
+from core import controls, duties, intents, privacy, truth, util
 from core.config import effective
 from core.store import WriteConflict
 from core.log import activity, change_setting, digest_of, setting
@@ -152,11 +152,14 @@ def submit(store, cfg, platform, fix_id: str) -> dict:
     # A text that changed under Arbiter's hands is read by a person: the policy never passes it a second time.
     changed = (fix["state"] == "awaiting_approval" and fix["digest"] and fix["digest"] != digest(fix)) or store.count("activity_log", {"action": "fix.not_sent", "subject": fix_id})
     mode = "auto" if checks[0]["ok"] and not changed else "manual"
-    store.update("fixes", {"fix_id": fix_id, "state": fix["state"]}, {**clean, "state": "awaiting_approval", "mode": mode, "auto_checks": checks, "digest": digest(fix)})
+    if clean:           # on its own: a step that is written down must not hold what was just taken out, nor any other text
+        store.update("fixes", {"fix_id": fix_id, "state": fix["state"]}, clean)
+    step = intents.run(store, "fix.submit", fix["case_id"], None, [
+        {"do": "move", "table": "fixes", "where": {"fix_id": fix_id, "state": fix["state"]}, "values": {"state": "awaiting_approval", "mode": mode, "auto_checks": checks, "digest": digest(fix)}},
+        intents.log("desk", "fix.submitted", fix_id, {"type": fix["type"], "mode": mode, "digest": digest(fix)})])
     fix = store.get("fixes", fix_id)
-    if fix["state"] != "awaiting_approval":
+    if step.void or fix["state"] != "awaiting_approval":
         return fix
-    activity(store, "desk", "fix.submitted", fix_id, {"type": fix["type"], "mode": mode, "digest": fix["digest"]})
     if mode == "auto" and all(c["ok"] for c in checks):
         _settle(store, fix, "approved", "auto", "policy", "Passed by admin policy: " + "; ".join(c["detail"] for c in checks[1:4]),
                 {"thresholds": {"min_confidence": policy.get("min_confidence")}, "checks": checks})
@@ -174,6 +177,8 @@ def decide(store, cfg, platform, fix_id: str, approver: str, decision: str, reas
     fix = store.get("fixes", fix_id)
     if fix is None:
         raise ApprovalError("no such fix")
+    if intents.replay(store, fix["case_id"]):       # putting it on the desk was cut short after the draft was there: that is finished before it moves on
+        fix = store.get("fixes", fix_id)
     if fix["state"] != "awaiting_approval":
         raise AlreadyDecided(f"this draft is not waiting for approval (state: {fix['state']})" + (f": decided by {fix['approver']}" if fix["approver"] else ""))
     if decision not in DECISIONS:

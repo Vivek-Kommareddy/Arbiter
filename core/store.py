@@ -83,6 +83,11 @@ def _meets(cond, value) -> bool:
     return {"=": value == want, "!=": value != want, "<": value < want, "<=": value <= want, ">": value > want, ">=": value >= want}[op]
 
 
+def _settled(where: dict | None) -> dict | None:
+    """A condition whose lists can be read more than once: something that can be read only once would be empty the second time."""
+    return {c: ("in", list(cond[1])) if isinstance(cond, tuple) and cond[0] == "in" else cond for c, cond in where.items()} if where else where
+
+
 def check_location(location: str) -> str:
     """A source location must be a plain one-, two- or three-part table name."""
     if not location or not _LOCATION.fullmatch(location):
@@ -337,17 +342,86 @@ class Store:
         if TABLES[table]["columns"].get(column) not in ("int", "float"):
             raise StoreError(f"{table}.{column} is not a number")
         self._read(table)
+        where = _settled(where)
+        if long := self._long(where):
+            return sum(self.total(table, column, w) for w in self._pieces(where, long))
         params: list = []
         rows = self._ask(f"SELECT SUM({column}) AS n FROM {self._table(table)}" + self._where(table, where, params), params)
         return float(rows[0]["n"] or 0)
 
+    def group(self, table: str, by: list[str], figures: dict[str, tuple[str, str]] | None = None, where: dict | None = None) -> list[dict]:
+        """Figures counted by the database, one row for each different combination of `by`: a screen that needs forty totals
+        must not read a hundred thousand rows for them. Every row has `n`, how many there are; `figures` adds more:
+        {"first": ("min", "time"), "people": ("distinct", "person_hash")}. A `day` in `by` is the day of the table's time column."""
+        self._read(table)
+        where = _settled(where)
+        if long := self._long(where):
+            return self._group_pieces(table, by, figures or {}, self._pieces(where, long))
+        cols, params = TABLES[table]["columns"], []
+        when = day_column(table)
+        expr = {b: f"SUBSTR({self._text(when)}, 1, 10)" if b == "day" and when else b for b in by}
+        fns = {"min": "MIN({})", "max": "MAX({})", "sum": "SUM({})", "distinct": "COUNT(DISTINCT {})"}
+        for b in by:
+            if b not in cols and expr[b] == b:
+                raise StoreError(f"{table} has no column {b}")
+        for fn, c in (figures or {}).values():
+            if c not in cols or fn not in fns:
+                raise StoreError(f"cannot take the {fn} of {table}.{c}")
+        said = [f"{e} AS {b}" for b, e in expr.items()] + ["COUNT(*) AS n"] + [f"{fns[fn].format(c)} AS {k}" for k, (fn, c) in (figures or {}).items()]
+        sql = f"SELECT {', '.join(said)} FROM {self._table(table)}" + self._where(table, where, params) + (" GROUP BY " + ", ".join(expr.values()) if by else "")
+        kind = {**{b: cols.get(b, "str") for b in by}, "n": "int", **{k: "int" if fn == "distinct" else cols[c] for k, (fn, c) in (figures or {}).items()}}
+        return [{k: self._dec(t, r.get(k)) for k, t in kind.items()} for r in self._ask(sql, params)]
+
+    def _group_pieces(self, table: str, by: list[str], figures: dict, pieces: list[dict]) -> list[dict]:
+        """`group` for a list too long for one statement: one for each piece, added up here. How many are different cannot be
+        added up, so for that the values themselves are read."""
+        plain, out = {k: f for k, f in figures.items() if f[0] != "distinct"}, {}
+        join = {"sum": lambda a, b: a + b, "min": min, "max": max}
+        for r in (r for w in pieces for r in self.group(table, by, plain, w)):
+            have = out.setdefault(tuple(r[b] for b in by), {**r, "n": 0, **dict.fromkeys(plain)})
+            have["n"] += r["n"]
+            for k, (fn, _) in plain.items():
+                have[k] = r[k] if have[k] is None else have[k] if r[k] is None else join[fn](have[k], r[k])
+        for k, (_, column) in ((k, f) for k, f in figures.items() if k not in plain):
+            seen: dict[tuple, set] = {key: set() for key in out}
+            for r in (r for w in pieces for r in self.group(table, list(dict.fromkeys([*by, column])), None, w)):
+                seen[tuple(r[b] for b in by)] |= {r[column]} - {None}
+            for key, values in seen.items():
+                out[key][k] = len(values)
+        return list(out.values())
+
+    def turn_figures(self, since: str) -> list[dict]:
+        """What the overview says about the questions since a moment, per day and subject: how many, how satisfied, thumbs,
+        how many answers could be trusted (0.7 and up), how many of weight were liked, how many nothing answered."""
+        for t in ("turns_redacted", "scores", "signals"):
+            self._read(t)
+        params: list = [self._enc("ts", since)]
+        day, one = f"SUBSTR({self._text('t.time')}, 1, 10)", "SUM(CASE WHEN {} THEN 1 ELSE 0 END)".format
+        unanswered = "t.status IS NULL OR t.status <> 'ok' OR t.cited_assets IS NULL OR t.cited_assets = '[]'"
+        said = {"day": day, "domain": "t.domain", "n": "COUNT(*)", "satisfaction": "SUM(s.satisfaction)", "scored": "COUNT(s.satisfaction)", "trusted": one("s.satisfaction >= 0.7"), "up": one("g.thumb = 'up'"),
+                "down": one("g.thumb = 'down'"), "valued": one("g.thumb = 'up' AND g.impact_tier >= 2"), "unanswered": one(unanswered)}
+        sql = (f"SELECT {', '.join(f'{e} AS {k}' for k, e in said.items())} FROM {self._table('turns_redacted')} t LEFT JOIN {self._table('scores')} s ON s.turn_id = t.turn_id "
+               f"LEFT JOIN {self._table('signals')} g ON g.turn_id = t.turn_id WHERE t.time >= {self._ph(0)} GROUP BY {day}, t.domain")
+        return [{**r, "satisfaction": float(r["satisfaction"] or 0)} for r in self._ask(sql, params)]
+
+    def _text(self, column: str) -> str:
+        """A time as the text it is shown as, so that a day can be cut from it."""
+        return column
+
+    def _long(self, where: dict | None) -> str | None:
+        """The column whose IN list is longer than one statement may carry."""
+        return next((c for c, cond in (where or {}).items() if isinstance(cond, tuple) and cond[0] == "in" and len(cond[1]) > self.max_in), None)
+
+    def _pieces(self, where: dict, col: str) -> list[dict]:
+        values = list(dict.fromkeys(where[col][1]))
+        return [dict(where, **{col: ("in", values[i:i + self.max_in])}) for i in range(0, len(values), self.max_in)]
+
     def select(self, table: str, where: dict | None = None, order: str | None = None,
                limit: int | None = None, columns: list[str] | None = None, offset: int | None = None) -> list[dict]:
         self._read(table)
-        cols = TABLES[table]["columns"]
+        cols, where = TABLES[table]["columns"], _settled(where)
         names = columns or list(cols)
-        long = next((c for c, cond in (where or {}).items() if isinstance(cond, tuple) and cond[0] == "in" and len(list(cond[1])) > self.max_in), None)
-        if long:
+        if long := self._long(where):
             return self._select_split(table, where, long, order, limit, names, offset)
         params: list = []
         sql = f"SELECT {', '.join(names)} FROM {self._table(table)}" + self._where(table, where, params)
@@ -459,6 +533,9 @@ class Store:
 
     def count(self, table: str, where: dict | None = None) -> int:
         self._read(table)
+        where = _settled(where)
+        if long := self._long(where):
+            return sum(self.count(table, w) for w in self._pieces(where, long))
         params: list = []
         rows = self._ask(f"SELECT COUNT(*) AS n FROM {self._table(table)}" + self._where(table, where, params), params)
         return int(rows[0]["n"])
@@ -471,6 +548,10 @@ class Store:
         self._touched(table)
         if TABLES[table].get("append_only"):
             raise StoreError(f"{table} is append-only")
+        where = _settled(where)
+        if long := self._long(where):
+            parts = [self.update(table, w, values) for w in self._pieces(where, long)]
+            return None if None in parts else sum(parts)
         cols = TABLES[table]["columns"]
         params: list = []
         sets = []
@@ -498,6 +579,9 @@ class Store:
         or one is made. It settles the answer when the reply to the write is lost on the way."""
         if TABLES[table].get("append_only"):
             raise StoreError(f"{table} is append-only")
+        where = _settled(where)
+        if self._long(where):
+            raise StoreError("a claim is one statement: its list may not be split")
         token = values.get(token_column) or util.new_id("tok")
         values = {**values, token_column: token}
         if not any(c in values and not _meets(cond, values[c]) for c, cond in where.items()):
@@ -607,11 +691,10 @@ class Store:
             raise StoreError(f"{table} is append-only")
         if not where:
             raise StoreError("refusing to delete without a condition")
-        long = next((c for c, cond in where.items() if isinstance(cond, tuple) and cond[0] == "in" and len(list(cond[1])) > self.max_in), None)
-        if long:
-            values = list(dict.fromkeys(where[long][1]))
-            for i in range(0, len(values), self.max_in):
-                self.delete(table, dict(where, **{long: ("in", values[i:i + self.max_in])}))
+        where = _settled(where)
+        if long := self._long(where):
+            for w in self._pieces(where, long):
+                self.delete(table, w)
             return
         params: list = []
         sql = f"DELETE FROM {self._table(table)}" + self._where(table, where, params)
@@ -640,6 +723,11 @@ class Store:
     def count_source(self, location: str) -> int:
         check_location(location)
         return int(self._ask(f"SELECT COUNT(*) AS n FROM {location}", [])[0]["n"])
+
+
+def day_column(table: str) -> str | None:
+    """The column that says when a row of this table happened."""
+    return next((c for c in ("time", "opened_at", "created_at", "at") if c in TABLES[table]["columns"]), None)
 
 
 class SqliteStore(Store):
@@ -800,6 +888,9 @@ class DatabricksStore(Store):
 
     def _ph(self, i: int) -> str:
         return f":p{i}"
+
+    def _text(self, column: str) -> str:
+        return f"CAST(CONVERT_TIMEZONE('UTC', {column}) AS STRING)"         # whatever time zone the session is in
 
     def _run(self, sql: str, params: list) -> list[dict]:
         reading = sql.lstrip()[:8].upper().startswith(("SELECT", "DESCRIBE", "SHOW"))

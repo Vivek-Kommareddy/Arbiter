@@ -499,7 +499,7 @@ def test_a_late_log_entry_carries_the_time_it_was_written(one):
     assert row["time"] > util.iso(util.parse_ts(planned) + timedelta(hours=4)) and row["detail"]["planned_at"] <= planned and row["detail"]["k"] == 1
 
 
-@pytest.mark.parametrize("table", ["settings", "activity_log", "approvals", "precedents", "turns"])
+@pytest.mark.parametrize("table", ["settings", "activity_log", "approvals", "benchmark", "turns"])
 def test_an_effect_reaches_only_the_tables_of_a_case(store, table):
     it = intents.begin(store, "x", "c", None, [{"do": "insert", "table": table, "row": {}}])
     with pytest.raises(StoreError):
