@@ -148,6 +148,15 @@ def _pick(api, *ids, **more):
     return {"items": [{"fix_id": i, "digest": rows.get(i, "0")} for i in ids], "decision": "approved", "reason": WHY, **more}
 
 
+def test_by_due_time_what_has_none_comes_last():
+    s = stores.empty()
+    _, fixes = _queue(s, random.Random(9), 12)
+    for f in fixes[:3]:
+        s.update("fixes", {"fix_id": f["fix_id"]}, {"created_at": None})
+    due = [r["due_at"] for r in desk.items(s, s, CFG, USER, order="due", page_size=100)["items"]]
+    assert due[-3:] == [None] * 3 and None not in due[:-3] and due[:-3] == sorted(due[:-3])
+
+
 def test_a_group_is_decided_with_one_row_each(api):
     out = api("POST", "/desk/decide-group", "approver", APP, _pick(api, "f0", "f1", "f2")).json()
     assert (out["decided"], out["refused"]) == (3, 0) and all(r["ok"] for r in out["results"])

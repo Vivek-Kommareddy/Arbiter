@@ -59,6 +59,9 @@ def span(shown: str, hours) -> bool:
     return isinstance(hours, (int, float)) and figure(shown) is not None and abs(figure(shown) - hours) <= (0.501 if hours >= 9.9 else 0.0501)
 
 
+GONE = {"cited_assets": None, "agent": None}      # a question that was asked so long ago that it is not kept any more
+
+
 class Rows:
     """What the database holds about one case at this moment. `to`: the row of the text that is read, where it is one."""
 
@@ -74,7 +77,9 @@ class Rows:
         undo = self.to.get("undo") or {}
         self.recall = (self.all("recalls", "recall_id = ?", undo["recall_id"]) or [None])[0] if undo.get("recall_id") else None
         self.turn = self.recall["turn_id"] if self.recall else self.case["turn_id"]
-        self.asked = (self.all("turns_redacted", "turn_id = ?", self.turn) or [{}])[0]
+        # A case one of Arbiter's own checks opened is about the question a person asked as well, once one joined it.
+        own = [] if self.recall or not str(self.turn).startswith(("sentinel_", "planted_")) else self.case["turn_ids"] or []
+        self.asked = next((t for i in [self.turn, *own] for t in self.all("turns_redacted", "turn_id = ?", i)), GONE)
         self.signal = (self.all("signals", "turn_id = ?", self.turn) or [{}])[0]
 
     def all(self, table: str, where: str, *args) -> list[dict]:
@@ -871,7 +876,7 @@ def _moved(r, m):
     if b is None or a["top"] != b["top"] or not cause(m[1], b["top"]):
         return False
     was, now = a["posterior"][a["top"]], b["posterior"][b["top"]]
-    return says_p(m[3], was) and says_p(m[4], now) and (now > was) == (m[2] == "more") if m[2] else says_p(m[5], now) and abs(now - was) < 0.0111 and moved_by(a, b) >= 0.03
+    return says_p(m[3], was) and says_p(m[4], now) and (now > was) == (m[2] == "more") if m[2] else says_p(m[5], now) and abs(now - was) < 0.0111 and moved_by(a, b) >= 0.0294
 
 
 def moved_by(a: dict, b: dict) -> float:

@@ -92,3 +92,14 @@ def test_only_a_later_investigation_that_began_with_the_playbook_counts(taught):
     assert led() == "No later investigation has begun with it yet." and learned.rows(s, 1000)["effects"]["investigations_led"] == 1
     s.insert("messages", {"message_id": "plan9", "case_id": case["case_id"], "seq": 9, "time": "2999-01-02T00:00:00Z", "sender": "friday", "recipient": "all", "kind": "plan", "payload": {"steps": ["verifier"], "reason": "playbook"}})
     assert led().startswith("1 later investigation of this kind")
+
+
+def test_the_newest_lessons_are_shown_when_there_are_many(taught):
+    """Forty are enough for a page, and a page that showed the first four would look just as whole."""
+    s, r = taught.store, next(r for r in learned.rows(taught.store, 1000)["from"])
+    kept, case, n = s.get("memory", f"absorbed:{r['case_id']}"), s.get("cases", r["case_id"]), s.count("memory", {"kind": "absorbed"})
+    for i in range(45):
+        s.insert("cases", {**case, "case_id": f"many{i}"})
+        s.insert("memory", {**kept, "memory_id": f"absorbed:many{i}", "scope": f"many{i}", "value": {**kept["value"], "ruled": [kept["value"]["ruled"][0], f"2998-01-01T00:00:{i:02d}Z"]}})
+    every, page = learned.rows(s, 1000)["from"], learned.rows(s)["from"]
+    assert len(every) == n + 45 and [x["case_id"] for x in page] == [f"many{i}" for i in range(44, 4, -1)]
