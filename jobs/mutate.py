@@ -29,6 +29,7 @@ import os
 import queue
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -110,7 +111,8 @@ def planted(text: str, m: dict) -> str | None:
 
 
 def _pytest(where: str, files: list[str], seconds: float, only: list[str] | None = None) -> tuple[str, str]:
-    """(green, killed, broken or hung, the first line that says why). `only`: these tests of the files, in this order of files."""
+    """(green, killed, broken or hung, the first line that says why). `only`: these tests of the files, in this order of files.
+    `seconds` are of processor time: a busy machine makes nothing look hung. Ten times as long on the clock is the end as well."""
     if only is not None:
         ids = Path(where) / ".only.json"
         ids.write_text(json.dumps(only))
@@ -118,9 +120,11 @@ def _pytest(where: str, files: list[str], seconds: float, only: list[str] | None
     env = {**os.environ, **({"ARBITER_ONLY": str(ids)} if only is not None else {}), "PYTHONPATH": where, "ARBITER_MODE": "sim", "ARBITER_PLANTED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     env.pop("ARBITER_DEEP", None)
     try:
-        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--rootdir", where, *files], cwd=where, env=env, capture_output=True, text=True, timeout=seconds)
+        r = subprocess.run(["sh", "-c", f'ulimit -t {int(seconds) + 1}; exec "$@"', "sh", sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--rootdir", where, *files], cwd=where, env=env, capture_output=True, text=True, timeout=10 * seconds)
     except subprocess.TimeoutExpired:
-        return "hung", f"no end after {seconds:.0f}s"
+        return "hung", f"no end after {10 * seconds:.0f}s"
+    if r.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
+        return "hung", f"no end after {seconds:.0f}s of work"
     why = next((line[:400] for line in r.stdout.splitlines() if line.startswith(("FAILED", "ERROR"))), (r.stdout + r.stderr).strip().splitlines()[-1][:200] if r.stdout + r.stderr else "")
     if r.returncode == 1 and not why.startswith("ERROR"):
         return "killed", why
@@ -186,7 +190,7 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
             try:
                 whole = (copy / m["file"]).read_text()
                 (copy / m["file"]).write_text(planted(whole, m))
-                met = lambda ids: _pytest(str(copy), sorted({t.split("::")[0] for t in ids}), 300 + 20 * sum(rec.cpu[t] for t in ids), ids)  # noqa: E731
+                met = lambda ids: _pytest(str(copy), sorted({t.split("::")[0] for t in ids}), 60 + 6 * sum(rec.cpu[t] for t in ids), ids)  # noqa: E731
                 result, why, tried, never = "green", "", 0, set()
                 for ids in steps:
                     while ids := [t for t in ids if t not in never]:
@@ -235,7 +239,7 @@ def main(argv=None) -> int:
     a.add_argument("--each", type=float, default=240, help="--random: processor seconds of tests one break may meet")
     a.add_argument("--seed", type=int, default=0, help="which places --random draws")
     a.add_argument("--full", action="store_true", help="a fault the quick tests miss meets the whole suite")
-    a.add_argument("--seconds", type=float, default=1800, help="how long one step may take before it counts as hung")
+    a.add_argument("--seconds", type=float, default=1800, help="processor seconds one step may take before it counts as hung")
     a.add_argument("--out", help="write the results as JSON")
     o = a.parse_args(argv)
     mutants = [m for m in load() if not o.only or m["name"] in o.only]
