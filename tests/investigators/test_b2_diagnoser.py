@@ -264,6 +264,23 @@ def test_the_checker_stands_in_for_a_figure_that_cannot_be_asked_for(store, cfg)
         assert all((c >= 0.85) is (b == "experiment") for v, b in named for c in [confidence(found)[v]])
 
 
+def test_the_checker_stands_in_where_only_the_ontology_speaks_of_the_metric(store, cfg):
+    """A platform that states no certified route: the ontology names a table, a column and a period, for this question and for the ones beside it."""
+    def says(window, measure="net", kind=None):
+        return QuestionContext("net_sales", has_definition_page=kind is None, source=T, measure=measure, window=window, segment="north", variants=near)
+    near = [Variant("time_window", "What was net sales last quarter for north?"), Variant("neighbor_metric", "What was gross sales last month for north?")]
+    ontology = {near[0].question: says("last_quarter"), near[1].question: says("last_month", "gross")}
+    checker = {near[0].question: 7.0, near[1].question: 9.0}.get
+    quarter = STATEMENTS["as certified"][0].replace("2025-07-01", "2025-04-01").replace("2025-08-01", "2025-07-01")
+    for sql, told, page, named in ((quarter, 7.0, True, {"wrong_time_window": 0.88}), (STATEMENTS["gross"][0], 9.0, True, {"wrong_metric_definition": 0.88}),
+                                   (quarter, 8.0, True, {}),                       # not that quarter's figure either: no cause is named, and a person looks
+                                   (f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE o.period = 'last_month' AND o.segment = 'north'", 7.0, False, {"missing_knowledge": 0.75})):      # nobody wrote down how it is added up, so a figure that differs speaks against nothing the statement does
+        _again(store)
+        ctx = scene(store, cfg, sql, told, [wrong(told, 100.0)], versions={}, route=None, others={}, checker=checker)
+        ctx.platform.describe = lambda q, page=page: ontology.get(q) or says("last_month", kind=None if page else "none")
+        assert confidence(ran(Diagnoser(), ctx)) == named, (sql, told)
+
+
 def test_a_condition_with_no_closed_form_is_tested_by_leaving_it_out(store, cfg):
     """"More than 150" is not in the closed form. Everything else as the statement has it: the answer itself, or another figure?"""
     approve(store, *ALL)

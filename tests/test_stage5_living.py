@@ -132,6 +132,8 @@ def test_earned_autonomy_recommends_and_the_admin_decides(make_world):
     w = make_world(reruns=True, outbound=True, investigate=True)
     set_setting(w.store, "thresholds", {"earned_autonomy_clean_runs": 3}, "test")
     for case in [c for c in w.store.select("cases") if c["cause"] == "data_wrong"]:
+        if case["state"] == "review":
+            pipeline.review(w.store, w.base, w.platform, case["case_id"], "rev@example.invalid", "confirmed", "The table had stopped loading.")
         w.approve_all(case["case_id"])
     rows = {r["type"]: r for r in approvals.earned_autonomy(w.store, w.base)}
     assert rows["data_incident"]["recommended"] and rows["data_incident"]["mode"] == "manual"     # recommended, not switched
@@ -179,7 +181,10 @@ def test_a_closed_case_reopens_when_the_pattern_fails_again_after_its_fix(make_w
 def test_librarian_digest_and_patterns_hold_no_raw_data(make_world):
     w = make_world(reruns=True, outbound=True, investigate=True)
     for scenario in ("D1", "D2", "S1"):
-        w.approve_all(w.case_for(scenario)["case_id"])
+        case = w.case_for(scenario)
+        if case["state"] == "review":
+            pipeline.review(w.store, w.base, w.platform, case["case_id"], "rev@example.invalid", "confirmed", "The table had stopped loading.")
+        w.approve_all(case["case_id"])
     out = librarian.run(w.store, w.base)
     assert out["patterns"] >= 3 and out["owners"]
     patterns = setting(w.store, "memory.patterns")

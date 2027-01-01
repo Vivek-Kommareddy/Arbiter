@@ -148,11 +148,13 @@ class _Work:
         elsewhere = bool({"source", "agent"} & (set(differ) | other))
         changed = r.changed()
         rebuilt = bench.value({**r.used, "source": r.certified.get("source")}) if r.used else None
+        vague = False
         if rebuilt is None and r.used and None not in [r.used.get(c) for c in (*figures.CLAUSES[1:], "rows") if c in r.used]:
             rebuilt = self._checked(changed)
+            vague = any(r.certified.get(c) is None for c in figures.CLAUSES)      # the route leaves something unsaid: the same figure is a match, and another one may come from that
         target = self.verified if self.verified is not None else certified
         # What the statement gives on the certified source, against what the person was told. None: another table, or not in the closed form.
-        explained = None if rebuilt is None else figures.same(rebuilt, self.answer, self.tol) or (None if elsewhere else False)
+        explained = None if rebuilt is None else figures.same(rebuilt, self.answer, self.tol) or (None if elsewhere or vague else False)
         if explained:       # the certified source gives the same answer when it is read the way the statement reads it: what it does otherwise is known
             differ = [c for c in figures.CLAUSES if c in differ or c in changed]
         effect = {c: self._moves(c, changed) for c in differ}
@@ -218,14 +220,12 @@ class _Work:
         if not (ctx.cfg.sim or ctx.cfg.flag("genie_code_task") or ctx.cfg.flag("metric_view_verifier")):
             return None
         for v in [v for v in ctx.context().variants if v.kind == kind][:MATCHES]:
+            near = figures.route(ctx, v.question)
+            if near is None or not fits(near):
+                continue
             if v.question not in self._told:
-                near = ctx.platform.certified_route(v.question, ctx.turn.get("time"))
-                if near is None or not fits(near):
-                    continue
                 self._told[v.question] = got = ctx.platform.verify(v.question, ctx.turn["time"])
                 self.experiments, self.cost = self.experiments + 1, self.cost + got.cost
-            elif not fits(ctx.platform.certified_route(v.question, ctx.turn.get("time"))):
-                continue
             return self._told[v.question].value
         return None
 

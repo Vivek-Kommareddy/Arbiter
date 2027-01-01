@@ -77,25 +77,31 @@ class Reading:
         return list(dict.fromkeys(p.part for p in self.parts if p.outcome == "cannot_tell" and p.why not in SILENT and p.part in (*CLAUSES, "rows")))
 
 
+def route(ctx, question: str | None = None) -> CertifiedRoute | None:
+    """The certified route of a question, or failing that the ontology's word about it: a table, a column and a period, and nothing about how they are added up."""
+    at = ctx.turn.get("time")
+    found = ctx.platform.certified_route(question or ctx.asked().question, at)
+    c = ctx.context() if question is None else ctx.platform.describe(question) if found is None else None
+    if found is None and (c.source or c.measure):
+        window = periods.window(c.window, at, ctx.cfg.get("calendar.fiscal_year_start_month", 1), ctx.cfg.get("calendar.timezone", "UTC"))
+        return CertifiedRoute(c.source, c.measure, None, window, segment=c.segment, agent=c.agent, provenance="ontology", unknown=["aggregate", "filters"])
+    return found
+
+
 def read(ctx, question: str | None = None) -> Reading:
     """The statement of this turn against the certified route of `question` (what was asked, when none is given)."""
-    turn, asked = ctx.turn, ctx.asked()
-    route = ctx.platform.certified_route(question or asked.question, turn.get("time"))
+    turn, certified = ctx.turn, route(ctx, question)
     tz, fiscal = ctx.cfg.get("calendar.timezone", "UTC"), ctx.cfg.get("calendar.fiscal_year_start_month", 1)
-    if route is None and question is None:      # the ontology's word about the question: a table, a column and a period, and nothing about how they are added up
-        c = ctx.context()
-        if c.source or c.measure:
-            route = CertifiedRoute(c.source, c.measure, None, periods.window(c.window, turn.get("time"), fiscal, tz), segment=c.segment, agent=c.agent, provenance="ontology", unknown=["aggregate", "filters"])
-    out = Reading(route)
+    out = Reading(certified)
     if not ctx.cfg.get("features.sql_parser", True):
         return out
     shape = sqlshape.read(turn.get("sql"), turn.get("time"), tz, fiscal)
     out.quality, out.shape = shape.quality, shape
-    out.value = _one(shape, route)
-    if route:
-        out.certified = _certified(route)
-        out.parts = sqldiff.compare(shape, route, turn.get("agent"), _repeats(ctx, shape, route))
-        out.used = _used(out.value, route, {p.part for p in out.parts} - {p.part for p in out.parts if p.outcome != "same"}) if out.value else {}
+    out.value = _one(shape, certified)
+    if certified:
+        out.certified = _certified(certified)
+        out.parts = sqldiff.compare(shape, certified, turn.get("agent"), _repeats(ctx, shape, certified))
+        out.used = _used(out.value, certified, {p.part for p in out.parts} - {p.part for p in out.parts if p.outcome != "same"}) if out.value else {}
         if (join := out.used.get("join")):
             join["table"] = full_name(ctx, join["table"])
     return out
