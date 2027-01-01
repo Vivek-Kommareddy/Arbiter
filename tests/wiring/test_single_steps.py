@@ -7,10 +7,12 @@ import types
 import pytest
 
 from agents.repairer import figures
-from core import certified, controls, duties, erasure, learning, living, llm, privacy, util
+from core import answer, approvals, benchmark, certified, controls, duties, erasure, incidents, learning, living, llm, privacy, reconcile, sqlshape, util
 from core.log import set_setting, setting
+from core.platform import Asked, Verified
 from core.store import StoreError
 from tests.adapter.conftest import _server, adapter, lake, workspace  # noqa: F401  (fixtures)
+from tests.control.conftest import api, world  # noqa: F401
 from tests.adapter.test_outages import ORDERS, answering  # noqa: F401
 
 ADMIN, OTHER = "admin@example.invalid", "second@example.invalid"
@@ -162,3 +164,146 @@ def test_the_page_of_a_case_shows_the_region_as_it_was_found_its_earlier_verdict
     assert [v["rule"] for v in page["decision"]["earlier"]] == ["an_earlier_rule"] and page["decision"]["rule"] == now["rule"]
     read = lambda state, by: {s["sentence"]: s["done"] for s in dossier.what_next(cfg, dict(case, state=state), dict(now, reviewer=by), [])["steps"]}["Read by a person"]  # noqa: E731
     assert read("review", None) is False and read("review", "a@example.invalid") is False and read("learn", "a@example.invalid") is True
+
+
+def test_a_change_that_waits_for_a_second_admin_is_on_the_log_and_so_is_why(store, cfg):
+    controls.set_stop(store, True, ADMIN, "Something looks wrong here")
+    asked = duties.request(store, "stop_release", "", {}, ADMIN, "It was a false alarm", cfg)
+    (entry,) = store.select("activity_log", {"action": "change.requested"})
+    assert asked["state"] == duties.WAITING and controls.stopped(store)
+    assert (entry["actor"], entry["subject"]) == (ADMIN, asked["request_id"]) and entry["detail"] == {"action": "stop_release", "subject": "", "change": asked["waiting"], "why": asked["why"]}
+
+
+def test_the_second_pass_counts_from_nothing_and_each_question_to_the_model_is_paid(store, cfg):
+    on = cfg.with_overrides({"features": {"redaction_model": True, "hosted_models": True}, "models": {"redaction": "a-model"}, "budget": {"cost_per_model_call": 0.03}})
+    model = types.SimpleNamespace(complete=lambda prompt, endpoint=None: '{"1": [], "2": ["zubeida"]}')
+    assert privacy.second_pass(["net revenue"], cfg, store, model) == (["net revenue"], {"checked": 0, "changed": 0, "withheld": 0})
+    texts, stats = privacy.second_pass(["net revenue last month", "visits for zubeida"], on, store, model)
+    assert stats == {"checked": 2, "changed": 1, "withheld": 0} and texts[0] == "net revenue last month" and "zubeida" not in texts[1]
+    assert controls.spent_today(store) == pytest.approx(0.03)
+    privacy.second_pass(["net revenue last month", "visits for zubeida"], on.with_overrides({"budget": {"cost_per_model_call": None}}), store, model)
+    assert controls.spent_today(store) == pytest.approx(0.03), "a price set to nothing is nothing"
+
+
+def test_a_rule_only_a_person_can_settle_is_no_failure_of_the_check(store, cfg, monkeypatch):
+    told = []
+    monkeypatch.setattr(reconcile.obs, "failure", lambda exc, *a, **k: told.append(type(exc).__name__) or "err")
+    monkeypatch.setattr(reconcile, "RULES", ("one",))
+    fails = lambda: (_ for _ in ()).throw(KeyError("gone"))  # noqa: E731
+    monkeypatch.setattr(reconcile._Run, "one", lambda self: [("case_a", None), ("case_b", fails), ("case_c", lambda: None)], raising=False)
+    out = reconcile.run(store, cfg, None)
+    assert out["broken"]["one"] == ["case_a", "case_b"] and out["repaired"]["one"] in (["case_c"], 1) and told == ["KeyError"], "a repair that failed is told once, with its error"
+
+
+def test_only_a_right_answer_to_a_question_about_nobody_becomes_a_benchmark_question(store, cfg):
+    def turn(n, question, answer):
+        store.insert("turns", {"turn_id": f"t{n}", "time": util.ago(days=2), "person_hash": f"p_{n}", "question": question, "answer": answer, "pattern_key": f"k{n}", "cited_assets": []})
+        store.insert("signals", {"turn_id": f"t{n}", "thumb": "up"})
+    turn(1, "What was net revenue last month?", "Net revenue was 40.")
+    turn(2, "What was churn last month?", "Churn was 12.")
+    turn(3, "What did it cost?", "It cost 40.")
+    said = {"It": "What did the visit of John Smith cost?"}
+    platform = types.SimpleNamespace(resolve=lambda turns: Asked(said["It"] if turns[-1]["question"].startswith("What did it") else turns[-1]["question"]),
+                                     verify=lambda q, at=None, asked=None: Verified(40.0, "metric_view", "", 0.01))
+    out = benchmark.harvest(store, cfg, platform)
+    assert benchmark.privacy_risk(said["It"]) and [b["question"] for b in store.select("benchmark")] == ["What was net revenue last month?"], out
+    assert (out["considered"], out["added"], out["disagreed"]) == (3, 1, 2)
+
+
+def test_what_happened_is_said_with_its_numbers():
+    say = lambda act, **detail: incidents._say({"action": act, "subject": "x1", "detail": detail or None})  # noqa: E731
+    assert say("work.dead", attempts=4, error="KeyError") == "Case x1 was set aside after 4 failed attempts (KeyError)."
+    assert say("work.retry", attempts=2, error="KeyError", retry_in_seconds=60) == "Attempt 2 on case x1 failed (KeyError); retry in 60 s."
+    assert say("work.lease_expired", attempts=3) == "The worker holding case x1 stopped answering (attempt 3)."
+    assert say("fix.handoff_failed", error="Timeout", tries=2) == "Sending fix x1 failed (Timeout), try 2."
+    assert say("fix.handed_off", target="the wiki") == "Fix x1 was delivered to the wiki."
+    assert say("breaker.opened", failures=5).endswith("stopped answering after 5 failed calls in a row.")
+    assert say("breaker.closed", minutes=12, released=1).endswith("answers again after 12 minutes; 1 waiting case released.")
+    assert say("reconcile.repaired", count=2).startswith("The hourly check repaired 2 records")
+    assert say("guard.off_charter", agent="tracer", action="suspended") == "Guardrail off charter on the tracer agent; FRIDAY suspended the agent."
+    assert say("eval.run", passed=True, accuracy=0.9, escaped=1, n=40) == "Evaluation run x1: passed, accuracy 0.9, 1 escaped of 40."
+    assert say("work.dead") == "Case x1 was set aside after ? failed attempts (unknown error)."
+
+
+def test_a_calibration_says_its_share_to_three_places(store, cfg, monkeypatch):
+    from core import judge
+    for n in range(9):
+        store.insert("reruns", {"rerun_id": f"r{n}", "case_id": "c", "question": f"q{n}", "answer": str(n), "answer_value": float(n), "expected_value": 1.0, "judge": "pass" if n % 2 else "fail", "purpose": "benchmark", "created_at": util.iso()})
+    monkeypatch.setattr(judge, "_ask", lambda store, cfg, platform, case_id, answer, expected, tol: "pass")
+    out = judge.calibrate(store, cfg.with_overrides({"features": {"hosted_models": True}}), None)
+    assert (out["n"], out["agreement"], out["kinds"]) == (9, 0.444, {"pass": 4, "fail": 5}) and out["lower"] == round(out["lower"], 3)
+
+
+def test_a_table_written_short_is_given_the_name_it_is_cited_by():
+    ctx = types.SimpleNamespace(turn={"cited_assets": ["main.finance.orders", "orders"]})
+    assert [figures.full_name(ctx, t) for t in ("orders", "finance.orders", "main.finance.orders", "sales.orders")] == ["main.finance.orders", "main.finance.orders", "main.finance.orders", "sales.orders"]
+    assert figures.full_name(types.SimpleNamespace(turn={}), "orders") == "orders"
+
+
+def test_a_sum_of_parts_is_read_as_the_sum_and_what_it_was_divided_by():
+    x = ("col", "o", "net")
+    assert sqlshape._measured(x) == (x, 1) and sqlshape._measured(("fn", "cast", x, "double")) == (x, 1)
+    assert sqlshape._measured(("fn", "cast", ("fn", "/", x, ("lit", 100)), "double")) in ((x, 100), (x, sqlshape.Fraction(1, 100)))
+
+
+def test_a_reply_written_before_the_case_opened_again_has_nothing_left_to_say(store):
+    store.insert("cases", {"case_id": "c1", "state": "act", "reopened_at": "2026-12-02T00:00:00.000Z"})
+    fix = lambda kind, at: {"fix_id": "f", "case_id": "c1", "type": kind, "created_at": at, "decision_token": None}  # noqa: E731
+    assert approvals.overtaken(store, fix("reply", "2026-12-01T00:00:00.000Z")) == "the case was opened again after it was written"
+    assert approvals.overtaken(store, fix("reply", "2026-12-03T00:00:00.000Z")) is None and approvals.overtaken(store, fix("recall_notice", "2026-12-01T00:00:00.000Z")) is None
+
+
+def test_a_second_look_at_no_case_is_not_found(api):
+    assert api("POST", "/cases/case_nowhere/second-look", "reviewer", body={"agrees": True, "reason": "Read from the start again."}).status_code == 404
+
+
+def test_numbered_points_are_not_figures():
+    assert answer._blank("1. North 4.0M 2. South 3.0M 3. West 2.0M").replace("\x00", "") .split() == ["North", "4.0M", "South", "3.0M", "West", "2.0M"]
+    assert "3" in answer._blank("1. North and 3. West"), "one and three are not a list"
+
+
+def test_the_price_of_a_set_of_queries_is_asked_before_the_first(cfg):
+    from agents.reconciler.agent import _Purse
+    ctx = types.SimpleNamespace(cfg=cfg.with_overrides({"budget": {"cost_per_recompute": 0.1}}))
+    purse = _Purse(ctx, 0.3)
+    assert purse.can(3) and not purse.can(4)
+
+
+def test_a_table_read_only_to_choose_rows_is_among_the_tables_of_a_statement():
+    shape = sqlshape.read("SELECT SUM(net) AS v FROM main.finance.orders WHERE id IN (SELECT id FROM main.finance.allowed)", util.iso(), "UTC", 1)
+    assert {"main.finance.orders", "main.finance.allowed"} <= set(shape.tables)
+
+
+def test_what_a_hosted_model_wrote_out_of_bounds_is_noted_against_friday(store, cfg, monkeypatch):
+    from agents.friday import agent as friday
+    from core.reasoning import Belief
+    on, told = cfg.with_overrides({"features": {"hosted_models": True}}), []
+    monkeypatch.setattr(friday, "strike", lambda store, case, agent, rule, *a, **k: told.append((case, agent, rule)))
+    for status in ("ok", "injection", "off_schema", "unparsed", "not_configured"):
+        monkeypatch.setattr(friday.llm, "ask", lambda *a, **k: (None, {"status": status, "model": "a-model"}))
+        friday._brief(store, on, None, "c1", Belief(), [], [])
+    assert told == [("c1", friday.NAME, f"model_output_{s}") for s in ("injection", "off_schema", "unparsed")]
+    friday._brief(store, cfg, None, "c1", None, [], [])
+
+
+def test_a_remedy_that_helped_some_says_which_and_one_that_helped_none_is_an_error(api, monkeypatch):
+    from fastapi import HTTPException
+    from app.backend import enterprise
+    remedy = {"name": "retry_work", "available": True, "why_not": None, "needs_reason": False, "target_kind": "case", "targets": [{"id": "a"}, {"id": "b"}], "label": "", "confirm": None, "roles": ["admin"]}
+    incident = {"id": "inc", "remedies": [remedy], "status": "open", "kind": "work_dead", "title": "t"}
+    monkeypatch.setattr(enterprise, "_incident", lambda *a, **k: incident)
+    monkeypatch.setattr(enterprise.incidents, "record_remedy", lambda *a, **k: None)
+
+    def carry(main, user, name, target, reason):
+        if target in away:
+            raise HTTPException(409, f"{target} is being worked on")
+        return {"state": "queued"}
+    monkeypatch.setattr(enterprise, "_carry_out", carry)
+    away = {"b"}
+    some = api("POST", "/incidents/inc/remedy/retry_work", body={"reason": ""})
+    assert some.status_code == 200 and [d["target"] for d in some.json()["done"]] == ["a"] and some.json()["failed"] == [{"target": "b", "error": "b is being worked on"}]
+    away = {"a", "b"}
+    none = api("POST", "/incidents/inc/remedy/retry_work", body={"reason": ""})
+    assert none.status_code == 409 and "a is being worked on" in none.text
+    away = set()
+    assert len(api("POST", "/incidents/inc/remedy/retry_work", body={"reason": ""}).json()["done"]) == 2
