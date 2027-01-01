@@ -816,3 +816,13 @@ def test_no_number_without_end_is_left_however_deep_it_stands():
     nan, inf = float("nan"), float("inf")
     assert util.finite({"a": [nan, (inf, 1)], "b": {"c": -inf, "d": 2.5}, "e": nan}) == {"a": [None, (None, 1)], "b": {"c": None, "d": 2.5}, "e": None}
     assert util.finite(nan) is None and util.finite(0.0) == 0.0 and util.finite(True) is True
+
+
+def test_two_findings_that_cannot_both_be_true_hold_the_case_and_are_noted(make_world, monkeypatch):
+    from agents.friday import agent as friday
+    w = make_world()
+    case = w.store.select("cases", order="opened_at asc", limit=1)[0]
+    monkeypatch.setattr(friday, "contradictions", lambda findings: [("source_healthy", "source_unhealthy")])
+    out = friday.supervise(w.store, w.cfg, w.platform, case)
+    (noted,) = w.store.select("guard_events", {"rule": "contradiction"})
+    assert "contradiction" in out["hold"] and (noted["case_id"], noted["severity"], noted["detail"]) == (case["case_id"], "note", {"between": ["source_healthy", "source_unhealthy"]})
