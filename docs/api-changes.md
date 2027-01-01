@@ -52,8 +52,8 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - `GET /api/learning`: `learned.from` (the cases something was learned from, each with a `sentence`, `taught` and `since`), `learned.effects`, and a
     `sentence` for each of `priors`.
   - `GET /api/governance/metrics`: `questions_settled`: rulings on one exact question, which leave the metric open.
-  - `my-feedback`: `note` says that a reply was held back or is older than the last time the case was opened, or null. A new status `wrong_again`: a correction
-    had left before this person asked.
+  - `my-feedback`: `note` says that a reply was held back or is older than the last time the case was opened, or null. New statuses: `wrong_again`, a correction
+    had left before this person asked; `known_before`, only an access request or an incident had; `not_fixed`, what was sent since did not help or was taken back.
   - The client holds every answer against `app/frontend/src/shapes.json`, which is made from the app's own answers:
     `ARBITER_MODE=sim PYTHONPATH=.:tests python -m interface.shapes`. Make it again when a field is added or changes its type.
 
@@ -208,7 +208,7 @@ and an approval is always in the name of who gave it. Say so beside the form.
 ```
 
 - `status` is one of `thanks`, `received`, `looking`, `with_person`, `fixing`, `watching`, `fixed`, `answer_was_right`, `table_was_wrong`,
-  `definitions_differ`, `not_settled`, `no_action`, `looking_again`. Print `sentence`, then `next` when there is one.
+  `definitions_differ`, `not_settled`, `no_action`, `looking_again`, `question_for_you`, `fix_sent`, `wrong_again`, `known_before`, `not_fixed`. Print `sentence`, then `next` when there is one.
 - **Do not link to `/cases/{case_id}` unless the person has a role**: it would be refused. Do not say "reply here": nobody reads a reply. Offer the form below.
 - `reply` is the text that was sent about this very question, or null. For somebody whose question was grouped with
   another, `sentence` gives the outcome and there is no `reply`.

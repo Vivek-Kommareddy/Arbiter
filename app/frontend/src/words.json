@@ -421,6 +421,8 @@
   "not_settled": "Not settled",
   "no_action": "Nothing was sent",
   "wrong_again": "Went wrong again",
+  "known_before": "Was passed on before",
+  "not_fixed": "Not fixed",
   "looking_again": "Being looked into again",
   "question_for_you": "A question for you",
   "fix_sent": "Passed on"

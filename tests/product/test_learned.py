@@ -31,9 +31,38 @@ def test_every_ruling_is_there_once_with_the_case_it_came_from(taught):
     assert any(r["corrected"] for r in out)
 
 
+@pytest.mark.parametrize("was, sub, sentence", [
+    ("unresolved", None, 'Arbiter could not settle it, and a person ruled "The data was wrong".'), ("belief_wrong", None, 'Arbiter said "The answer was right", and a person ruled "The data was wrong".'),
+    ("ai_wrong", "wrong_source", 'Arbiter said "Read from the wrong table", and a person ruled "The data was wrong".')])
+def test_a_lesson_says_what_the_verdict_was_and_not_how_it_is_counted(was, sub, sentence):
+    """A case nobody could settle is counted like one where nobody was at fault. Nobody had said that of it, and the page must not."""
+    import conftest
+    w = conftest.World(investigate=True)
+    case = next(c for c in w.store.select("cases", {"state": "review"}))
+    w.store.update("verdicts", {"case_id": case["case_id"], "superseded": False}, {"verdict": was, "sub_cause": sub})
+    review.review(w.store, w.cfg, w.platform, case["case_id"], "reviewer@example.invalid", "overturned", "The table was a stale copy.", "data_wrong")
+    got = next(r for r in learned.rows(w.store, 1000)["from"] if r["case_id"] == case["case_id"])
+    assert got["sentence"] == sentence and got["said"] == (f"{was}:{sub}" if sub else was)
+
+
+def test_a_verdict_that_settled_nothing_is_not_confirmed_as_nobodys_fault(taught):
+    s, r = taught.store, next(r for r in learned.rows(taught.store, 1000)["from"] if not r["corrected"])
+    kept = s.get("memory", f"absorbed:{r['case_id']}")
+    s.update("memory", {"memory_id": kept["memory_id"]}, {"value": {**kept["value"], "truth": "no_fault"}})
+    old = s.select("verdicts", {"case_id": r["case_id"]})
+    s.update("verdicts", {"verdict_id": kept["value"]["ruled"][0]}, {"verdict": "unresolved", "sub_cause": None})
+    try:
+        said = next(x for x in learned.rows(s, 1000)["from"] if x["case_id"] == r["case_id"])["sentence"]
+        assert said.startswith("Arbiter could not settle it, and a person confirmed that. The figure had been checked and was right")
+    finally:
+        s.update("memory", {"memory_id": kept["memory_id"]}, {"value": kept["value"]})
+        for v in old:
+            s.update("verdicts", {"verdict_id": v["verdict_id"]}, {"verdict": v["verdict"], "sub_cause": v["sub_cause"]})
+
+
 def test_what_it_changed_since_counts_later_cases_only(taught):
     s, r = taught.store, next(r for r in learned.rows(taught.store, 1000)["from"] if r["corrected"])
-    assert r["since"][0] == "No later case has had the same evidence."
+    assert r["since"][0] == "No later case has gone to a person for this reason."
     found, case = s.select("findings", {"case_id": r["case_id"]}), s.get("cases", r["case_id"])
     for i, (cid, at) in enumerate((("later", "2999-01-01T00:00:00Z"), ("earlier", "2000-01-01T00:00:00Z"))):
         s.insert("cases", {**case, "case_id": cid})

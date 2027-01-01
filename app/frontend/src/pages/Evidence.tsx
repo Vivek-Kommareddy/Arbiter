@@ -44,8 +44,8 @@ function Statement({ parts, sql, statement }: { parts: any[]; sql: any; statemen
   const bits = statement && marks.length ? statement.split(new RegExp(`(${marks.map((m: string) => m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi")) : [statement || ""];
   return (
     <div className="stack">
-      {rows.length ? <Table stacks label="The SQL compared with the certified definition" head={["Part", "Certified definition", "What ran", "Compared"]}>{rows.map((r: any) => (
-        <tr key={r.part} role="row" className={r.outcome === "different" ? "differs" : r.outcome === "cannot_tell" ? "unread" : ""}>
+      {rows.length ? <Table stacks label="The SQL compared with the certified definition" head={["Part", "Certified definition", "What ran", "Compared"]}>{rows.map((r: any, i: number) => (
+        <tr key={i} role="row" className={r.outcome === "different" ? "differs" : r.outcome === "cannot_tell" ? "unread" : ""}>
           <td role="cell" className="strong">{r.label || say("sql_part", r.part)}</td><td role="cell" className="mono" data-of="Certified">{value(r.expected) ?? <span className="faint">{r.outcome === "same" ? "None" : "Not set"}</span>}</td><td role="cell" className="mono" data-of="What ran">{r.outcome === "cannot_tell" ? <span className="faint">Not read</span> : value(r.found) ?? <span className="faint">None</span>}</td>
           <td role="cell">{r.outcome === "same" ? <Chip tone="good" icon="check">{say("sql_outcome", "same")}</Chip> : r.outcome === "different" ? <Chip tone="critical" icon="x">{r.relation ? up(say("sql_relation", r.relation)) : say("sql_outcome", "different")}</Chip> : <Chip icon="hidden">{say("sql_outcome", "cannot_tell")}</Chip>}{r.sentence && r.outcome === "different" && <div className="small faint" style={{ marginTop: 4 }}><Coded>{r.sentence}</Coded></div>}</td></tr>))}</Table>
         : <p className="muted">The statement could not be compared part by part.</p>}
@@ -77,14 +77,14 @@ const sound = (s: any) => s.healthy ? "Fresh and unchanged when the answer was g
 
 /* The parts of the SQL that one agent found to be the same make one line. The table above shows each of them. */
 function gathered(all: any[]) {
-  const end = ": the same as in the certified route.", same = (s: any) => s.claim === "sql_part" && s.sentence.endsWith(end), rows = all.filter(same), part = (s: any) => s.sentence.slice(0, -end.length);
-  return rows.length < 3 ? all : all.flatMap((s) => !same(s) ? [s] : s === rows[0] ? [{ ...s, confidence: Math.min(...rows.map((r) => r.confidence)), sentence: `${[part(s), ...rows.slice(1, -1).map((r) => part(r).toLowerCase())].join(", ")} and ${part(rows[rows.length - 1]).toLowerCase()}: the same as in the certified route.` }] : []);
+  const end = ": the same as in the certified route.", same = (s: any) => s.claim === "sql_part" && s.sentence.endsWith(end), rows = all.filter(same), part = (s: any) => s.sentence.slice(0, -end.length), low = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+  return rows.length < 3 ? all : all.flatMap((s) => !same(s) ? [s] : s === rows[0] ? [{ ...s, confidence: Math.min(...rows.map((r) => r.confidence)), sentence: `${[part(s), ...rows.slice(1, -1).map((r) => low(part(r)))].join(", ")} and ${low(part(rows[rows.length - 1]))}: the same as in the certified route.` }] : []);
 }
 
 export function EvidenceDossier({ ev, statement }: { ev: any; statement?: string | null }) {
   if (!ev) return <Empty icon="search">Nothing has been found yet. The agents have not worked on this case.</Empty>;
   const d = ev.decision, spent = (ev.cost?.findings || 0) + (ev.cost?.rerun_cost || 0), statements: any[] = ev.statements || [], told = gathered(statements);
-  const kinds = ev.sql_parts?.length ? ev.sql_parts.filter((p: any) => p.outcome === "different").map((p: any) => says("sql_part", p.part)) : ev.sql && ev.sql.kind !== "none" ? [says("sql_part", ev.sql.kind)] : [];
+  const kinds = ev.sql_parts?.length ? [...new Set<string>(ev.sql_parts.filter((p: any) => p.outcome === "different").map((p: any) => says("sql_part", p.part)))] : ev.sql && ev.sql.kind !== "none" ? [says("sql_part", ev.sql.kind)] : [];
   return (
     <div className="ev">
       {ev.visibility && ev.visibility.state !== "full" && <Banner tone="info" icon="hidden">{ev.visibility.sentence}</Banner>}

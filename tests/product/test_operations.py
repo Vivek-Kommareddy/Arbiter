@@ -54,6 +54,19 @@ def test_the_app_never_vouches_for_the_log_itself(logged):
     assert after["state"] == "broken" and after["alert"]["message"].startswith("The activity log does not match")
 
 
+def test_marking_the_alert_as_read_does_not_mend_the_log(logged):
+    """One admin, perhaps the one who changed the line, marks every alert as read. The line is still changed, and the page still says so."""
+    seal.seal(logged, CFG)
+    logged._run("DROP TRIGGER IF EXISTS activity_log_no_update", [])
+    logged._run("UPDATE activity_log SET actor = 'somebody' WHERE subject = 'r3'", [])
+    seal.verify_audit(logged, CFG)
+    found = records.seals(logged)
+    assert approvals.alerts_seen(logged, "an.admin@example.invalid") == 1
+    seal.seal(logged, CFG)
+    now = records.seals(logged)
+    assert now["state"] == "broken" and now["alert"] == found["alert"] and "would show" not in now["sentence"]
+
+
 def test_watches_are_counted_by_when_they_end():
     s, now = stores.empty(), util.now()
     for i, (state, hours, helped) in enumerate([("watching", 5, None), ("watching", 50, None), ("watching", -2, None), ("confirmed", -90, True), ("confirmed", -90, False), ("reverted", -90, False), ("handed_off", 3, None)]):

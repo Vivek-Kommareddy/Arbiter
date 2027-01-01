@@ -54,7 +54,7 @@ ACTION = {
 FEEDBACK = {
     "thanks": "Thank you", "received": "Received", "looking": "Being looked into", "with_person": "With a person", "question_for_you": "A question for you", "fixing": "Being fixed", "watching": "Sent, being watched",
     "fix_sent": "Passed on", "fixed": "Fixed", "answer_was_right": "The answer was right", "table_was_wrong": "The data was wrong", "definitions_differ": "The definition is contested", "not_settled": "Not settled",
-    "no_action": "Nothing was sent", "wrong_again": "Went wrong again", "looking_again": "Being looked into again"}
+    "no_action": "Nothing was sent", "wrong_again": "Went wrong again", "known_before": "Was passed on before", "not_fixed": "Not fixed", "looking_again": "Being looked into again"}
 STILL_WRONG = {"period": "It covers the wrong period", "filter": "It counts too much or too little", "source": "It comes from the wrong place", "definition": "It means something else to me", "figure": "The figure is wrong", "unanswered": "It still cannot be answered"}
 
 LABELS = {

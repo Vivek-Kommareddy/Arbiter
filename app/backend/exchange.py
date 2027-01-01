@@ -124,7 +124,7 @@ def story(rows: list[dict], beliefs: list[dict], findings: list[dict]) -> dict:
             continue
         agent = m["sender"]
         news = [dossier.describe(f) for f in of[agent] if f["claim"] not in (*ROUTINE, "experiment", "sql_part", "gap_part")]
-        rest = [dossier.describe(f) for f in of[agent] if f["claim"] in ROUTINE]
+        rest = [dossier.describe(f, findings) for f in of[agent] if f["claim"] in ROUTINE]
         trials = [{"sentence": dossier.trial(f["value"] or {}), "outcome": (f["value"] or {}).get("outcome")} for f in of[agent] if f["claim"] == "experiment"]
         t = {"message_id": m["message_id"], "agent": agent, "found": news or rest[:1], "trials": trials, "cost": m["cost"] or 0.0, "time": m["time"], "before": None, "after": None, "moved": 0.0, "changed": False}
         if agent in step:

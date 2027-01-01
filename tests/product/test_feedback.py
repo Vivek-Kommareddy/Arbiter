@@ -15,7 +15,7 @@ AT = "2026-11-20T10:00:00.000Z"
 OPEN = {"open", "enrich", "investigate", "verdict", "review", "act", "prove"}
 
 
-def _expected(thumb, case, verdict, fixes, asked, before=False):
+def _expected(thumb, case, verdict, fixes, asked, before=None):
     """The same rules, written by hand from the plan and not from the code: what may be claimed, as a set of allowed words."""
     if not case:
         return {"received"} if thumb == "down" else {"thanks"}
@@ -28,8 +28,9 @@ def _expected(thumb, case, verdict, fixes, asked, before=False):
         return {{"belief_wrong": "answer_was_right", "data_wrong": "table_was_wrong", "org_disagrees": "definitions_differ"}.get(v, "not_settled")}
     out = [f for f in fixes if f["state"] in ("handed_off", "watching", "confirmed") and f["type"] not in ("reply", "explanation", "follow_up", "recall_notice")]
     good = [f for f in out if not (f["watch_result"] and f["watch_result"]["helped"] is False)]
-    if not good:
-        return {"wrong_again"} if before else {"no_action"}
+    if not good:            # a correction that left and was rolled back, or that did not help, was sent all the same
+        left = any(f["handed_off_at"] and f["type"] not in ("reply", "explanation", "follow_up", "recall_notice") for f in fixes)
+        return {"not_fixed"} if left else {before} if before else {"no_action"}
     if [f for f in good if f["state"] == "watching"]:
         return {"watching"}
     changes = [f for f in good if f["type"] in ("ontology_page", "agent_instruction", "clarification_rule")]
@@ -39,7 +40,7 @@ def _expected(thumb, case, verdict, fixes, asked, before=False):
 def test_every_state_verdict_and_fix_has_one_plain_status():
     n, seen = 0, set()
     kinds = [None, "ontology_page", "access_request", "data_incident", "decision_brief", "reply"]
-    for thumb, state, reopened, v, kind, fstate, helped, asked, before in itertools.product(("down", "up"), [None, *CASE_STATES], (0, 1), [None, *VERDICTS], kinds, FIX_STATES, (None, True, False), (False, True), (False, True)):
+    for thumb, state, reopened, v, kind, fstate, helped, asked, before in itertools.product(("down", "up"), [None, *CASE_STATES], (0, 1), [None, *VERDICTS], kinds, FIX_STATES, (None, True, False), (False, True), (None, "wrong_again", "known_before")):
         case = state and {"state": state, "reopened": reopened, "reopened_at": AT if reopened else None}
         fixes = [{"type": kind, "state": fstate, "handed_off_at": AT if fstate in ("handed_off", "watching", "confirmed", "reverted") else None, "watch_result": {"helped": helped}}] if kind else []
         verdict = v and {"verdict": v, "sub_cause": SUB_CAUSES[n % 13]}
@@ -143,6 +144,21 @@ def test_a_fix_sent_before_the_question_is_not_credited_with_it():
     _case(s, 1, ["t1", "t2"], "t1")
     s.insert("fixes", {"fix_id": "f1", "case_id": "case_1", "type": "ontology_page", "state": "confirmed", "watch_result": {"helped": True}, "created_at": AT, "handed_off_at": "2026-11-21T10:00:00.000Z"})
     assert [views.my_feedback(s, p)["feedback"][0]["status"] for p in ("p_1", "p_2")] == ["fixed", "wrong_again"]
+
+
+@pytest.mark.parametrize("kind, state, helped, first, second", [
+    ("ontology_page", "reverted", False, "not_fixed", "wrong_again"), ("ontology_page", "reverted", None, "not_fixed", "wrong_again"), ("agent_instruction", "confirmed", False, "not_fixed", "wrong_again"),
+    ("access_request", "handed_off", None, "fix_sent", "known_before"), ("data_incident", "handed_off", None, "fix_sent", "known_before"), ("ontology_page", "approved", None, "no_action", "no_action")])
+def test_nothing_was_sent_is_said_only_where_nothing_was(kind, state, helped, first, second):
+    """One person asked before the fix left and one after. A fix that was rolled back did leave, and an access request corrects nothing."""
+    s = stores.empty()
+    _person(s, "1", "p_1")
+    _person(s, "2", "p_2", time="2026-11-25T10:00:00.000Z")
+    _case(s, 1, ["t1", "t2"], "t1")
+    s.insert("fixes", {"fix_id": "f1", "case_id": "case_1", "type": kind, "state": state, "watch_result": helped is not None and {"helped": helped} or None, "created_at": AT, "handed_off_at": None if state == "approved" else "2026-11-21T10:00:00.000Z"})
+    rows = [views.my_feedback(s, p)["feedback"][0] for p in ("p_1", "p_2")]
+    assert [r["status"] for r in rows] == [first, second]
+    assert all(("nothing has been sent" in r["sentence"]) == (state == "approved") and ("correction" in r["sentence"]) == (r["status"] == "wrong_again") for r in rows)
 
 
 def test_still_wrong_opens_the_case_once_about_that_persons_question():

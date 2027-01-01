@@ -21,6 +21,17 @@ def _kind(key: str) -> str:
     return f" ({W(trigger)}, {'any subject area' if domain == '*' else W(domain)})"
 
 
+def _said(v: dict, ruled: dict | None, replaced: dict | None) -> str:
+    """What was said before, and what a person made of it. Both are read from the verdicts themselves: the memory keeps the cause in
+    a form for counting, in which "could not be settled" and "nobody was at fault" are one."""
+    truth = f'"{called(v["truth"])}"'
+    if replaced:
+        return (f"Arbiter could not settle it, and a person ruled {truth}." if replaced["verdict"] == "unresolved" else f'Arbiter said "{called(replaced["sub_cause"] or replaced["verdict"])}", and a person ruled {truth}.')
+    if (ruled or {}).get("verdict") == "unresolved":
+        return f"Arbiter could not settle it, and a person confirmed that. The figure had been checked and was right, so the case counts as {truth}."
+    return f"A person {'ruled' if v.get('lesson') or (ruled or {}).get('rule') == 'human_review' else 'confirmed'} {truth}."
+
+
 def rows(store, most: int = 40) -> dict:
     """{"from": [...], "effects": {...}}: what was learned from each case, newest first, and what it all came to."""
     kept = {m["scope"]: m["value"] for m in store.select("memory", {"kind": "absorbed"})}
@@ -37,21 +48,26 @@ def rows(store, most: int = 40) -> dict:
         c = cases.get(m["case_id"])
         if c and (m["payload"] or {}).get("reason") == "playbook":
             led[f"{c['domain'] or '*'}|{c['trigger']}"].append(m["time"])
+    verdicts = defaultdict(list)
+    for x in store.select("verdicts", columns=["verdict_id", "case_id", "verdict", "sub_cause", "rule", "review_outcome", "created_at"], order="created_at asc") if kept else []:
+        verdicts[x["case_id"]].append(x)
     out = []
     for case_id, v in kept.items():
+        ruled = next((x for x in verdicts[case_id] if x["verdict_id"] == (v.get("ruled") or [None])[0]), None)
+        replaced = next((x for x in reversed(verdicts[case_id]) if x["review_outcome"] == "overturned" and x["rule"] != "human_review"), None) if ruled and ruled["rule"] == "human_review" else None
         at, lesson, book = (v.get("ruled") or [None, None])[1], v.get("lesson"), v.get("playbook")
         taught, since = [], []
         if lesson:
-            taught.append("A new case with the same evidence goes to a person, whatever the rules say.")
+            taught.append("When the rules say the same of a new case with the same evidence, a person reads it.")
             n = len({c for t, c in warned.get(lesson[0], []) if (t or "") > (at or "") and c != case_id})
-            since.append(f"{many(n, 'later case')} with the same evidence went to a person for this reason." if n else "No later case has had the same evidence.")
+            since.append(f"{many(n, 'later case')} with the same evidence went to a person for this reason." if n else "No later case has gone to a person for this reason.")
         if book:
             kind = "|".join(book[0].split("|")[:2])
             n = _after(led.get(kind, []), at)
             taught.append(f"In a case of this kind{_kind(book[0])}, {the(book[1])} removed most of the doubt.")
             since.append(f"{many(n, 'later investigation')} of this kind began with the test that had settled the earlier ones." if n else "No later investigation has begun with it yet.")
-        out.append({"case_id": case_id, "at": at, "truth": v["truth"], "domain": v.get("domain"), "corrected": bool(lesson), "said": lesson[2] if lesson else None, "taught": taught, "since": since,
-                    "sentence": (f"The rules said \"{called(lesson[2])}\", and a person ruled \"{called(v['truth'])}\"." if lesson else f"A person confirmed \"{called(v['truth'])}\".")})
+        out.append({"case_id": case_id, "at": at, "truth": v["truth"], "domain": v.get("domain"), "corrected": bool(lesson), "said": replaced and (f"{replaced['verdict']}:{replaced['sub_cause']}" if replaced["sub_cause"] else replaced["verdict"]), "taught": taught, "since": since,
+                    "sentence": _said(v, ruled, replaced)})
     out.sort(key=lambda r: (r["at"] or "", r["case_id"]), reverse=True)
     held = {c for hits in warned.values() for _, c in hits}
     return {"from": out[:most], "effects": {"cases_sent_to_a_person": len(held), "investigations_led": sum(map(len, led.values())), "confidence_lowered": store.count("guard_events", {"rule": "confidence_above_record"}),

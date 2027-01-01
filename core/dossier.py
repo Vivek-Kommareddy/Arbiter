@@ -68,11 +68,14 @@ THING = {"model": "the model", "ontology": "the ontology", "history": "the histo
 # Why an agent did not run, and what one that found nothing to do had looked at.
 IDLE = {"flag_off": "it is switched off", "budget": "the budget is spent", "quiet_hours": "it is outside the hours set for it", "stopped": "everything is stopped", "no_identity": "no test identity is set up", "suspended": "it is suspended",
         "settled": "what it could test had been tested already", "not_built": "it is not part of this release", "not_applicable": "there was no work for it"}
-NO_WORK = {"diagnoser": "The answer was not found wrong, so there was no cause to look for.", "hunter": "The answer was not found wrong, so there was no pattern to look for.",
-           "context_keeper": "Something changed between two questions, but the statement could not be read, so whether it was followed is not known.", "sceptic": "No explanation was in front, so there was none to put to a test.",
-           "access_steward": "The answer names no table, so there was no access policy to look for.", "reconciler": "There is one definition and one route to the figure, so there was nothing to compare it with.",
+NO_WORK = {"diagnoser": "No figure was found wrong, so there was no cause to look for.", "hunter": "No figure was found wrong, so there was no pattern to look for.",
+           "context_keeper": "Something changed between two questions, but the statement could not be read, so whether it was followed is not known.", "sceptic": "No cause was named for a wrong figure and no figure was found right, so there was nothing to put to a test.",
+           "access_steward": "Neither the answer nor its statement names a table, so there was no access policy to look for.", "reconciler": "No second definition, no second route and no parts of the figure were found to compare it with.",
            "analyst": "No explanation was left that could still be tested.", "lineage": "No table behind the answer has a state that is on record.", "forensic": "The question failed before it gave an answer, so there was no statement to compare.",
            "repairer": "There is no wrong figure to put right."}
+# An agent that found nothing to do because there was no answer at all says that, and not why it has nothing to do with one.
+NO_ANSWER = {"sceptic": "The question failed before it gave an answer, so there was no figure to put to a test.", "reconciler": "The question failed before it gave an answer, so there was no figure to compare.",
+             "repairer": "The question failed before it gave an answer, so there was no figure to put right."}
 
 
 def spoken(payload: dict) -> dict:
@@ -112,11 +115,27 @@ NEEDS = {"stated_expectation": ["direction"], "answer_unverifiable": ["reason"],
          "impact": ["tier", "follow_ups", "similar_turns"], "rating_split": ["ratings"], "deep_dive": ["hypothesis", "outcome", "rank"], "sql_diff": ["kind"], "fix_conflict": ["asset", "with_definition"], "skipped": ["reason"]}
 
 
-def describe(f: dict) -> str:
-    """One sentence for one finding, from its typed values."""
+def ended_early(findings) -> bool:
+    """Whether the question of this case failed before it gave an answer: the Diagnoser records that as a trial of its own."""
+    return any(f["claim"] == "experiment" and (f["value"] or {}).get("name") == "status" for f in findings)
+
+
+def told_share(share: float) -> str:
+    """A share of the gap. Parts can work against each other, so one may be below nought and another above the whole."""
+    return "less than 1% of the gap" if abs(share) < 0.005 else f"{share:.0%} of the gap" if share > 0 else f"{-share:.0%} of the gap, in the other direction"
+
+
+ABOUT = {"stated_expectation": "what the person expected", "answer_unverifiable": "the check of the figure", "answer_incorrect": "the check of the figure", "answer_correct": "the check of the figure", "context_cause": "the cause",
+         "no_context_cause": "the cause", "experiment": "a trial", "deep_dive": "a trial", "intermittent": "how steady the answer is", "source_unhealthy": "a table", "source_healthy": "the tables", "source_changed": "a table", "source_unknown": "a table",
+         "dual_definition": "the definitions", "definition_match": "the definitions", "fix_conflict": "the definitions", "visibility_scoped": "who may see the figure", "minimal_repair": "changes to the query", "no_single_repair": "changes to the query",
+         "gap_part": "the gap", "failure_region": "related questions", "impact": "who relied on the answer", "rating_split": "the ratings", "sql_diff": "the SQL", "skipped": "an agent that did not run"}
+
+
+def describe(f: dict, among=()) -> str:
+    """One sentence for one finding, from its typed values. `among`: what else was found in the case, where that decides what is true."""
     v, c = f.get("value") or {}, f["claim"]
-    if any(v.get(k) in (None, "", []) for k in NEEDS.get(c, ())) or (c == "sql_diff" and v.get("kind") != "none" and not (v.get("expected") or v.get("found"))):
-        return f"{W(c).capitalize()}: a part of what was found is not on record."
+    if any(v.get(k) in (None, "", []) for k in NEEDS.get(c, ())) or (c == "sql_diff" and v.get("kind") in ("source", "measure", "window", "agent") and not (v.get("expected") or v.get("found"))):
+        return f"Part of a finding about {ABOUT.get(c, 'this case')} is not on record, so it is not read out."
     if c == "answer_incorrect":
         return f"Recomputed {num(v.get('verified_value'), v.get('answer_value'))} from the certified route; the answer said {num(v.get('answer_value'), v.get('verified_value'))}" + \
                (f", {float(v['difference']):.0%} apart (tolerance {float(v.get('tolerance') or 0):.0%})." if v.get("difference") is not None else ".")
@@ -137,7 +156,11 @@ def describe(f: dict) -> str:
             return "Part of the SQL could not be compared with the certified route, so nothing is concluded from it."
         if v.get("kind") in SQL_KIND:
             return f"{SQL_KIND[v['kind']]}."
-        return f"The SQL used {W(v.get('kind'))} {v.get('found') or 'that could not be read'}; the certified route uses {v.get('expected') or 'another'}."
+        found, want = v.get("found"), v.get("expected")
+        if v.get("kind") == "window":
+            return ("The SQL sets no period" if found == "missing" else f"The SQL covers {'another period, which could not be named' if found in (None, '', 'other_value') else W(found)}") + f"; the certified route covers {W(want) if want else 'another one'}."
+        verb, thing = ("reads", "table") if v.get("kind") == "source" else ("uses", "measure")
+        return f"The SQL {verb} {f'another {thing}, which could not be named' if found in (None, '', 'other_value', 'missing') else f'the {thing} {found}'}; the certified route {verb} {want or 'another one'}."
     if c == "sql_unavailable":
         return {"no_sql": "The trace holds no SQL for this turn.", "no_definition": "No certified route exists to compare the SQL with.", "unparsed": "The SQL could not be read.",
                 "unknown_syntax": "The SQL uses syntax that could not be read, so it was not compared.", "bound_parameter": "The SQL holds a parameter whose value is not in the trace.",
@@ -202,7 +225,7 @@ def describe(f: dict) -> str:
     if c == "no_single_repair":
         return f"No single change to the query gives the certified figure ({v['tried']} tried)."
     if c == "gap_part":
-        return (f"{GAP_PART.get(v['part'], W(v['part']).capitalize())}: " + (f"{float(v['share']):.0%} of the gap." if v.get("share") is not None else "a part of the gap that could not be measured."))
+        return (f"{GAP_PART.get(v['part'], W(v['part']).capitalize())}: " + (f"{told_share(float(v['share']))}." if v.get("share") is not None else "a part of the gap that could not be measured."))
     if c == "sceptic_test":
         return {"survived": "The explanation held up against a test meant to break it", "broke": "A test broke the explanation",
                 "could_not_test": "The explanation could not be put to a test"}.get(v.get("outcome"), "The explanation was tested") + (f": {TEST.get(v['test'], W(v['test']))}." if v.get("test") else ".")
@@ -241,6 +264,8 @@ def describe(f: dict) -> str:
         said = {"supports": "that bears it out", "refutes": "that rules it out"}.get(v.get("outcome"), "that could not tell")
         return f"Another explanation was tried, \"{called(v['hypothesis'])}\", by {PROBE.get(v.get('probe'), 'no test')}: {said}."
     if c == "skipped":
+        if v["reason"] == "not_applicable" and f.get("agent") in NO_ANSWER and ended_early(among):
+            return NO_ANSWER[f["agent"]]
         return NO_WORK[f["agent"]] if v["reason"] == "not_applicable" and f.get("agent") in NO_WORK else f"Did not run: {IDLE.get(v['reason'], W(v['reason']))}."
     return W(c)
 
@@ -315,6 +340,18 @@ def every_cause(verdict: dict | None, fixes: list[dict]) -> list[dict]:
     return out
 
 
+def _filter(column: str | None, several: bool) -> str:
+    return f"Filter on {column}" if column and column != "other_value" else "One of the filters" if several else "Filters"
+
+
+def _departs(part: str | None, want: str | None, got: str | None, rel: str | None) -> str:
+    """How one part of the SQL differs. A filter on the right column can still keep other rows than the certified one."""
+    if part == "filter":
+        return {"missing": "the certified route has it and the SQL does not.", "extra": "the SQL has it and the certified route does not.", "negated": "the SQL keeps the rows the certified route leaves out.", "other": "it keeps other rows than the certified route.",
+                "wider": "it keeps more rows than the certified route.", "narrower": "it keeps fewer rows than the certified route."}.get(rel or "", "different from the certified route" + (f" ({RELATION.get(rel, W(rel))})." if rel else "."))
+    return (f"{got} instead of {want}" if got and want else "different from the certified route") + (f" ({RELATION.get(rel, W(rel))})." if rel else ".")
+
+
 def sql_parts(rows: list[dict]) -> list[dict]:
     """Every part of the SQL that was compared, the ones that could not be read included: not read is not the same."""
     out = []
@@ -322,7 +359,9 @@ def sql_parts(rows: list[dict]) -> list[dict]:
         dates = lambda side: " to ".join(filter(None, (v.get(side + "_start"), v.get(side + "_end")))) or None      # noqa: E731
         want, got, name, how = v.get("expected") or dates("expected"), v.get("found") or dates("found"), SQL_PART.get(v.get("part"), W(v.get("part")).capitalize() or "Part"), v.get("outcome")
         rel = v.get("relation") if v.get("relation") not in (None, "none") else None
-        said = {"same": f"{name}: the same as in the certified route.", "different": f"{name}: " + (f"{got} instead of {want}" if got and want else "different from the certified route") + (f" ({RELATION.get(rel, W(rel))})." if rel else ".")}
+        if v.get("part") == "filter":           # a statement has as many filters as it has conditions: each one is said by the column it is on
+            name = _filter(want or got, sum(x.get("part") == "filter" for x in rows) > 1)
+        said = {"same": f"{name}: the same as in the certified route.", "different": f"{name}: " + _departs(v.get("part"), want, got, rel)}
         out.append({"part": v.get("part"), "label": name, "outcome": how if how in said else "cannot_tell", "relation": rel, "expected": want, "found": got,
                     "sentence": said.get(how, f"{name}: not read. Nothing is concluded from it" + (f" ({RELATION.get(rel, W(rel))})." if rel else "."))})
     order = {"different": 0, "cannot_tell": 1, "same": 2}
@@ -341,7 +380,7 @@ def gap(check: dict | None, parts: list[dict]) -> dict | None:
             continue
         name = GAP_PART.get(v.get("part"), W(v.get("part")).capitalize())
         rows.append({"part": v.get("part"), "label": name, "share": v.get("share"), "value": value,
-                     "sentence": f"{name}: " + (f"{num(value)} of the difference" if value is not None else "part of the difference") + (f" ({v['share']:.0%})." if v.get("share") is not None else ".")})
+                     "sentence": f"{name}: " + (f"{num(value)} of the difference" if value is not None else "part of the difference") + (f" ({told_share(v['share'])})." if v.get("share") is not None else ".")})
     if left is None and all(r["value"] is not None for r in rows):
         left = whole - sum(r["value"] for r in rows)
     return {"answer": check["answer_value"], "verified": check["verified_value"], "difference": whole, "parts": rows, "unexplained": left}

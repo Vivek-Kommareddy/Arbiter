@@ -2,7 +2,8 @@
 activity log, and the watches on what was sent.
 
 The app holds no sealing key and may not hold one: whoever shows the log must not be the one who vouches for it. So it says
-what is sealed and what is not, and whether the daily check reported a difference. It never says itself that a seal is right.
+what is sealed and what is not, and whether the daily check ever reported a difference. It never says itself that a seal is right,
+and it does not take a reported difference back: a click that marks an alert as read puts no line of the log right.
 """
 from __future__ import annotations
 
@@ -18,14 +19,14 @@ def seals(store) -> dict:
     rows = sorted(store.select("seals", {"table_name": "activity_log"}, columns=["last_id", "sealed_at", "row_count"]), key=lambda s: (s["last_id"] or "", s["sealed_at"] or ""))
     upto = str(rows[-1]["last_id"] or "").split(" ")[0] if rows else ""
     after = {"time": (">", upto)} if upto else {}
-    alert = next(iter(store.select("alerts", {"kind": BROKEN, "seen": False}, order="time desc", limit=1)), None)
+    alert = next(iter(store.select("alerts", {"kind": BROKEN}, order="time desc", limit=1)), None)
     left = store.count("activity_log", after)
     first = next(iter(store.select("activity_log", after or None, columns=["time"], order="time asc", limit=1)), None) if left else None
     late = bool(first and first["time"] and first["time"] < util.ago(hours=LATE_HOURS))
     state = "broken" if alert else "none" if not rows else "behind" if late else "sealed"
     return {"state": state, "seals": len(rows), "last": rows[-1]["sealed_at"] if rows else None, "rows": sum(s["row_count"] or 0 for s in rows), "not_sealed": left, "oldest_not_sealed": (first or {}).get("time"),
             "alert": alert and {"time": alert["time"], "message": alert["message"]},
-            "sentence": {"broken": "The last full check found that the log does not match its seals. Look at the alert before anything else.", "none": "The seal job has not run here yet, so nothing would show that a line was changed.",
+            "sentence": {"broken": "A full check found that the log does not match its seals. Look at the alert before anything else. Marking it as read settles nothing, and no record here says that it was settled.", "none": "The seal job has not run here yet, so nothing would show that a line was changed.",
                          "behind": "Part of the log has waited too long for a seal. Look whether the seal job runs.",
                          "sealed": "A changed line would show. A job of its own reads the whole log again every day and raises an alert when a line does not fit its seal."}[state]}
 

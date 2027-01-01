@@ -55,7 +55,7 @@ function StillWrong({ f, about, onClose, done }: { f: any; about: string[]; onCl
   );
 }
 
-const TONE: Record<string, any> = { fixed: "good", thanks: "good", answer_was_right: "accent", with_person: "warning", table_was_wrong: "serious", not_settled: "warning", wrong_again: "warning" };
+const TONE: Record<string, any> = { fixed: "good", thanks: "good", answer_was_right: "accent", with_person: "warning", table_was_wrong: "serious", not_settled: "warning", wrong_again: "warning", known_before: "warning", not_fixed: "warning" };
 export function MyFeedback() {
   const r = useApi("/my-feedback"), d = r.data, me = useMe(), toast = useToast(), [pick, setPick] = useState<any>(null);
   const staff = me.roles.length > 0;

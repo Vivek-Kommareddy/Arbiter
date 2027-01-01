@@ -28,6 +28,8 @@ SAID = {
     "definitions_differ": ("People do not agree on what this figure should mean.", "Say which definition you mean when you ask."),
     "not_settled": ("It could not be established what went wrong.", None),
     "wrong_again": ("A correction had been sent before you asked, and this answer still went wrong.", "Check the figure before you use it. The same question can go wrong again."),
+    "known_before": ("The same problem had been passed on to the people who can act on it before you asked, and this answer still went wrong.", "Check the figure before you use it. The same question can go wrong again."),
+    "not_fixed": ("What was found was sent to the people who can act on it, but it did not help or was taken back again.", "Check the figure before you use it. The same question can go wrong again."),
     "no_action": ("Something went wrong with this answer, and nothing has been sent about it.", "The same question can go wrong again."),
 }
 OWNER_TOLD = "The owner of the data has been told."
@@ -36,9 +38,9 @@ HELD_BACK = "A reply to you was written and held back, because what it rested on
 GOVERNANCE_TOLD = "Data governance has been asked to settle which definition stands."
 
 
-def status(thumb: str | None, case: dict | None, verdict: dict | None, fixes: list[dict], asked: bool = False, before: bool = False) -> str:
+def status(thumb: str | None, case: dict | None, verdict: dict | None, fixes: list[dict], asked: bool = False, before: str | None = None) -> str:
     """The one word for where a piece of feedback stands. `fixes` are those made since it was given. `asked`: one question to
-    this very person has been sent and not answered. `before`: a correction had left already when this person asked."""
+    this very person has been sent and not answered. `before`: what had left already when this person asked (`left_before`)."""
     if case is None:
         return "received" if thumb == "down" else "thanks"
     if case["state"] not in CLOSED:
@@ -52,13 +54,20 @@ def status(thumb: str | None, case: dict | None, verdict: dict | None, fixes: li
     if v != "ai_wrong":
         return "not_settled"
     sent = [f for f in fixes if f["type"] not in truth.TELLING and f["state"] in truth.SENT and (f.get("watch_result") or {}).get("helped") is not False]
-    if not sent:
-        return "wrong_again" if before else "no_action"
+    if not sent:            # "nothing has been sent" is true only where nothing ever was: one that was taken back did go out
+        return "not_fixed" if any(f["type"] not in truth.TELLING and f.get("handed_off_at") for f in fixes) else before or "no_action"
     if any(f["state"] == "watching" for f in sent):
         return "watching"
     judged = [f for f in sent if f["type"] in truth.CORRECTIONS]
     held = all((f.get("watch_result") or {}).get("helped") is True and (f["handed_off_at"] or "") >= (case.get("reopened_at") or "") for f in judged)
     return "fixed" if judged and held else "fix_sent"
+
+
+def left_before(fixes: list[dict]) -> str | None:
+    """The status of somebody who asked after these fixes had gone out, where nothing was sent since. Only a change to what Genie
+    One reads or is told is a correction: a request for access and an incident ask somebody to decide or to look."""
+    gone = {f["type"] for f in fixes if f["type"] not in truth.TELLING and f.get("handed_off_at")}
+    return "wrong_again" if gone & set(truth.CORRECTIONS) else "known_before" if gone else None
 
 
 def say(name: str, fixes: list[dict] = ()) -> tuple[str, str | None]:

@@ -19,7 +19,7 @@ def _msg(m: dict, found: dict | None = None) -> dict:
     if m["kind"] == "report" and found is not None:
         claims = set((m.get("payload") or {}).get("claims") or [])
         mine = [f for f in found.get((m["case_id"], m["sender"]), []) if f["claim"] in claims]
-        lines = [dossier.describe(f) for f in mine if f["claim"] != "experiment"]
+        lines = [dossier.describe(f, found.get((m["case_id"], "diagnoser"), ())) for f in mine if f["claim"] != "experiment"]
         trials = [dossier.trial(f["value"] or {}) for f in mine if f["claim"] == "experiment"]
         if lines or trials:
             out["text"] = " ".join(lines) or f"{dossier.many(len(trials), 'trial')}."
