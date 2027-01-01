@@ -6,8 +6,8 @@ import pytest
 
 from agents.sceptic.agent import CLAUSE, Sceptic
 from core.platform import CertifiedRoute, Unavailable
-from test_b2_figures import AT, JULY, OLD, OWN, RIGHT, STATEMENTS, T, ran, right, rows, scene, spec, total, values, wrong
-from test_b2_diagnoser import NO_PAGE, NOBODY, _again
+from tests.investigators.test_b2_figures import AT, JULY, OLD, OWN, RIGHT, STATEMENTS, T, ran, right, rows, scene, spec, total, values, wrong
+from tests.investigators.test_b2_diagnoser import NO_PAGE, NOBODY, _again
 
 
 def blames(sub, asset=T, confidence=0.88):

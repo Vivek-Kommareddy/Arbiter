@@ -11,7 +11,7 @@ from agents.diagnoser.agent import Diagnoser
 from board.findings import FindingError, Finding
 from core import util
 from core.platform import Asked, CertifiedRoute, Definition, QuestionContext, Unavailable, Variant
-from test_b2_figures import AT, JULY, JUNE, LINES, OLD, OWN, QUESTION, RIGHT, STATEMENTS, T, WHERE, ran, rows, scene, spec, total, values, wrong
+from tests.investigators.test_b2_figures import AT, JULY, JUNE, LINES, OLD, OWN, QUESTION, RIGHT, STATEMENTS, T, WHERE, ran, rows, scene, spec, total, values, wrong
 
 RUNS = 10_000 if os.environ.get("ARBITER_DEEP") else 1_000
 

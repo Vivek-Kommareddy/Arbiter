@@ -7,8 +7,8 @@ from agents.hunter.agent import Hunter
 from agents.sceptic.agent import Sceptic
 from core import llm
 from core.platform import Definition, Health, QuestionContext, Unavailable, Variant
-from test_b2_diagnoser import _again, approve
-from test_b2_figures import RIGHT, STATEMENTS, T, WHERE, ran, right, rows, scene, spec, total, values, wrong
+from tests.investigators.test_b2_diagnoser import _again, approve
+from tests.investigators.test_b2_figures import RIGHT, STATEMENTS, T, WHERE, ran, right, rows, scene, spec, total, values, wrong
 
 
 def dives(found):

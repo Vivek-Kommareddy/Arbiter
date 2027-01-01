@@ -9,7 +9,7 @@ import pytest
 
 from agents.repairer.agent import Repairer
 from core.platform import Interval, Unavailable
-from test_b2_figures import AT, JULY, JUNE, OLD, RIGHT, STATEMENTS, T, WHERE, ran, rows, scene, spec, total, values, wrong
+from tests.investigators.test_b2_figures import AT, JULY, JUNE, OLD, RIGHT, STATEMENTS, T, WHERE, ran, rows, scene, spec, total, values, wrong
 
 MIXES = 2000 if os.environ.get("ARBITER_DEEP") else 200
 

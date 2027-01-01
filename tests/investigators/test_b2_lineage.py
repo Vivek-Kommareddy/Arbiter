@@ -7,7 +7,7 @@ import pytest
 
 from agents.lineage.agent import Lineage
 from core.platform import CertifiedRoute, Edge, Health, Interval, Unavailable
-from test_b2_figures import AT, FEED, JULY, LANDING, MEMO, OLD, RIGHT, T, WHERE, ran, right, rows, scene, values
+from tests.investigators.test_b2_figures import AT, FEED, JULY, LANDING, MEMO, OLD, RIGHT, T, WHERE, ran, right, rows, scene, values
 
 GRAPHS = 2000 if os.environ.get("ARBITER_DEEP") else 150
 
