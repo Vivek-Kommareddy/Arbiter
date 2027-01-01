@@ -294,6 +294,9 @@ def test_the_second_looks_are_read_by_governance_and_opened_by_nobody(make_world
             assert r.json()["total"] == 13 and r.json()["pages"] == 3 and r.json()["may_look"] == (role in ("reviewer", "admin")) and "sentence" in r.json()["escapes"]
     for page in (1, 2, 3):
         seen += [x["case_id"] for x in c.get(f"/api/second-looks?page_size=5&page={page}", headers={"x-arbiter-dev-role": "governance"}).json()["cases"]]
+    listed = {x["case_id"]: x for x in c.get("/api/cases?page_size=100", headers={"x-arbiter-dev-role": "governance"}).json()["cases"]}
+    row = c.get("/api/second-looks?page_size=1", headers={"x-arbiter-dev-role": "governance"}).json()["cases"][0]
+    assert row == listed[ids[0]] and not {"note", "person_hash"} & set(row)          # a row of the list, and nothing more of the case
     assert seen == ids and s.count("activity_log", {"action": "restricted.viewed"}) == 0 and s.count("activity_log") == before
 
 

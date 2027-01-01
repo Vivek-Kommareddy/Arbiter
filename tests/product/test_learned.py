@@ -49,3 +49,17 @@ def test_the_starting_belief_is_said_with_its_own_figures(taught):
         top = max(p["shift"], key=lambda x: abs(x["learned"] - x["design"]))
         assert f"{top['learned']:.0%}" in p["sentence"] and f"{top['design']:.0%}" in p["sentence"] and called(top["hypothesis"]) in p["sentence"]
     assert learned.prior_sentence({"domain": "a", "shift": []}).startswith("What was learned here comes from too few")
+
+
+def test_only_a_later_investigation_that_began_with_the_playbook_counts(taught):
+    """Of three later and earlier plans for the same kind of case, the one that came after the ruling and for that reason."""
+    s = taught.store
+    r = next(r for r in learned.rows(s, 1000)["from"] if any("removed most of the doubt" in t for t in r["taught"]))
+    at, case = next(i for i, t in enumerate(r["taught"]) if "removed most" in t), s.get("cases", r["case_id"])
+    s.delete("messages", {"kind": "plan"})
+    led = lambda: next(x for x in learned.rows(s, 1000)["from"] if x["case_id"] == r["case_id"])["since"][at]  # noqa: E731
+    for i, (when, reason) in enumerate((("2000-01-01T00:00:00Z", "playbook"), ("2999-01-01T00:00:00Z", "gain"))):
+        s.insert("messages", {"message_id": f"plan{i}", "case_id": case["case_id"], "seq": i, "time": when, "sender": "friday", "recipient": "all", "kind": "plan", "payload": {"steps": ["verifier"], "reason": reason}})
+    assert led() == "No later investigation has begun with it yet." and learned.rows(s, 1000)["effects"]["investigations_led"] == 1
+    s.insert("messages", {"message_id": "plan9", "case_id": case["case_id"], "seq": 9, "time": "2999-01-02T00:00:00Z", "sender": "friday", "recipient": "all", "kind": "plan", "payload": {"steps": ["verifier"], "reason": "playbook"}})
+    assert led().startswith("1 later investigation of this kind")
