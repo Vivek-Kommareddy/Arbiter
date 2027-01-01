@@ -47,6 +47,10 @@ TRUE = {     # claim -> (the facts, the sentence)
     "taken_back_wrong": (recall(), None), "taken_back_stale": (STALE, None), "taken_back_data": (recall(None, reason="unknown"), None), "taken_back_unknown": (STALE, None), "taken_back_withheld": (recall(findings=[]), None), "taken_back_figure": (recall(), "The certified figure for it is 100."),
     **{f"cause_{s}": (facts(sub=s), None) for s in truth.CAUSE_SAID}, **{f"like_{s}": (facts(sub=s), None) for s in truth.CAUSE_SAID}, **{f"sent_{t}": (facts(fixes=[sent(t)]), None) for t in truth.SENT_SAID},
 }
+# Why a figure that was checked is still not stated. These came with the fourth wave; a version without them has nothing to prove here.
+DISPUTED, UNSOUND = found("check_conflict", between="second_route"), found("source_unhealthy", check="quality", asset="a.b.c", material="yes")
+TRUE.update({n: (f, None) for n, f in {"figure_disputed": facts(findings=[WRONG, OPEN, DISPUTED]), "figure_unsound": facts(findings=[WRONG, OPEN, UNSOUND]), "recall_figure_disputed": recall(findings=(OPEN, DISPUTED)), "recall_figure_unsound": recall(findings=(OPEN, UNSOUND)),
+                                       "taken_back_disputed": recall(findings=(OPEN, DISPUTED)), "taken_back_unsound": recall(findings=(OPEN, UNSOUND))}.items() if n in truth.CLAIMS})
 
 
 @pytest.mark.parametrize("name", sorted(TRUE))

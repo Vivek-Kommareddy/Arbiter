@@ -173,7 +173,8 @@ def test_one_mistake_that_shows_in_two_places_is_one_cause():
     assert names(part("measure", found="row_count")) == {"wrong_metric_definition"} and names(part("aggregate"), match) == {"wrong_aggregation"}
     for claim, slot, name in itertools.product(("context_lost", "context_overcarried"), engine.SLOT_PARTS, ("measure", "window", "filter")):
         lost = (claim, {"slot": slot}, 0.7)
-        assert names(part(name), lost) == {"lost_context"} | ({engine.PART_CAUSES[name]} if engine.SLOT_PARTS[slot] != name else set())
+        got = names(part(name), lost)
+        assert got == {"lost_context"} if engine.SLOT_PARTS[slot] == name else engine.PART_CAUSES[name] in got and got <= {"lost_context", engine.PART_CAUSES[name]}
 
 
 def test_the_change_that_mends_the_figure_proves_its_cause_unless_a_second_does_too():

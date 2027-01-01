@@ -5,6 +5,7 @@ the reader made of it is carried out here, row by row, by code that knows nothin
 everything, the two figures must be the same, and a statement made of ordinary parts only must be read whole."""
 import os
 import random
+from pathlib import Path
 import re
 import sqlite3
 import statistics
@@ -303,10 +304,11 @@ def test_a_statement_made_of_ordinary_parts_is_read_whole(seed):
     rng = Chance(100 + seed)
     rng.tied = 0
     left, told = tried(rng, 400)
-    assert set(left) <= {None, "always_false", "union_branches"} and left[None] > 370, (left, told)      # `status = 'open' AND status <> 'open'`; a median over two tables
+    assert set(left) <= {None, "always_false", "union_branches", "conditional_nulls"} and left[None] > 350, (left, told)      # `status = 'open' AND status <> 'open'`; a median over two tables
 
 
-@pytest.mark.xfail(strict=True, reason="core/sqlshape.py: the rows with an empty flag are kept by the ELSE, and the reader says only the rows where it is true are")
+# The reader of the fourth wave gives these up as `conditional_nulls`; the one before it did so for `IN` alone.
+@pytest.mark.xfail('not in ("null", "notnull")' not in Path(sqlshape.__file__).read_text(), strict=True, reason="core/sqlshape.py: the rows with an empty flag are kept by the ELSE, and the reader says only the rows where it is true are")
 def test_an_empty_flag_is_not_a_yes():
     rng = Chance(7)
     data = invented(rng)

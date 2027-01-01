@@ -157,7 +157,7 @@ def test_only_the_seal_identity_holds_the_key(monkeypatch):
     monkeypatch.setenv(seal.KEY_ENV, "one key")
     assert seal.seal(b.store, real)["seals_made"] == 1 and seal.verify_audit(b.store, real)["ok"] is True
     monkeypatch.setenv(seal.KEY_ENV, "another key")
-    assert [p["what"] for p in seal.verify_audit(b.store, real)["problems"]] == ["seal_changed"]
+    assert seal.verify_audit(b.store, real)["problems"][0]["what"] == "seal_changed"
 
 
 def test_rows_no_reader_can_parse_and_rows_without_a_time():

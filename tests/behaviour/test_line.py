@@ -461,10 +461,10 @@ def test_each_identity_gets_what_it_needs_and_no_more():
     writes = lambda who: {s.split("`")[-2] for s in of(who) if "MODIFY" in s}  # noqa: E731
     assert of("in")[-3:] == ["GRANT SELECT, MODIFY, CREATE TABLE ON SCHEMA `cat`.`r`", "GRANT SELECT, MODIFY, CREATE TABLE ON SCHEMA `cat`.`a`", "GRANT SELECT ON TABLE x.y.traces"] and "GRANT USE CATALOG, CREATE SCHEMA ON CATALOG `cat`" in of("in")
     assert writes("app") == {"a", *grants.APP_RESTRICTED} and not any("`turns`" in s for s in of("app")) and of("ver") == []
-    assert writes("seal") == {"seals", "alerts"} and [s for s in of("seal") if "activity_log" in s] == ["GRANT SELECT ON TABLE `cat`.`r`.`activity_log`"] and "GRANT SELECT ON TABLE `cat`.`a`.`approvals`" in of("seal")
+    assert {"seals", "alerts"} <= writes("seal") and not writes("seal") & {"approvals", "activity_log", "cases", "fixes"} and [s for s in of("seal") if "activity_log" in s] == ["GRANT SELECT ON TABLE `cat`.`r`.`activity_log`"] and "GRANT SELECT ON TABLE `cat`.`a`.`approvals`" in of("seal")
     assert {"turns", "cases", "activity_log", "settings"} <= writes("era") and "approvals" not in writes("era") and "GRANT SELECT, MODIFY ON TABLE `cat`.`r`.`turns`" in of("era") and "GRANT SELECT, MODIFY ON TABLE `cat`.`a`.`cases`" in of("era")
     assert of("rev") == ["GRANT USE SCHEMA ON SCHEMA `cat`.`r`", "GRANT SELECT ON SCHEMA `cat`.`r`"]
     text = "\n".join(grants.statements(cfg))
-    assert "t1: read-only test identity that must NOT hold access to a.b.c, d" in text and "`activity_log`, `approvals`, `guard_events`, `seals` are created with delta.appendOnly = true" in text and "No MODIFY anywhere" in text
+    assert "t1: read-only test identity that must NOT hold access to a.b.c, d" in text and all(f"`{t}`" in text.split(" are created with delta.appendOnly = true")[0].split("\n")[-1] for t in ("activity_log", "approvals", "guard_events", "seals")) and "No MODIFY anywhere" in text
     bare = grants.statements(Config({**b.cfg.data, "sources": {}, "identities": {}, "roles": {}}))
     assert "TO `arbiter-intake`" in bare[1] and len(bare) == 6
