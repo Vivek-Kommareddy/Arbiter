@@ -12,12 +12,12 @@ it may spend on one case, and an identity it runs as.
 | Agent | Its one question | Calls a model? | Reruns Genie One? |
 |---|---|---|---|
 | **FRIDAY** | Supervisor. Plans, dispatches, challenges, guards. Posts no findings. | Yes, for the reviewer's brief | No |
-| Context Keeper | What had the person asked for by this turn? | Optional | No |
+| Context Keeper | What had the person asked for by this turn? | No | No |
 | Access Steward | Could a policy have limited what the person saw? | No | No |
-| Reader | What did the person expect? | Optional | No |
+| Reader | What did the person expect? | No | No |
 | Forensic | What did the SQL actually do? | No, code only | No |
-| Verifier | Is the answer right? | No | No (uses the Genie Code task) |
-| Lineage | Were the tables behind the answer sound? | No | No |
+| Verifier | Is the answer right? | No | No (uses the Genie Code task, and its own query on the certified source) |
+| Lineage | Were the tables behind the answer sound? | No | No (asks the certified source for the figure again) |
 | Reconciler | Does the figure agree with its own parts and definitions? | No | No |
 | Diagnoser | What caused it? | No | Yes |
 | Repairer | Which single change to the query gives the right figure? | No | No |
@@ -25,6 +25,10 @@ it may spend on one case, and an identity it runs as.
 | Analyst | What has everyone else missed? | Yes | No (uses the Genie Code task) |
 | Hunter | How far does it reach? | No | Yes |
 | Tracer | Who relied on it? | No | No |
+
+<!-- For the next editor: this table and "What each agent is worth" were read from the code on 2026-12-31. Stream e was
+changing agents/, rules/ and core/reasoning.py at the same time: check both tables, and how many causes there are, after
+its merge. -->
 
 Four more work around the cases and post no evidence about a cause:
 
@@ -53,7 +57,31 @@ Four more work around the cases and post no evidence about a cause:
 | Hunter | How many related questions fail the same way, and which kinds. | Anything about questions it did not ask. |
 | Tracer | Follow-ups, shares, schedules and notices that rest on the answer, and how teams rated it. | Who a person is. Small teams are not named. |
 
-An agent that had nothing to check on a case records `skipped` with the reason.
+### What each agent is worth
+
+Taking one agent out and running the same 620 invented cases again shows what the outcome rests on. These are simulated
+cases, reruns off, measured before the third wave.
+
+| Taken out | Cases whose outcome changed | Right before a person, of 620 (416 with all) | Wrong and unread (1 with all) |
+|---|---|---|---|
+| Verifier | 370 | 190 | 0 |
+| Diagnoser | 180 | 344 | 0 |
+| Lineage | 147 | 323 | 11 |
+| Reader | 35 | 416 | 1 |
+| Forensic | 21 | 411 | 2 |
+| Reconciler | 5 | 416 | 1 |
+| Access Steward | 4 | 416 | 1 |
+| Repairer | 4 | 416 | 1 |
+| Analyst | 3 | 415 | 1 |
+| Context Keeper | 2 | 416 | 1 |
+| Tracer, Sceptic, Hunter | 0 | 416 | 1 |
+
+The Hunter and the Tracer say how far a failure reaches and who relied on it, which the verdict does not rest on. The
+Access Steward decides what a reply may show. The Sceptic changed no outcome on these cases. In use, the FRIDAY page shows
+the same thing from the other side: in how many verdicts a finding of each agent was used, and how often its step put the
+cause in front that the case ended with.
+
+An agent that had nothing to check on a case records `skipped` with the reason, and the board says what it looked at.
 One that could not reach something records `could_not_check`. Neither counts as
 evidence, and the case page shows both as gaps.
 
@@ -139,6 +167,18 @@ shortest change to the evidence that would give another verdict. That is found
 by running the same fixed rules again (`core/replay.py`), and says what the
 verdict rests on, not what is likely.
 
+## What the agents say to each other
+
+Agents do not read each other's reasoning. They see the findings on the board, and FRIDAY puts a question to one of them
+where two findings do not fit (`agents/friday/crossexam.py`): the SQL follows the certified route and the answer is still
+wrong; a cause is named and none of the related questions fail. The one that is asked answers from the board: it stands by
+what it found and says what bears it out, it gives way, or the question stays open. An open question is shown as a gap on
+the case page and can send the case to a person.
+
+The board (`app/backend/exchange.py`) shows each of these as one exchange: who asked, what, who answered, and how it ended.
+Beside it stand the steps at which the belief changed its leading cause, with the finding that moved it. Messages are written
+when an investigation ends. While one runs, the board shows which agents have worked so far and what they found.
+
 ## Guardrails
 
 Checked on every agent run. Each event is logged and shown on the FRIDAY page.
@@ -174,10 +214,15 @@ answer or a person.
 | Playbooks | Which experiment to run first |
 | Lessons from overturned verdicts | Sending look-alike cases to a person |
 
+The learning page lists what was learned case by case: what a person decided, what that taught, and how often it has
+counted since. It names a case only to somebody who may see it.
+
 | Proposed, replayed on past cases, decided by an admin |
 |---|
 | Raising the confidence below which verdicts are reviewed |
 | Putting one rule's verdicts under standing review |
+| Deciding with another set of rules, or going back to the one before |
+| A ruling on which definition of a metric stands |
 
 ## The model judge
 

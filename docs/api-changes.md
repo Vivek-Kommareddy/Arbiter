@@ -34,6 +34,29 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - Figures below a thousand are shown with four digits that count (`0.042`, not `0.0`). A client that rounds should do the same.
   - A case can have more than one data incident: one for each table that was wrong.
 
+- 2026-12-31, third wave:
+  - `GET /api/ops/records` (admin, reviewer, approver): `reconciler` `{"last_run", "repaired", "broken", "overdue"}` (the hourly check of the records),
+    `seals` `{"state", "seals", "last", "rows", "not_sealed", "oldest_not_sealed", "alert", "sentence"}` and `watches`
+    `{"running", "ended_not_read", "next_ends", "helped", "did_not_help"}`. `last_run` and `last` are null where the job has not run.
+  - `GET /api/second-looks` (staff): the verdicts drawn for a second look: `cases`, `total`, `page`, `page_size`, `pages`, `escapes`, and
+    `may_look`: whether this person may give one. Governance may read it.
+  - `GET /api/desk/items/{fix_id}` takes the filters of the list as query parameters. `before_id` and `next_id` are then the
+    neighbours in that list, and `place` is `{"list", "at", "of"}`. `item.policy` is `{"mode", "undoable"}`; `item.auto_checks` is what an automatic
+    approval would have asked, one row a check.
+  - `GET /api/changes`: a request about a proposal carries the `proposal` itself, with its `sentence`.
+  - `GET /api/overview`: `first[]` has one row for each metric and cause, with `metric` and `alike` (how many more cases are like it).
+    `controls.shipped` is how the switches are delivered, and `controls.demo` whether the demo turned some on.
+  - The agent board: `live` is `{"now", "waiting", "held_up", "usual_ms"}`, the investigations that run at this moment. One investigation has `story`:
+    `turns`, `exchanges`, `turning` (where the leading cause changed and through what) and `quiet` (agents with nothing to report, and what they looked at).
+  - `GET /api/friday`: `contribution` for each agent: `cases`, `used`, `against`, `turned`, `claims`.
+  - `GET /api/learning`: `learned.from` (the cases something was learned from, each with a `sentence`, `taught` and `since`), `learned.effects`, and a
+    `sentence` for each of `priors`.
+  - `GET /api/governance/metrics`: `questions_settled`: rulings on one exact question, which leave the metric open.
+  - `my-feedback`: `note` says that a reply was held back or is older than the last time the case was opened, or null. A new status `wrong_again`: a correction
+    had left before this person asked.
+  - The client holds every answer against `app/frontend/src/shapes.json`, which is made from the app's own answers:
+    `ARBITER_MODE=sim PYTHONPATH=.:tests python -m interface.shapes`. Make it again when a field is added or changes its type.
+
 # Second wave: the screens
 
 Conventions. Every time is ISO text in UTC or null. Every list that can grow is paged:
