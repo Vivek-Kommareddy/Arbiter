@@ -341,9 +341,9 @@ def test_a_question_that_matches_an_open_problem():
     b = Board()
     b.case(cause="ai_wrong", pattern_key=privacy.key(q), updated_at=util.ago(days=2)), b.case(cause="data_wrong", pattern_key=privacy.key(q), updated_at=util.ago(days=1)), b.case(cause="org_disagrees", pattern_key=privacy.key(q), updated_at=util.ago(days=3))
     assert living.known_issue(b.store, b.cfg, q)["kind"] == "data_wrong"
-    near = next((x for x in ("What was net revenue for EMEA and APAC last month?", "What was the total net revenue for EMEA?") if 0.75 <= util.similarity(privacy.key(x), privacy.key(q)) < 1), None)
-    if near:
-        assert 0.75 <= asked(near)["match"] < 1
+    near = "What was net revenue for EMEA and APAC last month?"
+
+    assert 0.75 <= asked(near)["match"] < 1
 
 
 def test_two_rule_sets_on_old_cases():
