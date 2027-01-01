@@ -359,7 +359,7 @@ def test_every_restricted_table_is_a_decision_in_the_grants(monkeypatch):
     named = grants.statements(Config.load())
     assert any(s.startswith("GRANT") and s.endswith("`11111111-2222-3333-4444-555555555555`") for s in named) and not any("arbiter-seal" in s for s in named)
     assert "ARBITER_SEAL_SP=${var.seal_sp}" in (ROOT / "databricks.yml").read_text()
-    assert [s for s in seal if "MODIFY" in s] == [s for s in seal if "`seals`" in s or "`alerts`" in s] and all(any("GRANT SELECT ON TABLE" in s and t in s for s in seal) for t in ("`activity_log`", "`approvals`"))
+    assert [s for s in seal if "MODIFY" in s] == [s for s in seal if "`seals`" in s or "`alerts`" in s or "`audit_checks`" in s] and all(any("GRANT SELECT ON TABLE" in s and t in s for s in seal) for t in ("`activity_log`", "`approvals`"))
 
 
 # ---- the store: compare and set, versioned settings ----------------------------------------------

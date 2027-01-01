@@ -32,6 +32,9 @@ class Bench:
     def failed_turn(self):
         return False
 
+    def findings(self):
+        return []
+
     def select(self, table, where=None, **kw):
         if table == "reruns":
             return [{"pattern_key": q, "question": q} for q in self.failing[1:]]

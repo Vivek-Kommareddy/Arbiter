@@ -165,7 +165,7 @@ def verify_audit(store, cfg, expect_head: str | None = None) -> dict:
     except (ValueError, TypeError):         # a change left something no reader can parse: it is named, and the rest is checked once it is dealt with
         broken = _unreadable(store)
         out = {"ok": False, "problems": broken[:200], "problem_count": len(broken), "decisions": {"checked": None, "problems": []}, "found": _digest(broken)}
-    out["settled"] = not out["ok"] and out["found"] == _last_word(store)["found"]
+    out["settled"] = not out["ok"] and out["found"] == _last_word(store)["found"] and _was_found(store, key, out["found"])
     _keep_check(store, key, out)
     if not out["ok"] and not out["settled"]:
         _say(store, out)
@@ -191,6 +191,12 @@ def _keep_check(store, key: bytes, out: dict) -> None:
         logging.getLogger("arbiter").error("the result of the audit check could not be kept (board/grants.py: the seal identity writes `audit_checks`)")
 
 
+def _was_found(store, key: bytes, found: str) -> bool:
+    """Did an earlier check of this job find exactly this, and so raise the alert? Whoever can write the log could write a settlement
+    before the first check looks: without a signed check behind it, it explains nothing."""
+    return any(hmac.compare_digest(_sign_check(key, c), str(c["signature"] or "")) for c in store.select("audit_checks", {"found": found, "ok": False}))
+
+
 def _sign_check(key: bytes, row: dict) -> str:
     return hmac.new(key, json.dumps([row[c] for c in ("check_id", "at", "ok", "differences", "found", "rows_checked", "head")], separators=(",", ":")).encode(), hashlib.sha256).hexdigest()
 
@@ -206,7 +212,7 @@ def standing(store) -> dict:
     """{last, open, settled}: the newest full check, the newest one whose differences nobody has explained, and the last
     explanation. A settlement covers what was found until then. One that finds the same again changes nothing; any other does."""
     word, checks = _last_word(store), store.select("audit_checks", order="at desc", limit=1)
-    bad = store.select("audit_checks", {"ok": False, **({"at": (">", word["time"])} if word["time"] else {})}, order="at desc", limit=100)
+    bad = store.select("audit_checks", {"ok": False, **({"at": (">=", word["time"])} if word["time"] else {})}, order="at desc", limit=100)
     return {"last": checks[0] if checks else None, "open": next((c for c in bad if c["found"] != word["found"]), None), "settled": word if word["time"] else None}
 
 

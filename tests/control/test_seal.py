@@ -209,3 +209,76 @@ def test_reading_the_log_in_pages_misses_nothing_and_repeats_nothing(store, page
     want = [f"{r['time']} {r['activity_id']}" for r in _rows(store)]
     assert [seal._place(r) for r in seal._rows(store, "", page=page)] == want
     assert [seal._place(r) for r in seal._rows(store, want[40], want[90], page=page)] == want[41:91]
+
+
+ADMIN, HOW = "admin@example.invalid", "A restore of the log on Monday wrote this line again."
+
+
+def _checked(store, cfg):
+    return seal.verify_audit(store, cfg), seal.standing(store)
+
+
+def _unseen(store):
+    return store.count("alerts", {"kind": "audit_chain_broken", "seen": False})
+
+
+def _spoil(store, n):
+    row = _rows(store)[n]
+    store._db.execute("DROP TRIGGER IF EXISTS activity_log_no_update")
+    _raw(store, "UPDATE activity_log SET actor = 'x' || actor WHERE activity_id = ?", row["activity_id"])
+    return row
+
+
+def test_an_explained_difference_raises_no_second_alert_and_another_one_does(sealed, cfg):
+    with pytest.raises(ValueError, match="No full check is on record"):
+        seal.settle(sealed, ADMIN, HOW)
+    assert _checked(sealed, cfg)[1]["open"] is None
+    with pytest.raises(ValueError, match="No check has found"):
+        seal.settle(sealed, ADMIN, HOW)
+    row = _spoil(sealed, 20)
+    out, now = _checked(sealed, cfg)
+    assert not out["ok"] and not out["settled"] and now["open"]["differences"] == 1 and _unseen(sealed) == 1
+    seal.settle(sealed, ADMIN, HOW)
+    entry = sealed.select("activity_log", {"action": seal.SETTLED})[0]
+    assert entry["actor"] == ADMIN and HOW not in json.dumps(entry["detail"]) and sealed.get("staff_notes", entry["detail"]["reason"])["text"] == HOW
+    assert _unseen(sealed) == 0 and seal.standing(sealed)["open"] is None
+    out, now = _checked(sealed, cfg)
+    assert not out["ok"] and out["settled"] and now["open"] is None and _unseen(sealed) == 0, "the same difference, which is explained"
+    _spoil(sealed, 90)
+    out, now = _checked(sealed, cfg)
+    assert not out["settled"] and out["problem_count"] == 2 and now["open"]["differences"] == 2 and _unseen(sealed) == 1
+    seal.settle(sealed, ADMIN, HOW)
+    _raw(sealed, "UPDATE activity_log SET actor = ? WHERE activity_id = ?", row["actor"], row["activity_id"])
+    out, now = _checked(sealed, cfg)
+    assert not out["settled"] and now["open"]["differences"] == 1, "a line put back is a change as well"
+
+
+def test_a_log_that_was_mended_still_needs_its_explanation(sealed, cfg):
+    row = _spoil(sealed, 20)
+    seal.verify_audit(sealed, cfg)
+    _raw(sealed, "UPDATE activity_log SET actor = ? WHERE activity_id = ?", row["actor"], row["activity_id"])
+    out, now = _checked(sealed, cfg)
+    assert out["ok"] and now["last"]["ok"] and now["open"]["differences"] == 1
+    seal.settle(sealed, ADMIN, HOW)
+    assert seal.standing(sealed)["open"] is None
+
+
+def test_a_settlement_written_before_any_check_explains_nothing(sealed, cfg):
+    """Whoever can write the tables changes a line and writes an explanation beside it, with the right fingerprint, before the job looks."""
+    _spoil(sealed, 20)
+    copy = SqliteStore(":memory:")
+    copy._db.deserialize(sealed._db.serialize())
+    found = seal.verify_audit(copy, cfg)["found"]
+    from core.log import activity
+    activity(sealed, ADMIN, seal.SETTLED, "audit", {"found": found, "check_id": "chk_1", "differences": 1, "reason": "note_1"})
+    sealed.insert("audit_checks", {"check_id": "chk_1", "at": util.iso(), "ok": False, "differences": 1, "found": found, "rows_checked": 1, "head": None, "signature": "guess"})
+    out = seal.verify_audit(sealed, cfg)
+    assert not out["ok"] and not out["settled"] and _unseen(sealed) == 1 and "check_changed" in {p["what"] for p in out["problems"]}
+
+
+def test_a_check_that_was_rewritten_is_named(sealed, cfg):
+    _spoil(sealed, 20)
+    seal.verify_audit(sealed, cfg)
+    sealed._db.execute("DROP TRIGGER IF EXISTS audit_checks_no_update")
+    _raw(sealed, "UPDATE audit_checks SET ok = 1, differences = 0")
+    assert "check_changed" in {p["what"] for p in seal.verify_audit(sealed, cfg)["problems"]}

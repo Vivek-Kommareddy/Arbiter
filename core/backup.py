@@ -180,19 +180,23 @@ def _settle_sends(store, cfg, made: str, by: str, log_kept: bool) -> dict:
     said: dict[str, dict] = {"sent": {}, "undone": {}}
     for a in store.select("activity_log", {"action": ("in", ["fix.sent", "fix.handed_off", "fix.rolled_back", "fix.undone_by_hand"]), "time": (">=", util.iso(util.parse_ts(made) - timedelta(minutes=30)))}, order="time asc"):
         held = said["sent" if a["action"] in ("fix.sent", "fix.handed_off") else "undone"]
-        held[a["subject"]] = {**held.get(a["subject"], {}), **{k: v for k, v in (a["detail"] or {}).items() if k in ("ref", "undo", "undone_at_target")}, "time": a["time"]}
+        held[a["subject"]] = {**held.get(a["subject"], {}), **{k: v for k, v in (a["detail"] or {}).items() if k in ("ref", "undo", "undone_at_target")}, "time": a["time"],
+                               **({"by_hand": {"by": a["actor"], "at": a["time"], "reason": (a["detail"] or {}).get("reason")}} if a["action"] == "fix.undone_by_hand" else {})}
     sent, undone = said["sent"], said["undone"]
     fixes = {f["fix_id"]: f for f in store.select("fixes", {"fix_id": ("in", sorted({*sent, *undone}))}, columns=["fix_id", "case_id", "state", "type", "undo", "handoff_ref", "handed_off_at"])} if sent or undone else {}
     late, back = [], []
     for fix_id, f in fixes.items():
         s, u = sent.get(fix_id), undone.get(fix_id)
+        gone = {k: u[k] for k in ("undone_at_target", "by_hand") if k in u} if u else {}
+        if f["state"] == "reverted" and gone.get("by_hand"):        # rolled back before the copy, undone at the target after it
+            store.update("fixes", {"fix_id": fix_id}, {"undo": {**(f["undo"] or {}), **gone}})
         if f["state"] == "reverted" or (not u and f["state"] in approvals.DONE):
             continue
         values = {"state": "handed_off", "undo": f["undo"] or {}}
         if s:
             values |= {"handoff_ref": s.get("ref") or f["handoff_ref"], "handed_off_at": f["handed_off_at"] or s["time"], "undo": {**values["undo"], **(s.get("undo") or {})}}
         if u:
-            values |= {"state": "reverted", "undo": {**values["undo"], "undone_at_target": bool(u.get("undone_at_target"))}}
+            values |= {"state": "reverted", "undo": {**values["undo"], "undone_at_target": None, **gone}}
         elif f["type"] in approvals.PROVABLE:
             values |= {"state": "watching", "watch_until": util.iso(util.parse_ts(s["time"]) + timedelta(days=float(cfg.threshold("watch_days", 14))))}
         store.update("fixes", {"fix_id": fix_id}, values)

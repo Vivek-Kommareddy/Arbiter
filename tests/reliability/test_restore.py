@@ -280,6 +280,26 @@ def test_a_fix_rolled_back_after_the_copy_stays_rolled_back(sent):
     assert store.get("fixes", fix["fix_id"])["state"] == "reverted" and store.get("cases", case)["state"] == "review"
 
 
+@pytest.mark.parametrize("copy_first", [True, False])
+def test_what_a_person_undid_by_hand_after_the_copy_stays_undone(sent, copy_first, monkeypatch):
+    """Otherwise the page would say again that the change may be live, and somebody would undo it a second time."""
+    store, platform, _, fix = sent
+    made = backup.backup(store, H.BASE)["backup_id"] if copy_first else None
+    H.later(60)
+    monkeypatch.setattr(platform, "undo", lambda f: 1 / 0)          # no answer: nobody knows whether it was undone there
+    approvals.rollback(store, H.BASE, platform, fix["fix_id"], "admin@example.invalid", "It made other answers worse.")
+    made = made or backup.backup(store, H.BASE)["backup_id"]
+    H.later(60)
+    early = backup.restore(store, H.BASE, made)
+    assert approvals.taken_back(store.get("fixes", fix["fix_id"]))["live"] is None, early
+    approvals.undone_by_hand(store, fix["fix_id"], "admin@example.invalid", "I put the page back as it was.")
+    was = store.get("fixes", fix["fix_id"])["undo"]
+    backup.restore(store, H.BASE, made)
+    now = store.get("fixes", fix["fix_id"])
+    assert now["state"] == "reverted" and now["undo"]["by_hand"]["by"] == was["by_hand"]["by"] and now["undo"]["by_hand"]["reason"] == was["by_hand"]["reason"]
+    assert approvals.taken_back(now)["live"] is False
+
+
 def test_what_people_switched_off_or_took_away_stays_so(sent):
     store, *_ = sent
     _put(store, "features", {"reruns": True, "outbound": True, "hosted_models": True, "auto_mode": True})

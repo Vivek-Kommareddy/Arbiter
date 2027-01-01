@@ -219,3 +219,35 @@ def test_neighbouring_rows_of_two_tables_each_reach_their_own(store):
     step = intents.run(store, "two.tables", "s", None, [note(1), note(2), recall(1), recall(2), note(3)])
     assert sorted(step.done) == [0, 1, 2, 3, 4] and not store.count("intents", {"state": "open"})
     assert {m["memory_id"] for m in store.select("memory")} == {"m1", "m2", "m3"} and {r["recall_id"] for r in store.select("recalls")} == {"r1", "r2"}
+
+
+@pytest.mark.parametrize("stored, live", [(True, False), (False, True), (None, None)])
+def test_whoever_undoes_it_by_hand_says_so_once_and_it_ends_there(shipped, stored, live):
+    """Until somebody has said so, every place that shows the fix says that the change may still be live."""
+    path, fix = shipped
+    store = H.copy_of(path)
+    assert approvals.taken_back(store.get("fixes", fix["fix_id"])) is None
+    with pytest.raises(approvals.ApprovalError, match="only a fix that was rolled back"):
+        approvals.undone_by_hand(store, fix["fix_id"], TWO, WHY)
+    target = Target(H.platform_for(store), able=stored)
+    if stored is None:
+        target.undo = lambda fix: None
+    approvals.rollback(store, H.BASE, target, fix["fix_id"], ONE, WHY)
+    store.update("fixes", {"fix_id": fix["fix_id"]}, {"undo": {**store.get("fixes", fix["fix_id"])["undo"], "undone_at_target": stored}})
+    said = approvals.taken_back(store.get("fixes", fix["fix_id"]))
+    assert said["live"] is live and said["by"] is None and ("live" in said["sentence"]) is (live is not False)
+    if stored:
+        with pytest.raises(approvals.AlreadyDecided):
+            approvals.undone_by_hand(store, fix["fix_id"], TWO, WHY)
+        return
+    approvals.alert(store, "undo_by_hand", "x", fix["fix_id"])
+    approvals.alert(store, "undo_by_hand", "x", "another")
+    with pytest.raises(approvals.ApprovalError):
+        approvals.undone_by_hand(store, fix["fix_id"], TWO, "ok")
+    approvals.undone_by_hand(store, fix["fix_id"], TWO, "I put the page back as it was.")
+    now, entry = store.get("fixes", fix["fix_id"]), store.select("activity_log", {"action": "fix.undone_by_hand"})
+    assert approvals.taken_back(now) | {"at": None} == {"live": False, "sentence": "It was taken back here, and undone at its target by hand.", "by": TWO, "at": None}
+    assert len(entry) == 1 and entry[0]["actor"] == TWO and "the page" not in str(entry[0]["detail"]) and store.get("staff_notes", entry[0]["detail"]["reason"])["text"] == "I put the page back as it was."
+    assert {a["subject"] for a in store.select("alerts", {"kind": "undo_by_hand", "seen": False})} == {"another"}
+    with pytest.raises(approvals.AlreadyDecided):
+        approvals.undone_by_hand(store, fix["fix_id"], ONE, WHY)

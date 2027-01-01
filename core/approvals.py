@@ -666,8 +666,8 @@ def undone_by_hand(store, fix_id: str, by: str, reason: str) -> dict:
     note, at = privacy.staff_text(store, fix_id, by, reason), util.iso()
     intents.run(store, "fix.undone_by_hand", fix["case_id"], None, [
         intents.log(by, "fix.undone_by_hand", fix_id, {"reason": note, "undone_at_target": True}),
-        {"do": "update", "table": "fixes", "where": {"fix_id": fix_id}, "values": {"undo": {**(fix.get("undo") or {}), "undone_at_target": True, "by_hand": {"by": by, "at": at, "reason": note}}}},
-        {"do": "update", "table": "alerts", "where": {"kind": "undo_by_hand", "subject": fix_id}, "values": {"seen": True, "seen_by": by}}])
+        {"do": "update", "table": "fixes", "where": {"fix_id": fix_id}, "values": {"undo": {**(fix.get("undo") or {}), "undone_at_target": True, "by_hand": {"by": by, "at": at, "reason": note}}}}])
+    store.update("alerts", {"kind": "undo_by_hand", "subject": fix_id, "seen": False}, {"seen": True, "seen_by": by})
     return store.get("fixes", fix_id)
 
 
