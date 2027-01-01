@@ -52,7 +52,7 @@ ACTION = {
     "verdict.overturned": "A reviewer changed the verdict", "verdict.second_look": "A second person looked", "verdict.ruling_unclear": "Two rulings apply and they disagree",
     "work.dead": "A piece of work was given up", "work.lease_expired": "A worker stopped answering", "work.requeued": "A piece of work was put back", "work.retry": "A piece of work is tried again", "work.set_aside": "A piece of work was set aside"}
 FEEDBACK = {
-    "thanks": "Thank you", "received": "Received", "looking": "Being looked into", "with_person": "With a person", "question_for_you": "A question for you", "fixing": "Being fixed", "watching": "Sent, being watched",
+    "thanks": "Thank you", "received": "Received", "looking": "Being looked into", "with_person": "With a person", "question_for_you": "A question for you", "fixing": "Being decided", "watching": "Sent, being watched",
     "fix_sent": "Passed on", "fixed": "Fixed", "answer_was_right": "The answer was right", "table_was_wrong": "The data was wrong", "definitions_differ": "The definition is contested", "not_settled": "Not settled",
     "no_action": "Nothing was sent", "wrong_again": "Went wrong again", "known_before": "Was passed on before", "not_fixed": "Not fixed", "looking_again": "Being looked into again"}
 STILL_WRONG = {"period": "It covers the wrong period", "filter": "It counts too much or too little", "source": "It comes from the wrong place", "definition": "It means something else to me", "figure": "The figure is wrong", "unanswered": "It still cannot be answered"}

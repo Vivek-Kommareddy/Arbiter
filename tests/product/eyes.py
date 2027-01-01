@@ -368,7 +368,7 @@ def _open(r, *states) -> bool:
 _is(r"Thank you for telling us\.", lambda r, m: True)
 _is(r"Arbiter is looking into what went wrong\.", lambda r, m: _open(r, "open", "enrich", "investigate", "verdict"))
 _is(r"The case is open again, and Arbiter is looking into it once more\.", lambda r, m: _open(r, "open", "enrich", "investigate", "verdict") and r.case["reopened"] > 0)
-_is(r"A person is reading your case\.", lambda r, m: _open(r, "review"))
+_is(r"A person decides on your case next\.", lambda r, m: _open(r, "review"))
 _is(r"There is one question for you: which figure did you expect\?", lambda r, m: _open(r, "review") and any(f["type"] == "follow_up" and f["handed_off_at"] for f in r.fixes))
 _is(r"What went wrong has been looked into\. What to do about it is being decided\.", lambda r, m: _open(r, "act", "prove") and bool(r.v))
 _is(r"What was found has been sent to the people who can act on it\. (Arbiter is watching whether the question goes right|Whether it has helped is not known)\.", lambda r, m: _open(r, "close", "learn") and bool(corrections(r)) and (m[1][0] == "A") == any(f["state"] == "watching" for f in corrections(r)))

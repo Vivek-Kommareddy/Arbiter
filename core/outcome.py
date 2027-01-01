@@ -17,7 +17,7 @@ SAID = {
     "received": ("Your feedback has been read. No case is open for it yet.", "You will find what becomes of it here."),
     "looking": ("Arbiter is looking into what went wrong.", "You will find the outcome here."),
     "looking_again": ("The case is open again, and Arbiter is looking into it once more.", "You will find the outcome here."),
-    "with_person": ("A person is reading your case.", "You will find the outcome here."),
+    "with_person": ("A person decides on your case next.", "You will find the outcome here."),
     "question_for_you": ("There is one question for you: which figure did you expect?", "Choose Still wrong below and say what you expected."),
     "fixing": ("What went wrong has been looked into. What to do about it is being decided.", "You will find the outcome here."),
     "watching": ("What was found has been sent to the people who can act on it. Arbiter is watching whether the question goes right.", "Until then, check the figure before you use it."),

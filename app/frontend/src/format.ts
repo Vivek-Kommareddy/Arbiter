@@ -14,7 +14,7 @@ export const fig = (v: N) => (known(v) ? (Math.abs(v) >= 1000 ? Math.round(v) : 
 /** A share between 0 and 1. Small ones keep a decimal, so that 0.4% never reads as nothing. */
 export const pct = (v: N, d?: number) => (known(v) ? (v * 100).toFixed(d ?? (v !== 0 && Math.abs(v) < 0.1 && !Number.isInteger(+(v * 100).toFixed(4)) ? 1 : 0)) + "%" : NONE);
 /** A fixed number of decimals: priorities, bits. */
-export const dec = (v: N, d = 1) => (known(v) ? v.toLocaleString(EN, { minimumFractionDigits: d, maximumFractionDigits: d }) : NONE);
+export const dec = (v: N, d = 1) => (known(v) ? (+v.toFixed(d) || 0).toLocaleString(EN, { minimumFractionDigits: d, maximumFractionDigits: d }) : NONE);
 /** What work cost. */
 export const units = (v: N) => (known(v) ? `${dec(v, Math.abs(v) >= 100 ? 0 : 2)} units` : NONE);
 /** The figure somebody typed, as the number it stands for, or null when it is not one. The app writes 1,200.5; many people
@@ -40,8 +40,8 @@ const at = (iso?: string | null) => { if (!iso) return null; const d = new Date(
 const thisYear = (d: Date) => d.getFullYear() === new Date().getFullYear();
 /** Dec 31, or Dec 31, 2025 when it is another year. */
 export const day = (iso?: string | null) => { const d = at(iso); return d ? d.toLocaleDateString(EN, { month: "short", day: "numeric", ...(thisYear(d) ? {} : { year: "numeric" }) }) : NONE; };
-/** Dec 31, 14:05. */
-export const clock = (iso?: string | null) => { const d = at(iso); return d ? `${day(iso)}, ${d.toLocaleTimeString(EN, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}` : NONE; };
+/** Dec 31, 14:05. Where only the day is told, only the day is shown: it was not midnight. */
+export const clock = (iso?: string | null) => { const d = at(iso); return d && iso!.length === 10 ? day(iso) : d ? `${day(iso)}, ${d.toLocaleTimeString(EN, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}` : NONE; };
 /** With the seconds and the zone: for a record somebody may quote. */
 export const stamp = (iso?: string | null) => { const d = at(iso); return d ? d.toLocaleString(EN, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", timeZoneName: "short" }) : NONE; };
 

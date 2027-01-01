@@ -218,7 +218,7 @@ and an approval is always in the name of who gave it. Say so beside the form.
 
 ```json
 {"feedback": [{"turn_id": "t1", "time": "...", "question": "...", "thumb": "down",
-               "status": "with_person", "sentence": "A person is reading your case.", "next": "You will find the outcome here.",
+               "status": "with_person", "sentence": "A person decides on your case next.", "next": "You will find the outcome here.",
                "reply": null, "reply_at": null, "case_id": "case_1", "state": "review", "verdict": null,
                "may_say_still_wrong": false, "still_wrong": null}],
  "recalls": [{"recall_id": "r1", "turn_id": "t2", "question": "...", "state": "notified", "reason": "source_was_stale", "wrong_value": 12.0, "corrected_value": null,

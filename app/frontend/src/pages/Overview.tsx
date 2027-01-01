@@ -24,7 +24,7 @@ const switched = (c: any) => SWITCHES.some(([k]) => c[k]) ? `Arbiter ships with 
 const SWITCHES = [["reruns", "Reruns"], ["outbound", "Sending fixes"], ["auto_mode", "Auto mode"]] as const;
 export function Overview({ data }: { data: any }) {
   const d = data.data;
-  const head = <PageHead title="How far can Genie One be trusted today?" name="Overview">Every thumbs-down and every silent failure becomes a case. Each ends in one of five verdicts, a fix that was tested, and the decision of a person.</PageHead>;
+  const head = <PageHead title="How far can Genie One be trusted today?" name="Overview">Every thumbs-down and every silent failure becomes a case. Each gets one of five verdicts and a draft of what to do about it, and nothing leaves without a decision.</PageHead>;
   if (!d) return <div className="page">{head}{pending(data, 4)}</div>;
   const k = d.kpis, v = d.value, counts = Object.fromEntries(d.states.map((s: any) => [s.state, s.count])), total = VERDICT_ORDER.reduce((s, x) => s + (d.verdict_totals[x] || 0), 0);
   /* The period a figure covers is the server's to say: it stands beside the figure or not at all. */
@@ -35,7 +35,7 @@ export function Overview({ data }: { data: any }) {
     <div className="page">{head}
       {d.controls.stopped && <Banner tone="critical" icon="stop"><b>The stop switch is on.</b> Nothing leaves Arbiter until two admins release it.</Banner>}
       {d.controls.safe_mode && <Banner tone="warning"><b>Safe mode.</b> Something Arbiter depends on failed its check, so reruns and sending are paused.</Banner>}
-      {unseen.length > 0 && <Banner tone="warning"><b>{count(unseen.length, "alert")} nobody has seen{unseen.length >= 8 ? ", or more" : ""}.</b> The latest: {unseen[0].message} <Link className="link" to="/incidents">Open the incidents</Link></Banner>}
+      {unseen.length > 0 && <Banner tone="warning"><b>{unseen.length >= 8 ? "At least " : ""}{count(unseen.length, "alert")} nobody has seen.</b> The latest: {unseen[0].message} <Link className="link" to="/incidents">Open the incidents</Link></Banner>}
       <div className="grid cols-4">
         <Stat label="Satisfaction" value={pct(k.satisfaction, 0)} sub={under(over("satisfaction", "turns"), `${num(k.turns)} answers, ${num(k.thumbs_up)} up, ${num(k.thumbs_down)} down`)} color="var(--s1)" icon="pulse"><LiquidGauge value={k.satisfaction} size={70} label="Satisfaction" /></Stat>
         <Stat label="Waiting for approval" value={k.awaiting_approval} sub="Fixes that need a decision" color="var(--warning)" icon="desk" to="/desk" />

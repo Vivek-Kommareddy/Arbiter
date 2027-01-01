@@ -1,7 +1,7 @@
 import { ReactNode, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { STATES, verdictColor } from "../api";
-import { count, dec, day, pct, units } from "../format";
+import { count, dec, day, num, pct, units } from "../format";
 import { Chip, Icon, Pips, StateChip, VerdictChip, When } from "../ui";
 import { agent, say, says, words } from "../words";
 
@@ -73,14 +73,15 @@ export function Proof({ proof, brief }: { proof: any; brief?: boolean }) {
   if (!p || p.status === "none") return <p className="small faint">This kind of fix changes no behaviour, so there is nothing to ask again.</p>;
   const f = p.failing || {}, runs = f.runs || {};
   const before = p.before ?? share(runs.before), after = p.after ?? share(runs.after), low = p.gain_low ?? f.low, high = p.gain_high ?? f.high, gain = p.gain ?? f.gain;
-  const b = p.benchmark ? { total: p.benchmark.total, before: p.benchmark.before ?? p.benchmark.before_pass, after: p.benchmark.after ?? p.benchmark.after_pass, regressions: p.benchmark.regressions, unclear: p.benchmark.unclear } : null;
+  const b = p.benchmark ? { total: p.benchmark.total, before: p.benchmark.before ?? p.benchmark.before_pass, after: p.benchmark.after ?? p.benchmark.after_pass, regressions: p.benchmark.regressions, unclear: p.benchmark.unclear || 0, unsettled: p.benchmark.unsettled || 0 } : null;
+  const open = b ? b.unclear + b.unsettled : 0;
   const questions = p.questions && !Array.isArray(p.questions) ? p.questions : f.total;
   return (
     <div className="stack">
-      <div className="row wrap"><StateChip kind="proof" state={p.status} />{b && <Chip tone={b.regressions ? "critical" : b.unclear ? "warning" : "good"} icon={b.regressions ? "x" : b.unclear ? "info" : "check"}>{b.regressions ? `${count(b.regressions, "right answer")} got worse` : b.unclear ? `${b.unclear} not settled` : "Nothing got worse"}</Chip>}</div>
+      <div className="row wrap"><StateChip kind="proof" state={p.status} />{b && <Chip tone={b.regressions ? "critical" : open ? "warning" : "good"} icon={b.regressions ? "x" : open ? "info" : "check"}>{b.regressions ? `${count(b.regressions, "right answer")} got worse` : open ? `${num(open)} of ${num(b.total)} not settled` : "Nothing got worse"}</Chip>}</div>
       {(p.sentence || p.reason) && <p>{p.sentence || cap(p.reason) + "."}</p>}
       {(before != null || after != null) && <Range before={before} after={after} low={low} high={high} gain={gain} />}
-      {!brief && <div className="meta">{questions ? <span>{count(questions, "question")} asked again</span> : null}{p.runs || runs.after?.[1] ? <span>{count(p.runs || runs.after?.[1], "run")} each way</span> : null}{b ? <span>Benchmark: {b.after} of {b.total} right with the fix, {b.before} without</span> : null}{p.cost ? <span>Cost {units(p.cost)}</span> : null}</div>}
+      {!brief && <div className="meta">{questions ? <span>{count(questions, "question")} asked again</span> : null}{p.runs || runs.after?.[1] ? <span>{count(p.runs || runs.after?.[1], "run")} each way</span> : null}{b && b.after != null ? <span>Benchmark: {b.after} of {b.total} right with the fix{b.before != null ? `, ${b.before} without` : ""}</span> : null}{p.cost ? <span>Cost {units(p.cost)}</span> : null}</div>}
       {p.caution && <p className="small faint">{p.caution}</p>}
     </div>
   );
@@ -115,7 +116,7 @@ export function Claims({ claims }: { claims?: any[] }) {
 export function Watch({ watch }: { watch: any }) {
   if (!watch) return null;
   const v = watch.verdict || (watch.helped === true ? "helped" : watch.helped === false ? "harmed" : "inconclusive");
-  return <div className="stack tight"><div className="row wrap"><StateChip kind="watch" state={v} />{watch.final === false && <span className="small faint">The watch is not over</span>}</div>{watch.sentence && <p>{watch.sentence}</p>}{(watch.note || watch.reason) && <p className="small faint">{watch.note || watch.reason}</p>}
+  return <div className="stack tight"><div className="row wrap"><StateChip kind="watch" state={v} />{watch.final === false && <span className="small faint">The watch is not over</span>}</div>{watch.sentence && <p>{watch.sentence}</p>}{(watch.note || watch.reason) && !watch.sentence && <p className="small faint">{watch.note || watch.reason}</p>}
     {watch.before != null && watch.after != null && <div className="meta"><span>Failing before <b className="num">{pct(watch.before)}</b></span><span>after <b className="num">{pct(watch.after)}</b></span>{watch.control_before != null && <span>Other questions: {pct(watch.control_before)}, then {pct(watch.control_after)}</span>}{watch.other_fixes ? <span>{count(watch.other_fixes, "other fix", "other fixes")} at the same time</span> : null}</div>}</div>;
 }
 

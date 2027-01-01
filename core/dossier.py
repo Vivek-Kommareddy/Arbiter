@@ -417,9 +417,9 @@ def what_next(cfg, case: dict, verdict: dict | None, fixes: list[dict], stopped:
     now = [f for f in fixes if f["type"] == "recall_notice" or (f["created_at"] or "") >= since]
     of = lambda *states: [f for f in now if f["state"] in states]      # noqa: E731
     name = lambda f: FIX_TYPE.get(f["type"], W(f["type"])).lower()      # noqa: E731
-    causes = [f for f in now if f["type"] not in truth.TELLING and f["state"] != "rejected"]
+    causes = [f for f in now if f["type"] not in truth.TELLING and f["state"] not in ("rejected", "reverted")]      # one that was taken back is neither waiting nor at its target
     state, waiting = case["state"], of("awaiting_approval")
-    live = [f for f in of("reverted") if approvals.taken_back(f)["live"] is not False]          # taken back here, and nobody has said that it is gone at its target
+    live = [f for f in fixes if f["state"] == "reverted" and approvals.taken_back(f)["live"] is not False]        # however old: taken back here, and nobody has said that it is gone at its target
 
     def say(sentence, who, to=None):
         return {"sentence": sentence, "who": who, "to": to}

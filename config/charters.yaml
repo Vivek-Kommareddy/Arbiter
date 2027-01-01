@@ -9,9 +9,9 @@
 strikes_to_suspend: 3
 agents:
   friday:    {claims: [], max_cost: 0.1, reruns: false, model: true, identity: app, role: "Supervises. Posts no findings and issues no verdicts."}
-  context_keeper: {claims: [resolved_request, context_lost, context_overcarried, ambiguous_slot, could_not_check, skipped], max_cost: 0.05, reruns: false, model: true, identity: app, role: "What had the person asked for by this turn?"}
+  context_keeper: {claims: [resolved_request, context_lost, context_overcarried, ambiguous_slot, could_not_check, skipped], max_cost: 0.05, reruns: false, model: false, identity: app, role: "What had the person asked for by this turn?"}
   access_steward: {claims: [visibility_full, visibility_scoped, visibility_unknown, could_not_check, skipped], max_cost: 0.0, reruns: false, model: false, identity: app, role: "Could a policy have limited what they saw?"}
-  reader:    {claims: [stated_expectation, no_expectation, could_not_check, skipped], max_cost: 0.05, reruns: false, model: true, identity: app, role: "What did the person expect?"}
+  reader:    {claims: [stated_expectation, no_expectation, could_not_check, skipped], max_cost: 0.05, reruns: false, model: false, identity: app, role: "What did the person expect?"}
   forensic:  {claims: [sql_diff, sql_part, sql_unavailable, could_not_check, skipped], max_cost: 0.0, reruns: false, model: false, identity: app, role: "What did the SQL actually do?"}
   verifier:  {claims: [answer_correct, answer_incorrect, answer_unverifiable, unit_or_scale_mismatch, could_not_check, skipped], max_cost: 0.5, reruns: false, model: false, identity: verifier, role: "Is the answer right?"}
   lineage:   {claims: [source_unhealthy, source_healthy, source_changed, source_unknown, experiment, could_not_check, skipped], max_cost: 0.3, reruns: false, model: false, identity: verifier, role: "Were the tables behind it sound?"}

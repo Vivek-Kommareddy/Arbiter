@@ -45,7 +45,7 @@ export function Act({ verb, f: given, after, opened, reasons, onClose, done, ref
       <p className="small faint">The case goes to a reviewer. Once the verdict is confirmed or corrected, a new draft is made.</p>
     </Ask>);
   if (verb === "rollback") return (
-    <Ask {...shared} title="Take this fix back" go="Take it back" kind="danger" icon="undo" send={async (reason) => { const r = await post(`/fixes/${f.fix_id}/rollback`, { reason }); done(false); return r.undone_at_target === false ? { text: "Recorded, and the case is with a reviewer. Arbiter could not undo it at the target: do that by hand.", tone: "critical" } : "Taken back. The case is with a reviewer again."; }}>{name}</Ask>);
+    <Ask {...shared} title="Take this fix back" go="Take it back" kind="danger" icon="undo" send={async (reason) => { const r = await post(`/fixes/${f.fix_id}/rollback`, { reason }); done(false); return r.undone_at_target === false ? { text: `Recorded, and the case is with a reviewer. ${r.undo?.undone_at_target === false ? "Arbiter could not undo it at the target: do that by hand, then say so here." : "Nobody knows whether that reached the target: look there, then say so here."}`, tone: "critical" } : "Taken back. The case is with a reviewer again."; }}>{name}</Ask>);
   if (verb === "undone") return (
     <Ask {...shared} title="I undid it by hand" go="Record it" icon="check" send={async (reason) => { await post(`/fixes/${f.fix_id}/undone-by-hand`, { reason }); done(false); return "Recorded under your name. The alert about it is settled."; }} placeholder="What you undid, and where.">
       {name}<p>Say this only when the change is gone at {f.target ? <span className="mono">{f.target}</span> : "its target"}. Arbiter cannot look there: what you write is the only record of it.</p></Ask>);
@@ -120,6 +120,7 @@ function Item({ id, lists, go, way, changed, within }: { id: string; lists: any;
           <div className="row"><Button size="sm" icon="back" kind="ghost" onClick={() => go(null)} title="Close and show the list" /><Button size="sm" kind="ghost" disabled={!before} onClick={() => step(-1)} keys="k">Previous</Button><Button size="sm" kind="ghost" disabled={!next} onClick={() => step(1)} keys="j">Next</Button>{d.place?.at ? <span className="small faint num">{num(d.place.at)} of {num(d.place.of)}</span> : <span className="small faint">Not in this list</span>}</div>
           <div className="row wrap"><FixState f={f} />{wait && f.due_at && <Chip tone={f.overdue ? "critical" : ""} icon="clock">{cap(due(f.due_at))}</Chip>}</div>
         </div>
+        {f.taken_back && f.taken_back.live !== false && <div style={{ marginBottom: 12 }}><Banner tone="critical">{f.taken_back.sentence}</Banner></div>}
         <h2 className="big-title" ref={top} tabIndex={-1}><Coded>{f.title}</Coded></h2>
         <div className="row wrap" style={{ marginTop: 10 }}><VerdictChip verdict={f.verdict} sub={f.sub_cause || f.cause} /><Chip>{say("fix_type", f.type)}</Chip>{f.confidence != null && <Chip title="How sure the rules are of the verdict">Confidence {pct(f.confidence)}</Chip>}</div>
         <dl className="kv" style={{ marginTop: 14 }}>
@@ -153,7 +154,7 @@ function Item({ id, lists, go, way, changed, within }: { id: string; lists: any;
       <div className="glass e3 decide" role="group" aria-label="Decide">
         <div className="grow small">
           {wait ? <>{d.unmet?.length > 0 && <p className="bad"><b>It would not leave yet.</b> {d.unmet.join(" ")}</p>}<p className="muted">{may ? d.after : d.why_not || "You cannot decide on this fix."}</p></>
-            : <p className="muted">{f.state === "check_at_target" ? "The send ended without an answer. Look at the target, then say what you found." : d.why_not || d.after || "Nothing is left to decide here."}{decides && sent && undoable === false ? " This kind of fix cannot be taken back once it is sent." : ""}</p>}
+            : <p className="muted">{f.state === "check_at_target" ? "The send ended without an answer. Look at the target, then say what you found." : f.taken_back ? <>{f.taken_back.live === false ? f.taken_back.sentence : "Look at the target first. Say so here once the change is gone from there."}{f.taken_back.by ? <> Recorded by {person(f.taken_back.by)}, <When iso={f.taken_back.at} />.</> : null}</> : d.why_not || d.after || "Nothing is left to decide here."}{decides && sent && undoable === false ? " This kind of fix cannot be taken back once it is sent." : ""}</p>}
         </div>
         {wait && may && <><Button kind="danger" icon="x" onClick={() => setVerb("rejected")} keys="r">Reject</Button><Button icon="undo" onClick={() => setVerb("sent_back")} keys="s">Send back</Button><Button kind="good" icon="check" onClick={() => setVerb("approved")} keys="a">Approve</Button></>}
         {decides && f.state === "check_at_target" && <Button kind="primary" icon="search" onClick={() => setVerb("at_target")}>Say what you found</Button>}

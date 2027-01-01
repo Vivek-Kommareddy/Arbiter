@@ -12,7 +12,7 @@ export const BASE = process.env.ARBITER_URL || "http://127.0.0.1:8101";
 export const OUT = process.env.CHECK_OUT || join(here, "..", "node_modules", ".checks");
 export const ROLES = ["admin", "approver", "reviewer", "governance", "none"];
 export const THEMES = ["dark", "light"];
-export const WIDTHS = { wide: 1440, tablet: 900, phone: 390 };
+export const WIDTHS = { wide: 1480, tablet: 900, phone: 390 };
 export const AXE = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
 
 export async function browser() {
