@@ -6,8 +6,8 @@ from datetime import timedelta
 import pytest
 
 from agents.lineage.agent import Lineage
-from core.platform import CertifiedRoute, Edge, Health, Interval, QuestionContext, Unavailable
-from tests.investigators.test_b2_figures import AT, FEED, JULY, LANDING, MEMO, OLD, PAID, RIGHT, SHARE, T, WHERE, ran, right, rows, scene, values
+from core.platform import CertifiedRoute, Edge, Health, Interval, QuestionContext, Unavailable, Verified
+from tests.investigators.test_b2_figures import AT, Company, FEED, JULY, LANDING, MEMO, OLD, PAID, RIGHT, SHARE, T, WHERE, ran, right, rows, scene, spec, total, values
 
 GRAPHS = 2000 if os.environ.get("ARBITER_DEEP") else 150
 
@@ -262,6 +262,18 @@ def test_a_rate_is_asked_for_by_two_counts_where_it_has_no_query_of_its_own(stor
     for now, material in ((bad, ["yes"]), (rows(), [])):
         found = ran(Lineage(), scene(_clean(store), cfg, SHARE.format("paid"), 100.0, [right()], route=PAID, health=flagged(3), versions=loads((3, "data_load", now), *SAME)))
         assert [s["material"] for s in values(found, "source_unhealthy")] == material
+
+
+@pytest.mark.parametrize("damage,answer,material", [(True, "late", "yes"), (False, "late", "no"), (True, "paid", "no")])
+def test_a_rate_that_counts_another_value_is_asked_for_by_its_own(store, cfg, monkeypatch, damage, answer, material):
+    """Late orders were loaded as refunded. The certified rate counts the paid ones and is what it was. The answer counted the late ones."""
+    before = [{**r, "status": "late"} if r["order_id"] % 5 == 1 else r for r in rows()]
+    now = [{**r, "status": "refunded"} if damage and r["status"] == "late" and r["order_id"] % 2 else r for r in before]
+    told, rate = Company._told, lambda data, s, w: 100.0 * total(data, spec(measure="*", aggregate="count", window=w, filters={"status": s, "region": "north"})) / total(data, spec(measure="*", aggregate="count", window=w, filters={"region": "north"}))
+    monkeypatch.setattr(Company, "_told", lambda self, data, s: Verified(rate(data, "paid", s.window), cost=0.02) if s.aggregate == "rate" else told(self, data, s))
+    given = rate(now, answer, JULY)
+    found = ran(Lineage(), scene(_clean(store), cfg, SHARE.format(answer), given, [right()], route=PAID, health=flagged(3), versions=loads((3, "data_load", now), (30, "data_load", before), (54, "data_load", before))))
+    assert ([v["material"] for v in values(found, "source_unhealthy")] or ["no"]) == [material]
 
 
 def test_with_no_certified_route_the_figure_of_the_statement_itself_is_asked_for_again(store, cfg):

@@ -235,6 +235,8 @@ class _Look:
         first = older[-1]
         if self._closed(written[first]) is None:               # a period of a day or two: only the latest versions had it whole
             first = len(written) - 2
+        if self._rate and not figures.same(self._figure(self.window, util.iso(self.at)), self.ctx.answer_value(), self.tol):
+            self._rate = False                     # the answer counts some other value, and a load can change how often that occurs alone
         now, then = self._pair(written, first)
         if now is None or then is None:
             return "unknown"
@@ -273,7 +275,7 @@ class _Look:
 
     def _mine(self, window: Interval) -> dict:
         """The answer's own figure where it can be asked for again, the certified one otherwise. A rate is asked for as the certified
-        rate of the same column while the platform has that in one query: which value it counts says nothing about the table."""
+        rate of the same column where the platform has that in one query and it comes to the answer."""
         if not self.r.route:
             return {**self.r.used, "window": window}
         return self.bench.mix([c for c in ("measure", "aggregate", "filter", "join") if self.r.used.get(c) is not None and not (c == "measure" and self._rate)], window=window)
