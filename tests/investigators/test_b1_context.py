@@ -98,6 +98,14 @@ def test_a_segment_was_lost_only_where_a_statement_before_had_it(before, slip, t
     assert slips(found) == slip and ("resolved_request" in found) is told
 
 
+def test_a_count_over_two_tables_before_is_read_by_the_one_the_certified_route_counts():
+    """COUNT(*) over orders and customers may count either, and the certified route only looks customers up."""
+    looked = "SELECT COUNT(*) AS v FROM {t} o JOIN main.sales.customers c ON c.customer_id = o.customer_id WHERE o.order_date >= '2026-02-01' AND o.order_date < '2026-03-01' AND c.region = 'west'".format(t=TABLE)
+    path = route(measure="order_id", aggregate="count", filters={"region": "West"}, segment="West", joins=[{"table": "main.sales.customers", "on": ["customer_id"], "keys": ["customer_id"], "kind": "many_to_one"}])
+    found = follow(SQL.replace("SUM(o.net_amount)", "COUNT(*)"), path=path, earlier=((BEFORE[0], looked),))
+    assert slips(found) == {("context_lost", "segment")}
+
+
 def test_a_segment_that_two_turns_kept_apart_was_still_there():
     assert slips(follow(SQL, earlier=((BEFORE[0], FEB + WEST), ("And in January?", FEB)))) == {("context_lost", "segment")}
 
@@ -107,6 +115,12 @@ def test_the_year_so_far_is_no_slip_when_the_conversation_spoke_of_a_year():
     said = Asked("What was net revenue last year for West?", "net_revenue", "last_year", "2025-01-01", "2026-01-01", "West", "total", 2, True)
     found = follow(ytd, "And last year?", said)
     assert slips(found) == set() and "resolved_request" not in found          # the words were misread, or the period was lost: a person looks
+
+
+def test_the_year_so_far_that_was_asked_for_was_not_lost_when_a_day_is_missing():
+    said = Asked("What was net revenue year to date for West?", "net_revenue", "ytd", "2026-01-01", "2026-04-16", "West", "total", 2, True)
+    found = follow(SQL.replace("2026-03-01", "2026-01-01").replace("2026-04-01", "2026-04-15"), "And year to date?", said)
+    assert slips(found) == {("context_lost", "segment")}
 
 
 @pytest.mark.parametrize("window, start, end", [("this_month", "2026-04-01", "2026-05-01"), ("this_quarter", "2026-04-01", "2026-07-01"), ("this_year", "2026-01-01", "2027-01-01")])
