@@ -52,6 +52,7 @@ def shown(client, db, people):
         yield "case, who may see it", e["visibility"]["sentence"], r, None
         yield "case, what is next", e["next"]["sentence"], r, None
         yield from (("case, its way", x["sentence"], r, x["done"]) for x in e["next"]["steps"])
+        yield from agents(get(f"/api/cases/{cid}/investigation", STAFF), r, [x["sentence"] for x in e["statements"] or []])
         for f in d["fixes"]:
             own = eyes.Rows(db, cid, next(x for x in r.fixes if x["fix_id"] == f["fix_id"]))
             yield from (("case, unsent texts", x["sentence"], own, x["true"]) for x in f.get("claims") or [])
@@ -78,6 +79,42 @@ def shown(client, db, people):
         for x in d["recalls"]:
             cid = db.execute("select case_id from recalls where recall_id = ?", (x["recall_id"],)).fetchone()[0]
             yield "my feedback, taken back", x["sentence"], eyes.Rows(db, cid, {"undo": {"recall_id": x["recall_id"]}}), None
+
+
+def agents(d, r, stated):
+    """What the agents did, as the investigation tab and the board tell it: each message, each step, each exchange."""
+    rows = {m["message_id"]: m for m in r.talk()}
+    assert {m["message_id"] for m in d["messages"]} == set(rows)
+    for m in d["messages"]:
+        own = r.beside(rows[m["message_id"]])
+        if m["kind"] != "report":
+            yield f"agents, {m['kind']}", m["text"], own, None
+            continue
+        left = m["text"]                    # a report is its findings one after another, and the page of the case shows each of them too
+        for x in sorted({*stated, *(x["sentence"] for t in d["story"]["turns"] for x in t["trials"]), *(s for t in d["story"]["turns"] for s in t["found"])}, key=len, reverse=True):
+            if x in left:
+                left = left.replace(x, "")
+                yield "agents, report", x, own, None
+        n = sum(f["claim"] == "experiment" and f["agent"] == m["sender"] for f in r.found)
+        if not re.fullmatch(rf"{n} trials?\.", left.strip()) and left.strip():
+            yield "agents, report", left.strip(), own, None
+    for t in d["story"]["turns"]:
+        own = r.beside(rows[t["message_id"]])
+        yield from (("agents, found", x, own, None) for x in t["found"])
+        yield from (("agents, tried", x["sentence"], own, None) for x in t["trials"])
+        if t["sentence"]:
+            yield "agents, what it moved", t["sentence"], own, None
+    for x in d["story"]["exchanges"]:
+        m = rows[x["message_id"]]
+        back = next((y for y in rows.values() if y["reply_to"] == m["message_id"]), None)
+        yield "agents, asked", x["asks"], r.beside(m), None
+        if x["answers"]:
+            yield "agents, answered", x["answers"], r.beside(back), None
+        yield "agents, how it ended", x["sentence"], r.beside(m), None
+        assert x["gave_way"] == {"conceded": m["recipient"], "upheld": m["sender"], "refuted": m["sender"]}.get((back or {"payload": {}})["payload"].get("outcome")), x
+    for x in d["story"]["turning"]:
+        mine = next(t for t in d["story"]["turns"] if t["agent"] == x["agent"] and t["sentence"] == x["sentence"])
+        assert set(x["evidence"]) <= {*mine["found"], *(y["sentence"] for y in mine["trials"])} and mine["changed"]
 
 
 @pytest.fixture(scope="module", params=ENDS, ids=lambda p: f"{p[0][:10]}-{p[1]}")
@@ -125,7 +162,7 @@ def test_every_sentence_that_is_shown_is_true(played):
     wrong = [(where, x, r.id, bad) for where, x, r, want in seen for bad in [_step(x, r, want) if where == "case, its way" else read(x, r, want)] if bad]
     assert not wrong, "\n" + kinds(wrong)
     n = Counter(where for where, *_ in seen)
-    assert {w.split(",")[0] for w in n} == {"case", "desk", "my feedback"} and sum(n.values()) >= 1000, n
+    assert {w.split(",")[0] for w in n} == {"case", "agents", "desk", "my feedback"} and sum(n.values()) >= 1000, n
     print(f"\n{sum(n.values())} sentences, {dict(n)}")
 
 
@@ -182,4 +219,4 @@ def test_planted_untruths_are_seen(played):
 
 def test_the_eyes_are_their_own():
     with open(eyes.__file__, encoding="utf-8") as f:
-        assert re.findall(r"^(?:from|import) .*", f.read(), re.M) == ["from __future__ import annotations", "import json", "import re"]
+        assert re.findall(r"^(?:from|import) .*", f.read(), re.M) == ["from __future__ import annotations", "import json", "import re", "from copy import copy"]
