@@ -88,8 +88,8 @@ def test_a_label_is_the_period_only_when_it_alone_sets_it(where, same):
 
 def test_a_period_asked_for_by_name_does_not_make_up_for_anything_else_that_was_not_read():
     route = CertifiedRoute(T, "amount", "sum", Interval(date(2025, 7, 2), date(2025, 8, 1)), {"state": "settled"}, time_column="day", unknown=["filters"])
-    for more, quality in (("", "exact"), (" AND my_rule(region)", "partial")):
-        shape = sqlshape.read(f"SELECT SUM(amount) FROM {T} AS o WHERE period = 'last_30_days'{more}", AT, "UTC", 2)
+    for what, quality in (("SUM(amount)", "exact"), ("SUM(my_rule(amount))", "partial"), ("MAX_BY(amount, day)", "partial")):
+        shape = sqlshape.read(f"SELECT {what} FROM {T} AS o WHERE period = 'last_30_days'", AT, "UTC", 2)
         assert sqldiff.by_name(shape, sqldiff.compare(shape, route), "last_30_days") == quality, (shape.reasons, shape.quality)
 
 
