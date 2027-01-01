@@ -198,3 +198,20 @@ def test_everything_shown_agrees_with_the_store(seed):
             assert r["verdict"] is None or (c["state"] in ("close", "learn") and r["verdict"] == c["cause"])
             if r["reply"]:          # the case was never opened again here, so it is about its first question
                 assert any(f["draft"] == r["reply"] and f["case_id"] == c["case_id"] and f["state"] in truth.SENT for f in rows["fixes"])
+
+
+def test_a_reply_that_was_held_back_or_has_grown_old_is_said_to_be_so():
+    s = stores.empty()
+    _person(s, 1, "ann")
+    _case(s, 1, ["t1"], "t1", state="investigate", reopened=1, reopened_at="2026-11-25T00:00:00+00:00")
+    reply = {"case_id": "case_1", "type": "reply", "target": "The rater", "title": "Reply", "draft": "The answer was wrong.", "created_at": "2026-11-22T00:00:00+00:00"}
+    s.insert("fixes", [{**reply, "fix_id": "f1", "state": "handed_off", "handed_off_at": "2026-11-23T00:00:00+00:00"}])
+    row = views.my_feedback(s, "ann")["feedback"][0]
+    assert row["reply"] and row["note"].startswith("The case was opened again after this was sent")
+    s.update("fixes", {"fix_id": "f1"}, {"state": "rejected", "handed_off_at": None, "reason": "withdrawn: the case was opened again"})
+    row = views.my_feedback(s, "ann")["feedback"][0]
+    assert row["reply"] is None and row["note"].startswith("A reply to you was written and held back")
+    s.update("fixes", {"fix_id": "f1"}, {"reason": "a reviewer did not like the tone"})
+    assert views.my_feedback(s, "ann")["feedback"][0]["note"] is None
+    s.update("fixes", {"fix_id": "f1"}, {"state": "handed_off", "handed_off_at": "2026-11-26T00:00:00+00:00"})
+    assert views.my_feedback(s, "ann")["feedback"][0]["note"] is None

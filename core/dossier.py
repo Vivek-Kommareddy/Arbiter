@@ -215,7 +215,7 @@ def describe(f: dict) -> str:
         return f"The fix touches {n} known question{'' if n == 1 else 's'}. " + (f"{risk} of them {'was' if risk == 1 else 'were'} not reported wrong and could change; the benchmark would notice {v.get('covered') or 0} of those." if risk else "It takes nothing away from a question that is right today.")
     if c == "could_not_check":
         if (v.get("what"), v.get("reason")) == ("route", "not_configured"):
-            return "There is no certified route for this question that Arbiter could run itself."
+            return "No single change could be tried: the certified route gives no query that Arbiter can change part by part." if f.get("agent") == "repairer" else "There is no certified route for this question that Arbiter could run itself."
         return f"Could not check {THING.get(v.get('what'), 'the source')}: " + {"unreachable": "no answer came back", "no_access": "Arbiter may not read it", "not_configured": "that is not set up",
                                                                                 "malformed": "what came back could not be read"}.get(v.get("reason"), "no reason given") + "."
     if c == "identity_differs":
@@ -229,7 +229,7 @@ def describe(f: dict) -> str:
     if c == "impact":
         used = [w for w, k in (("shared", "shared"), ("scheduled", "scheduled"), ("saved as an artifact", "artifact"), ("sent as a notification", "notified")) if v.get(k)]
         after = many(v["follow_ups"], "follow-up question was asked", "follow-up questions were asked") if v["follow_ups"] else "No follow-up question was asked"
-        return f"{after}. {many(v['similar_turns'], 'question')} like it on record." + (f" The answer was {' and '.join(used)}." if used else "")
+        return f"{after}. {many(v['similar_turns'], 'question')} like it on record." + (f" An answer in this case was {' and '.join(used)}." if used else "")
     if c == "rating_split":
         return f"{many(v['ratings'], 'rating')} of questions like this one. " + ("Some teams accept the answer and others do not." if v.get("follows_team_lines") else "Teams do not differ in how they rate them.")
     if c == "stated_expectation":
@@ -278,7 +278,7 @@ def trial(v: dict) -> str:
     if name == "clause_repair" and about in GAP_PART:
         part = GAP_PART[about].lower()
         if out == "supports":
-            return f"With only the {part} put right the figure changes" + (f", to {num(value, beside)}." if value is not None else ". The new figure could not be worked out.")
+            return f"With only the {part} put right the figure changes" + (f", to {num(value, beside)}." if value is not None else ". The new figure is not on record.")
         return f"Putting the {part} right does not change the figure." if out == "refutes" else f"Whether putting the {part} right changes the figure could not be told."
     if name == "clause_repair":     # the whole certified query, or the statement's own measure on the certified table
         what = "The measure the statement used, on the certified table," if v.get("points_to") == "missing_knowledge" else "The certified query, run as it is written,"

@@ -395,7 +395,7 @@ def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
     for tid, s in signals.items():
         c = held.get(tid)
         row = {"turn_id": tid, "time": mine[tid]["time"], "question": mine[tid]["question"], "thumb": s["thumb"], "reply": None, "reply_at": None, "case_id": None, "state": None, "verdict": None,
-               "may_say_still_wrong": False, "still_wrong": None}
+               "may_say_still_wrong": False, "still_wrong": None, "note": None}
         own, asked = [], False
         if c:
             own = [f for f in fixes[c["case_id"]] if (f["handed_off_at"] or f["created_at"] or "") >= (mine[tid]["time"] or "")] + [f for f in fixes.get(earlier.get(c["case_id"]), []) if f["type"] not in approvals.TELLING]
@@ -409,6 +409,10 @@ def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
             row |= {"case_id": c["case_id"], "state": c["state"], "verdict": (verdicts.get(c["case_id"]) or {}).get("verdict") if closed else None,
                     "reply": told[-1]["draft"] if told else None, "reply_at": told[-1]["handed_off_at"] if told else None,
                     "still_wrong": {"time": last["time"], **{k: last["detail"].get(k) for k in ("about", "direction", "expected_value")}} if last else None}
+            if told and since and (told[-1]["handed_off_at"] or "") < since:
+                row["note"] = outcome.OLDER
+            elif not told and any(f["type"] in ("reply", "explanation") and f["state"] == "rejected" and str(f["reason"] or "").startswith("withdrawn:") and truth.about(c, log[c["case_id"], False], f["created_at"]) == tid for f in fixes[c["case_id"]]):
+                row["note"] = outcome.HELD_BACK
         row["status"] = outcome.status(s["thumb"], c, verdicts.get(c["case_id"]) if c else None, own, asked)
         row["may_say_still_wrong"] = bool(c) and (row["status"] == "question_for_you" or (c["state"] in outcome.CLOSED and not (row["still_wrong"] and row["still_wrong"]["time"] > (c["closed_at"] or ""))))
         row["sentence"], row["next"] = outcome.say(row["status"], own)

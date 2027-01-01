@@ -45,7 +45,7 @@ function Statement({ parts, sql, statement }: { parts: any[]; sql: any; statemen
     <div className="stack">
       {rows.length ? <Table stacks label="The SQL compared with the certified definition" head={["Part", "Certified definition", "What ran", "Compared"]}>{rows.map((r: any) => (
         <tr key={r.part} role="row" className={r.outcome === "different" ? "differs" : r.outcome === "cannot_tell" ? "unread" : ""}>
-          <td role="cell" className="strong">{r.label || say("sql_part", r.part)}</td><td role="cell" className="mono" data-of="Certified">{value(r.expected) ?? <span className="faint">Not set</span>}</td><td role="cell" className="mono" data-of="What ran">{r.outcome === "cannot_tell" ? <span className="faint">Not read</span> : value(r.found) ?? <span className="faint">None</span>}</td>
+          <td role="cell" className="strong">{r.label || say("sql_part", r.part)}</td><td role="cell" className="mono" data-of="Certified">{value(r.expected) ?? <span className="faint">{r.outcome === "same" ? "None" : "Not set"}</span>}</td><td role="cell" className="mono" data-of="What ran">{r.outcome === "cannot_tell" ? <span className="faint">Not read</span> : value(r.found) ?? <span className="faint">None</span>}</td>
           <td role="cell">{r.outcome === "same" ? <Chip tone="good" icon="check">{say("sql_outcome", "same")}</Chip> : r.outcome === "different" ? <Chip tone="critical" icon="x">{r.relation ? up(say("sql_relation", r.relation)) : say("sql_outcome", "different")}</Chip> : <Chip icon="hidden">{say("sql_outcome", "cannot_tell")}</Chip>}{r.sentence && r.outcome === "different" && <div className="small faint" style={{ marginTop: 4 }}><Coded>{r.sentence}</Coded></div>}</td></tr>))}</Table>
         : <p className="muted">The statement could not be compared part by part.</p>}
       {unread > 0 && <p className="small faint">{cap(count(unread, "part"))} could not be read. That is neither a match nor a difference, and nothing was concluded from {unread === 1 ? "it" : "them"}.</p>}
@@ -72,9 +72,15 @@ function Reach({ reach }: { reach: any }) {
 const TRIAL: Record<string, { tone: "critical" | "good" | "warning"; label: string; icon: string }> = { supports: { tone: "critical", label: "Points to a cause", icon: "target" }, refutes: { tone: "good", label: "Ruled out", icon: "check" }, inconclusive: { tone: "warning", label: "Not settled", icon: "info" } };
 const sound = (s: any) => s.healthy ? "Fresh and unchanged when the answer was given" : s.check === "freshness" ? `Out of date: loaded ${long(s.age_hours == null ? null : s.age_hours * 3600)} before the answer` : s.check === "changed_just_before" ? `Changed ${long(s.age_hours == null ? null : s.age_hours * 3600)} before the answer` : `Failed a check: ${s.check ? words(s.check) : "quality"}`;
 
+/* The parts of the SQL that one agent found to be the same make one line. The table above shows each of them. */
+function gathered(all: any[]) {
+  const end = ": the same as in the certified route.", same = (s: any) => s.claim === "sql_part" && s.sentence.endsWith(end), rows = all.filter(same), part = (s: any) => s.sentence.slice(0, -end.length);
+  return rows.length < 3 ? all : all.flatMap((s) => !same(s) ? [s] : s === rows[0] ? [{ ...s, confidence: Math.min(...rows.map((r) => r.confidence)), sentence: `${[part(s), ...rows.slice(1, -1).map((r) => part(r).toLowerCase())].join(", ")} and ${part(rows[rows.length - 1]).toLowerCase()}: the same as in the certified route.` }] : []);
+}
+
 export function EvidenceDossier({ ev, statement }: { ev: any; statement?: string | null }) {
   if (!ev) return <Empty icon="search">Nothing has been found yet. The agents have not worked on this case.</Empty>;
-  const d = ev.decision, spent = (ev.cost?.findings || 0) + (ev.cost?.rerun_cost || 0), statements: any[] = ev.statements || [];
+  const d = ev.decision, spent = (ev.cost?.findings || 0) + (ev.cost?.rerun_cost || 0), statements: any[] = ev.statements || [], told = gathered(statements);
   const kinds = ev.sql_parts?.length ? ev.sql_parts.filter((p: any) => p.outcome === "different").map((p: any) => says("sql_part", p.part)) : ev.sql && ev.sql.kind !== "none" ? [says("sql_part", ev.sql.kind)] : [];
   return (
     <div className="ev">
@@ -97,7 +103,7 @@ export function EvidenceDossier({ ev, statement }: { ev: any; statement?: string
         <div className="beliefs">{d.belief.map((b: any) => <div key={b.hypothesis}><span>{cause(b.hypothesis)}</span><div className="meter" style={{ "--c": "var(--accent-deep)" } as any} aria-hidden="true"><i style={{ width: `${Math.max(0.5, b.p * 100)}%` }} /></div><span className="num">{pct(b.p)}</span></div>)}</div>
         <p className="small faint" style={{ marginTop: 10 }}>The belief decides which test comes next and warns when it disagrees. It never gives the verdict: fixed rules do.{d.earlier?.length ? ` This case was decided ${num(d.earlier.length + 1)} times.` : ""}</p></Section>}
       <Section title="What every agent stated" aside={`${count(statements.length, "finding")}, ${count(ev.cost?.reruns || 0, "rerun")}${spent ? `, ${units(spent)}` : ""}`}>
-        <div>{statements.map((s: any, i: number) => <div key={i} className={`said ${s.stance === "for" ? "for" : s.stance === "against" ? "against" : ""}`}><b>{agent(s.agent)}</b><span className="what"><Coded>{s.sentence}</Coded>{s.stance === "for" ? <span className="sr"> (the verdict rests on this)</span> : s.stance === "against" ? <span className="sr"> (this speaks against the verdict)</span> : null}</span><span className="num faint" title="How sure the agent is">{pct(s.confidence)}</span></div>)}</div>
+        <div>{told.map((s: any, i: number) => <div key={i} className={`said ${s.stance === "for" ? "for" : s.stance === "against" ? "against" : ""}`}><b>{agent(s.agent)}</b><span className="what"><Coded>{s.sentence}</Coded>{s.stance === "for" ? <span className="sr"> (the verdict rests on this)</span> : s.stance === "against" ? <span className="sr"> (this speaks against the verdict)</span> : null}</span><span className="num faint" title="How sure the agent is">{pct(s.confidence)}</span></div>)}</div>
         <p className="small faint" style={{ marginTop: 8 }}>Green at the left: the verdict rests on it. Amber: it speaks against the verdict.</p></Section>
       {ev.gaps?.length > 0 && <Section title="What this does not show"><ul className="ticks">{ev.gaps.map((g: string, i: number) => <li key={i} className="open"><Icon name="info" />{g}</li>)}</ul></Section>}
     </div>

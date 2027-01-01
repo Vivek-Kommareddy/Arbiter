@@ -30,6 +30,8 @@ SAID = {
     "no_action": ("Something went wrong with this answer, and nothing has been sent about it.", "The same question can go wrong again."),
 }
 OWNER_TOLD = "The owner of the data has been told."
+OLDER = "The case was opened again after this was sent, so it may no longer be the last word."
+HELD_BACK = "A reply to you was written and held back, because what it rested on had changed. What stands now is shown here."
 GOVERNANCE_TOLD = "Data governance has been asked to settle which definition stands."
 
 
