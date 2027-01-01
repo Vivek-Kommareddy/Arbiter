@@ -132,6 +132,15 @@ class Record:
         f = self.data["files"].get(file, {}).get("functions", {}).get(name)
         return set().union(*(self._set(n) for n in set(f[3].values()))) if f else set()
 
+    def breadth(self) -> dict[str, int]:
+        """How many functions of the product each test runs. One that runs few was written about them, and is the likeliest to notice."""
+        out = dict.fromkeys(self.ids, 0)
+        for f, v in self.data["files"].items():
+            for n in v["functions"]:
+                for t in self.of_function(f, n):
+                    out[t] += 1
+        return out
+
     def of_file(self, file: str) -> set[str]:
         f = self.data["files"].get(file)
         return self._set(f["any"]).union(*(self.of_function(file, n) for n in f["functions"])) if f else set()

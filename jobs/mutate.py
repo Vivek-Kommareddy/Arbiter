@@ -16,8 +16,8 @@ reported as such and count for nothing. Needs no workspace and no network.
 The list was written, or added to, by people who then wrote tests for it, so its rate says how well the tests hold what is on
 the list and not how good they are. `--random` answers that: it draws places in the product's code by chance and breaks each
 (a comparison, a condition, a number, a step left out). A test that never runs the broken line cannot notice it, so each break
-meets only the tests that run its line, by the record of `jobs.suite night --map`: a few of every test file first, then more,
-for at most `--each` seconds of processor time. Some breaks change nothing anybody could see and some tests are never reached,
+meets only the tests that run its line, by the record of `jobs.suite night --map`: the quickest and most pointed of every test
+file first, then more, for at most `--each` seconds of processor time. Some breaks change nothing anybody could see and some tests are never reached,
 so the rate is a lower bound. Every survivor is printed with its line, and how many of the tests that run it were tried.
 """
 from __future__ import annotations
@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 from pathlib import Path
@@ -164,8 +165,12 @@ def meets(m: dict, rec: suite.Record, each: float) -> tuple[list[list[str]], int
     text = (ROOT / m["file"]).read_text()
     first = m["line"] if "line" in m else 1 + len(text[:text.index(m["old"])].splitlines()) - (not text[:text.index(m["old"])].endswith("\n") and text.index(m["old"]) > 0)
     could, how = rec.of_line(m["file"], first, suite.functions(text))
-    steps, spent, size = [[]], 0.0, 15.0
-    for t in suite.spread(could - rec.failed, rec.cpu, len(could)):
+    steps, spent, size, broad, nth = [[]], 0.0, 10.0, rec.breadth(), Counter()
+    cost, ranked = {t: 0.05 + rec.cpu[t] + broad[t] / 200 for t in could - rec.failed}, []
+    for t in sorted(cost, key=lambda t: (cost[t], t)):              # the quick and the pointed first, and not all from one file
+        nth[t.split("::")[0]] += 1
+        ranked.append((cost[t] * nth[t.split("::")[0]], t))
+    for _, t in sorted(ranked):
         if spent + rec.cpu[t] > each:
             continue
         if steps[-1] and sum(rec.cpu[x] for x in steps[-1]) + rec.cpu[t] > size:
