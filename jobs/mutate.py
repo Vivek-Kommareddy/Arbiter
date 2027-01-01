@@ -34,7 +34,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 from pathlib import Path
 
@@ -215,10 +215,11 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
             finally:
                 (copy / m["file"]).write_text(whole)
                 spare.put(copy)
-        results = []
+        results = [None] * len(mutants)
         with ThreadPoolExecutor(jobs) as pool:
-            for r in pool.map(one, mutants):
-                results.append(r)
+            running = {pool.submit(one, m): n for n, m in enumerate(mutants)}
+            for f in as_completed(running):                         # told as they come, returned in the order they were drawn
+                r = results[running[f]] = f.result()
                 say(f"{r['result']:9} {r['name']:44} {r['seconds']:>6}s  {r['tests_tried']}/{r['tests_that_run_it']} by {r['known_by']}  {r['about'][:90]}  {r['why'][:110]}", flush=True)
     return results
 
