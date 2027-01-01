@@ -377,6 +377,142 @@ def test_what_the_reaper_set_aside_is_told_by_the_run():
     assert queue._set_aside_since(b.store, None, {}) == {} == queue._set_aside_since(b.store, {}, {"store_away": 1}) == queue._set_aside_since(b.store, queue.set_aside(b.store), {})
 
 
+def test_without_settings_a_worker_does_what_the_shipped_ones_say():
+    b, bare = board(), Config({})
+    q = b.cfg.data["queue"]
+    for cfg in (b.cfg, bare):
+        for i, held in enumerate((lambda: queue.claim(b.store, cfg, "w")[0], lambda: queue.claim_one(b.store, cfg, "w", queue.work_id("advance", "c1")))):
+            put(b), b.store.update("work", {}, {"state": "queued", "attempts": 0, "not_before": None})
+            w = held()
+            assert w["lease_until"] == util.iso(util.now() + util.timedelta(seconds=q["lease_seconds"])) and w["attempts"] == 1
+            b.later(minutes=3)
+            queue.renew(b.store, cfg, w)
+            assert row(b)["lease_until"] == util.iso(util.now() + util.timedelta(seconds=q["lease_seconds"]))
+        for attempts in range(1, q["max_attempts"] + 1):
+            b.store.update("work", {}, {"state": "leased", "attempts": attempts, "lease_owner": "w:1"})
+            dead = attempts == q["max_attempts"]
+            assert queue.fail(b.store, cfg, row(b), "KeyError", 0.0) == ("dead" if dead else "queued")
+            assert row(b)["not_before"] == (None if dead else util.iso(util.now() + util.timedelta(seconds=q["backoff_seconds"] * 2 ** (attempts - 1))))
+        b.store.update("work", {}, {"state": "leased", "attempts": 2, "lease_owner": "w:1", "result": None})
+        queue.postpone(b.store, cfg, row(b), Unavailable("x"), 0.0)
+        assert row(b)["not_before"] == util.iso(util.now() + util.timedelta(seconds=q["backoff_seconds"])) and row(b)["attempts"] == 1
+
+
+def test_an_attempt_is_written_down_with_how_long_it_took(monkeypatch):
+    b, clock = board(), [1000.0]
+    monkeypatch.setattr(queue.time, "time", lambda: clock[0])
+
+    def handler(item):
+        clock[0] += 2.5
+        b.store.count("cases")
+        if item["subject"] == "bad":
+            raise KeyError("x" * 300)
+        if item["subject"] == "away":
+            raise Unavailable("x")
+        return "act", None
+    put(b, "good", priority=9), put(b, "bad", priority=5), put(b, "away")
+    assert work(b, handler) == {"act": 1, "failed_queued": 1, "postponed": 1}
+    runs = {r["subject"]: r for r in b.store.select("work_runs")}
+    assert {s: (r["result"], r["duration_ms"], r["attempt"], r["worker"]) for s, r in runs.items()} == {"good": ("act", 2500, 1, "worker-1"), "bad": ("failed", 2500, 1, "worker-1"), "away": ("postponed", 2500, 1, "worker-1")}
+    assert runs["good"]["statements"] >= 1 and runs["bad"]["statements"] == runs["away"]["statements"] == 0 and row(b, "good")["duration_ms"] == row(b, "bad")["duration_ms"] == 2500
+    assert runs["bad"]["error_ref"] == row(b, "bad")["error_ref"] and row(b, "bad")["error"] == "KeyError" and b.log("work.retry")[0]["detail"]["retry_in_seconds"] == b.cfg.data["queue"]["backoff_seconds"]
+
+
+def test_a_result_that_meets_another_writer_is_written_at_the_third_try(monkeypatch):
+    b, pauses, left = board(), [], [0]
+    monkeypatch.setattr(queue.time, "sleep", pauses.append)
+    update = b.store.update
+
+    def busy(table, where, values):
+        if values.get("state") == "done" and left[0]:
+            left[0] -= 1
+            raise WriteConflict("x")
+        return update(table, where, values)
+    b.store.update = busy
+    for conflicts, ok in ((1, True), (2, True), (3, False)):
+        put(b), update("work", {}, {"state": "queued", "attempts": 0})
+        item, left[0] = take(b)[0], conflicts
+        pauses.clear()
+        if ok:
+            assert queue.complete(b.store, item, "act", None, 0.0, 1) is True and row(b)["state"] == "done" and row(b)["attempts"] == 0
+        else:
+            with pytest.raises(WriteConflict):
+                queue.complete(b.store, item, "act", None, 0.0, 1)
+        assert len(pauses) == min(conflicts, 2) and pauses == sorted(pauses) and 0 < sum(pauses) < 2
+
+
+def test_what_could_not_be_handed_back_is_tried_again_before_anything_new(monkeypatch):
+    from core.store import StoreUnavailable
+    b, told, broken = board(), [], [1]
+    put(b, "first", priority=9), put(b, "second")
+    real = queue.postpone
+
+    def once(store, cfg, item, exc, started):
+        told.append(item["subject"])
+        if broken[0]:
+            broken[0] -= 1
+            raise StoreUnavailable("x")
+        return real(store, cfg, item, exc, started)
+    monkeypatch.setattr(queue, "postpone", once)
+
+    def handler(item):
+        told.append(f"work {item['subject']}")
+        if item["subject"] == "first":
+            raise Unavailable("x")
+        return "act", None
+    assert work(b, handler) == {"postponed": 1, "act": 1}
+    assert told == ["work first", "first", "first", "work second"] and row(b, "first")["state"] == "queued" and row(b, "first")["lease_owner"] is None
+    # the budget ends first: one last try, and what is left then runs out by itself
+    for tries, out in ((1, {"postponed": 1}), (2, {"postponed": 1, "left_leased": 1})):
+        b.store.update("work", {"subject": "first"}, {"state": "queued", "not_before": None, "result": None, "attempts": 0})
+        broken[0] = tries
+        assert work(b, handler, limit=1) == out and row(b, "first")["state"] == ("queued" if tries == 1 else "leased")
+
+
+def test_a_failure_that_cannot_be_written_down_is_counted_and_the_line_goes_on(monkeypatch):
+    b = board()
+    put(b, "bad", priority=9), put(b, "good")
+    handler = lambda item: fail(KeyError())(item) if item["subject"] == "bad" else ("act", None)  # noqa: E731
+    with monkeypatch.context() as m:
+        m.setattr(queue, "fail", lambda *a, **k: (_ for _ in ()).throw(ValueError("x")))
+        assert work(b, handler) == {"failed_unrecorded": 1, "act": 1} and row(b, "bad")["state"] == "leased"
+    b.store.update("work", {"subject": "bad"}, {"state": "queued", "attempts": 0})
+    with monkeypatch.context() as m:
+        m.setattr(queue, "fail", lambda *a, **k: (_ for _ in ()).throw(Unavailable("x")))
+        assert work(b, handler) == {"failed_unrecorded": 1} and row(b, "bad")["state"] == "queued", "handed back at the end, because the store answers again"
+
+
+def test_a_result_that_came_after_the_lease_is_counted_as_lost():
+    b = board()
+    put(b, "a", priority=5), put(b, "b")
+
+    def handler(item):
+        if item["subject"] == "b":
+            raise LostLease("b")
+        b.store.update("work", {"subject": "a"}, {"lease_owner": "other"})
+        return "act", None
+    assert work(b, handler) == {"lost_lease": 2} and not b.store.count("work_runs")
+
+
+def test_several_workers_share_the_limit_and_their_sums_are_added(monkeypatch):
+    b, seen = board(), []
+    monkeypatch.setattr(queue, "work", lambda store, cfg, platform, handler, worker="worker-1", limit=200, seconds=None: seen.append((worker, limit, seconds)) or {"act": 2, worker: 1})
+    assert queue.drain(b.store, b.cfg, None, None, workers=3, limit=10, seconds=7) == {"act": 6, "worker-1": 1, "worker-2": 1, "worker-3": 1}
+    assert sorted(seen) == [("worker-1", 3, 7), ("worker-2", 3, 7), ("worker-3", 3, 7)]
+    seen.clear()
+    assert queue.drain(b.store, b.cfg, None, None, workers=5, limit=2)["act"] == 10 and {n for _, n, _ in seen} == {1}
+    seen.clear()
+    assert queue.drain(b.store, b.cfg, None, None, workers=1, limit=9)["act"] == 2 and seen == [("worker-1", 9, None)]
+
+
+def test_a_long_error_is_cut_and_a_row_without_a_count_is_at_its_first_try():
+    b = board()
+    put(b), b.store.update("work", {}, {"state": "leased", "attempts": None, "lease_owner": "w:1"})
+    assert queue.fail(b.store, b.cfg, row(b), "E" * 500, 0.0) == "queued" and set(row(b)["error"]) == {"E"} and 20 <= len(row(b)["error"]) <= 200
+    assert row(b)["not_before"] == util.iso(util.now() + util.timedelta(seconds=b.cfg.data["queue"]["backoff_seconds"])) and b.store.select("work_runs")[0]["attempt"] == 1
+    assert str(queue.NotNow("reruns")).endswith("reruns") and queue.NotNow("reruns").dependency == "reruns"
+
+
 # ---- cases ---------------------------------------------------------------------------------------------------------------
 def turn(b, tid, key="revenue", question="What was net revenue?", **kw):
     row = {"turn_id": tid, "pattern_key": key, "question": question, "time": util.iso(), "cited_assets": ["main.sales.orders"], **kw}
