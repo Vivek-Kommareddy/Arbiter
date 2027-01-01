@@ -110,7 +110,8 @@ class Down:
                 self.failed[name] += 1
                 raise Unavailable("injected")
             if name == "ask":
-                self._platform._runs = 0        # the simulated answer varies with the number of the call: fix it, so a repeated step reads the same
+                self._platform._runs = 0
+                self._platform._asked.clear()        # the simulated answer varies with how often it was asked: fix it, so a repeated step reads the same
             if name == "asset_health":          # the simulator gives a table's age as of now: here as of the start, so that waiting does not age the evidence
                 now, util._CLOCK_OFFSET = util._CLOCK_OFFSET, self._began
                 try:
