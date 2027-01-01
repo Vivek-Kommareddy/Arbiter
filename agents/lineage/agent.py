@@ -236,7 +236,7 @@ class _Look:
         if self._closed(written[first]) is None:               # a period of a day or two: only the latest versions had it whole
             first = len(written) - 2
         if self._rate and not figures.same(self._figure(self.window, util.iso(self.at)), self.ctx.answer_value(), self.tol):
-            self._rate = False                     # the answer counts some other value, and a load can change how often that occurs alone
+            self._rate = False                     # the platform has no such query, or the answer counts some other value, and a load can change how often that occurs alone
         now, then = self._pair(written, first)
         if now is None or then is None:
             return "unknown"
@@ -281,11 +281,7 @@ class _Look:
         return self.bench.mix([c for c in ("measure", "aggregate", "filter", "join") if self.r.used.get(c) is not None and not (c == "measure" and self._rate)], window=window)
 
     def _figure(self, window: Interval | None, at: str) -> float | None:
-        v = self.bench.value(self._mine(window), at) if window else None
-        if v is None and window and self._rate and self.bench.why in ("malformed", "not_configured"):      # the platform has no such query: two counts do
-            self._rate = False
-            v = self.bench.value(self._mine(window), at)
-        return v
+        return self.bench.value(self._mine(window), at) if window else None
 
     def _missing(self, table: str, hours: float | None) -> str:
         """A table that stopped loading holds nothing after its last load. The figure asks for those days, or it does not."""
