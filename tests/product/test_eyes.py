@@ -46,6 +46,9 @@ def shown(client, db, people):
     for (cid,) in db.execute("select case_id from cases where planted = 0").fetchall():
         d, r = get(f"/api/cases/{cid}", STAFF), eyes.Rows(db, cid)
         e = d["evidence"]
+        if d.get("withheld"):       # fewer than five people had asked about the subject by then: the page shows nothing it would have to be right about
+            assert not e and not any(get(f"/api/cases/{cid}/investigation", STAFF)["story"].values()), cid
+            continue
         for part in ("causes", "statements", "experiments", "sql_parts"):
             yield from ((f"case, {part}", x["sentence"], r, None) for x in e[part] or [])
         yield from (("case, gaps", x, r, None) for x in e["gaps"])

@@ -75,7 +75,7 @@ export function Investigation({ caseId, compact }: { caseId: string; compact?: b
   };
   // A case investigated again has a note for each run; the latest of each kind belongs to what is on the board.
   const notes: any[] = Object.values(Object.fromEntries((data.notes || []).filter((n: any) => n.narrative).map((n: any) => [n.agent + n.purpose, n])));
-  const s = data.story || { turns: [], exchanges: [], turning: [], quiet: [] }, spoke = s.turns.filter((t: any) => !t.quiet), quiet = s.turns.filter((t: any) => t.quiet), gave = s.exchanges.filter((x: any) => x.outcome === "conceded").length, left = s.exchanges.filter((x: any) => !x.gave_way).length;
+  const s = { turns: [], exchanges: [], turning: [], quiet: [], ...data.story }, spoke = s.turns.filter((t: any) => !t.quiet), quiet = s.turns.filter((t: any) => t.quiet), gave = s.exchanges.filter((x: any) => x.outcome === "conceded").length, left = s.exchanges.filter((x: any) => !x.gave_way).length;
   const visible = shown == null ? data.messages : data.messages.slice(0, shown), steps = shown == null ? undefined : 1 + visible.filter((m: any) => m.kind === "belief").length;
   return (
     <div className="stack loose">
