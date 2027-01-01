@@ -369,7 +369,7 @@ Invented data only; none of it needs a workspace.
 | After a change to a fault's place | `python -m jobs.mutate --jobs 4` | The known faults of `tests/mutants.yaml`. |
 
 - `tests/record` keeps what one played fortnight leaves in every table, shows on
-  every page and sends outside, what is found in three complaints of every fault
+  every page and sends outside, what is found in eight complaints of every fault
   family, and what is read from some 1,300 statements, conditions and sentences. A
   change shows as lines, from what to what. Read them: `python -m tests.record.build`.
   If all of them are meant, `--write` keeps them (`ARBITER_WRITE_RECORD=1` with the

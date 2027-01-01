@@ -141,8 +141,8 @@ def played() -> dict:
     return out
 
 
-def investigated(each: int = 3) -> dict:
-    """What is found, decided and drafted about a few complaints of every family of planted faults, half of them with reruns."""
+def investigated(each: int = 8) -> dict:
+    """What is found, decided and drafted about eight complaints of every family of planted faults, half of them with reruns."""
     from core import util
     from fixtures.foundry import families, harness
     out, clock, real = {}, [START], {n: getattr(util, n) for n in ("new_id", "now", "set_clock", "advance")}
