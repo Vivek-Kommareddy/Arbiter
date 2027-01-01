@@ -107,7 +107,7 @@ def test_what_has_no_closed_form():
     sampled = figures.read(c := case(f"SELECT SUM(net) FROM {T} TABLESAMPLE (10 PERCENT) WHERE state = 'paid' AND {IN_OCT}"))
     assert reading("SUM(net + gross)").used["measure"] is None and sampled.used["rows"] is None and "rows" not in reading().used and Bench(c, sampled, 1.0).spec(Bench(c, sampled, 1.0).mix(["rows"])) is None
     assert reading(where=f"net > 5 AND {IN_OCT}").used["filter"] is None and reading(where=f"(state = 'paid' OR region = 'west') AND {IN_OCT}").used["filter"] is None
-    r = reading(where=f"state = 'paid' AND sold >= TIMESTAMP '2026-10-01 05:00:00' AND sold < DATE '2026-11-01'")
+    r = reading(where="state = 'paid' AND sold >= TIMESTAMP '2026-10-01 05:00:00' AND sold < DATE '2026-11-01'")
     assert r.used["window"] is None
     assert figures.read(case("SELECT SUM(net), SUM(gross) FROM main.s.orders")).value is None and figures.read(case("not sql (")).used == {} and figures.read(case(None)).quality == "unreadable"
 

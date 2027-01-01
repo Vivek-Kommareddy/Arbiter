@@ -1,12 +1,11 @@
 """What runs between cases: the hourly check that the records agree, the living benchmark, the forecast, the pulse and the copies.
 Each rule is met with the record that breaks it, the one beside it that does not, and the one that is too young to judge."""
 from datetime import timedelta
-from types import SimpleNamespace as NS
 
 import pytest
 
 from board import cases
-from core import approvals, backup, benchmark, controls, living, privacy, reconcile, util
+from core import backup, benchmark, controls, living, privacy, reconcile, util
 from core.log import set_setting, setting
 from core.platform import TRANSIENT, Asked, Verified
 from tests.behaviour.desk import BASE, START, Board
@@ -23,10 +22,7 @@ def hour(b):
 def test_two_verdicts_in_force():
     b = Board()
     c, d, e = b.case("review"), b.case("review"), b.case("review")
-    for case, gaps in ((c, (0, 1, 1)), (d, (0,))):
-        for m in gaps:
-            last = b.later(minutes=m).add("verdicts", case_id=case["case_id"], verdict="ai_wrong", superseded=False)
-        newest = last if case is c else newest
+    _, _, newest, _ = (b.later(minutes=1).add("verdicts", case_id=x["case_id"], verdict="ai_wrong", superseded=False) for x in (c, c, c, d))
     hour(b)
     for _ in range(2):
         b.add("verdicts", case_id=e["case_id"], verdict="ai_wrong", superseded=False)

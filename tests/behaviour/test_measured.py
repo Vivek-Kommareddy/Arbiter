@@ -6,7 +6,6 @@ import pytest
 
 from agents.base import Ctx
 from core import controls, effect, fixes, privacy, util
-from core.config import Config
 from core.platform import LostLease, Platform, Verified
 from core.store import StoreUnavailable
 from tests.behaviour.desk import START, Board

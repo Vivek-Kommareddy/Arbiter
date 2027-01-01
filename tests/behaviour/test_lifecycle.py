@@ -287,7 +287,7 @@ def test_the_reply_goes_to_the_desk_once_every_fix_has_left(b, monkeypatch):
     proving(b, monkeypatch)
     c = asked(b, "prove")
     b.verdict(c)
-    one, two, reply = b.fix(c, state="watching"), b.fix(c, "explanation", state="awaiting_approval"), b.fix(c, "reply")
+    _, two, reply = b.fix(c, state="watching"), b.fix(c, "explanation", state="awaiting_approval"), b.fix(c, "reply")
     b.fix(c, state="reverted")
     assert step(b, c) is False and b.get(reply)["state"] == "drafted", "an explanation is waited for"
     b.store.update("fixes", {"fix_id": two["fix_id"]}, {"state": "handed_off"})
