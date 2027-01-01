@@ -383,7 +383,9 @@ Invented data only; none of it needs a workspace.
   code that names it, and the night has the rest. It does not build or test the
   interface (`npm run build`).
 - A break that survives is either a missing test, code nobody needs, or a place
-  where the change makes no difference. Write the reason in `tests/mutants.yaml`.
+  where the change makes no difference. `docs/test-honesty.md` holds the rate and a
+  reason for every survivor of the last sample; a known fault that survives has its
+  reason in `tests/mutants.yaml`.
 
 ## Changing the rules
 

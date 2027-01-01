@@ -1032,3 +1032,26 @@ def test_what_ties_a_joined_table_to_the_figures_own_names_both_columns():
     v = lambda edges, optional=(): types.SimpleNamespace(edges=edges, owner=1, optional=optional)  # noqa: E731
     assert figures._fan(v(edge(("order_id", "id"), ("line", "no"))), 2, "t") == {"table": "t", "on": {"order_id": "id", "line": "no"}, "kind": "inner"}
     assert figures._fan(v(edge(("order_id", "id")), {2}), 2, "t")["kind"] == "left" and figures._fan(v([((1, "a", True), (2, "b", False))]), 2, "t") is None and figures._fan(v([]), 2, "t") is None
+
+
+def test_gathering_inside_gathering_loses_nothing_and_sends_once(store):
+    row = lambda n: {"spend_id": f"s{n}", "day": "2026-12-15", "amount": 0.1, "time": util.iso()}  # noqa: E731
+    sent, insert = [], store._run
+    store._run = lambda sql, params: (sent.append(sql) if sql.startswith("INSERT INTO spend") else None) or insert(sql, params)
+    with store.gathering():
+        store.insert("spend", row(1))
+        with store.gathering():
+            store.insert("spend", row(2))
+        store.insert("spend", row(3))
+    assert len(sent) == 1 and sorted(r["spend_id"] for r in store.select("spend")) == ["s1", "s2", "s3"]
+
+
+@pytest.mark.parametrize("before,after,helped", [((300, 300), (300, 300), None), ((300, 300), (299, 300), False), ((299, 300), (300, 300), False)])
+def test_people_must_have_only_complained_before_and_after_to_say_nothing_of_the_fix(monkeypatch, cfg, before, after, helped):
+    from core import fixes
+    sides = iter([(before, after, 0), ((300, 900), (300, 900), 0)] * 2)
+    monkeypatch.setattr(fixes, "_counts", lambda store, turns, sent: next(sides))
+    monkeypatch.setattr(fixes, "_region", lambda store, case: {"own"})
+    nothing = type("Empty", (), {"select": lambda *a, **k: []})()
+    out = fixes._measure(nothing, cfg, {"handed_off_at": util.ago(days=14)}, {"case_id": "c", "turn_id": "t", "turn_ids": ["t"], "pattern_key": "own", "domain": "claims"}, [], look=2)
+    assert out["helped"] is helped and ("only complained" in out["note"]) is (helped is None)
