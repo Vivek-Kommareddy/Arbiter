@@ -160,7 +160,7 @@ def case_detail(store, cfg, case_id: str, restricted_store=None, can_see_finding
     findings = [f for f in findings if (f["value"] or {}).get("reason") != "not_built"]      # a seat with no work yet found nothing to show
     from core import dossier
     told = dossier.told(store, fixes)
-    fixes = [{**f, "claims": told.get(f["fix_id"], []), "unmet": dossier.unmet(told.get(f["fix_id"], []))} for f in fixes]
+    fixes = [{**f, "claims": told.get(f["fix_id"], []), "unmet": dossier.unmet(told.get(f["fix_id"], [])), "taken_back": approvals.taken_back(f)} for f in fixes]
     fix_ids = [f["fix_id"] for f in fixes]
     log = [a for a in store.select("activity_log", {"subject": ("in", [case_id] + fix_ids)}, order="time asc")]
     reruns = Counter((r["purpose"], r["judge"]) for r in store.select("reruns", {"case_id": case_id}, columns=["purpose", "judge"]))
@@ -427,7 +427,7 @@ def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
     asked_then = {**mine, **{t: q for t, q in _questions(store, {r["turn_id"] for r in back} - set(mine)).items()}}
     sees = {}
     for some in _some({r["case_id"] for r in back if r["corrected_value"] is not None}):
-        for f in store.select("findings", {"case_id": ("in", some), "claim": ("in", ["visibility_full", "visibility_scoped", "visibility_unknown"])}):
+        for f in store.select("findings", {"case_id": ("in", some), "claim": ("in", ["visibility_full", "visibility_scoped", "visibility_unknown", "check_conflict", "source_unhealthy", "sql_diff"])}):
             sees.setdefault(f["case_id"], []).append(f)
     recalls = []
     for r in back:

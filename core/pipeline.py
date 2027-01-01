@@ -16,7 +16,7 @@ from agents.base import Ctx
 from agents.steward import agent as steward
 from board.cases import clear_written, last_written, priority, set_state
 from board.schema import SUB_CAUSES, active_sub_causes
-from core import approvals, breaker, controls, fixes as fixlib, intents, obs, recalls, util
+from core import approvals, breaker, controls, fixes as fixlib, intents, obs, recalls, truth, util
 from core.config import effective
 from core.log import activity, setting
 from core.platform import TRANSIENT, LostLease, asked
@@ -224,10 +224,12 @@ def _act(store, cfg, platform, case) -> bool:
     mine = [f for f in live if f["type"] not in steward.REPLY_TYPES and f["state"] == "drafted" and "\n\nTried before: " not in f["draft"]]
     before = approvals.did_not_hold(store, case["case_id"]) if mine and case["reopened"] else []
     if before:      # the approver must see that this has been tried
-        sent = before[-1]["handed_off_at"][:10]
+        sent, one, back = before[-1]["handed_off_at"][:10], len(before) == 1, sum(f["state"] == "reverted" for f in before)
+        taken = "" if not back else " It was taken back." if one else " All of them were taken back." if back == len(before) else f" {back} of them {'was' if back == 1 else 'were'} taken back."
+        look = "" if back == len(before) else " Check that the earlier change is still in place before approving this one."
         for f in mine:
-            store.update("fixes", {"fix_id": f["fix_id"]}, {"draft": f["draft"] + f"\n\nTried before: {len(before)} earlier fix{'' if len(before) == 1 else 'es'} for this case, the last sent on {sent}, "
-                                                            "did not hold. The same question failed again afterwards. Check that the earlier change is still in place before approving this one."})
+            store.update("fixes", {"fix_id": f["fix_id"]}, {"draft": f["draft"] + f"\n\nTried before: {len(before)} earlier fix{'' if one else 'es'} for this case, the last sent on {sent}, "
+                                                            f"did not hold.{taken} The same question failed again afterwards.{look}"})
         after.append(intents.log(ACTOR, "fix.did_not_hold", case["case_id"], {"fixes": [f["fix_id"] for f in before], "last_sent": sent}))
     set_state(store, case["case_id"], "prove", ACTOR, was=case["state"], after=after, **more)
     return True
@@ -298,8 +300,9 @@ def _learn(store, cfg, platform, case) -> list[dict]:
     shipped = [f for f in store.select("fixes", {"case_id": case["case_id"]}) if f["state"] in approvals.DONE and f["type"] not in ("reply", "follow_up", "recall_notice")]     # a notice tells people about the decision, it is not part of it
     decision = "; ".join(f"{f['type'].replace('_', ' ')} → {f['target']}" for f in shipped) or "no fix shipped"
     precedents.record(store, case, verdict, decision)
-    if verdict["verdict"] == "ai_wrong":
-        for f in store.select("findings", {"case_id": case["case_id"], "claim": "answer_incorrect"}):
+    found = store.select("findings", {"case_id": case["case_id"], "claim": ("in", ["answer_incorrect", "check_conflict", "source_unhealthy", "sql_diff"])})
+    if verdict["verdict"] == "ai_wrong" and not truth.doubt({"findings": found}):        # a figure that is itself in doubt would be taught as the right answer
+        for f in [f for f in found if f["claim"] == "answer_incorrect"]:
             from core import benchmark
             turn = store.get("turns", case["turn_id"])
             if turn:

@@ -391,6 +391,30 @@ def test_only_a_case_that_came_back_by_itself_says_that_its_fix_did_not_hold(sto
     assert [f["fix_id"] for f in approvals.did_not_hold(store, "c1")] == ["f_c1"] and approvals.did_not_hold(store, "c2") == []
 
 
+def test_a_fix_that_was_taken_back_was_tried_as_well(store):
+    """Two were sent and the question failed again after both. One of them was rolled back, one never left."""
+    for n, (state, sent) in enumerate((("reverted", "2026-12-01"), ("confirmed", "2026-12-03"), ("reverted", "2026-12-09"), ("rejected", None))):
+        store.insert("fixes", {"fix_id": f"f{n}", "case_id": "c", "type": "ontology_page", "state": state, "handed_off_at": sent and sent + "T00:00:00.000Z"})
+    store.insert("activity_log", {"activity_id": "a", "time": "2026-12-05T00:00:00.000Z", "actor": "intake", "action": "case.reopened", "subject": "c", "detail": {}})
+    assert [f["fix_id"] for f in approvals.did_not_hold(store, "c")] == ["f0", "f1"]
+
+
+@pytest.mark.parametrize("states, said", [
+    (["confirmed"], "did not hold. The same question failed again afterwards. Check that the earlier change is still in place before approving this one."),
+    (["reverted"], "did not hold. It was taken back. The same question failed again afterwards."),
+    (["reverted", "confirmed"], "did not hold. 1 of them was taken back. The same question failed again afterwards. Check that the earlier change is still in place before approving this one."),
+    (["reverted", "reverted"], "did not hold. All of them were taken back. The same question failed again afterwards.")])
+def test_the_note_on_earlier_tries_says_which_of_them_were_taken_back(make_world, monkeypatch, states, said):
+    from core import pipeline
+    w = make_world(investigate=True)
+    fix = w.store.select("fixes", {"state": "awaiting_approval", "type": "agent_instruction"}, order="fix_id asc")[0]
+    w.store.update("fixes", {"case_id": fix["case_id"]}, {"state": "drafted"})
+    w.store.update("cases", {"case_id": fix["case_id"]}, {"state": "act", "reopened": 1})
+    monkeypatch.setattr(approvals, "did_not_hold", lambda store, case_id: [{"fix_id": str(n), "state": s, "handed_off_at": f"2026-12-0{n + 1}T10:00:00Z"} for n, s in enumerate(states)])
+    pipeline._act(w.store, w.cfg, w.platform, w.store.get("cases", fix["case_id"]))
+    assert w.store.get("fixes", fix["fix_id"])["draft"].endswith(f"the last sent on 2026-12-0{len(states)}, {said}")
+
+
 def test_a_missed_target_is_told_once_a_day(store, cfg, monkeypatch):
     from core import health
     missed = {**health.snapshot(store, cfg), "targets": [{"name": "Longest wait", "unit": "hours", "target": 1, "actual": 3, "ok": False}, {"name": "Cost", "unit": "", "target": 1, "actual": 0, "ok": True}]}
@@ -962,7 +986,7 @@ def test_a_note_on_an_earlier_try_stands_in_a_fix_and_never_in_a_reply(make_worl
     w.store.update("fixes", {"case_id": case["case_id"]}, {"state": "drafted"})
     w.store.insert("fixes", {**fix, "fix_id": "a_reply", "type": "reply", "state": "drafted", "draft": "It is being put right.", "created_at": util.iso()})
     w.store.update("cases", {"case_id": case["case_id"]}, {"state": "act", "reopened": 1})
-    monkeypatch.setattr(approvals, "did_not_hold", lambda store, case_id: [{"fix_id": "old", "handed_off_at": "2026-12-01T10:00:00Z"}])
+    monkeypatch.setattr(approvals, "did_not_hold", lambda store, case_id: [{"fix_id": "old", "state": "confirmed", "handed_off_at": "2026-12-01T10:00:00Z"}])
     pipeline._act(w.store, w.cfg, w.platform, w.store.get("cases", case["case_id"]))
     texts = {f["fix_id"]: f["draft"] for f in w.store.select("fixes", {"case_id": case["case_id"]})}
     assert "Tried before: 1 earlier fix for this case, the last sent on 2026-12-01" in texts[fix["fix_id"]] and texts["a_reply"] == "It is being put right."

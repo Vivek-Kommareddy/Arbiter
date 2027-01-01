@@ -2,12 +2,13 @@
 activity log, and the watches on what was sent.
 
 The app holds no sealing key and may not hold one: whoever shows the log must not be the one who vouches for it. So it says
-what is sealed and what is not, and whether the daily check ever reported a difference. It never says itself that a seal is right,
-and it does not take a reported difference back: a click that marks an alert as read puts no line of the log right.
+what is sealed and what is not, and what the last daily check found. It never says itself that a seal is right, and it does not
+take a reported difference back: a click that marks an alert as read puts no line of the log right. Only an admin who writes
+down how the difference came about settles it, and another difference opens it again (core/seal.py: standing).
 """
 from __future__ import annotations
 
-from core import reconcile, util
+from core import reconcile, seal, util
 from core.log import setting
 
 LATE_HOURS = 3          # the seal job runs every hour. A row settles for an hour first
@@ -15,7 +16,7 @@ BROKEN = "audit_chain_broken"
 
 
 def seals(store) -> dict:
-    """{state: none | sealed | behind | broken, seals, last, rows, not_sealed, oldest_not_sealed, alert, sentence}."""
+    """{state: none | sealed | behind | broken | settled, seals, last, rows, not_sealed, oldest_not_sealed, alert, checked, settled, sentence}."""
     rows = sorted(store.select("seals", {"table_name": "activity_log"}, columns=["last_id", "sealed_at", "row_count"]), key=lambda s: (s["last_id"] or "", s["sealed_at"] or ""))
     upto = str(rows[-1]["last_id"] or "").split(" ")[0] if rows else ""
     after = {"time": (">", upto)} if upto else {}
@@ -23,10 +24,18 @@ def seals(store) -> dict:
     left = store.count("activity_log", after)
     first = next(iter(store.select("activity_log", after or None, columns=["time"], order="time asc", limit=1)), None) if left else None
     late = bool(first and first["time"] and first["time"] < util.ago(hours=LATE_HOURS))
-    state = "broken" if alert else "none" if not rows else "behind" if late else "sealed"
+    now = seal.standing(store)
+    last, open_, word = now["last"], now["open"], now["settled"]
+    unexplained = open_ or alert and not (word and word["time"] >= (alert["time"] or ""))         # an alert from before checks were kept counts as open
+    state = "broken" if unexplained else "settled" if last and not last["ok"] else "none" if not rows else "behind" if late else "sealed"
+    mended = bool(open_ and last["ok"])
     return {"state": state, "seals": len(rows), "last": rows[-1]["sealed_at"] if rows else None, "rows": sum(s["row_count"] or 0 for s in rows), "not_sealed": left, "oldest_not_sealed": (first or {}).get("time"),
-            "alert": alert and {"time": alert["time"], "message": alert["message"]},
-            "sentence": {"broken": "A full check found that the log does not match its seals. Look at the alert before anything else. Marking it as read settles nothing, and no record here says that it was settled.", "none": "The seal job has not run here yet, so nothing would show that a line was changed.",
+            "alert": alert and {"time": alert["time"], "message": alert["message"]}, "checked": last and {"time": last["at"], "ok": bool(last["ok"]), "differences": last["differences"]},
+            "settled": word and {**{k: word[k] for k in ("time", "by", "differences")}, "note": (store.get("staff_notes", word["note"] or "") or {}).get("text")}, "may_settle": bool(open_),
+            "sentence": {"broken": ("An earlier check found that the log did not match its seals. The last one found no difference, and nobody has written down how it came about." if mended else
+                                    "A full check found that the log does not match its seals. Look at the alert before anything else.") + " Marking it as read settles nothing: an admin has to write down how it came about.",
+                         "settled": "The log does not match its seals, and an admin has written down how that came about. The last check found the same and nothing else. Another difference raises the alert again.",
+                         "none": "The seal job has not run here yet, so nothing would show a changed line.",
                          "behind": "Part of the log has waited too long for a seal. Look whether the seal job runs.",
                          "sealed": "A changed line would show. A job of its own reads the whole log again every day and raises an alert when a line does not fit its seal."}[state]}
 

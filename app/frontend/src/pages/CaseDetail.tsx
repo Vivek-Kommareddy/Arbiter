@@ -4,7 +4,7 @@ import { post, useApi, VERDICT_ORDER, verdictColor } from "../api";
 import { can, useMe } from "../App";
 import { RangeBar } from "../charts";
 import { clock, count, day, dec, fig, num, pct, person, units, prose } from "../format";
-import { Coded, Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Icon, Meter, Panel, pending, Segmented, StateChip, useNarrow, VerdictChip, When } from "../ui";
+import { Coded, Ask, Banner, Button, Chip, Empty, Field, FixState, Glass, Head, Icon, Meter, Panel, pending, Segmented, StateChip, useNarrow, VerdictChip, When } from "../ui";
 import { agent, cause, codes, say, says, verdictLine, words } from "../words";
 import { Investigation } from "./Agents";
 import { Claims, Decision, Lifecycle, PageHead, Proof, shortId, teamName, Watch } from "./common";
@@ -127,7 +127,8 @@ function Fix({ f }: { f: any }) {
   const fixed = <><div className="draft short" tabIndex={0} aria-label="The draft">{f.draft}</div>{f.claims?.length > 0 && <Claims claims={f.claims} />}<Proof proof={f.proof} brief /><Watch watch={f.watch_result} /><Decision f={f} /></>;
   return (
     <li className="stack" style={{ padding: "16px 0" }}>
-      <div className="row between top wrap"><div className="grow"><b className="strong"><Coded>{f.title}</Coded></b><p className="small faint">{say("fix_type", f.type)}{f.cause ? `, for: ${says("cause", f.cause.replace("ai_wrong:", ""))}` : ""}</p></div><div className="row wrap"><StateChip kind="fix_state" state={f.state} />{LIVE.includes(f.state) && <Button size="sm" icon="desk" to={`/desk/${f.fix_id}`}>{f.state === "awaiting_approval" ? "Decide" : "Open"}</Button>}</div></div>
+      <div className="row between top wrap"><div className="grow"><b className="strong"><Coded>{f.title}</Coded></b><p className="small faint">{say("fix_type", f.type)}{f.cause ? `, for: ${says("cause", f.cause.replace("ai_wrong:", ""))}` : ""}</p></div><div className="row wrap"><FixState f={f} />{(LIVE.includes(f.state) || (f.taken_back && f.taken_back.live !== false)) && <Button size="sm" icon="desk" to={`/desk/${f.fix_id}`}>{f.state === "awaiting_approval" ? "Decide" : "Open"}</Button>}</div></div>
+      {f.taken_back && (f.taken_back.live === false ? <p className="small muted">{f.taken_back.sentence}</p> : <Banner tone="critical">{f.taken_back.sentence}</Banner>)}
       {f.unmet?.length > 0 && <Banner tone="warning"><b>It cannot leave yet.</b> {f.unmet.join(" ")}</Banner>}
       <details open={f.state === "awaiting_approval" || undefined}><summary>The draft, its proof and its record</summary><div className="stack">{fixed}</div></details>
     </li>);

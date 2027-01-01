@@ -81,12 +81,12 @@ def say(name: str, fixes: list[dict] = ()) -> tuple[str, str | None]:
     return sentence, then
 
 
-TAKEN_BACK = ("taken_back_stale", "taken_back_wrong", "taken_back_data", "taken_back_unknown", "taken_back_figure", "taken_back_withheld")
+TAKEN_BACK = ("taken_back_stale", "taken_back_wrong", "taken_back_data", "taken_back_unknown", "taken_back_figure", "taken_back_withheld", "taken_back_disputed", "taken_back_unsound")
 
 
 def recalled(recall: dict, findings: list[dict]) -> tuple[float | None, str]:
     """(the corrected figure where it may be shown, the sentences beside it) for an answer that was taken back. "Wrong" is said
-    only where a check gave another figure. `findings` say who may see it."""
+    only where a check gave another figure. `findings` say who may see it and whether it is in doubt."""
     f, value = {"recall": recall, "findings": findings}, recall.get("corrected_value")
     said = truth.compose(TAKEN_BACK, f)
-    return (value if truth.sees_all(f) else None), said + ("" if value is not None else " " + truth.CLAIMS["ask_again_later"].text)
+    return (value if truth.sees_all(f) and not truth.doubt(f) else None), said + ("" if value is not None else " " + truth.CLAIMS["ask_again_later"].text)

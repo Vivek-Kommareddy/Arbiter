@@ -81,11 +81,11 @@ def current_verdict(store, case_id: str) -> dict | None:
 
 
 def did_not_hold(store, case_id: str) -> list[dict]:
-    """Fixes for the cause (not replies) that were sent for this case before it last reopened."""
+    """Fixes for the cause (not replies) that were sent for this case before it last reopened. One that was taken back since was tried as well."""
     back = [a for a in store.select("activity_log", {"action": "case.reopened", "subject": case_id}, order="time desc") if not (a["detail"] or {}).get("by_a_person")]
     if not back:        # a person who reopened it corrected the verdict or the draft: that says nothing about whether a fix held
         return []
-    return [f for f in store.select("fixes", {"case_id": case_id, "state": ("in", list(DONE))}, order="handed_off_at asc")
+    return [f for f in store.select("fixes", {"case_id": case_id, "state": ("in", [*DONE, "reverted"])}, order="handed_off_at asc")
             if f["type"] not in TELLING and f["handed_off_at"] and f["handed_off_at"] < back[0]["time"]]
 
 
@@ -107,10 +107,12 @@ def auto_checks(store, cfg, fix: dict) -> list[dict]:
     checks.append({"name": "policy", "ok": bool(on), "detail": why})
 
     if policy.get("needs_proof"):
-        ok = proof.get("status") == "passed"
+        ok = proof.get("status") == "passed" and not proof.get("figure_in_doubt")
         f, bm = proof.get("failing") or {}, proof.get("benchmark") or {}
         detail = (f"failing questions {f.get('before_pass', 0)}→{f.get('after_pass', 0)} of {f.get('total', 0)} pass; "
                   f"benchmark regressions {bm.get('regressions', 0)}") if proof.get("status") in ("passed", "failed") else f"no proof: {proof.get('reason') or proof.get('status') or 'not run'}"
+        if proof.get("figure_in_doubt"):
+            detail += "; the figure the runs are held against is itself in doubt"
     elif fix["type"] == "reply":
         primaries = [x for x in store.select("fixes", {"case_id": fix["case_id"]}) if x["type"] in PROVABLE]
         ok = all((p.get("proof") or {}).get("status") == "passed" and p["state"] in DONE for p in primaries)
@@ -636,6 +638,37 @@ def record_rollback(store, fix: dict, again: bool = False) -> dict:
     # Last, so that a run cut short anywhere above is found by what is missing here.
     intents.EFFECTS["log"](store, **{k: v for k, v in intents.log(by, "fix.rolled_back", fix_id, {"reason": asked["reason"], "undone_at_target": undone}, once=asked["token"]).items() if k != "do"})
     return {**store.get("fixes", fix_id), "undone_at_target": undone is True}
+
+
+LIVE = {True: LIVE_STILL, None: LIVE_PERHAPS}
+
+
+def taken_back(fix: dict) -> dict | None:
+    """What became of a fix at its target once it was rolled back here. None for every other fix. `live`: True where Arbiter could
+    not undo it there, None where nobody knows, False where its connector or a person undid it."""
+    if fix["state"] != "reverted":
+        return None
+    u = fix.get("undo") or {}
+    undone, hand = u.get("undone_at_target"), u.get("by_hand")
+    live = None if undone is None else not undone
+    said = LIVE.get(live) or ("It was taken back here, and undone at its target by hand." if hand else "It was taken back here and at its target.")
+    return {"live": live, "sentence": said, "by": (hand or {}).get("by"), "at": (hand or {}).get("at")}
+
+
+def undone_by_hand(store, fix_id: str, by: str, reason: str) -> dict:
+    """A named person undid at the target what Arbiter could not undo. Written to the log first; the alerts about it end with it."""
+    fix = store.get("fixes", fix_id)
+    if not fix or fix["state"] != "reverted":
+        raise ApprovalError("only a fix that was rolled back can be undone by hand")
+    if (fix.get("undo") or {}).get("undone_at_target") is True:
+        raise AlreadyDecided("It is on record already that this fix is undone at its target.")
+    _reason(reason)
+    note, at = privacy.staff_text(store, fix_id, by, reason), util.iso()
+    intents.run(store, "fix.undone_by_hand", fix["case_id"], None, [
+        intents.log(by, "fix.undone_by_hand", fix_id, {"reason": note, "undone_at_target": True}),
+        {"do": "update", "table": "fixes", "where": {"fix_id": fix_id}, "values": {"undo": {**(fix.get("undo") or {}), "undone_at_target": True, "by_hand": {"by": by, "at": at, "reason": note}}}},
+        {"do": "update", "table": "alerts", "where": {"kind": "undo_by_hand", "subject": fix_id}, "values": {"seen": True, "seen_by": by}}])
+    return store.get("fixes", fix_id)
 
 
 # ---- admin: modes, thresholds, suspension ----------------------------------------

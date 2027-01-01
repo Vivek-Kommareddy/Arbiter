@@ -9,7 +9,7 @@ import pytest
 
 from agents.steward import agent as steward
 from board.schema import FIX_STATES, FIX_TYPES, SUB_CAUSES, VERDICTS
-from core import truth, util
+from core import outcome, truth, util
 from core.store import SqliteStore
 from product import by_hand
 
@@ -37,6 +37,10 @@ def board(verdict, rng, sight=None) -> list[dict]:
         out += maybe(found("answer_correct", answer_value=a, verified_value=a), found("source_healthy", assets=["main.a.b"]))
     elif verdict == "org_disagrees":
         out += maybe(found("rating_split", teams_up=["a"], teams_down=["b"], ratings=9), found("dual_definition", metric="m", definitions=rng.choice([1, 2])), found("definition_match", definition="d1", is_default=True), found("definition_match", definition="d2", is_default=False))
+    if rng.random() < 0.15:         # a second check that gives another figure
+        out.append(found("check_conflict", between="second_route", gap=0.3))
+    if rng.random() < 0.15:         # the certified table itself, or another one
+        out += [found("source_unhealthy", asset="main.a.b", check="partial_load", material="yes"), found("sql_diff", kind="source", expected_source=rng.choice(["main.a.b", "a.b", "main.c.d", ""]))]
     return out
 
 
@@ -98,15 +102,56 @@ def test_every_text_is_true_when_it_is_written_and_known_to_be_false_when_it_no_
     print(f"\n{texts} texts over {texts // 2} different combinations, {len(shapes)} different sequences of claims, {untrue} drafts that had stopped being true: all found")
 
 
-def test_no_certified_figure_is_written_unless_everybody_may_see_it():
+def test_no_certified_figure_is_written_unless_everybody_may_see_it_and_it_is_beyond_doubt():
+    kept = 0
     for n, combo in enumerate(combinations()):
-        f, _ = case_of(n, *combo)
-        if combo[3] == "visibility_full":
+        f, hand = case_of(n, *combo)
+        if hand.may_give():
             continue
+        kept += hand.open_to_all()
         secret = {truth.num(x["value"]["verified_value"]) for x in f["findings"] if x["value"].get("verified_value") is not None} - {truth.num(x["value"]["answer_value"]) for x in f["findings"] if x["value"].get("answer_value") is not None}
         text = steward._reply(f["verdict"], f)
         assert not secret & {x.strip(".,") for x in text.replace(truth.quoted(f["question"]) or "\0", "").split()}, text
         assert truth.sentence("certified_figure", f) is None
+    assert kept > 500
+
+
+CERTIFIED, OTHER = "main.finance.revenue_daily", "main.sandbox.copy"
+SICK = lambda table, material="yes": found("source_unhealthy", asset=table, check="partial_load", material=material)      # noqa: E731
+DOUBTS = {"two checks differ": ([found("check_conflict", between="second_route", gap=0.3)], "two checks gave" , "two checks of it gave"),
+          "the certified table was wrong": ([SICK(CERTIFIED), found("sql_diff", kind="window", expected_source="finance.revenue_daily")], "worked out from", "worked out from"),
+          "a table above the certified one was wrong": ([found("source_unhealthy", asset="main.raw.orders", cited=CERTIFIED, depth=1, check="freshness", material="yes"), found("sql_diff", kind="window", expected_source=CERTIFIED)], "worked out from", "worked out from"),
+          "nobody knows which table is certified": ([SICK(OTHER)], "worked out from", "worked out from"),
+          "another table was wrong": ([SICK(OTHER), found("sql_diff", kind="source", expected_source=CERTIFIED)], None, None),
+          "the fault did not move the figure": ([SICK(CERTIFIED, "no")], None, None), "whether it moved the figure is not known": ([SICK(CERTIFIED, "unknown")], None, None)}
+
+
+@pytest.mark.parametrize("name", DOUBTS)
+def test_a_figure_in_doubt_is_not_stated_to_anybody_even_when_a_person_agreed(name):
+    more, recalled, said = DOUBTS[name]
+    f = {**FACTS, "verdict": {**FACTS["verdict"], "reviewer": "somebody"}, "findings": FACTS["findings"] + more, "fixes": []}
+    reply, draft = steward._reply(f["verdict"], f), steward._figures({"answer_value": 120.0, "verified_value": 100.0}, False, truth.doubt(f))
+    recall = {"recall_id": "r", "wrong_value": 120.0, "corrected_value": 100.0, "reason": "corrected"}
+    value, told = outcome.recalled(recall, f["findings"])
+    shown = said is None
+    assert ("The certified figure is 100." in reply, "Certified figure: 100." in draft, value, "for it is 100." in told) == (shown, shown, 100.0 if shown else None, shown)
+    assert "It said 120." in reply and "Answer given: 120." in draft
+    for text, why in ((reply, said), (draft, said), (told, recalled)):
+        assert why is None or why in text, text
+
+
+@pytest.mark.parametrize("name", DOUBTS)
+def test_a_figure_in_doubt_does_not_become_a_benchmark_question(make_world, name):
+    from core import pipeline
+    w = make_world(reruns=True, investigate=True)
+    s = w.store
+    case = next(c for c, e, v in w.labelled() if v and v["verdict"] == "ai_wrong" and s.count("findings", {"case_id": c["case_id"], "claim": "answer_incorrect"}))
+    for claim in ("check_conflict", "source_unhealthy", "sql_diff"):
+        s.delete("findings", {"case_id": case["case_id"], "claim": claim})
+    s.delete("benchmark", {"state": "active"})
+    s.insert("findings", [{**x, "finding_id": util.new_id("fnd"), "case_id": case["case_id"], "created_at": util.iso()} for x in DOUBTS[name][0]])
+    pipeline._learn(s, w.cfg, w.platform, s.get("cases", case["case_id"]))
+    assert s.count("benchmark", {"state": "active"}) == (DOUBTS[name][1] is None)
 
 
 FACTS = {
@@ -404,7 +449,7 @@ def test_a_reply_does_not_leave_once_the_case_is_about_somebody_elses_question(m
     failed reply again: it thanks a person for flagging a question that is not the case's any more. It is withdrawn, and a new one is written."""
     from board import cases
     from core import approvals
-    w = make_world(investigate=True, outbound=True)
+    w = make_world(reruns=True, investigate=True, outbound=True)
     s = w.store
     case, reply, p = _held_reply(w)
     later = {**s.get("turns_redacted", case["turn_id"]), "turn_id": "later", "person_hash": "p_ffffffffffffffff", "question": "Net revenue, please", "time": util.iso()}
@@ -419,7 +464,7 @@ def test_a_reply_does_not_leave_once_the_case_is_about_somebody_elses_question(m
 def test_a_text_that_stopped_being_true_does_not_leave(make_world):
     """The findings are read at the door as well: an approved reply whose figure is not the one on record any more goes back to a person."""
     from core import approvals
-    w = make_world(investigate=True, outbound=True)
+    w = make_world(reruns=True, investigate=True, outbound=True)
     s = w.store
     case, reply, p = _held_reply(w)
     row = s.select("findings", {"case_id": case["case_id"], "claim": "answer_incorrect"})[0]

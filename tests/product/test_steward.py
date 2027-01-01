@@ -140,7 +140,7 @@ def test_nobody_is_written_to_about_arbiters_own_check():
 
 def test_two_fixes_that_contradict_each_other_are_named(make_world):
     """Another case has a change under way that sends the same figure to another table: the approver is told."""
-    w = make_world(investigate=True)
+    w = make_world(reruns=True, investigate=True)
     s = w.store
     mine = next(f for f in s.select("fixes") if (f["patch"] or {}).get("part") == "source")
     case = s.get("cases", mine["case_id"])
@@ -296,7 +296,7 @@ def test_the_reach_covers_the_month_before_the_case(make_world):
     """Questions on the same table from 29 days before the case count, from 31 days before they do not."""
     from datetime import timedelta
     from core import util
-    w = make_world(investigate=True)
+    w = make_world(reruns=True, investigate=True)
     s = w.store
     case = s.get("cases", next(f["case_id"] for f in s.select("fixes") if (f["patch"] or {}).get("part") == "source"))
     reach = lambda: steward.draft(Ctx(s, w.cfg, w.platform, case), w.verdict(case["case_id"])) and next(f["value"]["questions"] for f in s.select("findings", {"case_id": case["case_id"], "claim": "blast_radius"}))      # noqa: E731

@@ -178,8 +178,8 @@ def _settings(store, cfg, backup_id: str, made: str, by: str) -> dict:
 def _settle_sends(store, cfg, made: str, by: str, log_kept: bool) -> dict:
     """What has left since the copy is marked as sent, what was undone since stays undone, and what may have left is a question for a person."""
     said: dict[str, dict] = {"sent": {}, "undone": {}}
-    for a in store.select("activity_log", {"action": ("in", ["fix.sent", "fix.handed_off", "fix.rolled_back"]), "time": (">=", util.iso(util.parse_ts(made) - timedelta(minutes=30)))}, order="time asc"):
-        held = said["undone" if a["action"] == "fix.rolled_back" else "sent"]
+    for a in store.select("activity_log", {"action": ("in", ["fix.sent", "fix.handed_off", "fix.rolled_back", "fix.undone_by_hand"]), "time": (">=", util.iso(util.parse_ts(made) - timedelta(minutes=30)))}, order="time asc"):
+        held = said["sent" if a["action"] in ("fix.sent", "fix.handed_off") else "undone"]
         held[a["subject"]] = {**held.get(a["subject"], {}), **{k: v for k, v in (a["detail"] or {}).items() if k in ("ref", "undo", "undone_at_target")}, "time": a["time"]}
     sent, undone = said["sent"], said["undone"]
     fixes = {f["fix_id"]: f for f in store.select("fixes", {"fix_id": ("in", sorted({*sent, *undone}))}, columns=["fix_id", "case_id", "state", "type", "undo", "handoff_ref", "handed_off_at"])} if sent or undone else {}

@@ -6,6 +6,7 @@ reads, never the app: whoever can write the tables can therefore change a row or
 
     seal(store, cfg)           job `seal`: adds seals for rows that have settled
     verify_audit(store, cfg)   job `verify_audit`: recomputes every seal and says exactly which rows do not match
+    standing(store)            what the last checks found, and whether an admin has written down how it came about
 
 What this does not show, and why (docs/security.md):
   * a change made before a row was sealed: a row is sealed about an hour after it is written;
@@ -28,6 +29,7 @@ from difflib import SequenceMatcher
 from board.schema import TABLES
 from core import util
 
+SETTLED = "audit.settled"     # the log entry an admin leaves: how the differences of one check came about
 KEY_ENV = "ARBITER_SEAL_KEY"
 HEADS_ENV = "ARBITER_SEAL_HEADS"
 TABLE = "activity_log"
@@ -154,16 +156,72 @@ def verify_audit(store, cfg, expect_head: str | None = None) -> dict:
     """Recompute every seal from the log as it is now.
 
     Returns {"ok", "problems", "seals", "rows_checked", "not_sealed_yet", "head", ...}. Each problem names the seal, what
-    happened and the place in the log. Anything found raises the alert `audit_chain_broken`."""
+    happened and the place in the log. The result is kept in `audit_checks`, signed like a seal. Anything found raises the alert
+    `audit_chain_broken`, unless an admin has written down how exactly these differences came about (`settled`): a changed
+    line stays changed, so without that every later check would report the same, and a new difference would drown in it."""
     key = _key(cfg)
     try:
         out = _verify(store, key, expect_head)
     except (ValueError, TypeError):         # a change left something no reader can parse: it is named, and the rest is checked once it is dealt with
         broken = _unreadable(store)
-        out = {"ok": False, "problems": broken[:200], "problem_count": len(broken), "decisions": {"checked": None, "problems": []}}
-    if not out["ok"]:
+        out = {"ok": False, "problems": broken[:200], "problem_count": len(broken), "decisions": {"checked": None, "problems": []}, "found": _digest(broken)}
+    out["settled"] = not out["ok"] and out["found"] == _last_word(store)["found"]
+    _keep_check(store, key, out)
+    if not out["ok"] and not out["settled"]:
         _say(store, out)
     return out
+
+
+def _count(out: dict) -> int:
+    return out["problem_count"] + len(out["decisions"].get("problems") or [])
+
+
+def _digest(problems: list[dict]) -> str:
+    """One fingerprint of everything a check found. Another difference, or one less, gives another."""
+    return hashlib.sha256("\n".join(sorted(f"{p['what']} {p['where']}" for p in problems)).encode()).hexdigest() if problems else ""
+
+
+def _keep_check(store, key: bytes, out: dict) -> None:
+    """One row for each check. That it could not be kept never hides what was found: the job's own result says it."""
+    row = {"check_id": util.new_id("chk"), "at": util.iso(), "ok": out["ok"], "differences": _count(out), "found": out["found"], "rows_checked": out.get("rows_checked"), "head": out.get("head")}
+    try:
+        store.insert("audit_checks", {**row, "signature": _sign_check(key, row)})
+    except Exception:
+        import logging
+        logging.getLogger("arbiter").error("the result of the audit check could not be kept (board/grants.py: the seal identity writes `audit_checks`)")
+
+
+def _sign_check(key: bytes, row: dict) -> str:
+    return hmac.new(key, json.dumps([row[c] for c in ("check_id", "at", "ok", "differences", "found", "rows_checked", "head")], separators=(",", ":")).encode(), hashlib.sha256).hexdigest()
+
+
+def _last_word(store) -> dict:
+    """The newest settlement an admin wrote: {time, by, found, differences, note}. Empty values where there is none."""
+    a = next(iter(store.select(TABLE, {"action": SETTLED}, order="time desc", limit=1)), None)
+    d = (a or {}).get("detail") or {}
+    return {"time": (a or {}).get("time"), "by": (a or {}).get("actor"), "found": d.get("found"), "differences": d.get("differences"), "note": d.get("reason")}
+
+
+def standing(store) -> dict:
+    """{last, open, settled}: the newest full check, the newest one whose differences nobody has explained, and the last
+    explanation. A settlement covers what was found until then. One that finds the same again changes nothing; any other does."""
+    word, checks = _last_word(store), store.select("audit_checks", order="at desc", limit=1)
+    bad = store.select("audit_checks", {"ok": False, **({"at": (">", word["time"])} if word["time"] else {})}, order="at desc", limit=100)
+    return {"last": checks[0] if checks else None, "open": next((c for c in bad if c["found"] != word["found"]), None), "settled": word if word["time"] else None}
+
+
+def settle(store, by: str, reason: str) -> dict:
+    """An admin writes down how the differences of the last check came about. It puts no line right and hides none: the log, which is
+    sealed itself, then says who explained what, and only another difference raises the alert again."""
+    from core import approvals, privacy
+    from core.log import activity
+    now = standing(store)
+    if now["open"] is None:
+        raise ValueError("No check has found a difference that is still unexplained." if now["last"] else "No full check is on record yet. Run the verify_audit job first.")
+    c = now["open"]
+    activity(store, by, SETTLED, "audit", {"check_id": c["check_id"], "found": c["found"], "differences": c["differences"], "reason": privacy.staff_text(store, "audit", by, reason)})
+    store.update("alerts", {"kind": "audit_chain_broken", "seen": False}, {"seen": True, "seen_by": by})
+    return standing(store)
 
 
 def _verify(store, key: bytes, expect_head: str | None) -> dict:
@@ -203,7 +261,10 @@ def _verify(store, key: bytes, expect_head: str | None) -> dict:
            "covers": "Rows written before the first seal were sealed as they stood then. A change made earlier than that cannot be shown."
                      + ("" if outside is not None else f" No head is kept outside the tables ({HEADS_ENV}): that the newest seals were removed cannot be shown either.")}
     wrong = out["decisions"].get("problems") or []
-    out["ok"] = out["ok"] and not wrong
+    for c in store.select("audit_checks"):
+        if not hmac.compare_digest(_sign_check(key, c), str(c["signature"] or "")):
+            problems.append({"seal": None, "number": None, "what": "check_changed", "where": c["check_id"], "detail": "this record of an earlier check does not carry a valid signature"})
+    out |= {"ok": not problems and not wrong, "problems": problems[:200], "problem_count": len(problems), "found": _digest(problems + wrong)}
     return out
 
 
@@ -290,7 +351,7 @@ def _decisions(store) -> dict:
 
 def _say(store, out: dict) -> None:
     from core import approvals
-    n = out["problem_count"] + len(out["decisions"].get("problems") or [])
+    n = _count(out)
     try:
         if not store.count("alerts", {"kind": "audit_chain_broken", "seen": False}):
             first = (out["problems"] or out["decisions"]["problems"] or [{"detail": "the log could not be read"}])[0]

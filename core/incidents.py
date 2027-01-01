@@ -799,8 +799,8 @@ def _other_alerts(bucket, by_action, alerts) -> None:
         b.title = f"{_words(b.key).capitalize()}: {_plural(b.unseen, 'unread alert')}" if b.active else f"{_words(b.key).capitalize()}: {_plural(n, 'alert')}, all read"
         b.cause = {"planted_missed": "A planted bad case went through without being caught. The rules or the Verifier let a known-wrong answer pass.",
                    "overturn_rate": "People are overturning more reviewed verdicts than the threshold allows. The rules need tuning (Operations, Auditor shows which rule).",
-                   "undo_by_hand": "A fix was taken back, and Arbiter's connector did not undo it or nobody knows whether it did. Every page says that it was rolled back, and the change may still be live at its target. "
-                                   "Look there, undo it by hand, then mark the alert as seen.",
+                   "undo_by_hand": "A fix was taken back, and Arbiter's connector did not undo it or nobody knows whether it did. The change may still be live at its target. "
+                                   "Look there, undo it by hand, then say so on the page of the fix (I undid it by hand): that is what ends this.",
                    "trust_drop": "Trust in an asset fell in the ledger, often after a table change. Open the Trust ledger for the asset."}.get(
                        b.key, "Arbiter raised an alert of this kind. It stays open until someone marks the alerts as seen.")
         b.severity, b.why = ("major", _MAJOR_ALERTS[b.key]) if b.key in _MAJOR_ALERTS else ("minor", "an alert nobody has read yet")

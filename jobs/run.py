@@ -101,7 +101,7 @@ def failed(name: str, result: dict) -> str | None:
         return "records that do not agree and could not be repaired: " + ", ".join(sorted(result["broken"]))
     if name == "restore" and "copies" in result:
         return "no backup_id was given, so nothing was changed. The copies that can be put back are listed above"
-    if name == "verify_audit" and result.get("ok") is False:
+    if name == "verify_audit" and result.get("ok") is False and not result.get("settled"):      # settled: an admin wrote down how exactly these came about
         n = result.get("problem_count", len(result.get("problems") or [])) + len((result.get("decisions") or {}).get("problems") or [])
         return f"the activity log does not match its seals, or the approvals do not match the log ({n} problems)"
     if name == "verify_audit" and (result.get("decisions") or {}).get("why_not"):

@@ -46,6 +46,19 @@ def test_an_id_is_never_taken_for_somebodys_number(monkeypatch):
     assert privacy.redact("See note_123456789012.") != "See note_123456789012.", "a number that somebody typed is still removed"
 
 
+@pytest.mark.parametrize("name", ["case_0d123456789b", "fix_1234567890ab", "trc_a12345678901", "main.raw.orders_20260115103000", "raw.orders_202601151030", "main.raw.orders_20260115_103000"])
+def test_digits_inside_an_id_or_the_name_of_a_table_are_no_number_of_a_person(name):
+    """Ids made before they were drawn without nine digits in a row are still on record, and an owner has to find the case."""
+    for text in (f"The evidence is with case {name}.", f"Data incident: {name}", f"`{name}`, and more"):
+        assert privacy.redact(text) == text
+    assert privacy.redact(f"{name} and 123456789") == f"{name} and [NUMBER]"
+
+
+@pytest.mark.parametrize("number", ["case_123456789012", "a_0d123456789b", "W123456789", "case_0d123456789b7", "case-0d123456789", "x.y_99991231120000", "orders_20260115103000", "main.raw.orders_20261315103000", "member 4991-0d-123456789"])
+def test_what_only_looks_like_an_id_is_still_removed(number):
+    assert not re.search(r"\d{9}", privacy.redact(f"Look at {number} again")), number
+
+
 def test_a_long_number_is_removed_wherever_the_sentence_ends():
     """It was kept before a full stop or a comma, and after one, because a figure can have decimals."""
     for text in ("See note_123456789012.", "Her reference is 123456789, as before.", "It was 4991 1866 5246.", "no.123456789", "Is it 1234567890123?", "a,123456789"):

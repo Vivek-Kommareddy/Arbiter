@@ -11,7 +11,7 @@ from agents.base import Ctx, rerun
 from core.platform import LostLease
 from core.store import StoreUnavailable
 from board import cases
-from core import approvals, controls, effect, intents, privacy, util
+from core import approvals, controls, effect, intents, privacy, truth, util
 from core.log import activity
 
 WATCH_LOOKS = 2         # an unclear watch runs once more for the same time; each look may be wrong 2.5% of the time
@@ -21,6 +21,9 @@ ROUNDS = 10             # how often a question in doubt is asked again, without 
 SURE, MOST_RUNS = 20, 60        # a question is settled when its runs are this many times likelier without harm than with half of its right answers lost
 BROKEN_AFTER = 12       # so many runs without the fix, and fewer than a third of them right: that question has little to lose, and no more runs go to it
 CHANGES = (*approvals.PROVABLE, "access_request", "data_incident")      # what is sent to change answers; the other types only tell somebody something
+
+IN_DOUBT = {"disputed": "Two checks gave different figures for this question. The reruns are held against one of them, so a wrong answer can have passed here. ",
+            "unsound": "A table the checked figure is worked out from was not right when this was asked. If it still is not, a wrong answer can have passed here. "}
 
 
 def prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
@@ -99,6 +102,7 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
     rows = [{"key": ctx.case["pattern_key"] if q == own else ("zq" + privacy._tag(q, "REMOVED")) if cfg.flag("redaction_model") else privacy.key(q),
              "set": "failing", "before": _majority(b), "after": _majority(a)} for q, (b, a) in seen.items()]
 
+    doubt = None if ctx.failed_turn() else truth.doubt({"findings": ctx.findings()})
     bench = None            # a fix that does not work is not worth asking the benchmark about
     if status == "passed":
         bench, more, trouble = _benchmark(ctx, ask)
@@ -109,7 +113,7 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
             status, reason = "inconclusive", trouble or "no benchmark question could be asked, so harm is not ruled out"
     proof = {"status": status, "reason": reason, "failing": failing, "benchmark": bench,
              "improved": measured["verdict"] == "passed", "cost": round(cost, 3), "questions": rows, "identity": cfg.get("identities.hunter"),
-             "caution": "Reruns use a service identity, so answers can differ from the original person's. " + _limits(bench)
+             "figure_in_doubt": doubt, "caution": IN_DOUBT.get(doubt, "") + "Reruns use a service identity, so answers can differ from the original person's. " + _limits(bench)
                         + (" No question in it uses a source this case is about, so harm close to the fix was not looked for." if bench and bench["total"] and not bench["near"] else "")}
     intents.run(store, "fix.proved", ctx.case["case_id"], None, [           # never over a fix that moved on
         {"do": "move", "table": "fixes", "where": {"fix_id": fix["fix_id"], "state": "proving"}, "values": {"proof": proof, "state": "drafted"}},
@@ -349,7 +353,7 @@ def _shipped(store) -> list[dict]:
     comparison group may contain them, and a watch over the same questions must not take its effect for its own."""
     fixes = [f for f in store.select("fixes", {"type": ("in", list(CHANGES))}, columns=["fix_id", "case_id", "state", "handed_off_at"]) if f["handed_off_at"]]
     back: dict[str, list[str]] = {}
-    for a in store.select("activity_log", {"action": "fix.rolled_back"}, columns=["activity_id", "subject", "time"]) if any(f["state"] == "reverted" for f in fixes) else []:
+    for a in store.select("activity_log", {"action": ("in", ["fix.rolled_back", "fix.undone_by_hand"])}, columns=["activity_id", "subject", "time"]) if any(f["state"] == "reverted" for f in fixes) else []:
         back.setdefault(a["subject"], []).append(a["time"])
     ids = sorted({f["case_id"] for f in fixes})
     keys = {c["case_id"]: {c["pattern_key"]} for c in store.select("cases", {"case_id": ("in", ids)}, columns=["case_id", "pattern_key"])} if ids else {}

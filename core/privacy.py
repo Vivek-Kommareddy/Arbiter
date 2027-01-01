@@ -94,6 +94,9 @@ _SIMPLE = [
     ("POSTCODE", re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]?\s+\d[A-Z]{2}\b")),
 ]
 _NUMBER = re.compile(r"(?<![\d$%])(?<!\d[.,])(?:\d{9,}|\d{4}(?:[ -]\d{4}){2,4})(?!\d|[.,]\d|%)")       # long runs, and groups of four ("4991 1866 5246")
+# Digits that belong to a name nobody typed as a number: the id of a row of Arbiter's (an older one can hold nine digits in a row), and a
+# table whose name ends in the moment it was made. A bare number behind a word ("note_123456789012") is still somebody's number.
+_IN_A_NAME = re.compile(r"(?<![\w.-])(?:[a-z]{2,12}_(?=\d*[a-f])[0-9a-f]{12}|(?:[A-Za-z_]\w*\.){1,2}[A-Za-z]\w*_20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:_?(?:[01]\d|2[0-3])(?:[0-5]\d){1,2})?)(?![\w-])")
 _AFTER_STRONG = re.compile(r"\b(" + _STRONG + r")(\s+)(?=((?:[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]+)(?:\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]+)?))", re.I)     # looked at, not used up: in "a patient called ann", "called" is read next
 _AFTER_WEAK = re.compile(r"\b(" + _WEAK + r")(\s+)(" + _CAP + r"(?:\s+" + _CAP + r")?)", re.I)
 _RUNS = re.compile(r"(?<![\w\[])(?:" + _LAST_FIRST + "|" + _RUN + r")(?:'s|’s)?(?![\w\]])")
@@ -203,6 +206,7 @@ def _spans(text: str) -> list[tuple[int, int, str]]:
         if _is_name(m.group(1)) and m.group(1).lower() not in _GIVEN_ALSO_WORDS and m.group(1).lower() not in keep \
                 and not any(x <= m.start(1) and m.end(1) <= y for x, y in shield):
             take(m.start(1), m.end(1), "NAME")
+    shield += [m.span() for m in _IN_A_NAME.finditer(text)]
     for m in _NUMBER.finditer(text):
         take(m.start(), m.end(), "NUMBER")
     return sorted(out)

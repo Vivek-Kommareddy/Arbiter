@@ -66,6 +66,8 @@ POLICY = {
     ("POST", "/api/fixes/{fix_id}/retry-handoff"): ((A, D), None),
     ("POST", "/api/fixes/{fix_id}/at-target"): ((A, D), {"found": True, **REASON}),
     ("POST", "/api/fixes/{fix_id}/rollback"): ((A, D), REASON),
+    ("POST", "/api/fixes/{fix_id}/undone-by-hand"): ((A, D), REASON),
+    ("POST", "/api/ops/records/settle"): ((D,), REASON),
     ("POST", "/api/ops/stop"): (STAFF, {"on": True}),                         # pressing it; releasing is below
     ("GET", "/api/changes"): ((G, D), None),
     ("POST", "/api/changes/{request_id}/decide"): ((D,), {"decision": "approved", **REASON}),

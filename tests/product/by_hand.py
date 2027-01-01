@@ -35,6 +35,17 @@ class Case:
         """What was found about the tables, for the question the case is about. It says nothing about somebody else's, asked at another time."""
         return [] if self.recall else [v for v in self.values("source_unhealthy") if v.get("check") == check and v.get("material") != "no"]
 
+    def disputed(self):
+        return any(f["claim"] == "check_conflict" for f in self.findings)
+
+    def unsound(self):
+        """The certified table itself was wrong by an amount that moves the figure. Where no statement names the certified table, any table may be it."""
+        named = [v["expected_source"].split(".")[-1] for v in self.values("sql_diff") if v.get("expected_source")]
+        return any(v.get("material") == "yes" and (not named or str(v.get("cited") or v.get("asset")).split(".")[-1] in named) for v in self.values("source_unhealthy"))
+
+    def may_give(self):
+        return self.open_to_all() and not self.disputed() and not self.unsound()
+
     def every_owner_told(self):
         tables = {v.get("asset") for c in ("freshness", "quality", "changed_just_before") for v in self.sick(c)} - {None}
         return len(tables) < 2 or all(any(f"`{t}`" in f["draft"] for f in self.left("data_incident", tool=False)) for t in tables)
@@ -78,10 +89,14 @@ def judge(sentence: str, c: Case) -> bool | None:
         return c.v.get("verdict") == "ai_wrong" and c.v.get("sub_cause") not in ("access_gap", "tool_error", "should_have_asked")
     if s.startswith("It said"):
         return any(close(given, v.get("answer_value")) for v in wrong)
+    if "not shown" in s and "two checks" in s:
+        return c.open_to_all() and c.disputed() and (c.recall["corrected_value"] is not None if c.recall else any(v.get("verified_value") is not None for v in wrong))
+    if "not shown" in s and "a table it is worked out from" in s:
+        return c.open_to_all() and c.unsound() and not c.disputed() and (c.recall["corrected_value"] is not None if c.recall else any(v.get("verified_value") is not None for v in wrong))
     if s.startswith("The certified figure is not shown"):
         return bool(wrong) and not c.open_to_all()
     if s.startswith("The certified figure is"):
-        return c.open_to_all() and c.v.get("verdict") != "data_wrong" and any(close(given, v.get("verified_value")) for v in (wrong if c.v.get("verdict") == "ai_wrong" else right))
+        return c.may_give() and c.v.get("verdict") != "data_wrong" and any(close(given, v.get("verified_value")) for v in (wrong if c.v.get("verdict") == "ai_wrong" else right))
     if s.startswith("The answer you received:"):
         return bool(c.recall) and close(given, c.recall["wrong_value"])
     if s.startswith("Corrected figure: not known"):
@@ -89,7 +104,7 @@ def judge(sentence: str, c: Case) -> bool | None:
     if s.startswith("Corrected figure: not shown"):
         return bool(c.recall) and c.recall["corrected_value"] is not None and not c.open_to_all()
     if s.startswith("Corrected figure:"):
-        return bool(c.recall) and c.open_to_all() and close(given, c.recall["corrected_value"])
+        return bool(c.recall) and c.may_give() and close(given, c.recall["corrected_value"])
     if s.startswith("An answer you received was wrong"):
         return bool(c.recall) and c.recall["corrected_value"] is not None and c.v.get("verdict") in ("ai_wrong", "data_wrong")
     if s.startswith("An answer you received was read from data"):
