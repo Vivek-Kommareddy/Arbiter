@@ -200,6 +200,11 @@ def desk(store, cfg) -> dict:
             "counts": {"waiting": len(waiting), "held": len(held), "auto_passed": store.count("approvals", {"mode": "auto"}), "manual": store.count("approvals", {"mode": "manual"})}}
 
 
+def _fresh(h) -> bool | None:
+    """Fresh or not, and nothing where no age is known: a table nobody can date is not called fresh."""
+    return h.fresh if h.age_hours is not None or h.fresh is False else None
+
+
 def ledger_view(store, cfg, platform) -> dict:
     latest: dict[str, dict] = {}
     history: dict[str, list] = defaultdict(list)
@@ -211,7 +216,7 @@ def ledger_view(store, cfg, platform) -> dict:
     for r in sorted(latest.values(), key=lambda r: r["trust"]):
         h = platform.asset_health(r["asset"], None)
         owners[r["asset"]] = h.owner
-        assets.append({**r, "owner": h.owner, "fresh": h.fresh, "age_hours": h.age_hours, "history": history[r["asset"]][-8:]})
+        assets.append({**r, "owner": h.owner, "fresh": _fresh(h), "age_hours": h.age_hours, "history": history[r["asset"]][-8:]})
     return {"assets": assets, "demand": ledger.demand_map(store, cfg), "alerts": setting(store, "ledger.alerts", []) or [],
             "forecast": living.forecast(store, cfg, platform), "floor": cfg.get("privacy.min_group_size", 5)}
 
@@ -328,7 +333,7 @@ def inbox(store, cfg, platform) -> dict:
         h = platform.asset_health(asset, None)
         o = owners.setdefault(h.owner or "unassigned", {"owner": h.owner or "unassigned", "assets": [], "cases": [], "incidents": [], "case_count": 0, "incident_count": 0})
         o["assets"].append({"asset": asset, "type": r["asset_type"], "trust": r["trust"], "low": r["low"], "high": r["high"], "trend": r["trend"],
-                            "volume": r["volume"], "fresh": h.fresh, "age_hours": h.age_hours})
+                            "volume": r["volume"], "fresh": _fresh(h), "age_hours": h.age_hours})
     owns = {a["asset"]: o["owner"] for o in owners.values() for a in o["assets"]}
     of = lambda c: {owns.get(a) for a in (c or {}).get("assets") or []} - {None}      # noqa: E731
     mine: dict[str, list] = defaultdict(list)

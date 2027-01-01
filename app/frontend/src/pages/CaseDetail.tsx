@@ -76,7 +76,7 @@ function Verdict({ data, verdict }: { data: any; verdict: any }) {
           <p className="small muted"><Coded>{x.sentence}</Coded></p>{x.asset && <span className="mono small faint">{x.asset}</span>}
           <div className="row wrap small">{x.headline && causes.length > 1 && <Chip tone="accent">Named in the verdict</Chip>}{x.fix_id ? <Link className="link" to={`/desk/${x.fix_id}`}>Its fix: {says("fix_state", x.fix_state)}</Link> : <span className="faint">No fix is drafted for it</span>}</div></li>))}</ul></section>}
       <dl className="kv small">
-        <dt>Decided by</dt><dd>{verdict.rule === "human_review" ? "A person" : <>Fixed rule <span className="mono">{verdict.rule}</span></>}, <When iso={verdict.created_at} /></dd>
+        <dt>Decided by</dt><dd>{verdict.rule === "human_review" ? "A person" : `Fixed rule: ${say("rule", verdict.rule).replace(/^The |^Teams |^No |^A /, (x: string) => x.toLowerCase())}`}, <When iso={verdict.created_at} /></dd>
         {verdict.support?.held_by?.length > 0 && <><dt>Held because</dt><dd>{verdict.support.held_by.map((h: string) => says("hold", h)).join("; ")}</dd></>}
         {d?.for?.length > 0 && <><dt>Rests on</dt><dd><ul className="stack tight">{d.for.map((s: string) => <li key={s}>{stated(s)}</li>)}</ul></dd></>}
         {d?.against?.length > 0 && <><dt>Against it</dt><dd><ul className="stack tight">{d.against.map((s: string) => <li key={s}>{stated(s)}</li>)}</ul></dd></>}

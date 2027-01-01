@@ -2,6 +2,7 @@
 import os
 import random
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -90,6 +91,16 @@ def test_the_same_problem_stands_once_in_the_first_line():
     s.insert("cases", [{**base, "case_id": f"case_{m}{i}", "metric": m, "sub_cause": "wrong_filter", "priority": p + i} for m, p, n in (("revenue", 50, 6), ("denials", 20, 2)) for i in range(n)]
              + [{**base, "case_id": "case_x", "metric": "revenue", "sub_cause": "wrong_source", "priority": 5.0}, {**base, "case_id": "case_y", "metric": None, "cause": None, "sub_cause": None, "priority": 1.0}, {**base, "case_id": "case_z", "metric": None, "cause": None, "sub_cause": None, "priority": 0.5}])
     assert [(c["case_id"], c["alike"]) for c in views.overview(s, CFG, Quiet())["first"]] == [("case_revenue5", 5), ("case_denials1", 1), ("case_x", 0), ("case_y", 0), ("case_z", 0)]
+
+
+def test_a_table_is_fresh_on_every_page_or_on_none():
+    """Without an age nobody knows whether it is fresh, whatever the platform says: the ledger and the owner's inbox say the same."""
+    s, ages = stores.empty(), {"a": None, "b": 3.0, "c": 300.0}
+    s.insert("asset_trust", [{"asset": a, "asset_type": "table", "period": "p", "trust": .5, "low": .4, "high": .6, "trend": 0.0, "volume": 1, "computed_at": util.iso()} for a in ages])
+    health = type("P", (Quiet,), {"asset_health": lambda _, a, at: SimpleNamespace(owner="x", fresh=ages[a] != 300.0, age_hours=ages[a])})()
+    want = {"a": None, "b": True, "c": False}
+    assert {a["asset"]: a["fresh"] for a in views.ledger_view(s, CFG, health)["assets"]} == want
+    assert {a["asset"]: a["fresh"] for o in views.inbox(s, CFG, health)["owners"] for a in o["assets"]} == want
 
 
 def test_an_empty_workspace_shows_no_invented_figure():

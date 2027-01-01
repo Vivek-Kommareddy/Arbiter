@@ -29,7 +29,7 @@ export function SecondLooks() {
   return (
     <div className="page">
       <PageHead title="Second looks">Every week the Auditor draws verdicts that nobody has read, at random. A second pair of eyes says whether each one is right. That is the only honest measure of what slips through.</PageHead>
-      {!d ? pending(r) : <div className="grid cols-21">
+      {!d ? pending(r) : <div className="grid cols-21 top">
         <Glass label="Cases to read" pad={false}><div style={{ padding: "18px 20px 0" }}><Head title="Drawn for a second look" aside={`${num(d.total)} waiting`}>{d.may_look ? "You cannot be the second pair of eyes on a case you reviewed or whose fix you decided on." : "A reviewer says whether each one is right. You can read which cases were drawn and what was found."}</Head></div>
           {!d.total ? <Empty icon="eye">Nothing is drawn now. The Auditor draws again at its next run.</Empty> : past ? <div className="pad"><Loading rows={2} /></div> : <>
             <ul className="list">{d.cases.map((c: any) => (

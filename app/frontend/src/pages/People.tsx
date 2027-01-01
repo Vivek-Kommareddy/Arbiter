@@ -68,7 +68,7 @@ export function MyFeedback() {
       {d.recalls.map((x: any) => (
         <Glass key={x.recall_id} label="A wrong answer you received" className="stack recall">
           <Head title="An answer you received was wrong" aside={x.state === "notified" ? <Button size="sm" icon="check" onClick={() => seen(x.recall_id)}>I have read this</Button> : <StateChip kind="recall_state" state={x.state} />}>{x.question || "The question was removed when its time was up."}{x.notified_at ? <> Told <When iso={x.notified_at} />.</> : null}</Head>
-          <div className="row wrap" style={{ gap: 28 }}>{x.wrong_value != null && <div><span className="lab">It said</span><div className="big num struck">{fig(x.wrong_value)}</div></div>}{x.corrected_value != null && <div><span className="lab">It should be</span><div className="big num">{fig(x.corrected_value)}</div></div>}</div>
+          <div className="row wrap" style={{ gap: 28 }}>{x.wrong_value != null && <div><span className="lab">It said</span><div className={x.corrected_value == null ? "big num" : "big num struck"}>{fig(x.wrong_value)}</div></div>}{x.corrected_value != null && <div><span className="lab">It should be</span><div className="big num">{fig(x.corrected_value)}</div></div>}</div>
           {x.sentence && <p><Coded>{x.sentence}</Coded></p>}
         </Glass>))}
       {d.feedback.length ? rest.map((f: any) => (

@@ -345,7 +345,7 @@ export function SlotLines({ slots, series, height = 190, label, unit, format }: 
               {hover != null && s.values[hover] != null && <circle cx={x(hover)} cy={y(s.values[hover]!)} r="4.5" fill={s.color} stroke="var(--knock)" strokeWidth="2" />}
             </g>
           ))}
-          {slots.map((k, i) => (i % every === 0 || i === slots.length - 1) && (x(slots.length - 1) - x(i) > 64 || i === slots.length - 1) ? <text key={k + i} x={x(i)} y={H - 6} textAnchor={i === slots.length - 1 ? "end" : "middle"}>{k}</text> : null)}
+          {slots.map((k, i) => (i % every === 0 || i === slots.length - 1) && (x(slots.length - 1) - x(i) > 12 + k.length * 9.5 || i === slots.length - 1) ? <text key={k + i} x={x(i)} y={H - 6} textAnchor={i === slots.length - 1 ? "end" : "middle"}>{k}</text> : null)}
         </svg>
         <Tip tip={tip} />
       </div>
@@ -364,7 +364,8 @@ export function RangeBar({ value, low, high, color }: { value: number; low: numb
 
 /* Magnitude on a grid: one hue, light to dark. */
 const big = (s: string) => s.charAt(0).toUpperCase() + s.slice(1), short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
-export function HeatGrid({ rows, cols, cell, rowLabel, colLabel }: { rows: string[]; cols: string[]; cell: (r: string, c: string) => number; rowLabel: string; colLabel: string }) {
+/* `none`: what an empty field says. Where small groups are hidden, a zero would claim to know. */
+export function HeatGrid({ rows, cols, cell, rowLabel, colLabel, none = "0" }: { none?: string; rows: string[]; cols: string[]; cell: (r: string, c: string) => number; rowLabel: string; colLabel: string }) {
   const max = Math.max(1, ...rows.flatMap((r) => cols.map((c) => cell(r, c))));
   return (
     <div className="table" role="region" tabIndex={0} aria-label={`${rowLabel} by ${colLabel}`}>
@@ -372,11 +373,11 @@ export function HeatGrid({ rows, cols, cell, rowLabel, colLabel }: { rows: strin
         <thead><tr><th scope="col">{rowLabel}</th>{cols.map((c) => <th key={c} scope="col" style={{ textAlign: "center" }}>{big(c)}</th>)}</tr></thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r}><th scope="row" className="mid" style={{ color: "var(--ink)", borderBottom: 0 }}>{big(r)}</th>
+            <tr key={r}><th scope="row" style={{ color: "var(--ink)", verticalAlign: "middle" }}>{big(r)}</th>
               {cols.map((c) => { const n = cell(r, c); return (
                 <td key={c} style={{ textAlign: "center", padding: 6 }}>
-                  <div className="num" title={`${r}, ${c}: ${n}`} style={{ borderRadius: 10, padding: "10px 0", fontWeight: 650, border: "1px solid var(--line)",
-                    background: n ? `color-mix(in srgb, var(--s1) ${14 + (n / max) * 40}%, transparent)` : "var(--well)", color: n ? "var(--ink)" : "var(--ink3)" }}>{n}</div>
+                  <div className="num" title={`${r}, ${c}: ${n || none}`} style={{ borderRadius: 10, padding: "10px 0", fontWeight: 650, border: "1px solid var(--line)",
+                    background: n ? `color-mix(in srgb, var(--s1) ${14 + (n / max) * 40}%, transparent)` : "var(--well)", color: n ? "var(--ink)" : "var(--ink3)" }}>{n || none}</div>
                 </td>); })}
             </tr>
           ))}

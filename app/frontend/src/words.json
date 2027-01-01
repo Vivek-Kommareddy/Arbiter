@@ -312,7 +312,7 @@
   "overturn_rate": "People overturn too many verdicts",
   "agent_suspended": "FRIDAY suspended an agent",
   "trust_drop": "Trust in a table fell",
-  "eval_regression": "The nightly evaluation got worse",
+  "eval_regression": "The nightly evaluation did not pass",
   "work_dead": "A case was set aside",
   "safe_mode": "Safe mode",
   "handoff_failed": "A fix could not be sent",
