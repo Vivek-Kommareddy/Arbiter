@@ -17,7 +17,7 @@ CFG = Config.load()
 def logged(monkeypatch):
     """A log of two times: 30 lines from yesterday, 5 from just now."""
     s, real = stores.empty(), util.now()
-    monkeypatch.setattr(util, "now", lambda: real - timedelta(days=1) if s.count("activity_log") < 30 else real)
+    monkeypatch.setattr(util, "now", lambda: real - timedelta(days=1) if s.count("activity_log") < 30 else real + timedelta(seconds=s.count("audit_checks")))      # one check after the other
     for i in range(35):
         activity(s, "intake", "intake.run", f"r{i}", {})
     return s
