@@ -127,7 +127,7 @@ def _pytest(where: str, files: list[str], seconds: float, only: list[str] | None
     if r.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
         return "hung", f"no end after {seconds:.0f}s of work"
     why = next((line[:400] for line in r.stdout.splitlines() if line.startswith(("FAILED", "ERROR"))), (r.stdout + r.stderr).strip().splitlines()[-1][:200] if r.stdout + r.stderr else "")
-    if r.returncode == 1 and not why.startswith("ERROR"):
+    if r.returncode == 1:               # a test that failed, or what it needs could not be set up. What cannot be imported ends with 2
         return "killed", why
     return ("green", "") if r.returncode == 0 else ("broken", why)
 
@@ -202,7 +202,7 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
                         result, why = met(ids)
                         if result != "killed":
                             break
-                        by = max((t for t in ids if why.startswith(f"FAILED {t}")), key=len, default=None)
+                        by = max((t for t in ids if why.startswith((f"FAILED {t}", f"ERROR {t}"))), key=len, default=None)
                         if by is None:
                             break
                         alone = lambda: _pytest(str(copy), [by.split("::")[0]], 600, [by])[0]  # noqa: E731
