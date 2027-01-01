@@ -14,6 +14,7 @@ import itertools
 import json
 import random
 import sys
+import types
 import zlib
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -123,7 +124,7 @@ def played() -> dict:
             sent = [f for f in store.select("fixes", order="fix_id asc") if f["state"] in approvals.DONE and f["undo"]][:2]
             for f in sent:
                 out[f"undo {f['fix_id']}"] = [(r := api("POST", f"/fixes/{f['fix_id']}/rollback", "admin", body={"reason": WHY})).status_code, r.json()]
-            _pages(api, out, "day 16", 3)
+            _pages(api, out, "day 16", 5)
         finally:
             api.close()
             for n, real in kept.items():
@@ -158,6 +159,28 @@ def investigated(each: int = 3) -> dict:
     finally:
         for name, kept in real.items():
             setattr(util, name, kept)
+    return out
+
+
+def told(months: int = 40) -> dict:
+    """The incidents of invented months, before and after people took note of them, and what the operations page says of each month."""
+    from app.backend import views
+    from core import incidents
+    from core.config import Config
+    from core.store import SqliteStore
+    from tests.record import troubles
+    out = {}
+    for n in range(months):
+        with still():
+            store = SqliteStore()
+            store.ensure_schema()
+            cfg = Config.load(overrides={"features": {"outbound": n % 3 > 0}, "deployment": {"mode": "sim" if n % 2 else "databricks"}})
+            troubles.month(store, n)
+            found = incidents.derive(store, cfg, 30 if n % 4 else 90)
+            troubles.noted(store, found, n)
+            out[f"month {n}"] = {"found": found, "then": [{k: i[k] for k in ("id", "status", "owner", "acknowledged_by")} | {"said": i["timeline"][-3:]} for i in incidents.derive(store, cfg, 30)], "list": incidents.listing(store, cfg, severity="critical", page_size=3),
+                                 "costs": views.ops(store, cfg, types.SimpleNamespace(pulse=dict))["cost"]}
+            store._db.close()
     return out
 
 
@@ -211,7 +234,7 @@ def read_out() -> dict:
 
 
 def record() -> dict[str, dict[str, str]]:
-    return {section: value if " GET " in section else lines(value) for section, value in json.loads(json.dumps({**played(), **investigated(), **read_out()}, default=lambda x: sorted(map(str, x)) if isinstance(x, (set, frozenset)) else str(x))).items()}
+    return {section: value if " GET " in section else lines(value) for section, value in json.loads(json.dumps({**played(), **investigated(), **told(), **read_out()}, default=lambda x: sorted(map(str, x)) if isinstance(x, (set, frozenset)) else str(x))).items()}
 
 
 def differences(old: dict, new: dict) -> list[str]:
