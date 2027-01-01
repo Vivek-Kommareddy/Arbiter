@@ -74,7 +74,7 @@ def overview(store, cfg, platform) -> dict:
     ids = {t["turn_id"] for t in turns}
     thumbs = {x["turn_id"]: x["thumb"] for x in store.select("signals", {"thumb": ("in", ["up", "down"])}, columns=["turn_id", "thumb"]) if x["turn_id"] in ids}
     scores = {x["turn_id"]: x["satisfaction"] for x in store.select("scores", columns=["turn_id", "satisfaction"]) if x["turn_id"] in ids}
-    real = store.select("cases", {"planted": False}, columns=["case_id", "state", "trigger", "opened_at", "updated_at", "closed_at", "priority"])
+    real = store.select("cases", {"planted": False}, columns=["case_id", "state", "trigger", "opened_at", "updated_at", "closed_at", "priority", "metric", "cause", "sub_cause"])
     current: dict[str, str] = {}
     for v in store.select("verdicts", {"superseded": False}, order="created_at asc", columns=["case_id", "verdict"]):
         current[v["case_id"]] = v["verdict"]
@@ -107,7 +107,7 @@ def overview(store, cfg, platform) -> dict:
     mix = [{"week": w, **{k: n.get(k, 0) for k in ("ai_wrong", "data_wrong", "belief_wrong", "org_disagrees", "unresolved")}} for w, n in weeks.items()]
 
     recent = _rows(store, heapq.nlargest(6, real, key=lambda c: (c["updated_at"] or "", c["case_id"])))
-    first = _rows(store, heapq.nlargest(6, (c for c in real if c["state"] in OPEN), key=lambda c: (c["priority"] is not None, c["priority"] or 0, c["opened_at"] or "", c["case_id"])))
+    first = _first_in_line(store, [c for c in real if c["state"] in OPEN])
     approved = lambda mode: store.count("approvals", {"mode": mode, "decision": "approved", "time": (">=", since)})      # noqa: E731
     return {
         "kpis": {"turns": len(turns), "satisfaction": round(sum(scores.values()) / len(scores), 3) if scores else None,
@@ -124,6 +124,16 @@ def overview(store, cfg, platform) -> dict:
         "controls": {"stopped": controls.stopped(store), "safe_mode": controls.safe_mode(store), "reruns": cfg.flag("reruns"),
                      "outbound": cfg.flag("outbound"), "auto_mode": cfg.flag("auto_mode")},
         "value": living.value(store, cfg), "demand": ledger.demand_map(store, cfg)}
+
+
+def _first_in_line(store, waiting: list[dict], most: int = 6) -> list[dict]:
+    """What is first in line, one row for each thing that goes wrong: the same metric with the same cause is one problem, however many
+    people ran into it. The row is its weightiest case, and `alike` says how many more there are."""
+    groups: dict = defaultdict(list)
+    for c in sorted(waiting, key=lambda c: (c["priority"] is not None, c["priority"] or 0, c["opened_at"] or "", c["case_id"]), reverse=True):
+        groups[(c["metric"], c["cause"], c["sub_cause"]) if c["metric"] and c["cause"] else c["case_id"]].append(c)
+    some = list(groups.values())[:most]
+    return [{**row, "metric": g[0]["metric"], "alike": len(g) - 1} for row, g in zip(_rows(store, [g[0] for g in some]), some)]
 
 
 def _rows(store, some: list[dict]) -> list[dict]:
@@ -190,6 +200,11 @@ def desk(store, cfg) -> dict:
             "counts": {"waiting": len(waiting), "held": len(held), "auto_passed": store.count("approvals", {"mode": "auto"}), "manual": store.count("approvals", {"mode": "manual"})}}
 
 
+def _fresh(h) -> bool | None:
+    """Fresh or not, and nothing where no age is known: a table nobody can date is not called fresh."""
+    return h.fresh if h.age_hours is not None or h.fresh is False else None
+
+
 def ledger_view(store, cfg, platform) -> dict:
     latest: dict[str, dict] = {}
     history: dict[str, list] = defaultdict(list)
@@ -201,7 +216,7 @@ def ledger_view(store, cfg, platform) -> dict:
     for r in sorted(latest.values(), key=lambda r: r["trust"]):
         h = platform.asset_health(r["asset"], None)
         owners[r["asset"]] = h.owner
-        assets.append({**r, "owner": h.owner, "fresh": h.fresh, "age_hours": h.age_hours, "history": history[r["asset"]][-8:]})
+        assets.append({**r, "owner": h.owner, "fresh": _fresh(h), "age_hours": h.age_hours, "history": history[r["asset"]][-8:]})
     return {"assets": assets, "demand": ledger.demand_map(store, cfg), "alerts": setting(store, "ledger.alerts", []) or [],
             "forecast": living.forecast(store, cfg, platform), "floor": cfg.get("privacy.min_group_size", 5)}
 
@@ -318,7 +333,7 @@ def inbox(store, cfg, platform) -> dict:
         h = platform.asset_health(asset, None)
         o = owners.setdefault(h.owner or "unassigned", {"owner": h.owner or "unassigned", "assets": [], "cases": [], "incidents": [], "case_count": 0, "incident_count": 0})
         o["assets"].append({"asset": asset, "type": r["asset_type"], "trust": r["trust"], "low": r["low"], "high": r["high"], "trend": r["trend"],
-                            "volume": r["volume"], "fresh": h.fresh, "age_hours": h.age_hours})
+                            "volume": r["volume"], "fresh": _fresh(h), "age_hours": h.age_hours})
     owns = {a["asset"]: o["owner"] for o in owners.values() for a in o["assets"]}
     of = lambda c: {owns.get(a) for a in (c or {}).get("assets") or []} - {None}      # noqa: E731
     mine: dict[str, list] = defaultdict(list)
@@ -385,7 +400,7 @@ def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
     for tid, s in signals.items():
         c = held.get(tid)
         row = {"turn_id": tid, "time": mine[tid]["time"], "question": mine[tid]["question"], "thumb": s["thumb"], "reply": None, "reply_at": None, "case_id": None, "state": None, "verdict": None,
-               "may_say_still_wrong": False, "still_wrong": None}
+               "may_say_still_wrong": False, "still_wrong": None, "note": None}
         own, asked = [], False
         if c:
             own = [f for f in fixes[c["case_id"]] if (f["handed_off_at"] or f["created_at"] or "") >= (mine[tid]["time"] or "")] + [f for f in fixes.get(earlier.get(c["case_id"]), []) if f["type"] not in approvals.TELLING]
@@ -399,7 +414,12 @@ def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
             row |= {"case_id": c["case_id"], "state": c["state"], "verdict": (verdicts.get(c["case_id"]) or {}).get("verdict") if closed else None,
                     "reply": told[-1]["draft"] if told else None, "reply_at": told[-1]["handed_off_at"] if told else None,
                     "still_wrong": {"time": last["time"], **{k: last["detail"].get(k) for k in ("about", "direction", "expected_value")}} if last else None}
-        row["status"] = outcome.status(s["thumb"], c, verdicts.get(c["case_id"]) if c else None, own, asked)
+            if told and since and (told[-1]["handed_off_at"] or "") < since:
+                row["note"] = outcome.OLDER
+            elif not told and any(f["type"] in ("reply", "explanation") and f["state"] == "rejected" and str(f["reason"] or "").startswith("withdrawn:") and truth.about(c, log[c["case_id"], False], f["created_at"]) == tid for f in fixes[c["case_id"]]):
+                row["note"] = outcome.HELD_BACK
+        row["status"] = outcome.status(s["thumb"], c, verdicts.get(c["case_id"]) if c else None, own, asked,
+                                       outcome.left_before([f for f in fixes[c["case_id"]] if f not in own]) if c else None)
         row["may_say_still_wrong"] = bool(c) and (row["status"] == "question_for_you" or (c["state"] in outcome.CLOSED and not (row["still_wrong"] and row["still_wrong"]["time"] > (c["closed_at"] or ""))))
         row["sentence"], row["next"] = outcome.say(row["status"], own)
         out.append(row)
@@ -456,6 +476,9 @@ def _escapes(e: dict) -> dict:
     return {**e, "sentence": said}
 
 
+JOBS = ("intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "reconcile", "seal", "verify_audit", "retention")
+
+
 def ops(store, cfg, platform) -> dict:
     audit = auditor.report(store, cfg)
     since = util.ago(days=14)
@@ -474,4 +497,4 @@ def ops(store, cfg, platform) -> dict:
             "alerts": approvals.alerts(store, 100), "activity": log[:80], "value": living.value(store, cfg),
             "patterns": setting(store, "memory.patterns", []) or [], "benchmark": {"active": store.count("benchmark", {"state": "active"}), "retired": store.count("benchmark", {"state": "retired"})},
             "stop_switch": setting(store, "stop_switch", {"on": False}), "safe_mode": setting(store, "safe_mode", {"on": False}),
-            "jobs": ["intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "retention"]}
+            "jobs": list(JOBS)}

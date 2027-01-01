@@ -462,3 +462,14 @@ def test_a_recall_is_held_against_the_rating_of_the_person_it_goes_to():
         f = _recalled(s, n, "freshness", 30.0)
         s.insert("signals", [{"turn_id": f"o{n}", "thumb": origins}, {"turn_id": f"r{n}", "thumb": theirs}])
         assert truth.check("Thank you for flagging an answer.", truth.facts(s, f)) is (theirs == "down")
+
+
+def test_a_sentence_that_repeats_the_verdict_is_true_of_that_verdict_alone():
+    """By hand, for the five sentences that need no more than the verdict, over every verdict and every cause. An answer that never
+    came, and a question Genie One should have asked, are faults of its own, and no answer of theirs was wrong."""
+    nothing_came = {"access_gap", "tool_error", "should_have_asked"}
+    only = {"The answer was wrong.": "ai_wrong", "The figure was right.": "belief_wrong", "People do not agree on what this figure should mean.": "org_disagrees", "We could not establish what went wrong.": "unresolved"}
+    for verdict, cause in [(v, c) for v in VERDICTS for c in (SUB_CAUSES if v == "ai_wrong" else [None])]:
+        f = {**FACTS, "verdict": {"verdict": verdict, "sub_cause": cause, "causes": []}}
+        for text, needs in only.items():
+            assert truth.check(text, f) is (verdict == needs and not (text == "The answer was wrong." and cause in nothing_came)), (text, verdict, cause)

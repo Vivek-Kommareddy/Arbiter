@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { role, useApi, user } from "./api";
+import { role, useApi, useUnread, user } from "./api";
 import { mine, Page, pageAt } from "./nav";
 import { Aurora, Banner, Button, Chip, Empty, Glass, Holds, Icon, Loading, Problem, Sheet, Toasts } from "./ui";
 import { person } from "./format";
-import { say, serve } from "./words";
+import { count } from "./format";
+import { say, serve, words } from "./words";
 import { Overview } from "./pages/Overview";
 import { Cases } from "./pages/Cases";
 import { CaseDetail } from "./pages/CaseDetail";
@@ -85,6 +86,12 @@ const Who = ({ me }: { me: any }) => (
   </div>
 );
 
+/* Said once for every page: which parts of it came in a form the app does not know. They are left empty, and the rest is as it is. */
+function Unread() {
+  const lost = useUnread();
+  return lost.length ? <div style={{ marginBottom: 16 }}><Banner tone="warning" live><b>{count(lost.length, "part")} of this page could not be read:</b> {lost.map((x) => words(x)).join(", ")}. What you see there as empty is not known. The rest is as it was sent. The app and the server may be of different versions.</Banner></div> : null;
+}
+
 export function App() {
   const [theme, setTheme] = useState<"dark" | "light">(() => (localStorage.getItem("arbiter.theme") === "light" ? "light" : "dark"));
   const [menu, setMenu] = useState(false);
@@ -136,6 +143,7 @@ export function App() {
               {!who.sources_attached && !loc.pathname.startsWith("/admin") && staff && (
                 <div style={{ marginBottom: 16 }}><Banner tone="warning"><b>No trace table is attached yet.</b> Arbiter reads nothing until an admin attaches the tables of Genie One. {roles.includes("admin") && <Link to="/admin" className="link">Open Admin</Link>}</Banner></div>
               )}
+              <Unread />
               <Holds><Routes>
                 <Route path="/" element={staff ? <Overview data={overview} /> : <Navigate to="/my-feedback" replace />} />
                 <Route path="/cases" element={<Cases />} />

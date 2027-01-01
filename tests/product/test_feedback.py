@@ -15,7 +15,7 @@ AT = "2026-11-20T10:00:00.000Z"
 OPEN = {"open", "enrich", "investigate", "verdict", "review", "act", "prove"}
 
 
-def _expected(thumb, case, verdict, fixes, asked):
+def _expected(thumb, case, verdict, fixes, asked, before=None):
     """The same rules, written by hand from the plan and not from the code: what may be claimed, as a set of allowed words."""
     if not case:
         return {"received"} if thumb == "down" else {"thanks"}
@@ -28,8 +28,9 @@ def _expected(thumb, case, verdict, fixes, asked):
         return {{"belief_wrong": "answer_was_right", "data_wrong": "table_was_wrong", "org_disagrees": "definitions_differ"}.get(v, "not_settled")}
     out = [f for f in fixes if f["state"] in ("handed_off", "watching", "confirmed") and f["type"] not in ("reply", "explanation", "follow_up", "recall_notice")]
     good = [f for f in out if not (f["watch_result"] and f["watch_result"]["helped"] is False)]
-    if not good:
-        return {"no_action"}
+    if not good:            # a correction that left and was rolled back, or that did not help, was sent all the same
+        left = any(f["handed_off_at"] and f["type"] not in ("reply", "explanation", "follow_up", "recall_notice") for f in fixes)
+        return {"not_fixed"} if left else {before} if before else {"no_action"}
     if [f for f in good if f["state"] == "watching"]:
         return {"watching"}
     changes = [f for f in good if f["type"] in ("ontology_page", "agent_instruction", "clarification_rule")]
@@ -39,12 +40,12 @@ def _expected(thumb, case, verdict, fixes, asked):
 def test_every_state_verdict_and_fix_has_one_plain_status():
     n, seen = 0, set()
     kinds = [None, "ontology_page", "access_request", "data_incident", "decision_brief", "reply"]
-    for thumb, state, reopened, v, kind, fstate, helped, asked in itertools.product(("down", "up"), [None, *CASE_STATES], (0, 1), [None, *VERDICTS], kinds, FIX_STATES, (None, True, False), (False, True)):
+    for thumb, state, reopened, v, kind, fstate, helped, asked, before in itertools.product(("down", "up"), [None, *CASE_STATES], (0, 1), [None, *VERDICTS], kinds, FIX_STATES, (None, True, False), (False, True), (None, "wrong_again", "known_before")):
         case = state and {"state": state, "reopened": reopened, "reopened_at": AT if reopened else None}
         fixes = [{"type": kind, "state": fstate, "handed_off_at": AT if fstate in ("handed_off", "watching", "confirmed", "reverted") else None, "watch_result": {"helped": helped}}] if kind else []
         verdict = v and {"verdict": v, "sub_cause": SUB_CAUSES[n % 13]}
-        got = outcome.status(thumb, case, verdict, fixes, asked)
-        assert got in _expected(thumb, case, verdict, fixes, asked), (thumb, case, v, fixes, got)
+        got = outcome.status(thumb, case, verdict, fixes, asked, before)
+        assert got in _expected(thumb, case, verdict, fixes, asked, before), (thumb, case, v, fixes, got)
         sentence, then = outcome.say(got, fixes)
         assert sentence.endswith(".") or sentence.endswith("?")
         assert ("owner of the data" in sentence) == (got == "table_was_wrong" and kind == "data_incident" and fstate in truth.SENT)
@@ -142,7 +143,22 @@ def test_a_fix_sent_before_the_question_is_not_credited_with_it():
     _person(s, "2", "p_2", time="2026-11-25T10:00:00.000Z")
     _case(s, 1, ["t1", "t2"], "t1")
     s.insert("fixes", {"fix_id": "f1", "case_id": "case_1", "type": "ontology_page", "state": "confirmed", "watch_result": {"helped": True}, "created_at": AT, "handed_off_at": "2026-11-21T10:00:00.000Z"})
-    assert [views.my_feedback(s, p)["feedback"][0]["status"] for p in ("p_1", "p_2")] == ["fixed", "no_action"]
+    assert [views.my_feedback(s, p)["feedback"][0]["status"] for p in ("p_1", "p_2")] == ["fixed", "wrong_again"]
+
+
+@pytest.mark.parametrize("kind, state, helped, first, second", [
+    ("ontology_page", "reverted", False, "not_fixed", "wrong_again"), ("ontology_page", "reverted", None, "not_fixed", "wrong_again"), ("agent_instruction", "confirmed", False, "not_fixed", "wrong_again"),
+    ("access_request", "handed_off", None, "fix_sent", "known_before"), ("data_incident", "handed_off", None, "fix_sent", "known_before"), ("ontology_page", "approved", None, "no_action", "no_action")])
+def test_nothing_was_sent_is_said_only_where_nothing_was(kind, state, helped, first, second):
+    """One person asked before the fix left and one after. A fix that was rolled back did leave, and an access request corrects nothing."""
+    s = stores.empty()
+    _person(s, "1", "p_1")
+    _person(s, "2", "p_2", time="2026-11-25T10:00:00.000Z")
+    _case(s, 1, ["t1", "t2"], "t1")
+    s.insert("fixes", {"fix_id": "f1", "case_id": "case_1", "type": kind, "state": state, "watch_result": helped is not None and {"helped": helped} or None, "created_at": AT, "handed_off_at": None if state == "approved" else "2026-11-21T10:00:00.000Z"})
+    rows = [views.my_feedback(s, p)["feedback"][0] for p in ("p_1", "p_2")]
+    assert [r["status"] for r in rows] == [first, second]
+    assert all(("nothing has been sent" in r["sentence"]) == (state == "approved") and ("correction" in r["sentence"]) == (r["status"] == "wrong_again") for r in rows)
 
 
 def test_still_wrong_opens_the_case_once_about_that_persons_question():
@@ -198,3 +214,29 @@ def test_everything_shown_agrees_with_the_store(seed):
             assert r["verdict"] is None or (c["state"] in ("close", "learn") and r["verdict"] == c["cause"])
             if r["reply"]:          # the case was never opened again here, so it is about its first question
                 assert any(f["draft"] == r["reply"] and f["case_id"] == c["case_id"] and f["state"] in truth.SENT for f in rows["fixes"])
+
+
+def test_a_reply_that_was_held_back_or_has_grown_old_is_said_to_be_so():
+    s = stores.empty()
+    _person(s, 1, "ann")
+    _case(s, 1, ["t1"], "t1", state="investigate", reopened=1, reopened_at="2026-11-25T00:00:00+00:00")
+    reply = {"case_id": "case_1", "type": "reply", "target": "The rater", "title": "Reply", "draft": "The answer was wrong.", "created_at": "2026-11-22T00:00:00+00:00"}
+    s.insert("fixes", [{**reply, "fix_id": "f1", "state": "handed_off", "handed_off_at": "2026-11-23T00:00:00+00:00"}])
+    row = views.my_feedback(s, "ann")["feedback"][0]
+    assert row["reply"] and row["note"].startswith("The case was opened again after this was sent")
+    s.update("fixes", {"fix_id": "f1"}, {"state": "rejected", "handed_off_at": None, "reason": "withdrawn: the case was opened again"})
+    row = views.my_feedback(s, "ann")["feedback"][0]
+    assert row["reply"] is None and row["note"].startswith("A reply to you was written and held back")
+    s.update("fixes", {"fix_id": "f1"}, {"reason": "a reviewer did not like the tone"})
+    assert views.my_feedback(s, "ann")["feedback"][0]["note"] is None
+    s.update("fixes", {"fix_id": "f1"}, {"state": "handed_off", "handed_off_at": "2026-11-26T00:00:00+00:00"})
+    assert views.my_feedback(s, "ann")["feedback"][0]["note"] is None
+
+
+@pytest.mark.parametrize("second,reopened,want", [
+    ({"helped": True}, None, "fixed"), (None, None, "fix_sent"), ({"helped": None}, None, "fix_sent"),
+    ({"helped": True}, "2026-02-01T00:00:00+00:00", "fix_sent"), ({"helped": True}, "2026-01-01T00:00:00+00:00", "fixed")])
+def test_fixed_is_said_only_when_every_correction_held_and_none_is_older_than_the_last_reopening(second, reopened, want):
+    """Two corrections left. One that helped does not speak for the other, and a case opened again after both says that they did not do."""
+    sent = [{"type": "ontology_page", "state": "confirmed", "handed_off_at": f"2026-01-1{i}T00:00:00+00:00", "watch_result": r} for i, r in enumerate(({"helped": True}, second))]
+    assert outcome.status("down", {"state": "learn", "reopened": 1 if reopened else 0, "reopened_at": reopened}, {"verdict": "ai_wrong"}, sent) == want

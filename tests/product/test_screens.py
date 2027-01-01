@@ -46,6 +46,13 @@ def test_one_item_for_each_metric_with_what_a_ruling_would_reach(api):
     assert m["teams"] == [{"team": "finance", "accepts": True, "rejects": False}, {"team": "sales", "accepts": False, "rejects": True}]
 
 
+def test_a_ruling_on_one_question_leaves_a_trace_where_it_was_made(api):
+    case = next(c for c in api.store.select("cases") if c["metric"] == "net_revenue" and c["state"] != "review")
+    assert api("POST", f"/contested/{case['case_id']}/decide", "governance", GOV, RULING).status_code == 200
+    m = next(x for x in api("GET", "/governance/metrics", "governance", GOV).json()["metrics"] if x["metric"] == "net_revenue")
+    assert m["ruling"] is None and [(x["case_id"], x["decision"]) for x in m["questions_settled"]] == [(case["case_id"], RULING["decision"])]      # the metric is still open, and one question is not
+
+
 @pytest.mark.parametrize("raters", [1, 4, 5])
 def test_a_team_is_named_only_when_enough_of_it_rated(raters):
     s = stores.empty()
@@ -61,6 +68,7 @@ def test_a_team_is_named_only_when_enough_of_it_rated(raters):
 def test_a_ruling_waits_for_an_admin_and_then_decides_its_metric(api):
     made = api("POST", "/governance/rulings", "governance", GOV, {"metric": "net_revenue", "domain": "finance", "effective_from": "2026-12-01", **RULING})
     assert made.status_code == 202 and made.json()["state"] == "waiting"
+    assert made.json()["sentence"].startswith("Two admins")          # a ruling sends fewer verdicts to a person, and that takes two
     m = next(x for x in api("GET", "/governance/metrics", "governance", GOV).json()["metrics"] if x["metric"] == "net_revenue")
     assert m["ruling"] is None and m["waiting"]["proposal_id"] == made.json()["proposal_id"] and m["waiting"]["proposed_by"] == GOV and "refunds" in m["waiting"]["decision"]
     assert api("POST", "/governance/rulings", "governance", GOV, {"metric": "net_revenue", "domain": "finance", **RULING}).status_code == 400      # one is waiting

@@ -1,11 +1,12 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { change, post, useApi } from "../api";
 import { can, useMe } from "../App";
 import { Calibration, hypName, SlotLines } from "../charts";
 import { count, day, num, pct, person } from "../format";
 import { Ask, Banner, Button, Chip, Empty, Glass, Head, pending, Stat, StateChip, useToast, When } from "../ui";
 import { agent, cause, say, says, words } from "../words";
-import { PageHead, Table } from "./common";
+import { PageHead, shortId, Table } from "./common";
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const title = (p: any) => { const c = p.change || {}; return p.kind === "threshold" ? `${c.to > c.from ? "Raise" : "Lower"} the bar for a review from ${pct(c.from)} to ${pct(c.to)}` : p.kind === "rule_review" ? `Send every verdict of the rule “${say("rule", p.target)}” to a person` : p.kind === "rule_set" ? (c.back ? `Go back to rule set ${c.to}` : `Use rule set ${c.to} instead of ${c.from}`) : p.kind === "metric_ruling" ? `Settle the definition of ${words(p.target)}` : say("proposal", p.kind); };
@@ -45,17 +46,34 @@ function Proposal({ p, admin, decide }: { p: any; admin: boolean; decide: (d: "a
   );
 }
 
+/* What was learned, from which case, and what it has changed since. */
+function Learned({ d }: { d: any }) {
+  const [all, setAll] = useState(false), rows = all ? d.from : d.from.slice(0, 6), e = d.effects;
+  return (
+    <Glass label="What was learned"><Head title="What was learned, and from which case">Each ruling of a person teaches something. What it came to is counted on the cases that were opened later.</Head>
+      <dl className="sums" style={{ marginBottom: 14 }}><div><dt>Cases sent to a person because one like them was corrected</dt><dd className="num">{num(e.cases_sent_to_a_person)}</dd></div><div><dt>Investigations begun with the test that settled earlier ones</dt><dd className="num">{num(e.investigations_led)}</dd></div><div><dt>Findings trusted less because of an agent's record</dt><dd className="num">{num(e.confidence_lowered)}</dd></div><div><dt>Changes an admin approved</dt><dd className="num">{num(e.changes_approved)}</dd></div></dl>
+      {d.from.length ? <ul className="learned">{rows.map((x: any) => <li key={x.case_id}>
+        <div className="row between wrap top"><p className="strong grow lead-line">{x.sentence}</p><span className="row wrap small faint">{x.corrected && <Chip tone="warning" icon="undo">Corrected</Chip>}<Link className="link" to={`/cases/${x.case_id}`}>Case <span className="mono">{shortId(x.case_id)}</span></Link><When iso={x.at} /></span></div>
+        {x.taught.length > 0 && <ul className="taught">{x.taught.map((t: string, i: number) => <li key={i}>{t} <span className="faint">{x.since[i]}</span></li>)}</ul>}</li>)}</ul> : <Empty icon="learn">Nothing yet. It begins with the first verdict a person confirms or corrects.</Empty>}
+      {d.from.length > 6 && <button type="button" className="link" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show the last ${num(d.from.length)}`}</button>}</Glass>
+  );
+}
+
 export function Learning() {
   const r = useApi("/learning"), d = r.data, me = useMe(), toast = useToast(), [pick, setPick] = useState<{ p: any; yes: boolean } | null>(null), [busy, setBusy] = useState(false), [old, setOld] = useState(false);
   const sweep = async () => { setBusy(true); try { const x = await post("/learning/sweep"); toast(`Learned from ${count(x.absorbed, "more case")}.`); r.reload(); } catch (e: any) { toast(e.message, "critical"); } setBusy(false); };
   const head = <PageHead title="Learning" actions={d && can(me, "admin") && <Button icon="learn" onClick={sweep} disabled={busy}>{busy ? "Learning…" : "Learn from confirmed cases now"}</Button>}>The agents learn from every verdict a person confirmed and every fix that held in use. They never change a rule or a threshold: they propose it, replay it on past cases, and an admin decides.</PageHead>;
   if (!d) return <div className="page">{head}{pending(r)}</div>;
   const c = d.counts, waiting = d.proposals.filter((p: any) => p.state === "proposed"), decided = d.proposals.filter((p: any) => p.state !== "proposed"), last = d.trend?.[d.trend.length - 1], known = d.calibration.filter((a: any) => a.n);
+  const proposals = (
+      <Glass label="Proposals"><Head title="Proposed changes" aside={waiting.length ? <Chip tone="warning" icon="clock">{num(waiting.length)} waiting</Chip> : undefined}>What would check fewer verdicts, or change a rule, takes two admins: the second decides under Changes.</Head>
+        {waiting.length ? <ul className="list">{waiting.map((p: any) => <Proposal key={p.proposal_id} p={p} admin={can(me, "admin")} decide={(x) => setPick({ p, yes: x === "approved" })} />)}</ul> : <p className="muted">Nothing is proposed. A proposal comes when the record shows that a rule or the bar for a review should move, up or down.</p>}
+        {decided.length > 0 && <><button type="button" className="link" onClick={() => setOld(!old)}>{old ? "Hide what was decided" : `Show ${num(decided.length)} decided`}</button>{old && <ul className="list">{decided.map((p: any) => <Proposal key={p.proposal_id} p={p} admin={false} decide={() => {}} />)}</ul>}</>}</Glass>);
   return (
     <div className="page">{head}
-      <Glass label="Proposals"><Head title="Proposed changes" aside={waiting.length ? <Chip tone="warning" icon="clock">{num(waiting.length)} waiting</Chip> : undefined}>What would check fewer verdicts, or change a rule, takes two admins: the second decides under Changes.</Head>
-        {waiting.length ? <ul className="list">{waiting.map((p: any) => <Proposal key={p.proposal_id} p={p} admin={can(me, "admin")} decide={(x) => setPick({ p, yes: x === "approved" })} />)}</ul> : <Empty icon="learn">Nothing is proposed. A proposal comes when the record shows that a rule or the bar for a review should move, up or down.</Empty>}
-        {decided.length > 0 && <><button type="button" className="link" onClick={() => setOld(!old)}>{old ? "Hide what was decided" : `Show ${num(decided.length)} decided`}</button>{old && <ul className="list">{decided.map((p: any) => <Proposal key={p.proposal_id} p={p} admin={false} decide={() => {}} />)}</ul>}</>}</Glass>
+      {waiting.length > 0 && proposals}
+      {d.learned && <Learned d={d.learned} />}
+      {!waiting.length && proposals}
       <div className="grid cols-4">
         <Stat label="Learned from" value={c.cases_learned_from} sub="Cases a person or a fix confirmed" icon="learn" />
         <Stat label="Test results kept" value={c.observations} sub="Each tied to a confirmed cause" icon="pulse" color="var(--s3)" />
@@ -69,14 +87,12 @@ export function Learning() {
           <p className="small faint" style={{ marginTop: 8 }}>At the last: {pct(last.accuracy, 1)} of {num(last.n)} labelled cases, and {count(last.escaped, "wrong verdict")} that nobody read.</p></Glass>
         <Glass label="What changed"><Head title="What changed, and who changed it" />{d.changes?.length ? <ul className="list scroller short" tabIndex={0} aria-label="Changes">{d.changes.map((x: any, i: number) => <li key={i} style={{ padding: "9px 0" }}><div className="row between top"><b className="strong">{say("action", x.action)}</b><span className="small faint nowrap"><When iso={x.time} /></span></div><p className="small faint">{agent(x.actor)}{x.detail?.from ? `: from ${says("verdict", x.detail.from)} to ${says("verdict", x.detail.to)}` : x.detail?.agent ? `: ${says("agent", x.detail.agent)}` : ""}</p>{x.detail?.reason && <p className="small muted">{x.detail.reason}</p>}</li>)}</ul> : <Empty>Nothing has changed how Arbiter decides.</Empty>}</Glass></div>}
       <div className="grid cols-2">
-        <Glass label="Starting belief"><Head title="Where FRIDAY starts from">The bar is what it now assumes before any test, the tick what it was built with.</Head>{d.priors.length ? d.priors.slice(0, 3).map((p: any) => <section key={p.domain} style={{ marginBottom: 18 }}><h3 style={{ marginBottom: 8 }}>{p.domain === "*" ? "Every subject area" : cap(words(p.domain))} <span className="faint small">{count(p.cases, "case")}</span></h3><div className="stack tight">{p.shift.map((x: any) => <div key={x.hypothesis} className="shift"><span>{hypName(x.hypothesis)}</span><span className="track" aria-hidden="true"><i style={{ width: `${Math.min(100, x.learned * 250)}%` }} /><b style={{ left: `${Math.min(100, x.design * 250)}%` }} /></span><span className="num faint">{pct(x.design, 0)} to <b className="strong">{pct(x.learned, 0)}</b></span></div>)}</div></section>) : <Empty>Nothing yet. It begins with the first verdict a person confirms.</Empty>}</Glass>
-        <Glass label="How sure, how right"><Head title="Is each agent as sure as it should be?">Each dot sets what an agent said against how often it was right. On the dashed line the two agree. FRIDAY caps an agent that claims too much.</Head>{known.length ? <div className="grid cols-auto" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))" }}>{known.map((a: any) => <div key={a.agent}><b className="strong">{agent(a.agent)}</b><p className="small faint">Right {pct(a.hit_rate)} of {count(a.n, "time")}</p><Calibration bins={a.bins} size={200} /></div>)}</div> : <Empty>No ruling to compare with yet.</Empty>}</Glass>
+        <Glass label="Starting belief"><Head title="Where FRIDAY starts from">The bar is what it now assumes before any test, the tick what it was built with.</Head>{d.priors.length ? d.priors.slice(0, 3).map((p: any) => <section key={p.domain} style={{ marginBottom: 18 }}><h3 style={{ marginBottom: 8 }}>{p.domain === "*" ? "Every subject area" : cap(words(p.domain))} <span className="faint small">{count(p.cases, "case")}</span></h3>{p.sentence && <p className="small muted" style={{ marginBottom: 8 }}>{p.sentence}</p>}<div className="stack tight">{p.shift.map((x: any) => <div key={x.hypothesis} className="shift"><span>{hypName(x.hypothesis)}</span><span className="track" aria-hidden="true"><i style={{ width: `${Math.min(100, x.learned * 250)}%` }} /><b style={{ left: `${Math.min(100, x.design * 250)}%` }} /></span><span className="num faint">{pct(x.design, 0)} to <b className="strong">{pct(x.learned, 0)}</b></span></div>)}</div></section>) : <Empty>Nothing yet. It begins with the first verdict a person confirms.</Empty>}</Glass>
+        <Glass label="How sure, how right"><Head title="Is each agent as sure as it should be?">Each dot sets what an agent said against how often it was right. On the dashed line the two agree. FRIDAY caps an agent that claims too much.</Head>{known.length ? <div className="grid cols-auto" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))" }}>{known.map((a: any) => <div key={a.agent}><b className="strong">{agent(a.agent)}</b><p className="small faint">Right {pct(a.hit_rate)} of {count(a.n, "time")}</p><Calibration bins={a.bins} size={200} /></div>)}</div> : <Empty>No ruling to compare with yet.</Empty>}</Glass>
       </div>
-      <div className="grid cols-2">
         <Glass label="Playbooks"><Head title="Playbooks">When a new case is like these, FRIDAY first runs the test that settled the earlier ones.</Head>{d.playbooks.length ? <Table label="Playbooks" head={["Kind of case", "What settles it", "Usual cause", { name: "Cases", r: true }]}>{d.playbooks.map((b: any) => { const [domain, trigger, status] = b.key.split("|"); return <tr key={b.key}><td>{domain === "*" ? "Any subject area" : cap(words(domain))}<div className="small faint">{say("trigger", trigger)}{status !== "ok" ? ", the answer failed" : ""}</div></td><td>{agent(b.decisive)} <span className="faint num">{pct(b.share)}</span></td><td>{b.truth ? hypName(b.truth) : <span className="faint">Withheld</span>}</td><td className="r num">{num(b.cases)}</td></tr>; })}</Table> : <Empty>None yet. One forms when the same kind of case is confirmed twice.</Empty>}</Glass>
         <Glass label="Lessons"><Head title="Lessons from corrected verdicts">A new case with the same evidence goes to a person, whatever the rules say.</Head>{d.lessons.length ? <ul className="list">{d.lessons.map((l: any) => <li key={l.signature} style={{ padding: "9px 0" }}>The rules said <b className="strong">{says("cause", l.said.replace("ai_wrong:", ""))}</b>. A reviewer ruled <b className="strong">{says("cause", l.truth.replace("ai_wrong:", ""))}</b>.<div className="small faint">{count(l.cases.length, "case")}, <When iso={l.updated_at} /></div></li>)}</ul> : <Empty>No verdict was corrected in a review.</Empty>}
-          {d.recent.length > 0 && <><h3 style={{ margin: "18px 0 6px" }}>Learned most recently</h3><ul className="list">{d.recent.slice(0, 5).map((m: any) => <li key={m.message_id} className="row between top small"><span>{m.text}</span><span className="faint nowrap"><When iso={m.time} /></span></li>)}</ul></>}</Glass>
-      </div>
+</Glass>
       <p className="small faint">What is kept: counts, ids and patterns of evidence. No question, no answer and no person.</p>
       {pick && <Ask title={title(pick.p)} go={pick.yes ? "Approve" : "Refuse"} kind={pick.yes ? "good" : "danger"} icon={pick.yes ? "check" : "x"} keep={`proposal:${pick.p.proposal_id}:${pick.yes}`} onClose={() => setPick(null)}
         send={async (reason) => { const x = await change(`/learning/proposals/${pick.p.proposal_id}/decide`, "POST", { decision: pick.yes ? "approved" : "rejected", reason }, pick.yes ? "Approved. It holds for every case from now on." : "Refused. The same thing is not proposed again."); r.reload(); me.refresh?.(); return x.text; }} refused={r.reload}>

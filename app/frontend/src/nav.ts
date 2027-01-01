@@ -9,7 +9,7 @@ export const PAGES: Page[] = [
   { group: "Work", to: "/cases", label: "Cases", icon: "cases", sub: "Every problem and where it stands", roles: STAFF, count: "open_cases" },
   { group: "Work", to: "/desk", label: "Approval desk", icon: "desk", sub: "Fixes waiting for a decision", roles: STAFF, count: "awaiting_approval" },
   { group: "Work", to: "/changes", label: "Changes", icon: "changes", sub: "Changes that take two people", roles: ["admin", "governance"], count: "changes_waiting" },
-  { group: "Work", to: "/second-looks", label: "Second looks", icon: "eye", sub: "Verdicts drawn at random to be read again", roles: DESKS },
+  { group: "Work", to: "/second-looks", label: "Second looks", icon: "eye", sub: "Verdicts drawn at random to be read again", roles: STAFF },
   { group: "Work", to: "/recalls", label: "Recall register", icon: "recall", sub: "Wrong answers people received", roles: STAFF, count: "recalls_pending" },
   { group: "Insight", to: "/ledger", label: "Trust ledger", icon: "ledger", sub: "Trust in each table and agent", roles: STAFF },
   { group: "Insight", to: "/regions", label: "Failure regions", icon: "region", sub: "How far each failure reaches", roles: STAFF },

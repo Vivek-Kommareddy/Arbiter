@@ -75,3 +75,87 @@ def fill(s, cases: int, rng: random.Random, turns_per_case: int = 2, days: int =
         for j in range(0, len(rows), 2000):
             s.insert(table, rows[j:j + 2000])
     return out
+
+
+def confirmed(w):
+    """The same world after a reviewer has read every held case and confirmed what the rules said: only then is a fix drafted for it."""
+    from core import review
+    for c in w.store.select("cases", {"state": "review"}):
+        if (w.verdict(c["case_id"]) or {}).get("verdict") not in (None, "unresolved"):
+            review.review(w.store, w.cfg, w.platform, c["case_id"], "reviewer@example.invalid", "confirmed", "Read the evidence, and it holds.")
+    return w
+
+
+def corrected(w):
+    """The same world after people took back what the rules said: a cause replaced by another, by "not settled" and by a verdict that is
+    no cause, a case closed without action, one nobody could settle confirmed as such, and a second look that disagreed."""
+    from core import review
+    left = [("overturned", "data_wrong", None), ("overturned", "unresolved", None), ("overturned", "ai_wrong", "wrong_source"), ("closed_no_action", None, None), ("overturned", "org_disagrees", None)]
+    for c in w.store.select("cases", {"state": "review"}, order="case_id asc"):
+        now = w.verdict(c["case_id"])
+        it = ("confirmed", None, None) if now["verdict"] == "unresolved" else next((r for r in left if (r[1], r[2]) != (now["verdict"], now["sub_cause"])), None)
+        if it in left:
+            left.remove(it)
+        if it:
+            review.review(w.store, w.cfg, w.platform, c["case_id"], "reviewer@example.invalid", it[0], "Read the evidence, and this is so.", it[1], it[2])
+    assert not left
+    return w
+
+
+def accident(w):
+    """What is there only when something went wrong: a changed line of the log that the daily check found, everything stopped, records that disagree."""
+    from core import approvals, controls, seal
+    from core.log import set_setting
+    s = w.store
+    controls.set_stop(s, True, "admin@example.invalid", "Something is wrong with the log.")
+    seal.seal(s, w.base, settle_minutes=-1)
+    s._run("DROP TRIGGER IF EXISTS activity_log_no_update", [])
+    s._run("UPDATE activity_log SET actor = 'somebody' WHERE activity_id = (SELECT activity_id FROM activity_log ORDER BY time LIMIT 1)", [])
+    seal.verify_audit(s, w.base)
+    set_setting(s, "reconcile.last", {"at": s.select("alerts", limit=1)[0]["time"], "repaired": {"case_without_work": 1}, "broken": {"fix_without_approval": ["fix_1"]}}, "test")
+    approvals._change_policy(s, w.cfg, "ontology_page", lambda policy: {**policy, "mode": "auto"}, "admin@example.invalid")
+    assert approvals.suspend(s, w.cfg, "ontology_page", "a verdict was overturned by a reviewer", "case_1")
+    approvals.alert(s, "budget", "The budget for reruns is spent for today.")
+    return w
+
+
+def everything_ran(w):
+    """A world in which each thing a page can show has happened once: fixes approved, sent, rolled back and watched to their end, every job run."""
+    import json
+    from pathlib import Path
+
+    from core import approvals, evals
+    from core.log import set_setting
+    from jobs.run import job
+    s, who = w.store, "approver@example.invalid"
+    for c in s.select("cases", {"state": "prove"}, order="case_id asc", limit=12):
+        w.approve_all(c["case_id"])
+    for f in s.select("findings", {"claim": "answer_incorrect"}, limit=3):           # how the gap divides over the parts of the query: no labelled question of this set comes to that
+        s.insert("findings", [{**f, "finding_id": f"{f['finding_id']}_{part}", "agent": "repairer", "claim": "gap_part", "value": {"part": part, "share": share}} for part, share in (("window", 0.75), ("unexplained", 0.25))])
+    for name in ("all", "reconcile", "seal"):
+        job(name, s, w.base)
+    evals.nightly(s, w.cfg)
+    set_setting(s, "loadtest.last", json.loads((Path(__file__).resolve().parents[2] / "docs/loadtest-result.json").read_text()), "test")
+    sent = s.select("fixes", {"state": ("in", ["watching", "handed_off"]), "type": ("in", ["ontology_page", "agent_instruction"])}, order="fix_id asc")
+    for f, helped in zip(sent, (True, False, None)):
+        s.update("fixes", {"fix_id": f["fix_id"]}, {"state": "confirmed", "watch_until": util.ago(days=1), "watch_result": {"helped": helped, "verdict": "helped" if helped else "harmed" if helped is False else "inconclusive", "note": "counted", "before": 0.5, "after": 0.25, "final": True, "change": -0.25, "low": -0.5, "high": 0.1, "useful": 0.1, "no_use": False, "controlled": True,
+                                                                                                                "turns_before": 8, "turns_after": 8, "silent_after": 2, "control_before": 0.5, "control_after": 0.5, "compared_with": "workspace", "other_fixes": 0, "look": 1}})
+    if len(sent) > 3:
+        approvals.rollback(s, w.cfg, w.platform, sent[3]["fix_id"], who, "It was not what we meant.")
+    return w
+
+
+def scenarios(n: int, seed: int, only=()):
+    """(family, what was planted, its store) for `n` scenarios of each family of invented questions: one case each, worked to its end
+    with reruns off and on by turns, and confirmed by a person where the rules asked for one. The store is closed when you ask for the next."""
+    from core import review
+    from fixtures.foundry import families, harness
+    for name in only or families.everything():
+        for i, s in enumerate(families.drawn(name, n, seed)):
+            r = harness.run(s, reruns=bool(i % 2), keep=True)
+            st = r.detail["store"]
+            for c in st.select("cases", {"state": "review"}):
+                if ((st.select("verdicts", {"case_id": c["case_id"], "superseded": False}) or [{}])[0]).get("verdict") not in (None, "unresolved"):
+                    review.review(st, harness.base(), r.detail["platform"], c["case_id"], "reviewer@example.invalid", "confirmed", "Read the evidence, and it holds.")
+            yield name, r, st
+            st._db.close()

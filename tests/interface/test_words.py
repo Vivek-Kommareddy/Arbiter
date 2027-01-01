@@ -11,7 +11,7 @@ import yaml
 
 from board import findings, messages, schema
 from board.schema import ALERT_KINDS, CASE_STATES, DECISIONS, FIX_STATES, FIX_TYPES, HOLD_REASONS, VERDICTS
-from core import approvals, breaker, duties, incidents, reconcile
+from core import approvals, breaker, duties, health, incidents, reconcile
 
 ROOT = Path(__file__).resolve().parents[2]
 WORDS = json.loads((ROOT / "app/frontend/src/words.json").read_text())
@@ -45,6 +45,7 @@ LISTS = {
     "could_not_check": _enum("could_not_check", "what") + _enum("could_not_check", "reason"), "basis": _enum("context_cause", "basis"),
     "experiment": _enum("experiment", "name") + _enum("context_cause", "experiment"), "outcome": _enum("experiment", "outcome") + _enum("sceptic_test", "outcome"),
     "proposal": re.findall(r"""_propose\(store, "(\w+)\"""", _source("core", "rules")), "recall_state": re.findall(r"""\("recalls",[^\n]*?"state": "(\w+)\"""", _source("core")),
+    "check_waits": [*re.findall(r"""return "(\w+)\"""", (ROOT / "core/controls.py").read_text().split("def reruns_allowed")[1].split("\ndef ")[0]), health.NO_CHECKER],
     "incident": incidents.RUNBOOK, "clearance": GATE["other_checks"], "action": sorted(_logged()),
 }
 
@@ -58,7 +59,8 @@ def test_every_code_has_words(kind):
 def test_every_agent_and_every_job_has_a_name():
     from agents.friday import agent as friday
     assert set(friday.ROSTER) | {"friday", "steward", "sentinel", "librarian", "auditor"} <= set(WORDS["agent"])
-    jobs = set(re.findall(r"""name not in \(([^)]*)\)""", (ROOT / "app/backend/main.py").read_text())[0].replace('"', "").replace(" ", "").split(","))
+    from app.backend import views           # the list the route checks a job against
+    jobs = {*views.JOBS, "pulse", "all"}
     assert len(jobs) >= 10 and jobs <= set(WORDS["job"])
 
 

@@ -13,7 +13,9 @@ from agents.friday import crossexam
 from core import approvals, controls, privacy, replay, truth
 from core.config import effective
 
-W = lambda s: str(s or "").replace("ai_wrong:", "").replace("_", " ")  # noqa: E731
+SHORT = {k.lower(): k for k in ("ROI", "ROAS", "ARR", "MRR", "LTV", "CAC", "NPS", "FTE", "HMO", "PPO", "ICU", "ID", "SKU", "SLA", "CTR", "GMV", "EBITDA", "SQL")} | {"avg": "average", "pct": "percent", "qty": "quantity"}
+W = lambda s: " ".join(SHORT.get(w, w) for w in str(s or "").replace("ai_wrong:", "").replace("_", " ").split(" "))  # noqa: E731
+many = lambda n, one, more=None: f"{n} {one if n == 1 else more or one + 's'}"  # noqa: E731
 
 EXPERIMENT = {
     "source_health": ("Source health", "Are the cited tables fresh, complete and unchanged?"),
@@ -49,12 +51,55 @@ CAUSE = {"wrong_source": "Read from the wrong table", "wrong_metric_definition":
          "missing_knowledge": "No definition was written down", "should_have_asked": "Should have asked which figure was meant", "access_gap": "Refused access to the data", "tool_error": "A tool failed",
          "wrong_join_grain": "Counted rows more than once", "wrong_filter": "Used other filters", "wrong_aggregation": "Calculated in another way", "presentation_error": "Wrong unit or scale",
          "lost_context": "Lost what was set earlier", "no_fault": "Nobody was at fault", "unmodelled": "A cause on no list"}
+FIX_STATE = {"drafted": "Draft", "proving": "Being tested", "awaiting_approval": "Waiting for a decision", "held": "Held", "approved": "Approved, not sent", "sending": "Being sent",
+             "check_at_target": "Sent, no answer from the target", "rejected": "Refused", "handed_off": "Sent", "watching": "Sent, being watched", "confirmed": "Sent, watch ended", "reverted": "Rolled back", "failed": "Could not be sent"}
 FIX_TYPE = {"ontology_page": "Definition page", "agent_instruction": "Agent instruction", "clarification_rule": "Rule to ask first", "access_request": "Access request", "data_incident": "Data incident",
             "reply": "Reply", "decision_brief": "Decision brief", "follow_up": "Question to the person", "explanation": "Explanation", "recall_notice": "Recall notice"}
 SQL_PART = {"source": "Table", "measure": "Measure", "aggregate": "Calculation", "window": "Period", "filter": "Filters", "join": "Joins", "grain": "Grouping", "rows": "Rows read", "agent": "Agent"}
 RELATION = {"other": "another one", "missing": "missing", "extra": "one too many", "negated": "turned around", "shifted": "moved in time", "wider": "too wide", "narrower": "too narrow", "off_by_one_day": "one day off",
             "unbounded": "without an end", "fan_out": "repeats rows", "fan_out_possible": "may repeat rows"}
 GAP_PART = {**{k: SQL_PART[k] for k in ("window", "filter", "measure", "aggregate", "join", "source")}, "unexplained": "Not explained"}
+KIND_PART = {"aggregate": "calculation", "window": "period", "segment": "segment", "extra_filter": "filters", "missing_filter": "filters", "fan_out": "joins", "grain": "grouping", "partial_rows": "rows it reads", "source": "table"}
+PROBE = {"recompute": "working the figure out again", "compare_window": "comparing it with other periods", "compare_neighbor": "comparing it with related metrics", "lineage_freshness": "looking at the state of the tables",
+         "definition_lookup": "looking the definition up", "rating_review": "reading how others rated it"}
+TEST = {"clause_repair": "putting the blamed part of the query right", "second_route": "a second way to the figure", "value_as_of": "the table as it stood before the change", "repeat_baseline": "asking the question again",
+        "definition": "the statement read against the definition"}
+THING = {"model": "the model", "ontology": "the ontology", "history": "the history of the table", "lineage": "where the table comes from", "visibility": "who may see the table", "route": "the certified route", "quality": "the quality checks"}
+# Why an agent did not run, and what one that found nothing to do had looked at.
+IDLE = {"flag_off": "it is switched off", "budget": "the budget is spent", "quiet_hours": "it is outside the hours set for it", "stopped": "everything is stopped", "no_identity": "no test identity is set up", "suspended": "it is suspended",
+        "settled": "what it could test had been tested already", "not_built": "it is not part of this release", "not_applicable": "there was no work for it"}
+NO_WORK = {"diagnoser": "No figure was found wrong, so there was no cause to look for.", "hunter": "No figure was found wrong, so there was no pattern to look for.",
+           "context_keeper": "Something changed between two questions, but the statement could not be read, so whether it was followed is not known.", "sceptic": "No cause was named for a wrong figure and no figure was found right, so there was nothing to put to a test.",
+           "access_steward": "Neither the answer nor its statement names a table, so there was no access policy to look for.", "reconciler": "No second definition, no second route and no parts of the figure were found to compare it with.",
+           "analyst": "No explanation was left that could still be tested.", "lineage": "No table behind the answer has a state that is on record.", "forensic": "The question failed before it gave an answer, so there was no statement to compare.",
+           "repairer": "There is no wrong figure to put right."}
+# An agent that found nothing to do because there was no answer at all says that, and not why it has nothing to do with one.
+NO_ANSWER = {"sceptic": "The question failed before it gave an answer, so there was no figure to put to a test.", "reconciler": "The question failed before it gave an answer, so there was no figure to compare.",
+             "repairer": "The question failed before it gave an answer, so there was no figure to put right."}
+
+
+def spoken(payload: dict) -> dict:
+    """The typed values of an exchange between two agents, with their codes in words: what goes into the sentences of crossexam."""
+    p = dict(payload)
+    return {**p, **({"cause": f'"{called(p["cause"])}"'} if p.get("cause") else {}), **({"kind": KIND_PART.get(p["kind"], W(p["kind"]))} if p.get("kind") else {})}
+
+
+def reply(payload: dict, findings: list[dict]) -> str:
+    """What an agent answers when it is questioned. An experiment that only hints at the cause is not said to have shown it."""
+    hint = [f for f in findings if f["claim"] == "context_cause" and (f["value"] or {}).get("basis") in ("coincidence", "elimination")]
+    if payload.get("because") == "an_experiment_showed_it" and hint:
+        return "I stand by it. An experiment points to it as well. It is a hint and no proof."
+    return crossexam.answer(spoken(payload))
+
+
+def agent_name(name: str | None) -> str:
+    return "FRIDAY" if name == "friday" else W(name).title()
+
+
+def the(name: str | None, start: bool = False) -> str:
+    """An agent in the middle of a sentence: "the Verifier", "the Lineage agent", and FRIDAY, which is a name."""
+    said = agent_name(name) if name == "friday" else f"the {agent_name(name)}" + (" agent" if name in ("lineage", "forensic") else "")
+    return said[:1].upper() + said[1:] if start else said
 
 
 def called(cause: str | None) -> str:
@@ -71,17 +116,34 @@ def num(v, beside=None) -> str:
 
 
 # What a sentence cannot be said without. An older or half-filled finding is named as one instead of read out with holes in it.
-NEEDS = {"stated_expectation": ["direction"], "answer_unverifiable": ["reason"], "context_cause": ["sub_cause"], "no_context_cause": ["experiments"], "intermittent": ["passes", "runs"], "experiment": ["name", "subject"],
+NEEDS = {"stated_expectation": ["direction"], "answer_unverifiable": ["reason"], "context_cause": ["sub_cause"], "no_context_cause": ["experiments"], "intermittent": ["passes", "runs"], "experiment": ["name"],
+         "answer_incorrect": ["verified_value", "answer_value"], "answer_correct": ["verified_value", "answer_value"],
          "source_unhealthy": ["asset"], "source_healthy": ["assets"], "source_changed": ["asset"], "source_unknown": ["asset"], "dual_definition": ["metric", "definitions"], "definition_match": ["definition"],
-         "visibility_scoped": ["asset"], "minimal_repair": ["clause"], "no_single_repair": ["tried"], "gap_part": ["part"], "failure_region": ["tested", "failed", "rounds"],
+         "visibility_scoped": ["asset"], "minimal_repair": ["clause", "value", "target"], "no_single_repair": ["tried"], "gap_part": ["part"], "failure_region": ["tested", "failed", "rounds"],
          "impact": ["tier", "follow_ups", "similar_turns"], "rating_split": ["ratings"], "deep_dive": ["hypothesis", "outcome", "rank"], "sql_diff": ["kind"], "fix_conflict": ["asset", "with_definition"], "skipped": ["reason"]}
 
 
-def describe(f: dict) -> str:
-    """One sentence for one finding, from its typed values."""
+def ended_early(findings) -> bool:
+    """Whether the question of this case failed before it gave an answer: the Diagnoser records that as a trial of its own."""
+    return any(f["claim"] == "experiment" and (f["value"] or {}).get("name") == "status" for f in findings)
+
+
+def told_share(share: float) -> str:
+    """A share of the gap. Parts can work against each other, so one may be below nought and another above the whole."""
+    return "less than 1% of the gap" if abs(share) < 0.005 else f"{share:.0%} of the gap" if share > 0 else f"{-share:.0%} of the gap, in the other direction"
+
+
+ABOUT = {"stated_expectation": "what the person expected", "answer_unverifiable": "the check of the figure", "answer_incorrect": "the check of the figure", "answer_correct": "the check of the figure", "context_cause": "the cause",
+         "no_context_cause": "the cause", "experiment": "a trial", "deep_dive": "a trial", "intermittent": "how steady the answer is", "source_unhealthy": "a table", "source_healthy": "the tables", "source_changed": "a table", "source_unknown": "a table",
+         "dual_definition": "the definitions", "definition_match": "the definitions", "fix_conflict": "the definitions", "visibility_scoped": "who may see the figure", "minimal_repair": "changes to the query", "no_single_repair": "changes to the query",
+         "gap_part": "the gap", "failure_region": "related questions", "impact": "who relied on the answer", "rating_split": "the ratings", "sql_diff": "the SQL", "skipped": "an agent that did not run"}
+
+
+def describe(f: dict, among=()) -> str:
+    """One sentence for one finding, from its typed values. `among`: what else was found in the case, where that decides what is true."""
     v, c = f.get("value") or {}, f["claim"]
-    if any(v.get(k) in (None, "", []) for k in NEEDS.get(c, ())) or (c == "sql_diff" and v.get("kind") != "none" and not (v.get("expected") or v.get("found"))):
-        return f"{W(c).capitalize()}: a part of what was found is not on record."
+    if any(v.get(k) in (None, "", []) for k in NEEDS.get(c, ())) or (c == "sql_diff" and v.get("kind") in ("source", "measure", "window", "agent") and not (v.get("expected") or v.get("found"))):
+        return f"Part of a finding about {ABOUT.get(c, 'this case')} is not on record, so it is not read out."
     if c == "answer_incorrect":
         return f"Recomputed {num(v.get('verified_value'), v.get('answer_value'))} from the certified route; the answer said {num(v.get('answer_value'), v.get('verified_value'))}" + \
                (f", {float(v['difference']):.0%} apart (tolerance {float(v.get('tolerance') or 0):.0%})." if v.get("difference") is not None else ".")
@@ -102,18 +164,23 @@ def describe(f: dict) -> str:
             return "Part of the SQL could not be compared with the certified route, so nothing is concluded from it."
         if v.get("kind") in SQL_KIND:
             return f"{SQL_KIND[v['kind']]}."
-        return f"The SQL used {W(v.get('kind'))} {v.get('found') or 'that could not be read'}; the certified route uses {v.get('expected') or 'another'}."
+        found, want = v.get("found"), v.get("expected")
+        if v.get("kind") == "window":
+            return ("The SQL sets no period" if found == "missing" else f"The SQL covers {'another period, which could not be named' if found in (None, '', 'other_value') else W(found)}") + f"; the certified route covers {W(want) if want else 'another one'}."
+        verb, thing = ("reads", "table") if v.get("kind") == "source" else ("uses", "measure")
+        return f"The SQL {verb} {f'another {thing}, which could not be named' if found in (None, '', 'other_value', 'missing') else f'the {thing} {found}'}; the certified route {verb} {want or 'another one'}."
     if c == "sql_unavailable":
         return {"no_sql": "The trace holds no SQL for this turn.", "no_definition": "No certified route exists to compare the SQL with.", "unparsed": "The SQL could not be read.",
                 "unknown_syntax": "The SQL uses syntax that could not be read, so it was not compared.", "bound_parameter": "The SQL holds a parameter whose value is not in the trace.",
                 "dynamic_table": "The SQL picks its table while it runs, so the table is not known.", "not_a_query": "The statement is not a query.", "too_large": "The SQL is too long to be read."}.get(v.get("reason"), "No SQL to read.")
     if c == "context_cause":
-        return f"Cause: {W(v.get('sub_cause'))}" + (f" at {v['asset']}" if v.get("asset") else "") + f", shown by the experiment \"{W(EXPERIMENT.get(v.get('experiment'), (v.get('experiment'),))[0]).lower()}\"."
+        how = {"coincidence": "Hinted at by", "elimination": "Left over after"}.get(v.get("basis"), "Shown by")
+        return called(v.get("sub_cause")) + (f": {v['asset']}" if v.get("asset") else "") + f". {how} the trial \"{EXPERIMENT.get(v.get('experiment'), (W(v.get('experiment') or 'not named'),))[0]}\"."
     if c == "no_context_cause":
-        return f"{v.get('experiments', 0)} experiments found no cause in the context." + (f" {OBSERVED[v['observation']]}" if v.get("observation") in OBSERVED else "")
+        return ("No cause was found, and no trial could be run." if not v["experiments"] else f"{many(v['experiments'], 'trial')} found no cause.") + (f" {OBSERVED[v['observation']]}" if v.get("observation") in OBSERVED else "")
     if c == "intermittent":
-        return f"The answer varies from run to run: right in {v.get('passes', 0)} of {v.get('runs', 0)} runs" + \
-               (f", between {num(v['low'])} and {num(v['high'])}." if v.get("low") is not None and v.get("high") is not None else ".")
+        return f"The answer is not the same every time: right in {v['passes']} of {many(v['runs'], 'run')}" + \
+               (f". In the long run that fits a rate between {float(v['low']):.0%} and {float(v['high']):.0%}." if v.get("low") is not None and v.get("high") is not None else ".")
     if c == "source_unhealthy":
         hours = f"{truth.hours(v['age_hours'])} hours" if v.get("age_hours") is not None else None
         what = {"freshness": f"is stale: last loaded {hours} before the answer" if hours else "had not been updated when the answer was given", "quality": "failed a quality check",
@@ -130,7 +197,7 @@ def describe(f: dict) -> str:
         return f"The state of {v.get('asset')} is not known: " + {"no_history": "it keeps no history", "no_access": "Arbiter may not read its history", "not_a_table": "it is not a table",
                                                                   "unreachable": "it did not answer"}.get(v.get("reason"), "no reason given") + "."
     if c == "dual_definition":
-        return f"{W(v.get('metric')).capitalize()} has {v.get('definitions')} certified definitions."
+        return f"{W(v.get('metric')).capitalize()} has {many(v['definitions'], 'certified definition')}."
     if c == "unit_or_scale_mismatch":
         return f"The figure is right and its unit or scale is {'not stated' if v.get('stated') == 'missing' else 'wrong'}" + (f": off by a factor of {num(v['factor'])}." if v.get("factor") is not None else ".")
     if c == "reconciles":
@@ -139,12 +206,14 @@ def describe(f: dict) -> str:
         side = {"answer": "The answer does", "verified": "The certified figure does"}.get(v.get("side"), "One of the two figures does")
         return f"{side} not agree with its own parts ({IDENTITY.get(v.get('identity'), 'the declared check')})."
     if c == "definition_match":
-        return f"Under the {'default ' if v.get('is_default') else ''}definition {v.get('definition')} the figure is {num(v.get('value'))}: the answer {'matches' if v.get('matches') else 'does not match'} it."
+        which = f"the {'default ' if v.get('is_default') else ''}definition {v.get('definition')}"
+        return f"Under {which} the figure is {num(v['value'])}: the answer {'matches' if v.get('matches') else 'does not match'} it." if v.get("value") is not None else f"No figure could be worked out under {which}."
     if c == "check_conflict":
         return {"sql_matches_route": "The SQL follows the certified route, yet the check gives another figure.", "second_route": "Two independent checks give different figures.",
                 "reconciliation": "The certified figure does not agree with its own parts."}.get(v.get("between"), "Two checks disagree.") + " A person should settle which is right."
     if c == "resolved_request":
-        return f"Read with {max(0, (v.get('turns_used') or 1) - 1)} earlier question(s)" + (f": {W(v['metric'])}" if v.get("metric") else "") + \
+        before = max(0, (v.get("turns_used") or 1) - 1)
+        return (f"Read together with {many(before, 'earlier question')}" if before else "Read by itself") + (f": {W(v['metric'])}" if v.get("metric") else "") + \
                (f", from {v['window_start']} to {v['window_end']}." if v.get("window_start") and v.get("window_end") else ".")
     if c == "context_lost":
         return f"Genie One dropped the {W(v.get('slot') or 'setting')} the person had set earlier."
@@ -160,79 +229,102 @@ def describe(f: dict) -> str:
         return "Whether a policy limits what a person sees in the cited tables is not known."
     if c == "minimal_repair":
         return (f"Changing only the {W(v.get('clause'))} gives {num(v.get('value'), v.get('target'))}, " + ("the certified figure" if v.get("matches") else f"not the certified {num(v.get('target'), v.get('value'))}")
-                + (f". {v['alternatives']} different changes fit, so this names no cause." if (v.get("alternatives") or 0) > 1 else "."))
+                + (f". {v['alternatives']} different changes give it, so this names no cause." if (v.get("alternatives") or 0) > 1 else "."))
     if c == "no_single_repair":
-        return f"No single change to the query gives the certified figure ({v.get('tried', 0)} tried)."
+        return f"No single change to the query gives the certified figure ({v['tried']} tried)."
     if c == "gap_part":
-        return (f"{float(v.get('share') or 0):.0%} of the gap is not explained." if v.get("part") == "unexplained" else f"The {W(v.get('part'))} explains {float(v.get('share') or 0):.0%} of the gap.")
+        return (f"{GAP_PART.get(v['part'], W(v['part']).capitalize())}: " + (f"{told_share(float(v['share']))}." if v.get("share") is not None else "a part of the gap that could not be measured."))
     if c == "sceptic_test":
         return {"survived": "The explanation held up against a test meant to break it", "broke": "A test broke the explanation",
-                "could_not_test": "The explanation could not be put to a test"}.get(v.get("outcome"), "The explanation was tested") + f" ({W(v.get('test') or 'no test')})."
+                "could_not_test": "The explanation could not be put to a test"}.get(v.get("outcome"), "The explanation was tested") + (f": {TEST.get(v['test'], W(v['test']))}." if v.get("test") else ".")
     if c == "sql_part":
-        what, how = W(v.get("part") or "part"), {"same": "is the same as in the certified route", "different": "differs from the certified route"}.get(v.get("outcome"), "could not be compared with the certified route")
-        return f"The {what} of the SQL {how}" + (f" ({W(v['relation'])})." if v.get("relation") not in (None, "none") else ".")
+        return sql_parts([v])[0]["sentence"]
     if c == "fix_conflict":
         return f"A fix here would contradict the definition {v.get('with_definition')} of {v.get('asset')}."
     if c == "blast_radius":
         n, risk = v.get("questions") or 0, v.get("at_risk") or 0
         return f"The fix touches {n} known question{'' if n == 1 else 's'}. " + (f"{risk} of them {'was' if risk == 1 else 'were'} not reported wrong and could change; the benchmark would notice {v.get('covered') or 0} of those." if risk else "It takes nothing away from a question that is right today.")
     if c == "could_not_check":
-        return f"Could not check the {W(v.get('what') or 'source')}: " + {"unreachable": "it did not answer", "no_access": "Arbiter may not read it", "not_configured": "it is not set up",
-                                                                          "malformed": "its reply could not be read"}.get(v.get("reason"), "no reason given") + "."
+        if (v.get("what"), v.get("reason")) == ("route", "not_configured"):
+            return "No single change could be tried: the certified route gives no query that Arbiter can change part by part." if f.get("agent") == "repairer" else "There is no certified route for this question that Arbiter could run itself."
+        return f"Could not check {THING.get(v.get('what'), 'the source')}: " + {"unreachable": "no answer came back", "no_access": "Arbiter may not read it", "not_configured": "that is not set up",
+                                                                                "malformed": "what came back could not be read"}.get(v.get("reason"), "no reason given") + "."
     if c == "identity_differs":
         return f"The failure does not repeat under {'the service identity ' + v['identity'] if v.get('identity') else 'a service identity'}: the person's own access or context matters."
     if c == "experiment":
         return trial(v)
     if c == "failure_region":
-        kinds = ", ".join(W(k) for k in v.get("failing_kinds") or [])
-        return f"{v.get('failed', 0)} of {v.get('tested', 0)} related questions fail the same way" + (f" (across {kinds})" if kinds else "") + f", in {v.get('rounds', 1)} round(s)."
+        kinds, n, bad = ", ".join(W(k) for k in v.get("failing_kinds") or []), v["tested"], v["failed"]
+        return ("No related question was asked." if not n else (f"{bad} of {many(n, 'related question')} {'fails' if bad == 1 else 'fail'} the same way" if bad else f"Not one of {many(n, 'related question')} fails the same way")
+                + (f" ({kinds})" if kinds and bad else "") + f", asked in {many(v['rounds'], 'round')}.")
     if c == "impact":
         used = [w for w, k in (("shared", "shared"), ("scheduled", "scheduled"), ("saved as an artifact", "artifact"), ("sent as a notification", "notified")) if v.get(k)]
-        return f"Impact tier {v.get('tier', 0)}: {v.get('follow_ups', 0)} follow-up question(s), {v.get('similar_turns', 0)} similar question(s) asked" + (", answer " + " and ".join(used) if used else "") + "."
+        after = many(v["follow_ups"], "follow-up question was asked", "follow-up questions were asked") if v["follow_ups"] else "No follow-up question was asked"
+        return f"{after}. {many(v['similar_turns'], 'question')} like it on record." + (f" An answer in this case was {' and '.join(used)}." if used else "")
     if c == "rating_split":
-        return f"{v.get('ratings', 0)} ratings split between teams" + (" along team lines." if v.get("follows_team_lines") else ", not along team lines.")
+        return f"{many(v['ratings'], 'rating')} of questions like this one. " + ("Some teams accept the answer and others do not." if v.get("follows_team_lines") else "Teams do not differ in how they rate them.")
+    if c == "stated_expectation" and v["direction"] == "none":
+        return f"What the person said next was about the {W(v.get('about') or 'answer')} and not about the figure they expected."
     if c == "stated_expectation":
-        return f"The person expected a {W(v.get('direction'))} figure" + (f", about {num(v['expected_value'])}." if v.get("expected_value") is not None else ".")
+        what = {"higher": "a higher figure", "lower": "a lower figure"}.get(v["direction"], "another figure")
+        return f"The person expected {what}" + (f", about {num(v['expected_value'])}." if v.get("expected_value") is not None else ".")
     if c == "no_expectation":
         return "The person did not say what they expected."
     if c == "deep_dive":
-        return f"Hypothesis {v.get('rank')}: {W(v.get('hypothesis'))}. Tested by {W(v.get('probe'))}: {W(v.get('outcome'))}."
+        said = {"supports": "that bears it out", "refutes": "that rules it out"}.get(v.get("outcome"), "that could not tell")
+        return f"Another explanation was tried, \"{called(v['hypothesis'])}\", by {PROBE.get(v.get('probe'), 'no test')}: {said}."
     if c == "skipped":
-        return "Nothing to check here." if v.get("reason") == "not_applicable" else f"Did not run: {W(v.get('reason'))}."
+        if v["reason"] == "not_applicable" and f.get("agent") in NO_ANSWER and ended_early(among):
+            return NO_ANSWER[f["agent"]]
+        return NO_WORK[f["agent"]] if v["reason"] == "not_applicable" and f.get("agent") in NO_WORK else f"Did not run: {IDLE.get(v['reason'], W(v['reason']))}."
     return W(c)
 
 
 def trial(v: dict) -> str:
-    name, out = v.get("name"), v.get("outcome")
-    runs, passed = v.get("runs"), v.get("passed")
-    votes = f" ({passed} of {runs} runs gave the right figure)" if runs else ""
+    """One trial in a sentence. Each asks whether something is the cause: `supports` bears that out, `refutes` clears it, and
+    `inconclusive` is neither. What was not measured is left out or said to be so."""
+    name, out, runs, passed, about = v.get("name"), v.get("outcome"), v.get("runs"), v.get("passed"), v.get("subject") or ""
+    votes = f" ({passed or 0} of {many(runs, 'run')} gave the right figure)" if runs else ""
+    value, beside = v.get("value"), v.get("compared_with")
     if name == "baseline":
-        return ("The failure repeats under the service identity" if out == "supports" else "The failure does not repeat under the service identity") + votes + "."
+        return {"supports": "Asked again under the service identity, it goes wrong again", "refutes": "Asked again under the service identity, it does not go wrong"}.get(out, "Asked again under the service identity, it goes wrong some of the time") + votes + "."
     if name == "access_removed":
-        return {"supports": f"Without {v.get('subject')} the answer comes right, twice{votes}: that is where it goes wrong.",
-                "refutes": f"Without {v.get('subject')} the answer is still wrong{votes}: not the cause.",
-                "inconclusive": f"Without {v.get('subject')} the answer came right once and did not repeat{votes}: not counted."}.get(out, f"{v.get('subject')} was taken away{votes}.")
+        gone = f"Without {about or 'one source'}"
+        return {"supports": f"{gone} the answer comes right{votes}: that is where it goes wrong.", "refutes": f"{gone} the answer is still wrong{votes}: not the cause."}.get(out, f"{gone} {passed or 0} of {many(runs, 'run')} gave the right figure. That does not settle whether it is the cause." if runs else f"Whether the answer comes right without {about or 'one source'} could not be told.")
+    if name == "rate_comparison":
+        sides = f" ({many(passed, 'right answer')} without it, {many(runs, 'run')} on both sides together)" if runs and passed is not None else ""
+        return f"Asked with and without {about or 'one source'}{sides}: " + {"supports": "without it the answer is right more often.", "refutes": "without it the answer is right no more often."}.get(out, "the difference is too small to prove anything.")
     if name in ("window_match", "metric_match"):
         what = "period" if name == "window_match" else "metric"
-        return (f"The wrong figure {num(v.get('compared_with'), v.get('value'))} equals the right figure for another {what} ({v.get('subject')}: {num(v.get('value'), v.get('compared_with'))})." if out == "supports"
-                else f"Not the figure for {v.get('subject')} ({num(v.get('value'), v.get('compared_with'))} against {num(v.get('compared_with'), v.get('value'))}).")
+        if value is None or beside is None:
+            return f"The answer could not be compared with the figure for another {what}." if out != "supports" else f"The answer is the figure for another {what}."
+        return f"The answer, {num(beside)}, is also the figure for another {what}." if out == "supports" else f"The figure for another {what} is {num(value, beside)}. The answer, {num(beside, value)}, is not that."
     if name == "sql_forensics":
-        return f"The statement departs from the certified route at {v.get('subject')}." if out == "supports" else "The statement follows the certified route."
+        return {"supports": "The statement departs from the certified route" + (f" ({about})" if about else "") + ", and that changes the figure.",
+                "refutes": "Nothing in the statement departs from the certified route in a way that changes the figure."}.get(out, "Whether the statement departs from the certified route in a way that matters could not be told.")
     if name == "source_health":
-        return f"{v.get('subject')} was not healthy when the answer was given." if out == "supports" else "Every cited table was healthy when the answer was given."
+        what = about or "A table"
+        return {"supports": f"{what} was not sound when the answer was given, and that changed the figure.", "refutes": f"The state of {about or 'the table'} does not explain the figure."}.get(out, f"{what} was not sound when the answer was given. Whether that changed the figure is not known.")
     if name == "ontology_lookup":
-        return f"The ontology {'holds no' if v.get('points_to') == 'missing_knowledge' else 'holds a'} definition for {W(v.get('subject'))}."
+        what = W(about) or "this metric"
+        return {"supports": f"The ontology holds no definition of {what}.", "refutes": f"The ontology holds a definition of {what}, so a missing one is not the cause."}.get(out, f"Whether the ontology holds a definition of {what} could not be told.")
     if name == "status":
-        return f"The turn failed outright: {W(v.get('points_to'))}."
-    if name == "clause_repair":
-        return f"Changing only the {W(v.get('subject'))} gives {num(v.get('value'), v.get('compared_with'))} against {num(v.get('compared_with'), v.get('value'))}" + (": that explains the gap." if out == "supports" else ".")
+        return f"The question ended in an error before it gave an answer{': ' + about if about else ''}."
+    if name == "clause_repair" and about in GAP_PART:
+        part = GAP_PART[about].lower()
+        if out == "supports":
+            return f"With only the {part} put right the figure changes" + (f", to {num(value, beside)}." if value is not None else ". Which figure it then gives is not known.")
+        return f"Putting the {part} right does not change the figure." if out == "refutes" else f"Whether putting the {part} right changes the figure could not be told."
+    if name == "clause_repair":     # the whole certified query, or the statement's own measure on the certified table
+        what = "The measure the statement used, on the certified table," if v.get("points_to") == "missing_knowledge" else "The certified query, run as it is written,"
+        if value is None:
+            return f"{what} could not be run."
+        return f"{what} gives {num(value, beside)}" + (f". The check gave {num(beside, value)}." if beside is not None else ".")
     if name == "value_as_of":
-        return f"On {v.get('subject')} as it stood at the time the figure is {num(v.get('value'), v.get('compared_with'))}, against {num(v.get('compared_with'), v.get('value'))}."
-    if name == "rate_comparison":
-        return f"Without {v.get('subject')}, {passed or 0} of {runs or 0} runs are right" + {"supports": ": more often than with it.", "refutes": ": no more often than with it."}.get(out, ": too close to call.")
+        return f"On {about or 'the table'} as it stood at the time " + (f"the figure is {num(value, beside)}" + (f", against {num(beside, value)} today." if beside is not None else ".") if value is not None else "no figure could be worked out.")
     if name == "ambiguity":
-        return f"'{W(v.get('subject'))}' has more than one meaning and no clarifying question was asked."
-    return W(name or "an experiment")
+        return f"\"{W(about)}\" has more than one meaning, and no question was asked about which one was meant." if about else "The question has more than one meaning, and no question was asked about which one was meant."
+    return f"{W(name).capitalize() or 'A trial'}: what it showed is not on record."
 
 
 def every_cause(verdict: dict | None, fixes: list[dict]) -> list[dict]:
@@ -253,9 +345,21 @@ def every_cause(verdict: dict | None, fixes: list[dict]) -> list[dict]:
         mine = [f for f in fixes if f["type"] not in truth.TELLING or f["type"] == "explanation"]
         fix = next((f for f in reversed(mine) if str(f.get("cause") or "").split(":")[-1] == name), None) or (next((f for f in reversed(mine) if not f.get("cause")), None) if i == 0 else None)
         said = called(r["cause"]) + (f" ({r['asset']})" if r["asset"] else "") + ". "
-        said += f"{FIX_TYPE[fix['type']]}: {W(fix['state'])}." if fix else "Nothing to send for this." if name == "unresolved" else "No explanation is drafted yet." if name == "belief_wrong" else "No fix is drafted for it."
+        said += f"{FIX_TYPE[fix['type']]}: {FIX_STATE.get(fix['state'], W(fix['state'])).lower()}." if fix else "Nothing to send for this." if name == "unresolved" else "No explanation is drafted yet." if name == "belief_wrong" else "No fix is drafted for it."
         out.append({**r, "headline": i == 0, "fix_id": fix and fix["fix_id"], "fix_state": fix and fix["state"], "sentence": said})
     return out
+
+
+def _filter(column: str | None, several: bool) -> str:
+    return f"Filter on {column}" if column and column != "other_value" else "One of the filters" if several else "Filters"
+
+
+def _departs(part: str | None, want: str | None, got: str | None, rel: str | None) -> str:
+    """How one part of the SQL differs. A filter on the right column can still keep other rows than the certified one."""
+    if part == "filter":
+        return {"missing": "the certified route has it and the SQL does not.", "extra": "the SQL has it and the certified route does not.", "negated": "the SQL keeps the rows the certified route leaves out.", "other": "it keeps other rows than the certified route.",
+                "wider": "it keeps more rows than the certified route.", "narrower": "it keeps fewer rows than the certified route."}.get(rel or "", "different from the certified route" + (f" ({RELATION.get(rel, W(rel))})." if rel else "."))
+    return (f"{got} instead of {want}" if got and want else "different from the certified route") + (f" ({RELATION.get(rel, W(rel))})." if rel else ".")
 
 
 def sql_parts(rows: list[dict]) -> list[dict]:
@@ -265,9 +369,11 @@ def sql_parts(rows: list[dict]) -> list[dict]:
         dates = lambda side: " to ".join(filter(None, (v.get(side + "_start"), v.get(side + "_end")))) or None      # noqa: E731
         want, got, name, how = v.get("expected") or dates("expected"), v.get("found") or dates("found"), SQL_PART.get(v.get("part"), W(v.get("part")).capitalize() or "Part"), v.get("outcome")
         rel = v.get("relation") if v.get("relation") not in (None, "none") else None
-        said = {"same": f"{name}: the same as in the certified route.", "different": f"{name}: " + (f"{got} instead of {want}" if got and want else "different from the certified route") + (f" ({RELATION.get(rel, W(rel))})." if rel else ".")}
+        if v.get("part") == "filter":           # a statement has as many filters as it has conditions: each one is said by the column it is on
+            name = _filter(want or got, sum(x.get("part") == "filter" for x in rows) > 1)
+        said = {"same": f"{name}: the same as in the certified route.", "different": f"{name}: " + _departs(v.get("part"), want, got, rel)}
         out.append({"part": v.get("part"), "label": name, "outcome": how if how in said else "cannot_tell", "relation": rel, "expected": want, "found": got,
-                    "sentence": said.get(how, f"{name}: not read. Nothing is concluded from it" + (f" ({RELATION.get(rel, W(rel))})." if rel else "."))})
+                    "sentence": said.get(how, f"{name}: not read. Nothing is concluded from it" + (f" ({RELATION.get(rel, W(rel))})." if rel not in (None, "other") else "."))})
     order = {"different": 0, "cannot_tell": 1, "same": 2}
     return sorted(out, key=lambda r: order[r["outcome"]])
 
@@ -284,7 +390,7 @@ def gap(check: dict | None, parts: list[dict]) -> dict | None:
             continue
         name = GAP_PART.get(v.get("part"), W(v.get("part")).capitalize())
         rows.append({"part": v.get("part"), "label": name, "share": v.get("share"), "value": value,
-                     "sentence": f"{name}: " + (f"{num(value)} of the difference" if value is not None else "part of the difference") + (f" ({v['share']:.0%})." if v.get("share") is not None else ".")})
+                     "sentence": f"{name}: " + (f"{num(value)} of the difference" if value is not None else "part of the difference") + (f" ({told_share(v['share'])})." if v.get("share") is not None else ".")})
     if left is None and all(r["value"] is not None for r in rows):
         left = whole - sum(r["value"] for r in rows)
     return {"answer": check["answer_value"], "verified": check["verified_value"], "difference": whole, "parts": rows, "unexplained": left}
@@ -390,7 +496,7 @@ def build(store, cfg, case: dict, findings: list[dict], verdicts: list[dict], fi
 
     experiments = [{**(f["value"] or {}), "label": EXPERIMENT.get(f["value"].get("name"), (W(f["value"].get("name")), ""))[0],
                     "asks": EXPERIMENT.get(f["value"].get("name"), ("", ""))[1], "sentence": trial(f["value"] or {})} for f in by.get("experiment", [])]
-    experiments += [{"name": "deep_dive", "label": "Model-proposed hypothesis", "asks": f"Is it {W(v.get('hypothesis'))}? Tested on the platform by {W(v.get('probe'))}.",
+    experiments += [{"name": "deep_dive", "label": "Another explanation", "asks": f"Is it \"{called(v.get('hypothesis'))}\"?",
                      "outcome": v.get("outcome"), "points_to": v.get("hypothesis"), "sentence": describe(f)} for f in by.get("deep_dive", []) for v in [f["value"] or {}]]
 
     # A case that reopened was investigated more than once. The dossier shows the investigation behind the current findings.
@@ -437,13 +543,13 @@ def build(store, cfg, case: dict, findings: list[dict], verdicts: list[dict], fi
                     "belief": [{"hypothesis": h, "p": round(p, 4)} for h, p in ranked[:6]],
                     "ruled_out": [h for h, p in ranked if p < 0.02][:8], "steps": len(beliefs)}
 
-    debate = [{k: x[k] for k in ("sender", "recipient", "outcome")} | {"asks": crossexam.objection({"point": x["point"], **x["values"]}),
-               "answers": crossexam.answer({**x["values"], "outcome": x["outcome"], "because": x["because"]})} for x in crossexam.examine(findings)]
-    gaps = [f"{x['sender'].capitalize()}'s question to the {x['recipient']} stayed open: {x['asks']}" for x in debate if x["outcome"] == "open"]
+    debate = [{k: x[k] for k in ("sender", "recipient", "outcome")} | {"asks": crossexam.objection(spoken({"point": x["point"], **x["values"]})),
+               "answers": reply({**x["values"], "outcome": x["outcome"], "because": x["because"]}, findings)} for x in crossexam.examine(findings)]
+    gaps = [f"The question of {the(x['sender'])} to {the(x['recipient'])} stayed open: {x['asks']}" for x in debate if x["outcome"] == "open"]
     # An agent that has no work yet, or none on this case, is not a gap in this case.
     skipped = {f["agent"]: (f["value"] or {}).get("reason") for f in by.get("skipped", []) if (f["value"] or {}).get("reason") not in ("not_built", "not_applicable")}
     for agent, why in skipped.items():
-        gaps.append(f"{agent.capitalize()} did not run ({W(why)}).")
+        gaps.append(f"{the(agent, True)} did not run: {IDLE.get(why, W(why))}.")
     if by.get("answer_unverifiable"):
         gaps.append(describe(by["answer_unverifiable"][-1]))
     if by.get("sql_unavailable"):

@@ -2,6 +2,7 @@
 import os
 import random
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -71,9 +72,35 @@ def test_every_figure_of_the_overview_is_what_the_rows_say(seed):
         assert d["satisfaction"] == (pytest.approx(sum(marks) / len(marks), abs=0.00051) if marks else None)
     real = [c for c in rows["cases"] if not c["planted"]]
     assert [c["case_id"] for c in got["recent"]] == [c["case_id"] for c in sorted(real, key=lambda c: (c["updated_at"], c["case_id"]), reverse=True)[:6]]
-    top = sorted((c["priority"] for c in real if c["state"] not in FINISHED), reverse=True)[:6]
-    assert [c["priority"] for c in got["first"]] == top and all(c["state"] not in FINISHED for c in got["first"])
+    problems: dict = {}         # one line for one problem: the same metric going wrong for the same cause
+    for c in real:
+        if c["state"] not in FINISHED:
+            problems.setdefault((c.get("metric"), c["cause"], c["sub_cause"]) if c.get("metric") and c["cause"] else c["case_id"], []).append(c["priority"])
+    assert [c["priority"] for c in got["first"]] == sorted(map(max, problems.values()), reverse=True)[:6] and all(c["state"] not in FINISHED for c in got["first"])
+    of = {c["case_id"]: c for c in real}
+    assert all(c["alike"] + 1 == max(len(p) for k, p in problems.items() if k in (c["case_id"], tuple(of[c["case_id"]].get(x) for x in ("metric", "cause", "sub_cause")))) for c in got["first"])
     assert (set(got["kpis"]) | set(got["value"]) | {"trend", "verdict_mix", "verdict_totals", "states", "demand"}) - {"days"} == set(got["windows"]), "a figure without the time it covers"
+
+
+def test_the_same_problem_stands_once_in_the_first_line():
+    """Six people who ran into one failure are one line, its weightiest case, with the number of the others."""
+    s = stores.empty()
+    stores.fill(s, 30, random.Random(3))
+    s._run("DELETE FROM cases", [])
+    base = {"state": "review", "trigger": "thumbs_down", "planted": False, "turn_ids": [], "opened_at": util.iso(), "updated_at": util.iso(), "cause": "ai_wrong"}
+    s.insert("cases", [{**base, "case_id": f"case_{m}{i}", "metric": m, "sub_cause": "wrong_filter", "priority": p + i} for m, p, n in (("revenue", 50, 6), ("denials", 20, 2)) for i in range(n)]
+             + [{**base, "case_id": "case_x", "metric": "revenue", "sub_cause": "wrong_source", "priority": 5.0}, {**base, "case_id": "case_y", "metric": None, "cause": None, "sub_cause": None, "priority": 1.0}, {**base, "case_id": "case_z", "metric": None, "cause": None, "sub_cause": None, "priority": 0.5}])
+    assert [(c["case_id"], c["alike"]) for c in views.overview(s, CFG, Quiet())["first"]] == [("case_revenue5", 5), ("case_denials1", 1), ("case_x", 0), ("case_y", 0), ("case_z", 0)]
+
+
+def test_a_table_is_fresh_on_every_page_or_on_none():
+    """Without an age nobody knows whether it is fresh, whatever the platform says: the ledger and the owner's inbox say the same."""
+    s, ages = stores.empty(), {"a": None, "b": 3.0, "c": 300.0}
+    s.insert("asset_trust", [{"asset": a, "asset_type": "table", "period": "p", "trust": .5, "low": .4, "high": .6, "trend": 0.0, "volume": 1, "computed_at": util.iso()} for a in ages])
+    health = type("P", (Quiet,), {"asset_health": lambda _, a, at: SimpleNamespace(owner="x", fresh=ages[a] != 300.0, age_hours=ages[a])})()
+    want = {"a": None, "b": True, "c": False}
+    assert {a["asset"]: a["fresh"] for a in views.ledger_view(s, CFG, health)["assets"]} == want
+    assert {a["asset"]: a["fresh"] for o in views.inbox(s, CFG, health)["owners"] for a in o["assets"]} == want
 
 
 def test_an_empty_workspace_shows_no_invented_figure():

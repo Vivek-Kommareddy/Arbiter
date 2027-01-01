@@ -15,6 +15,7 @@ from datetime import timedelta
 from agents.base import Ctx
 from board.findings import Finding
 from core import intents, privacy, truth, util
+from core.dossier import W
 
 NAME, VERSION = "steward", "2"
 PROVABLE = ("ontology_page", "agent_instruction", "clarification_rule")
@@ -28,7 +29,7 @@ FIX_FOR = {  # sub-cause -> (fix type, target, title)
     "wrong_agent": ("agent_instruction", "The Genie Agent's owner", "Clarify the agent description"),
     "should_have_asked": ("clarification_rule", "Workspace instructions, by an admin", "Ask before answering an ambiguous question"),
     "access_gap": ("access_request", "The asset's owner", "Request access to the asset"),
-    "tool_error": ("data_incident", "The platform team", "Tool error or timeout"),
+    "tool_error": ("data_incident", "The platform team", "Find out why the tool failed"),
     "wrong_join_grain": ("agent_instruction", "The Genie Agent's owner", "Join the tables without repeating rows"),
     "wrong_filter": ("agent_instruction", "The Genie Agent's owner", "Apply the certified filters"),
     "wrong_aggregation": ("agent_instruction", "The Genie Agent's owner", "Use the certified calculation"),
@@ -232,7 +233,7 @@ def _primary(ctx: Ctx, b: dict, told: dict, cause: str, assets: list[str], q: st
     text += f"\n\nReach: {region['failed'] or 0} of {region['tested']} question variants failed the same way." if region.get("tested") else "\n\nReach was not measured."
     if cause in PATCH_FOR and not patch:
         text += "\n\nNo exact change is attached: " + ("it would change nothing." if only_right else "what it should be is not known to Arbiter. Say it in the page or instruction.")
-    return ftype, (f"Owner of {asset} ({owner})" if asset else "The owner of the data") if cause == "access_gap" else target, f"{title}: {metric or 'metric not known'}", text, patch
+    return ftype, (f"Owner of {asset} ({owner})" if asset else "The owner of the data") if cause == "access_gap" else target, f"Request access to {asset}" if cause == "access_gap" and asset else f"{title}: {W(metric) if metric else 'metric not known'}", text, patch
 
 
 def _brief(ctx: Ctx, b: dict, told: dict, q: str) -> tuple:
@@ -246,7 +247,7 @@ def _brief(ctx: Ctx, b: dict, told: dict, q: str) -> tuple:
     count = dual.get("definitions") or len(others)
     lines += [f"- Certified definitions on record: {count}"] if count else []
     lines += [f"- `{v['definition']}`" + (" (the default)" if v.get("is_default") else "") + (f" gives {truth.num(v['value'], figure)}" if v.get("value") is not None and "visibility_scoped" not in b else "") for v in others]
-    return ("decision_brief", "Data governance", f"Decision brief: {metric or 'metric not known'}",
+    return ("decision_brief", "Data governance", f"Decision brief: {W(metric) if metric else 'metric not known'}",
             f"# Contested definition: {metric or 'this metric'}\n\n" + (" ".join(said) or f"The answer to {q} follows a definition that not everybody shares.") + ("\n\n" + "\n".join(lines) if lines else "")
             + (f"\n\nThe answer that was given: {truth.num(figure)}." if figure is not None else "")
             + "\n\nDecision needed: which definition is the organisation's. What a ruling covers is stated on the governance page before it is made.", None)

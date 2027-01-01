@@ -55,28 +55,33 @@ function StillWrong({ f, about, onClose, done }: { f: any; about: string[]; onCl
   );
 }
 
-const TONE: Record<string, any> = { fixed: "good", thanks: "good", answer_was_right: "accent", with_person: "warning", table_was_wrong: "serious", not_settled: "warning" };
+const TONE: Record<string, any> = { fixed: "good", thanks: "good", answer_was_right: "accent", with_person: "warning", table_was_wrong: "serious", not_settled: "warning", wrong_again: "warning", known_before: "warning", not_fixed: "warning" };
 export function MyFeedback() {
   const r = useApi("/my-feedback"), d = r.data, me = useMe(), toast = useToast(), [pick, setPick] = useState<any>(null);
   const staff = me.roles.length > 0;
   const head = <PageHead title="My feedback">What became of every thumb you gave. Only you can see this page.</PageHead>;
   if (!d) return <div className="page">{head}{pending(r)}</div>;
   const seen = async (id: string) => { try { await post(`/recalls/${id}/acknowledge`); toast("Thank you. Marked as read."); r.reload(); } catch (e: any) { toast(e.message, "critical"); } };
+  const plain = (f: any) => f.status === "thanks" && !f.reply && !f.may_say_still_wrong && !f.still_wrong && !f.note, ups: any[] = d.feedback.filter(plain), rest: any[] = d.feedback.filter((f: any) => !plain(f));
   return (
     <div className="page">{head}
       {d.recalls.map((x: any) => (
         <Glass key={x.recall_id} label="A wrong answer you received" className="stack recall">
           <Head title="An answer you received was wrong" aside={x.state === "notified" ? <Button size="sm" icon="check" onClick={() => seen(x.recall_id)}>I have read this</Button> : <StateChip kind="recall_state" state={x.state} />}>{x.question || "The question was removed when its time was up."}{x.notified_at ? <> Told <When iso={x.notified_at} />.</> : null}</Head>
-          <div className="row wrap" style={{ gap: 28 }}>{x.wrong_value != null && <div><span className="lab">It said</span><div className="big num struck">{fig(x.wrong_value)}</div></div>}{x.corrected_value != null && <div><span className="lab">It should be</span><div className="big num">{fig(x.corrected_value)}</div></div>}</div>
+          <div className="row wrap" style={{ gap: 28 }}>{x.wrong_value != null && <div><span className="lab">It said</span><div className={x.corrected_value == null ? "big num" : "big num struck"}>{fig(x.wrong_value)}</div></div>}{x.corrected_value != null && <div><span className="lab">It should be</span><div className="big num">{fig(x.corrected_value)}</div></div>}</div>
           {x.sentence && <p><Coded>{x.sentence}</Coded></p>}
         </Glass>))}
-      {d.feedback.length ? d.feedback.map((f: any) => (
+      {d.feedback.length ? rest.map((f: any) => (
         <Glass key={f.turn_id} label={f.question || "Your feedback"} className="stack">
           <Head title={f.question || "The question was removed when its time was up"} aside={<Chip tone={f.thumb === "down" ? "serious" : "good"} icon={f.thumb === "down" ? "thumbDown" : "check"}>You gave a thumbs {f.thumb}</Chip>}>{clock(f.time)}</Head>
           <div className="row top"><Chip tone={TONE[f.status] || "accent"}>{say("feedback", f.status || f.state)}</Chip><div className="grow">{f.sentence && <p>{f.sentence}</p>}{f.next && <p className="muted small">{f.next}</p>}</div></div>
           {f.reply && <div><span className="lab">What was sent to you{f.reply_at ? <>, <When iso={f.reply_at} /></> : null}</span><div className="draft" style={{ marginTop: 6 }}>{f.reply}</div></div>}
+          {f.note && <p className="muted small">{f.note}</p>}
           {(f.may_say_still_wrong || f.still_wrong || (staff && f.case_id)) && <div className="row wrap">{f.may_say_still_wrong && <Button icon="undo" onClick={() => setPick(f)}>{f.status === "question_for_you" ? "Answer it" : "It is still wrong"}</Button>}{f.still_wrong && <span className="small faint">You said it is still wrong{f.still_wrong.about ? `: ${say("still_wrong", f.still_wrong.about).toLowerCase()}` : ""}{f.still_wrong.expected_value != null ? `. The right figure is about ${exactly(f.still_wrong.expected_value)}` : ""}.</span>}{staff && f.case_id && <Link className="link" to={`/cases/${f.case_id}`}>Open the case</Link>}</div>}
         </Glass>)) : <Glass><Empty icon="me">You have not rated an answer yet. A thumbs-down in Genie One is followed up here.</Empty></Glass>}
+      {ups.length > 0 && <Glass label="Answers you gave a thumbs up" className="stack">
+        <Head title="Answers you gave a thumbs up" aside={<Chip tone="good" icon="check">{num(ups.length)}</Chip>}>Thank you for telling us.</Head>
+        <ul className="list thanks">{ups.map((f: any) => <li key={f.turn_id} className="row between"><span>{f.question || "The question was removed when its time was up"}</span><span className="faint small nowrap">{clock(f.time)}</span></li>)}</ul></Glass>}
       {pick && <StillWrong f={pick} about={d.about || []} onClose={() => setPick(null)} done={r.reload} />}
     </div>
   );

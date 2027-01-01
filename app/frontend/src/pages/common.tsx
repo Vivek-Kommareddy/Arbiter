@@ -36,7 +36,7 @@ export function CaseItem({ c, stale }: { c: any; stale?: boolean }) {
     <Link className="item edged" style={{ "--c": hidden ? "var(--s-neutral)" : verdictColor(c.cause) } as any} to={`/cases/${c.case_id}`}>
       <span className="row between top wrap"><span className="q grow">{c.question || "The question was removed when its time was up"}</span>
         <span className="row wrap">{c.awaiting_approval ? <Chip tone="warning" icon="desk">{count(c.awaiting_approval, "decision")} waiting</Chip> : null}<StateChip state={c.state} /></span></span>
-      <span className="row wrap"><VerdictChip verdict={c.cause} sub={c.sub_cause} withheld={c.withheld} />{c.reopened ? <Chip tone="serious" icon="undo">Reopened{c.reopened > 1 ? ` ${c.reopened} times` : ""}</Chip> : null}{c.planted ? <Chip tone="accent" icon="target">Planted test</Chip> : null}</span>
+      <span className="row wrap"><VerdictChip verdict={c.cause} sub={c.sub_cause} withheld={c.withheld} />{c.reopened ? <Chip tone="serious" icon="undo">Reopened{c.reopened > 1 ? ` ${c.reopened} times` : ""}</Chip> : null}{c.planted ? <Chip tone="accent" icon="target">Planted test</Chip> : null}{c.alike ? <Chip icon="region" title="The same metric with the same cause">{count(c.alike, "more case")} alike</Chip> : null}</span>
       <span className="meta">
         <span>{say("trigger", c.trigger)}</span><span>{c.domain ? words(c.domain) : "No subject area"}</span>{c.team ? <span>{teamName(c.team)}</span> : null}<span>{count(c.members, "report")}</span>
         {!hidden && c.reach != null && <span>Reach <b className="num">{c.reach}</b></span>}

@@ -218,6 +218,13 @@
   "segment_mismatch": "the certified figure is for another segment"
  },
  "skipped": {
+  "cannot_change_the_outcome": "nothing it could find would change the outcome",
+  "cause_already_settled": "the cause was settled already",
+  "nothing_to_map": "the answer was not found wrong, so there was no reach to map",
+  "agent_suspended": "the agent was suspended",
+  "case_budget_reached": "the budget of the case was spent",
+  "no_model_or_genie_code": "it had no model and no checker to work with",
+  "stop_switch_on": "the stop switch was on",
   "flag_off": "it is switched off",
   "budget": "it would not have been worth its cost",
   "quiet_hours": "it was outside the allowed hours",
@@ -305,7 +312,7 @@
   "overturn_rate": "People overturn too many verdicts",
   "agent_suspended": "FRIDAY suspended an agent",
   "trust_drop": "Trust in a table fell",
-  "eval_regression": "The nightly evaluation got worse",
+  "eval_regression": "The nightly evaluation did not pass",
   "work_dead": "A case was set aside",
   "safe_mode": "Safe mode",
   "handoff_failed": "A fix could not be sent",
@@ -414,6 +421,9 @@
   "definitions_differ": "The definition is contested",
   "not_settled": "Not settled",
   "no_action": "Nothing was sent",
+  "wrong_again": "Went wrong again",
+  "known_before": "Was passed on before",
+  "not_fixed": "Not fixed",
   "looking_again": "Being looked into again",
   "question_for_you": "A question for you",
   "fix_sent": "Passed on"
@@ -537,6 +547,13 @@
   "table_health": "Table health and lineage",
   "warehouse": "The SQL warehouse"
  },
+ "check_waits": {
+  "stopped": "Everything is stopped",
+  "flag_off": "Reruns are switched off",
+  "quiet_hours": "They run at night only",
+  "budget": "The limit for today is spent",
+  "no_checker": "Reruns may run and no checker may. An admin has to switch one on"
+ },
  "breaker": {
   "closed": "Answering",
   "open": "Not answering",
@@ -556,6 +573,7 @@
   "all": "Run everything",
   "reconcile": "Check the records",
   "seal": "Seal the log",
+  "verify_audit": "Check the log against its seals",
   "backup": "Make a backup"
  },
  "flag": {

@@ -40,14 +40,14 @@ await flow("next", async () => {
    to it, so that queues can be walked and emptied that the store does not hold. */
 async function ownDesk(page, user, fixes, decided = async () => null) {
   const list = (await get("/desk/items?page_size=1", "approver", user)).body, one = (await get(`/desk/items/${list.items[0].fix_id}`, "approver", user)).body, left = [...fixes], row = (f) => ({ ...list.items[0], group: null, priority: 1, assignee: null, ...f, due_at: f.due_at || null });
+  const way = (q) => { const some = left.filter((f) => ["type", "verdict", "cause", "proof"].every((k) => !q.get(k) || f[k] === q.get(k))); return q.get("order") === "due" ? some.sort((a, b) => a.due_at.localeCompare(b.due_at)) : some; };
   await page.route("**/api/desk/items?*", (r) => {
-    const q = new URL(r.request().url()).searchParams, p = Math.max(1, +q.get("page") || 1), s = +q.get("page_size") || 25; let some = left.filter((f) => ["type", "verdict", "cause", "proof"].every((k) => !q.get(k) || f[k] === q.get(k)));
-    if (q.get("order") === "due") some = [...some].sort((a, b) => a.due_at.localeCompare(b.due_at));
+    const q = new URL(r.request().url()).searchParams, p = Math.max(1, +q.get("page") || 1), s = +q.get("page_size") || 25, some = way(q);
     return r.fulfill({ json: { ...list, items: some.slice((p - 1) * s, p * s).map(row), total: some.length, page: p, page_size: s, pages: Math.max(1, Math.ceil(some.length / s)), counts: { ...list.counts, waiting: left.length }, choices: { ...list.choices, type: [...new Set(fixes.map((f) => f.type))] } } });
   });
   await page.route("**/api/desk/items/*", (r) => {
-    const id = r.request().url().split("/").pop(), i = left.findIndex((f) => f.fix_id === id), f = fixes.find((x) => x.fix_id === id), wait = i >= 0;
-    return r.fulfill({ json: { ...one, item: { ...one.item, ...row(f), digest: "d", state: wait ? "awaiting_approval" : "rejected", decided_by: wait ? null : "other@example.invalid" }, may_decide: wait, why_not: wait ? null : "This fix is not waiting for a decision.", after: "If you approve, it goes to its owner.", before_id: left[i - 1]?.fix_id || null, next_id: wait ? left[i + 1]?.fix_id || null : null } });
+    const u = new URL(r.request().url()), id = u.pathname.split("/").pop(), list = way(u.searchParams), i = list.findIndex((f) => f.fix_id === id), f = fixes.find((x) => x.fix_id === id), wait = left.some((x) => x.fix_id === id);
+    return r.fulfill({ json: { ...one, item: { ...one.item, ...row(f), digest: "d", state: wait ? "awaiting_approval" : "rejected", decided_by: wait ? null : "other@example.invalid" }, may_decide: wait, why_not: wait ? null : "This fix is not waiting for a decision.", after: "If you approve, it goes to its owner.", before_id: list[i - 1]?.fix_id || null, next_id: i >= 0 ? list[i + 1]?.fix_id || null : null, place: { list: "waiting", at: i >= 0 ? i + 1 : null, of: list.length } } });
   });
   await page.route("**/api/fixes/*/decide", async (r) => { const id = r.request().url().split("/").at(-2), no = await decided(id, left); if (no) return r.fulfill({ status: 409, json: { detail: no } }); left.splice(left.findIndex((f) => f.fix_id === id), 1); return r.fulfill({ json: { fix: { fix_id: id, state: "rejected" }, case_state: "act" } }); });
   return left;
@@ -99,7 +99,7 @@ await flow("where it goes", async () => {
   const look = async (route, after, tells, type) => { await open(page, route); await page.getByRole("button", { name: /^Approve/ }).click(); const t = await page.locator("dialog[open]").innerText(); need(t.includes(after) && tells === /cannot be taken back/.test(t) && !(tells && /owner/.test(t)), `where it goes: ${type}: the dialog says "${t.split("\n").slice(2, 6).join(" ")}"`); await page.keyboard.press("Escape"); };
   const TELLS = ["reply", "follow_up", "explanation", "recall_notice"];
   for (const type of kinds) { const f = items.find((x) => x.type === type), d = (await get(`/desk/items/${f.fix_id}`, "approver", user)).body; await look(`/desk/${f.fix_id}`, d.after, TELLS.includes(type), type); }
-  for (const type of TELLS.filter((t) => !kinds.includes(t))) { const after = `If you approve, the notice goes to the person who used the answer.`; await page.route(`**/api/desk/items/${items[0].fix_id}`, (r) => r.fulfill({ json: { ...one, after, item: { ...one.item, type } } })); await look(`/desk/${items[0].fix_id}`, after, true, type); await page.unroute(`**/api/desk/items/${items[0].fix_id}`); }
+  for (const type of TELLS.filter((t) => !kinds.includes(t))) { const after = `If you approve, the notice goes to the person who used the answer.`; await page.route(new RegExp(`/api/desk/items/${items[0].fix_id}`), (r) => r.fulfill({ json: { ...one, after, item: { ...one.item, type } } })); await look(`/desk/${items[0].fix_id}`, after, true, type); await page.unrouteAll(); }
   await page.context().close(); return `${kinds.length} kinds that wait, and the rest with a made-up answer`;
 });
 
@@ -166,12 +166,12 @@ await flow("stop", async () => {
 
 await flow("read before agreeing", async () => {
   /* with a request and a proposal of our own, so that it runs on every store: what the second admin sees is the proposal, and unread it cannot be approved */
-  const page = await person(b, { role: "admin", user: "marcus.admin@example.invalid", still: true }), learned = (await get("/learning")).body, made = { proposal_id: "prop_made", kind: "threshold", target: "review_confidence", change: { from: 0.7, to: 0.6 }, evidence: { shown: { n: 60, wrong: 1, lower: 0.003, upper: 0.052 } }, replay: { cases: 151, extra_reviews: -9, overturns_seen: 21, overturns_caught: 20, target: 0.06 }, state: "proposed", sentence: "Send a verdict to a person when its confidence is below 0.6, instead of 0.7.", created_at: new Date().toISOString() };
+  const page = await person(b, { role: "admin", user: "marcus.admin@example.invalid", still: true }), made = { proposal_id: "prop_made", kind: "threshold", target: "review_confidence", change: { from: 0.7, to: 0.6 }, evidence: { shown: { n: 60, wrong: 1, lower: 0.003, upper: 0.052 } }, replay: { cases: 151, extra_reviews: -9, overturns_seen: 21, overturns_caught: 20, target: 0.06 }, state: "proposed", sentence: "Send a verdict to a person when its confidence is below 0.6, instead of 0.7.", created_at: new Date().toISOString() };
   const waits = { request_id: "chg_made", action: "proposal", subject: "prop_made", change: { approve: true }, state: "waiting", yours: false, requested_by: "priya.admin@example.invalid", created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 6e8).toISOString(), reason: "The second looks support it." }; let shown = null;
-  await page.route(/\/api\/changes/, (r) => r.fulfill({ json: { requests: [waits], two_person: true, waiting: 1 } })); await page.route("**/api/learning", (r) => (shown ? r.fulfill({ json: { ...learned, proposals: shown } }) : r.fulfill({ status: 503, json: { detail: "The store does not answer." } })));
+  await page.route(/\/api\/changes/, (r) => r.fulfill({ json: { requests: [{ ...waits, proposal: shown }], two_person: true, waiting: 1 } }));
   const agree = page.locator("main").getByRole("button", { name: "Approve" });
-  for (const [what, with_] of [["the proposals cannot be read", null], ["it is not among them", []]]) { shown = with_; await open(page, "/changes"); need(await agree.isDisabled() && /cannot be approved without it/.test(await page.locator("main").innerText()), `read before agreeing: it can be approved while ${what}`); need(await page.locator("main").getByRole("button", { name: "Refuse" }).isEnabled(), `read before agreeing: it cannot be refused while ${what}`); }
-  shown = [made]; await open(page, "/changes"); const text = await page.locator("main").innerText(); for (const x of ["from 70% to 60%", made.sentence, "1 wrong of 60", "151 past verdicts"]) need(text.includes(x), `read before agreeing: "${x}" is not on the screen`);
+  for (const what of ["the proposal did not come with it"]) { shown = null; await open(page, "/changes"); need(await agree.isDisabled() && /cannot be approved without it/.test(await page.locator("main").innerText()), `read before agreeing: it can be approved while ${what}`); need(await page.locator("main").getByRole("button", { name: "Refuse" }).isEnabled(), `read before agreeing: it cannot be refused while ${what}`); }
+  shown = made; await open(page, "/changes"); const text = await page.locator("main").innerText(); for (const x of ["from 70% to 60%", made.sentence, "1 wrong of 60", "151 past verdicts"]) need(text.includes(x), `read before agreeing: "${x}" is not on the screen`);
   await agree.click(); need(/Lower the bar/.test(await page.locator("dialog[open]").innerText()), "read before agreeing: the dialog does not say what it is"); await page.context().close(); return "the change, its sentence and its evidence are there, and unread it can only be refused";
 });
 
@@ -182,22 +182,23 @@ await flow("proposal", async () => {
   await open(one, "/learning"); const text = await one.locator("main").innerText(); need(/Lower the bar for a review/.test(text) && /between/.test(text), "proposal: the change or its range is not shown");
   await one.locator("li", { hasText: "Lower the bar" }).getByRole("button", { name: "Approve" }).click(); await confirm(one, "The second looks support it."); const t = await say(one); need(/second admin/.test(t) && (await state()) === "proposed", `proposal: "${t}", and it is ${await state()}`);
   /* the second admin reads what it is, with its evidence, and may not agree to it unread */
-  await two.route("**/api/learning", (r) => r.fulfill({ status: 503, json: { detail: "The store does not answer." } })); await open(two, "/changes"); const card = two.locator("main section", { hasText: "The second looks support it." }); need(await card.getByRole("button", { name: "Approve" }).isDisabled(), "proposal: it can be approved while nobody can read what it is");
-  await two.unroute("**/api/learning"); await open(two, "/changes"); const shown = await card.innerText(); need(new RegExp(`from ${Math.round(p.change.from * 100)}% to ${Math.round(p.change.to * 100)}%`).test(shown) && /Second looks behind it|Tried on/.test(shown), `proposal: the second admin reads only "${shown.slice(0, 200).replace(/\n/g, " ")}"`);
+  await two.route(/\/api\/changes/, async (r) => { const a = await (await r.fetch()).json(); return r.fulfill({ json: { ...a, requests: a.requests.map((x) => ({ ...x, proposal: null })) } }); }); await open(two, "/changes"); const card = two.locator("main section", { hasText: "The second looks support it." }); need(await card.getByRole("button", { name: "Approve" }).isDisabled(), "proposal: it can be approved while nobody can read what it is");
+  await two.unroute(/\/api\/changes/); await open(two, "/changes"); const shown = await card.innerText(); need(new RegExp(`from ${Math.round(p.change.from * 100)}% to ${Math.round(p.change.to * 100)}%`).test(shown) && /Second looks behind it|Tried on/.test(shown), `proposal: the second admin reads only "${shown.slice(0, 200).replace(/\n/g, " ")}"`);
   await card.getByRole("button", { name: "Approve" }).click(); need(/Lower the bar/.test(await two.locator("dialog[open]").innerText()), "proposal: the dialog of the second admin does not say what it is"); await confirm(two, "Read the replay and agree with it."); need((await state()) === "approved", `proposal: ${await state()} after two admins`);
   await one.context().close(); await two.context().close(); return `"${t}" then "${await state()}"`;
 });
 
 await flow("ruling", async () => {
-  /* governance rules on a metric, an admin approves it, and only then does it hold */
+  /* governance rules on a metric, two admins approve it, and only then does it hold */
   const m = (await get("/governance/metrics", "governance", "flow.gov@example.invalid")).body.metrics.find((x) => !x.ruling && !x.waiting); if (!m) return { lacks: "no metric waits for a ruling" };
   const gov = await person(b, { role: "governance", user: "flow.gov@example.invalid", still: true }), admin = await person(b, { role: "admin", user: "priya.admin@example.invalid", still: true }), now = async () => (await get("/governance/metrics", "governance", "flow.gov@example.invalid")).body.metrics.find((x) => x.label === m.label && x.domain === m.domain);
   await open(gov, "/contested"); await gov.getByRole("button", { name: "Rule on it" }).first().click(); await confirm(gov, null, async (d) => { await d.locator("textarea").nth(0).fill("Return on a campaign is margin over spend, from the certified table."); await d.locator("textarea").nth(1).fill("Agreed with finance and marketing."); });
   const t = await say(gov);
   if (m.ruling_scope?.kind === "pattern") { need(/this question/.test(t), `ruling: "${t}"`); await gov.context().close(); await admin.context().close(); return `the metric is not on record, so one question only: "${t}"`; }
   need(!!(await now())?.waiting && !(await now()).ruling, `ruling: "${t}", and it is not waiting`);
-  await open(admin, "/learning"); await admin.locator("li", { hasText: "margin over spend" }).getByRole("button", { name: "Approve" }).click(); await confirm(admin, "The owners of both definitions agree."); need(!!(await now())?.ruling, "ruling: it does not hold after an admin approved it");
-  await gov.context().close(); await admin.context().close(); return `"${t}" then "${await say(admin).catch(() => "")}"`;
+  await open(admin, "/learning"); await admin.locator("li", { hasText: "margin over spend" }).getByRole("button", { name: "Approve" }).click(); await confirm(admin, "The owners of both definitions agree."); need(!(await now())?.ruling, "ruling: one admin was enough"); const a = await say(admin).catch(() => "");
+  const second = await person(b, { role: "admin", user: "marcus.admin@example.invalid", still: true }); await open(second, "/changes"); await second.locator("main section", { hasText: "The owners of both definitions agree." }).getByRole("button", { name: "Approve" }).click(); await confirm(second, "Read, and it is right."); need(!!(await now())?.ruling, "ruling: it does not hold after two admins approved it"); await second.context().close();
+  await gov.context().close(); await admin.context().close(); return `"${t}" then "${a}"`;
 });
 
 await flow("assign", async () => {
@@ -214,18 +215,18 @@ await flow("at the target", async () => {
   /* a send without an answer: the desk names it, and what was found is what is sent. The state is put into the answers of
      the server here: the simulator's target always answers. */
   const user = "flow.target@example.invalid", page = await person(b, { role: "approver", user, still: true }), id = (await get("/desk/items?page_size=1", "approver", user)).body.items[0].fix_id, one = (await get(`/desk/items/${id}`, "approver", user)).body; let sent = null;
-  await page.route(`**/api/desk/items/${id}`, (r) => r.fulfill({ json: { ...one, may_decide: false, item: { ...one.item, state: "check_at_target" } } })); await page.route("**/api/fixes/*/at-target", (r) => { sent = r.request().postDataJSON(); return r.fulfill({ json: { fix_id: id, state: "handed_off" } }); });
+  await page.route(new RegExp(`/api/desk/items/${id}`), (r) => r.fulfill({ json: { ...one, may_decide: false, item: { ...one.item, state: "check_at_target" } } })); await page.route("**/api/fixes/*/at-target", (r) => { sent = r.request().postDataJSON(); return r.fulfill({ json: { fix_id: id, state: "handed_off" } }); });
   await open(page, `/desk/${id}`); need((await page.getByRole("button", { name: /^Approve/ }).count()) === 0, "at the target: it can still be approved"); await page.getByRole("button", { name: "Say what you found" }).click();
   need(await page.locator("dialog footer button").last().isDisabled(), "at the target: it can be sent without an answer"); await confirm(page, "Looked in the queue of the target.", (d) => d.getByText("It is there").click()); need(sent?.found === true && sent.reason, `at the target: sent ${JSON.stringify(sent)}`); await page.context().close(); return JSON.stringify(sent);
 });
 
 await flow("every second look", async () => {
   /* all that were drawn can be reached, none is opened on the record by looking at the list, and a read that fails says so */
-  const user = "flow.drawn@example.invalid", page = await person(b, { role: "reviewer", user, still: true }), ops = (await get("/ops", "reviewer", user)).body, drawn = (await get("/cases?page_size=45", "reviewer", user)).body.cases.map((c) => c.case_id), reads = [];
-  page.on("request", (r) => /\/api\/cases\/case_/.test(r.url()) && reads.push(r.url())); await page.route("**/api/ops", (r) => r.fulfill({ json: { ...ops, audit: { ...ops.audit, second_look_queue: drawn } } })); await open(page, "/second-looks");
+  const user = "flow.drawn@example.invalid", page = await person(b, { role: "reviewer", user, still: true }), queue = (await get("/second-looks", "reviewer", user)).body, drawn = (await get("/cases?page_size=45", "reviewer", user)).body.cases, reads = [];
+  page.on("request", (r) => /\/api\/cases\/case_/.test(r.url()) && reads.push(r.url())); await page.route(/\/api\/second-looks/, (r) => { const q = new URL(r.request().url()).searchParams, p = +q.get("page") || 1, s = +q.get("page_size") || 10; return r.fulfill({ json: { ...queue, cases: drawn.slice((p - 1) * s, p * s), total: drawn.length, page: p, page_size: s, pages: Math.ceil(drawn.length / s) } }); }); await open(page, "/second-looks");
   const seen = new Set(), here = () => page.locator("main li a.q").evaluateAll((a) => a.map((x) => x.pathname.split("/").pop())); for (let i = 0; i < 20; i++) { const now = await here(); now.forEach((x) => seen.add(x)); const n = page.locator(".pager").getByRole("button", { name: "Next page" }); if (!(await n.count()) || await n.isDisabled()) break; await n.click(); await page.waitForFunction((w) => document.querySelector("main li a.q")?.pathname.split("/").pop() !== w, now[0]); await settled(page); }
   need(seen.size === drawn.length, `every second look: ${seen.size} of ${drawn.length} can be reached`); need(!reads.length, `every second look: the list opened ${reads.length} cases on the record of who looks`);
-  await page.route(/\/api\/cases\?/, (r) => r.fulfill({ status: 503, json: { detail: "The store does not answer." } })); await page.route("**/api/cases/*", (r) => r.fulfill({ status: 503, json: { detail: "The store does not answer." } })); await open(page, "/second-looks"); const t = await page.locator("main").innerText(); need(/could not be read/.test(t) && !/Nothing is drawn/.test(t), "every second look: cases that cannot be read are shown as nothing drawn");
+  await page.unrouteAll(); await page.route(/\/api\/second-looks/, (r) => r.fulfill({ status: 503, json: { detail: "The store does not answer." } })); await open(page, "/second-looks"); const t = await page.locator("main").innerText(); need(/does not answer/.test(t) && !/Nothing is drawn/.test(t), "every second look: cases that cannot be read are shown as nothing drawn");
   await page.context().close(); return `${seen.size} of ${drawn.length}, and ${reads.length} of them opened on the record`;
 });
 

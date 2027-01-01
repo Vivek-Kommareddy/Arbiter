@@ -67,7 +67,9 @@ def test_every_cause_of_a_verdict_is_on_the_page_with_its_fix(stage3):
         fixes = stage3.store.select("fixes", {"case_id": case["case_id"]})
         for c in page["causes"]:
             name = c["cause"].split(":")[-1]
-            if name not in ("unresolved", "belief_wrong"):
+            if case["state"] == "review":           # nothing is drafted until a person has confirmed the verdict
+                assert c["fix_id"] is None and not [f for f in fixes if f["type"] not in truth.TELLING]
+            elif name not in ("unresolved", "belief_wrong"):
                 assert any(f["fix_id"] == c["fix_id"] and (f["cause"] or name) == name for f in fixes), (case["case_id"], c)
             assert c["sentence"].endswith(".") and "_" not in c["sentence"].replace(c["asset"] or "", "")
         seen += len(named) > 1
@@ -174,3 +176,46 @@ def test_two_changes_are_shown_only_where_no_single_one_would_do(name):
                 assert got and len(got["changes"]) == 1, ([x["claim"] for x in board], now["verdict"], got and got["sentence"])
             n, two = n + 1, two + bool(got and len(got["changes"]) == 2)
     print(f"\n{n} boards, two changes shown for {two}")
+
+
+def test_every_filter_is_named_by_its_column():
+    """A statement has several filters, and one may be right while another is missing. Each is said by its column, so no two say the
+    opposite of each other about the same thing. 3 filters in every pair of states: 27 inputs."""
+    import itertools
+    how = {"same": "the same as in", "missing": "the certified route has it and the SQL does not.", "other": "it keeps other rows than the certified route."}
+    for states in itertools.product(how, repeat=3):
+        rows = [{"part": "filter", "outcome": "same" if h == "same" else "different", "relation": "none" if h == "same" else h, "expected": col, "found": None if h == "missing" else col} for col, h in zip(("region", "plan", "other_value"), states)]
+        got = sorted(r["sentence"] for r in dossier.sql_parts(rows))
+        want = sorted(f"{name}: " + (how[h] + " the certified route." if h == "same" else how[h]) for name, h in zip(("Filter on region", "Filter on plan", "One of the filters"), states))
+        assert got == want
+    assert dossier.sql_parts([{"part": "filter", "outcome": "same", "relation": "none", "expected": None, "found": None}])[0]["sentence"] == "Filters: the same as in the certified route."
+
+
+@pytest.mark.parametrize("name", ["sceptic", "reconciler", "repairer", "diagnoser"])
+def test_an_agent_with_nothing_to_do_gives_the_reason_of_this_case(name):
+    """"Nothing to do" has two reasons, and only one is true of a case: there was no answer at all, or there was nothing wrong with it."""
+    idle = {"claim": "skipped", "agent": name, "value": {"reason": "not_applicable"}}
+    failed = {"claim": "experiment", "agent": "diagnoser", "value": {"name": "status", "outcome": "supports"}}
+    wrong = {"claim": "experiment", "agent": "hunter", "value": {"name": "baseline", "outcome": "supports"}}
+    early, late = dossier.describe(idle, [failed, idle]), dossier.describe(idle, [wrong, idle])
+    assert ("failed before it gave an answer" in early) == (name != "diagnoser") and "failed before" not in late
+    assert late == dossier.NO_WORK[name]
+
+
+@pytest.mark.parametrize("share, said", [(1.0, "100% of the gap"), (0.25, "25% of the gap"), (0.004, "less than 1% of the gap"), (-0.004, "less than 1% of the gap"), (0.0, "less than 1% of the gap"), (-0.3, "30% of the gap, in the other direction"), (1.3, "130% of the gap")])
+def test_a_share_of_the_gap_says_its_direction(share, said):
+    assert dossier.told_share(share) == said
+
+
+@pytest.mark.parametrize("about", ["period", "breakdown", "source", "format"])
+def test_a_remark_that_was_not_about_the_figure_is_not_said_to_expect_one(about):
+    said = dossier.describe({"claim": "stated_expectation", "value": {"direction": "none", "expected_value": None, "about": about}})
+    assert about in said and "another figure" not in said
+
+
+def test_an_experiment_that_hints_is_not_said_to_have_shown_it():
+    asked = {"point": "sql_shows_another_cause", "kind": "measure", "cause": "should_have_asked", "outcome": "upheld", "because": "an_experiment_showed_it"}
+    found = lambda basis: [{"claim": "context_cause", "agent": "diagnoser", "value": {"sub_cause": "should_have_asked", "basis": basis}}]      # noqa: E731
+    assert "showed it directly" in dossier.reply(asked, found("experiment"))
+    for basis in ("coincidence", "elimination"):
+        assert dossier.reply(asked, found(basis)) == "I stand by it. An experiment points to it as well. It is a hint and no proof."

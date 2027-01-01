@@ -30,7 +30,7 @@ export function Incidents() {
       <div className="grid cols-4">
         <Stat label="Open" value={c.open} sub={c.open ? "Nobody has taken them" : "Nothing waits for an owner"} icon="warn" color={c.open ? "var(--critical)" : "var(--s-neutral)"} />
         <Stat label="Taken" value={c.acknowledged} sub="Somebody has them" icon="user" color={c.acknowledged ? "var(--warning)" : "var(--s-neutral)"} />
-        <Stat label="Worst now" value={d.worst ? cap(d.worst) : "None"} sub={live ? `${sev.critical} critical, ${sev.major} major, ${sev.minor} minor` : "All clear"} icon="gauge" color={d.worst === "critical" ? "var(--critical)" : d.worst === "major" ? "var(--serious)" : "var(--good)"} />
+        <Stat label="Worst now" value={d.worst ? cap(d.worst) : "None"} sub={live ? `${num(sev.critical)} critical, ${num(sev.major)} major, ${num(sev.minor)} minor` : "All clear"} icon="gauge" color={d.worst === "critical" ? "var(--critical)" : d.worst === "major" ? "var(--serious)" : "var(--good)"} />
         <Stat label="Resolved" value={c.resolved} sub={`In the last ${num(d.window_days)} days`} icon="check" color="var(--good)" />
       </div>
       {d.incidents.length ? <><ul className="list">{d.incidents.map((i: any) => (

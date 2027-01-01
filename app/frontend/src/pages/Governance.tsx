@@ -19,12 +19,12 @@ export function Beliefs() {
     <div className="page">{head}
       <Banner icon="lock">{d.note} Groups of fewer than {d.floor} people are not shown{d.rounded_down_to ? `, and every count is rounded down to a multiple of ${d.rounded_down_to}` : ""}.</Banner>
       <Glass label="Belief gaps"><Head title="Where people expect another figure than the certified one">A stronger colour means more cases. A person reads every such verdict before an explanation is sent.</Head>
-        {d.cells.length ? <HeatGrid rows={d.teams.map(words)} cols={d.topics.map(words)} cell={cell} rowLabel="Team" colLabel="topic" /> : <Empty icon="belief">No gap is recorded for a group large enough to be shown.</Empty>}</Glass>
+        {d.cells.length ? <HeatGrid rows={d.teams.map(words)} cols={d.topics.map(words)} cell={cell} rowLabel="Team" colLabel="topic" none={d.floor ? `Under ${d.floor}` : "Not shown"} /> : <Empty icon="belief">No gap is recorded for a group large enough to be shown.</Empty>}</Glass>
     </div>
   );
 }
 
-/* A ruling: which definition holds. It decides nothing until an admin has approved it. */
+/* A ruling: which definition holds. It decides nothing before it is approved. */
 function Rule({ m, onClose, done }: { m: any; onClose: () => void; done: () => void }) {
   const [text, setText, forget] = useKept(`rule:${m.metric}`, ""), [wide, setWide] = useState(false), [from, setFrom] = useState(""), [until, setUntil] = useState("");
   const only = m.ruling_scope?.kind === "pattern", iso = (d: string) => (d ? new Date(d + "T00:00:00").toISOString() : null);
@@ -32,7 +32,7 @@ function Rule({ m, onClose, done }: { m: any; onClose: () => void; done: () => v
     <Ask title={`Which definition of ${m.label || words(m.metric)} holds`} go="Put it to an admin" icon="scale" keep={`ruling:${m.metric}`} ready={text.trim().length >= 10} onClose={onClose} wide
       send={async (reason) => {
         const r = only ? (await call(`/contested/${m.cases[0]}/decide`, { method: "POST", body: { decision: text.trim(), reason } })).body : await post("/governance/rulings", { metric: m.metric, domain: wide ? null : m.domain, decision: text.trim(), reason, effective_from: iso(from), expires_at: iso(until) });
-        forget(); done(); return r?.sentence || (only ? "Recorded. It holds for this question." : "Recorded. An admin has to approve it before it decides anything."); }}>
+        forget(); done(); return r?.sentence || (only ? "Recorded. It holds for this question." : "Recorded. It decides nothing before it is approved."); }}>
       {m.ruling_scope?.sentence && <Banner tone={only ? "warning" : "info"}>{only && <b>Only this exact question is settled. </b>}{m.ruling_scope.sentence}</Banner>}
       <Field label="The definition that holds from now on"><textarea className="textarea" value={text} onChange={(e) => setText(e.target.value)} placeholder="For example: net revenue is after refunds, from the certified table." rows={3} maxLength={4000} /></Field>
       {!only && <><div className="grid cols-2" style={{ gap: 12 }}><Field label="Holds from" hint="Empty: at once"><input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field><Field label="Holds until" hint="Empty: until replaced"><input className="input" type="date" value={until} onChange={(e) => setUntil(e.target.value)} /></Field></div>
@@ -43,7 +43,7 @@ function Rule({ m, onClose, done }: { m: any; onClose: () => void; done: () => v
 
 export function Metrics() {
   const me = useMe(), r = useApi("/governance/metrics"), d = r.data, [pick, setPick] = useState<any>(null), [show, setShow] = useState<"open" | "all">("open");
-  const head = <PageHead title="Metric definitions" actions={d && <Segmented label="Which metrics" value={show} onChange={setShow} options={[{ value: "open", label: "Not settled" }, { value: "all", label: "All" }]} />}>When teams rate the same answer differently, neither the answer nor the data is wrong: the organization has two definitions. Arbiter does not pick one. Data governance rules, and an admin approves the ruling.</PageHead>;
+  const head = <PageHead title="Metric definitions" actions={d && <Segmented label="Which metrics" value={show} onChange={setShow} options={[{ value: "open", label: "Not settled" }, { value: "all", label: "All" }]} />}>When teams rate the same answer differently, neither the answer nor the data is wrong: the organization has two definitions. Arbiter does not pick one. Data governance rules, and admins approve the ruling.</PageHead>;
   if (!d) return <div className="page">{head}{pending(r)}</div>;
   const list = d.metrics.filter((m: any) => show === "all" || !m.ruling);
   return (
@@ -52,6 +52,7 @@ export function Metrics() {
         <Glass key={m.cases[0] || `${m.metric}:${m.domain}`} label={m.label || words(m.metric)} className="stack">
           <Head title={cap(m.label || words(m.metric))} aside={m.ruling ? <Chip tone="good" icon="check">Settled</Chip> : m.waiting ? <Chip tone="warning" icon="clock">Waits for an admin</Chip> : <Chip tone="warning" icon="scale">Waits for a ruling</Chip>}>{(m.domains || [m.domain]).filter(Boolean).length ? `${cap((m.domains || [m.domain]).filter(Boolean).map(words).join(", "))}. ` : ""}{count(m.case_count, "case")}, {num(m.open_cases)} open{m.last_seen ? <>. Last seen <When iso={m.last_seen} /></> : null}</Head>
           {m.ruling && <Banner tone="good" icon="scale"><b>{m.ruling.decision}</b> Since {day(m.ruling.effective_from || m.ruling.decided_at)}{m.ruling.expires_at ? `, until ${day(m.ruling.expires_at)}` : ""}{m.ruling.domain ? `, for ${words(m.ruling.domain)}` : ", for every subject area"}.</Banner>}
+          {m.questions_settled?.map((x: any) => <Banner key={x.case_id} tone="info" icon="scale"><b>{x.decision}</b> Settled for one exact question only, <When iso={x.decided_at} />. <Link className="link" to={`/cases/${x.case_id}`}>The case it was about</Link></Banner>)}
           {m.waiting && <Banner tone="warning" icon="clock"><b>{m.waiting.decision}</b> Proposed by {person(m.waiting.proposed_by)}, <When iso={m.waiting.created_at} />. <Link className="link" to="/learning">An admin decides on the learning page</Link></Banner>}
           <div className="grid cols-21" style={{ alignItems: "start" }}>
             <div><h3 style={{ marginBottom: 8 }}>{m.definitions_sentence || "The definitions"}</h3>

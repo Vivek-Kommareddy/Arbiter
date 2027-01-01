@@ -3,7 +3,7 @@
 tests/product/test_labels.py fails when a verdict, cause, claim, state, type of fix or log action has no words here."""
 from __future__ import annotations
 
-from core.dossier import CAUSE, FIX_TYPE, GAP_PART, SQL_PART, VERDICT
+from core.dossier import CAUSE, FIX_STATE, FIX_TYPE, GAP_PART, SQL_PART, VERDICT
 
 CLAIM = {
     "answer_incorrect": "The answer does not match the certified figure", "answer_correct": "The answer matches the certified figure", "answer_unverifiable": "The answer could not be checked",
@@ -21,8 +21,6 @@ CLAIM = {
     "fix_conflict": "The fix contradicts something certified", "blast_radius": "What the fix would touch"}
 CASE_STATE = {"open": "Waiting to be looked at", "enrich": "Collecting the facts", "investigate": "Being investigated", "verdict": "The rules decide", "review": "Waiting for a reviewer", "act": "Drafting the fix",
               "prove": "Testing or waiting for a decision", "close": "Closed", "learn": "Closed and learned from", "settled": "Settled"}
-FIX_STATE = {"drafted": "Draft", "proving": "Being tested", "awaiting_approval": "Waiting for a decision", "held": "Held", "approved": "Approved, not sent", "sending": "Being sent",
-             "check_at_target": "Sent, no answer from the target", "rejected": "Refused", "handed_off": "Sent", "watching": "Sent, being watched", "confirmed": "Sent, watch ended", "reverted": "Rolled back", "failed": "Could not be sent"}
 ACTION = {
     "agent.run": "An agent ran", "agent.suspended": "An agent was suspended", "agent.reinstated": "An agent was reinstated", "alerts.seen": "Alerts were marked as seen",
     "approval.mode_set": "The approval mode was changed", "approval.auto_suspended": "Auto mode was suspended for a type of fix", "approval.rollback_rehearsed": "A rollback was rehearsed",
@@ -56,7 +54,7 @@ ACTION = {
 FEEDBACK = {
     "thanks": "Thank you", "received": "Received", "looking": "Being looked into", "with_person": "With a person", "question_for_you": "A question for you", "fixing": "Being fixed", "watching": "Sent, being watched",
     "fix_sent": "Passed on", "fixed": "Fixed", "answer_was_right": "The answer was right", "table_was_wrong": "The data was wrong", "definitions_differ": "The definition is contested", "not_settled": "Not settled",
-    "no_action": "Nothing was sent", "looking_again": "Being looked into again"}
+    "no_action": "Nothing was sent", "wrong_again": "Went wrong again", "known_before": "Was passed on before", "not_fixed": "Not fixed", "looking_again": "Being looked into again"}
 STILL_WRONG = {"period": "It covers the wrong period", "filter": "It counts too much or too little", "source": "It comes from the wrong place", "definition": "It means something else to me", "figure": "The figure is wrong", "unanswered": "It still cannot be answered"}
 
 LABELS = {
@@ -68,5 +66,6 @@ LABELS = {
     "recall_state": {"awaiting_signoff": "Waiting for a decision", "notified": "The person was told", "acknowledged": "Read by the person", "corrected": "Recorded, nobody told", "withdrawn": "Withdrawn"},
     "recall_reason": {"corrected": "The figure was corrected", "source_was_stale": "The table was out of date", "unknown": "No corrected figure is known"},
     "sql_part": SQL_PART, "sql_outcome": {"same": "Same", "different": "Different", "cannot_tell": "Not read"}, "gap_part": GAP_PART, "feedback": FEEDBACK, "still_wrong": STILL_WRONG,
+    "rule": {"ai_wrong_failed_turn": "The answer never arrived, so the AI is wrong", "ai_wrong": "The figure is wrong and its cause is known", "data_wrong": "The figure is right for a table that was not", "org_disagrees": "Teams use two definitions", "belief_wrong": "The figure and its table are right, and another was expected", "human_review": "A person decided", "known_pattern": "A pattern confirmed before", "none": "No rule fitted, so a person reads it"},
     "proposal": {"rule_set": "Another set of rules", "metric_ruling": "A ruling on a metric", "threshold": "Another threshold", "rule_review": "A rule whose verdicts a person always reads"},
     "run_kind": {"current": "The rules in use", "what_if": "A trial", "proposal": "A proposed change", "evidence": "The agents, read again"}, "action": ACTION}

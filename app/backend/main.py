@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response  # noqa: 
 from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
-from app.backend import agents_view, views  # noqa: E402
+from app.backend import agents_view, records, views  # noqa: E402
 from app.backend import enterprise  # noqa: E402  (incidents, the audit trail and search)
 from app.backend import product  # noqa: E402  (names and lists the screens read)
 from app.backend.auth import current_user, need  # noqa: E402
@@ -76,6 +76,7 @@ def demo_seed() -> None:
         import logging
         history.play(STORE, BASE, days=days, log=logging.getLogger("arbiter.demo").warning)
         _loadtest_record()
+        _housekeeping()
         return
     from fixtures.generate import seed
     seed(STORE, BASE)
@@ -94,6 +95,13 @@ def demo_seed() -> None:
     from core import evals
     evals.nightly(STORE, cfg())
     _loadtest_record()
+    _housekeeping()
+
+
+def _housekeeping() -> None:
+    """The jobs that run every hour beside the others: do the tables agree, and is the log sealed."""
+    for name in ("reconcile", "seal"):
+        run_job(name, STORE, BASE)
 
 
 def _loadtest_record() -> None:
@@ -240,7 +248,8 @@ def me(user=Depends(current_user)):
 def overview(user=Depends(current_user)):
     need(user, *STAFF)
     out = views.overview(_seen(user), cfg(), platform())
-    return {**out, "demand": _at_least(out["demand"])}
+    # What ships is one thing, and what somebody has switched on here is another: the page says both.
+    return {**out, "demand": _at_least(out["demand"]), "controls": {**out["controls"], "shipped": {f: BASE.flag(f) for f in ("reruns", "outbound", "auto_mode")}, "demo": BASE.sim}}
 
 
 def _at_least(demand: list[dict]) -> list[dict]:
@@ -508,6 +517,13 @@ def ops(user=Depends(current_user)):
     return out
 
 
+@app.get("/api/ops/records")
+def ops_records(user=Depends(current_user)):
+    """Whether the records agree, what of the log is sealed, and what is still being watched."""
+    need(user, *STAFF)
+    return records.governed(STORE, _seen(user))
+
+
 @app.post("/api/ops/stop")
 def stop(body: Stop, response: Response, user=Depends(current_user)):
     """Anyone on staff may press the stop switch, at once and without a reason. Releasing it takes two admins."""
@@ -531,7 +547,9 @@ def changes(state: str | None = None, user=Depends(current_user)):
     if state and state not in duties.REQUEST_STATES:
         raise HTTPException(400, "state is one of: " + ", ".join(duties.REQUEST_STATES))
     rows = duties.waiting(STORE, state)
-    return {"requests": [{**r, "yours": duties.same_person(r["requested_by"], user["email"])} for r in rows], "two_person": duties.two_person(BASE),
+    behind = {r["subject"] for r in rows if r["action"] == "proposal"}          # the request holds only the id: nobody decides on what they cannot read
+    learned = {p["proposal_id"]: {**p, "sentence": agents_view.proposal_sentence(p)} for p in _seen(user).select("proposals", {"proposal_id": ("in", sorted(behind))})} if behind else {}
+    return {"requests": [{**r, "yours": duties.same_person(r["requested_by"], user["email"]), **({"proposal": learned.get(r["subject"])} if r["action"] == "proposal" else {})} for r in rows], "two_person": duties.two_person(BASE),
             "waiting": STORE.count("change_requests", {"state": duties.WAITING, "expires_at": (">", util.iso())})}
 
 
@@ -585,10 +603,10 @@ def erase(body: Erase, response: Response, user=Depends(current_user)):
 @app.post("/api/ops/jobs/{name}")
 def run_one(name: str, user=Depends(current_user)):
     need(user, "admin")
-    if name not in ("intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "retention", "pulse", "all"):
+    if name not in (*views.JOBS, "pulse", "all"):
         raise HTTPException(404, "No such job.")
-    if not BASE.sim and name in ("intake", "investigate", "retention", "benchmark", "all"):
-        # These read the restricted tier or run for minutes. They belong to the job identities, not to the app.
+    if not BASE.sim and name in ("intake", "investigate", "retention", "benchmark", "reconcile", "seal", "verify_audit", "all"):
+        # These read the restricted tier, hold a key the app may not have, or run for minutes. They belong to the job identities, not to the app.
         raise HTTPException(409, "Run this job from the workspace's Jobs screen. The app's own identity is not allowed to do this work.")
     activity(STORE, user["email"], "job.started", name, {})
     return {"job": name, "result": run_job(name, STORE, BASE)}
@@ -799,9 +817,10 @@ def _learning(user: dict) -> dict:
             if str(p["key"]).split("|")[0] in small:
                 p["truth"] = None
         out["lessons"] = [x for x in out["lessons"] if not set(x.get("cases") or []) & set(closed)]
+        out["learned"]["from"] = [x for x in out["learned"]["from"] if x["case_id"] not in closed]
         for p in out["priors"]:
             if p["domain"] in small:
-                p.update(counts=None, shift=[])
+                p.update(counts=None, shift=[], sentence=None)
         out["withheld"] = privacy.SMALL
     return out
 

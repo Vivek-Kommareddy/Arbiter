@@ -36,6 +36,12 @@ export function Icon({ name, size }: { name: string; size?: number }) {
 
 /* ---------- surfaces. A plain <Glass> is a pane that holds content. Glass inside glass turns thin and clear.
    `level` asks for another height by hand. The heights are described at the top of styles.css. ---------- */
+/** Whether the window is narrower than this. For what has to come first in the reading order on a small screen, not only look so. */
+export function useNarrow(px: number) {
+  const q = `(max-width: ${px}px)`, [is, set] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => { const m = window.matchMedia(q), on = () => set(m.matches); m.addEventListener("change", on); return () => m.removeEventListener("change", on); }, [q]);
+  return is;
+}
 const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 /* The colour field behind the glass. One small canvas (about 1/12 of the window each way), stretched by the browser, so

@@ -74,20 +74,29 @@ def standing_in(store, person: str, at: str | None = None) -> dict[str, str]:
             if duties.same_person(d["delegate"], person) and d["role"] in DECIDERS and (d["starts_at"] or "") <= at and (not d["ends_at"] or at < d["ends_at"])}
 
 
+def _left(raw, user: dict, every: list[dict], name: str, order: str, assignee: str | None, overdue: bool, where: dict) -> list[dict]:
+    """A list as somebody filtered and ordered it. The page of the list and the way from one open fix to the next both read this."""
+    if name not in LISTS or order not in ("priority", "due"):
+        raise ValueError("list is one of: " + ", ".join(LISTS) + ". order is priority or due.")
+    work_of = {str(user["email"]).casefold(), *standing_in(raw, user["email"])} if assignee == "me" else ()
+    mine = {"me": lambda r: str(r["assignee"] or "").casefold() in work_of, "nobody": lambda r: not r["assignee"]}.get(assignee, lambda r: not assignee or duties.same_person(r["assignee"], assignee))
+    left = [r for r in every if all(r[k] == v for k, v in where.items() if v and k != "asset") and (not where.get("asset") or where["asset"] in r["assets"]) and (not overdue or r["overdue"]) and mine(r)]
+    if order == "due":
+        left.sort(key=lambda r: (r["due_at"] or "9", r["fix_id"]))
+    elif name == "decided":
+        left.sort(key=lambda r: (r["decided_at"] or "", r["fix_id"]), reverse=True)
+    return left
+
+
 def items(store, raw, cfg, user: dict, name: str = "waiting", page: int = 1, page_size: int = 25, order: str = "priority", assignee: str | None = None, overdue: bool = False, **where) -> dict:
     """One page of one list. `store` is what this person may see, `raw` what holds the switches and the assignments."""
-    if name not in LISTS or order not in ("priority", "due"):
+    if name not in LISTS:
         raise ValueError("list is one of: " + ", ".join(LISTS) + ". order is priority or due.")
     every = short(store, cfg, name)
     waiting = every if name == "waiting" else None
     work_of = {str(user["email"]).casefold(), *(others := standing_in(raw, user["email"]))}
     mine = lambda r: str(r["assignee"] or "").casefold() in work_of      # noqa: E731
-    left = [r for r in every if all(r[k] == v for k, v in where.items() if v and k != "asset") and (not where.get("asset") or where["asset"] in r["assets"]) and (not overdue or r["overdue"])
-            and (not assignee or (mine(r) if assignee == "me" else not r["assignee"] if assignee == "nobody" else duties.same_person(r["assignee"], assignee)))]
-    if order == "due":
-        left.sort(key=lambda r: (r["due_at"] or "9", r["fix_id"]))
-    elif name == "decided":
-        left.sort(key=lambda r: (r["decided_at"] or "", r["fix_id"]), reverse=True)
+    left = _left(raw, user, every, name, order, assignee, overdue, where)
     some = left[(page - 1) * page_size:page * page_size]
     waiting = waiting if waiting is not None else short(store, cfg, "waiting")
     count = lambda **w: store.count("approvals", w)     # noqa: E731    what is withheld is not found by subtracting one count from another
@@ -119,30 +128,36 @@ def full(store, rows: list[dict], others: dict | None = None) -> list[dict]:
 
 
 # ---- one fix, open -----------------------------------------------------------------------------------------------------
-def item(store, raw, cfg, user: dict, fix_id: str) -> dict | None:
-    """Everything an approver weighs about one fix, or None when it is not there for this person."""
+def item(store, raw, cfg, user: dict, fix_id: str, name: str | None = None, order: str = "priority", assignee: str | None = None, overdue: bool = False, **where) -> dict | None:
+    """Everything an approver weighs about one fix, or None when it is not there for this person. The list it was opened from,
+    with its filters and its order, says which fix is before it and which is next. Without one it is the whole list it stands in."""
     f = store.get("fixes", fix_id)
     case = store.get("cases", f["case_id"]) if f else None
     if not case:
         return None
-    name = {"awaiting_approval": "waiting", "approved": "held", "check_at_target": "check_at_target"}.get(f["state"])
-    every = short(store, cfg, "waiting") if name == "waiting" else []
-    place = next((i for i, r in enumerate(every) if r["fix_id"] == fix_id), None)
-    row = every[place] if place is not None else _single(store, cfg, f, case)
+    own = {"awaiting_approval": "waiting", "approved": "held", "check_at_target": "check_at_target"}.get(f["state"])
+    name = name or own
+    every = short(store, cfg, name) if name in LISTS else []
+    row = next((r for r in every if r["fix_id"] == fix_id), None) or _single(store, cfg, f, case)
+    way = _left(raw, user, every, name, order, assignee, overdue, where) if name else []
+    place = next((i for i, r in enumerate(way) if r["fix_id"] == fix_id), None)
     others = standing_in(raw, user["email"])
     shown = (full(store, [row], others) or [{}])[0]
     verdict = approvals.current_verdict(store, case["case_id"]) or {}
     claims = truth.report(f["draft"], truth.facts(raw, f)) if f["type"] in truth.TELLING else []
     board = store.select("findings", {"case_id": case["case_id"], "agent": "steward"}, order="created_at asc")
     may, why = _may_decide(raw, cfg, user, f)
-    at = lambda i: every[i]["fix_id"] if place is not None and 0 <= i < len(every) else None        # noqa: E731
+    at = lambda i: way[i]["fix_id"] if place is not None and 0 <= i < len(way) else None        # noqa: E731
+    policy = approvals.type_policy(cfg, f["type"])
     return {"item": {**shown, "draft": f["draft"], "patch": f["patch"], "patch_sentence": patch_sentence(f["patch"]), "approver": f["approver"], "reason": f["reason"], "handed_off_at": f["handed_off_at"],
-                     "watch_until": f["watch_until"], "confidence": verdict.get("confidence", shown.get("confidence"))},
+                     "watch_until": f["watch_until"], "confidence": verdict.get("confidence", shown.get("confidence")),
+                     "policy": {"mode": policy.get("mode") or "manual", "undoable": bool(policy.get("undoable"))}, "auto_checks": approvals.auto_checks(raw, cfg, f) if own == "waiting" else []},
             "case": views.case_rows(store, [case])[0], "proof": proof(f["proof"]), "watch": watch(f["watch_result"], f["state"]), "claims": claims, "unmet": dossier.unmet(claims),
             "conflicts": [{**x["value"], "sentence": conflict(x["value"])} for x in board if x["claim"] == "fix_conflict"] if f["type"] in approvals.PROVABLE else [],
             "blast_radius": next(({**x["value"], "sentence": dossier.describe(x)} for x in reversed(board) if x["claim"] == "blast_radius"), None) if f["type"] in approvals.PROVABLE else None,
             "siblings": [{k: x[k] for k in ("fix_id", "type", "title", "state", "cause")} for x in store.select("fixes", {"case_id": case["case_id"]}, order="created_at asc") if x["fix_id"] != fix_id],
-            "after": after(raw, cfg, f, case), "may_decide": may, "why_not": why, "before_id": at(place - 1) if place else None, "next_id": at(place + 1) if place is not None else None}
+            "after": after(raw, cfg, f, case), "may_decide": may, "why_not": why, "before_id": at(place - 1) if place else None, "next_id": at(place + 1) if place is not None else None,
+            "place": {"list": name, "at": place + 1 if place is not None else None, "of": len(way)}}
 
 
 def _single(store, cfg, f: dict, case: dict) -> dict:
