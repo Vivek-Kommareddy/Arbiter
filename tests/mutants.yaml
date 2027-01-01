@@ -584,3 +584,67 @@ mutants:
   old: '>= s["thumb_time"]):'
   new: '<= s["thumb_time"]):'
   source: attack
+- name: runs_to_go_counted_twice
+  file: core/effect.py
+  about: the approver is told that up to twice as many runs are needed
+  old: ((m - 1) * (nb + na)
+  new: (m * (nb + na)
+  source: attack
+  tests:
+  - tests/decision/test_proof.py
+- name: benchmark_asks_far_questions_first
+  file: core/fixes.py
+  about: the questions that read the same tables are asked last
+  old: (not near(i), -round
+  new: (near(i), -round
+  source: attack
+  tests:
+  - tests/decision/test_proof.py
+- name: open_benchmark_questions_are_not_told
+  file: core/fixes.py
+  about: the approver does not hear that the runs left questions open
+  old: 'if n := bench["unsettled"]:'
+  new: 'if n := 0:'
+  source: attack
+  tests:
+  - tests/decision/test_proof.py
+- name: running_total_never_read_again
+  file: core/store.py
+  about: a long run never sees what other workers spend
+  old: TOTAL_TTL = 20.0
+  new: TOTAL_TTL = 1000000.0
+  source: attack
+  tests:
+  - tests/reliability/test_spend_total.py
+- name: neighbours_go_to_the_first_table
+  file: core/intents.py
+  about: rows for two tables go out as one statement to the first
+  old: ' and one.get("table") == before.get("table")'
+  new: ''
+  source: attack
+  tests:
+  - tests/reliability/test_rollback.py
+- name: live_change_told_to_nobody
+  file: core/approvals.py
+  about: a rollback that did not reach its target raises no alert
+  old: if undone is not True and not any(
+  new: if False and not any(
+  source: attack
+  tests:
+  - tests/reliability/test_rollback.py
+- name: birth_date_beside_a_person_is_kept
+  file: core/privacy.py
+  about: one date after the word patient is taken for a period
+  old: '+ _NO_DAY + r"|(?!"'
+  new: '+ r"|(?!"'
+  source: attack
+  tests:
+  - tests/wiring/test_single_steps.py
+- name: percent_beside_a_fraction_is_wrong
+  file: core/platform.py
+  about: 12.5% is taken back as wrong beside a check of 0.125
+  old: here = said.beside(v.value, held)
+  new: here = said
+  source: attack
+  tests:
+  - tests/adapter/test_benchmark_recalls_extract.py
