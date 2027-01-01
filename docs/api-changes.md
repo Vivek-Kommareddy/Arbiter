@@ -54,6 +54,9 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - `GET /api/governance/metrics`: `questions_settled`: rulings on one exact question, which leave the metric open.
   - `my-feedback`: `note` says that a reply was held back or is older than the last time the case was opened, or null. New statuses: `wrong_again`, a correction
     had left before this person asked; `known_before`, only an access request or an incident had; `not_fixed`, what was sent since did not help or was taken back.
+  - `GET /api/learning`: in `learned.from[]`, `said` is the code of the verdict that a person replaced (`unresolved`, `belief_wrong`, `ai_wrong:wrong_source`), not the
+    name it is counted under.
+  - `GET /api/ops/records`: `seals.state` stays `broken`, with its `alert`, once a full check found a difference. Marking the alert as read changes nothing here.
   - The client holds every answer against `app/frontend/src/shapes.json`, which is made from the app's own answers:
     `ARBITER_MODE=sim PYTHONPATH=.:tests python -m interface.shapes`. Make it again when a field is added or changes its type.
 
