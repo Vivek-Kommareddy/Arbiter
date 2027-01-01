@@ -349,6 +349,8 @@ def test_a_check_that_runs_while_the_explanation_is_written_stays_open(sealed, c
     def slow(*a):
         _spoil(sealed, 90)
         seal.verify_audit(sealed, cfg)
+        later = util.now() + timedelta(seconds=2)           # the entry is written after that check
+        monkeypatch.setattr(util, "now", lambda: later)
         return write(*a)
     monkeypatch.setattr(privacy, "staff_text", slow)
     now = seal.settle(sealed, ADMIN, HOW, shown["check_id"])
