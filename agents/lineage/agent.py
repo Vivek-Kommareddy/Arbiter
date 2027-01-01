@@ -30,7 +30,7 @@ from core import sqldiff, util
 from core.platform import Interval
 
 BUDGET, MOST = 0.3, 12                 # what the second look may cost on one case, and how many tables are looked at
-IN_PARTS = 0.9                         # the same, where one figure takes several queries: a rate, or a condition turned round
+IN_PARTS = 0.9                         # the same, where one figure takes several queries (a rate, a condition turned round) or two periods are looked at
 UNTESTED = 0.6                         # a suspicion nobody could test: below the review threshold
 WEIGHT = {"yes": 2, "unknown": 1, "no": 0}
 
@@ -116,7 +116,7 @@ class _Look:
     def __init__(self, ctx: Ctx):
         self.ctx, self.r = ctx, figures.read(ctx)
         parts = isinstance(self.r.used.get("measure"), figures.Share) or any(isinstance(x, figures.Not) for x in (self.r.used.get("filter") or {}).values())
-        self.bench = figures.Bench(ctx, self.r, IN_PARTS if parts else BUDGET)
+        self.bench = figures.Bench(ctx, self.r, IN_PARTS if parts or "window" in self.r.differ() else BUDGET)
         self.at, self.tol = util.parse_ts(ctx.turn["time"]), ctx.cfg.threshold("judge_tolerance", 0.02)
         self.near = ctx.cfg.threshold("changed_just_before_hours", 24)
         r, held = self.r, figures.windows(self.r.value)

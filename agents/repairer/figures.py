@@ -417,6 +417,8 @@ def settle(bench: Bench, answer: float | None, tol: float) -> bool:
         hits = [r.certified["window"]]
     else:
         hits = [w for w, v in zip(held, got) if same(v, answer, tol)]
+        if len(hits) > 1 and r.certified.get("window") and r.certified["window"] not in held:      # not the period asked for in any reading, and the last day moves next to nothing
+            hits = [min(zip(held, got), key=lambda x: math.inf if x[1] is None else abs(x[1] - answer))[0]]
     if len(hits) != 1:
         return False
     r.used["window"] = hits[0]

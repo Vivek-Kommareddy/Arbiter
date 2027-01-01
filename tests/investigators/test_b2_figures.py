@@ -332,6 +332,15 @@ def test_dates_with_two_readings_are_settled_by_the_one_that_gives_the_answer(st
         assert figures.settle(figures.Bench(ctx, r, 1.0), told, 0.0001) is (held is not None) and r.used["window"] == held
 
 
+def test_another_period_with_two_readings_is_taken_by_the_one_nearest_the_answer(store, cfg):
+    """Neither reading is the period asked for. Which of the two it was changes nothing about that, and the figure has to be rebuilt by one of them."""
+    sql = f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE o.sold_on BETWEEN '2025-05-01' AND '2025-06-30' AND o.status = 'paid' AND o.region = 'north'"
+    told = total(rows(), spec(window=Interval(date(2025, 5, 1), date(2025, 7, 1))))
+    ctx = scene(store, cfg, sql, told)
+    bench = figures.Bench(ctx, r := figures.read(ctx), 1.0)
+    assert len(figures.windows(r.value)) == 2 and figures.settle(bench, told, 0.5) and r.used["window"] == Interval(date(2025, 5, 1), date(2025, 7, 1)) and "window" in r.changed()
+
+
 def test_two_readings_that_give_the_same_figure_are_the_certified_period(store, cfg):
     data = [r for r in rows() if r["sold_on"] != date(2025, 7, 31)]
     ctx = scene(store, cfg, STATEMENTS["as certified"][0].replace("o.sold_on >= DATE '2025-07-01' AND o.sold_on < DATE '2025-08-01'", "o.sold_on BETWEEN '2025-07-01' AND '2025-07-31'"), 5.0, versions={T: [(AT.replace(month=1), "data_load", data)]})
