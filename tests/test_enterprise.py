@@ -80,7 +80,7 @@ def world():
     """How many of these cases wait for a person turns on the luck of the simulated reruns, and lies close to the service target.
     Whether it is missed is an incident of its own, and not what these tests are about."""
     w = World(reruns=True, outbound=True, investigate=True)
-    w.cfg.data["slo"]["held_for_person_share_max"] = 1.0
+    w.base.data["slo"]["held_for_person_share_max"] = 1.0
     return w
 
 
