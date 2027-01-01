@@ -25,7 +25,7 @@ from pathlib import Path
 
 RECORD = Path(__file__).with_name("record.json.gz")
 START = datetime(2026, 12, 10, 9, 0, tzinfo=timezone.utc)
-UNTIMED = ("duration_ms", "error_ref", "statements", "latency")       # what depends on the machine, or on how long ago something was last read
+UNTIMED = ("duration_ms", "usual_ms", "error_ref", "statements", "latency")       # what depends on the machine, or on how long ago something was last read
 MACHINE = ("latency.", "cost.statements", "queue.age")                # measures of the same
 GIVEN = ("turns", "turns_redacted", "scores", "signals")              # what came in, and is the same for every change: a checksum for each row
 PEOPLE = {"admin": "admin.one@example.invalid", "reviewer": "rev.one@example.invalid", "approver": "app.one@example.invalid"}
