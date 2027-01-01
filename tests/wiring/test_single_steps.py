@@ -436,3 +436,55 @@ def test_a_worker_that_lost_its_case_gives_the_send_back(api, monkeypatch):
         approvals.handoff(store, main.BASE, types.SimpleNamespace(send=lost), fix["fix_id"])
     after = store.get("fixes", fix["fix_id"])
     assert (after["state"], after["handoff_ref"]) == ("approved", None) and not store.count("activity_log", {"action": ("in", ["fix.sent", "fix.handoff_failed"]), "subject": fix["fix_id"]})
+
+
+@pytest.mark.parametrize("sql,at,error,raised,applied", [
+    ("SELECT 1", "execute", ConnectionResetError("gone"), "StoreUnavailable", False), ("  describe x", "execute", TimeoutError("late"), "StoreUnavailable", False), ("SHOW TABLES", "execute", TimeoutError("late"), "StoreUnavailable", False),
+    ("UPDATE a SET b = 1", "execute", ConnectionResetError("gone"), "StoreUnavailable", True), ("INSERT INTO a VALUES (1)", "connect", ConnectionResetError("gone"), "StoreUnavailable", False),
+    ("UPDATE a SET b = 1", "execute", RuntimeError("[DELTA_CONCURRENT_APPEND] lost"), "WriteConflict", None), ("UPDATE a SET b = 1", "execute", RuntimeError("[TABLE_OR_VIEW_NOT_FOUND]"), "RuntimeError", None)])
+def test_a_statement_that_fails_says_whether_the_warehouse_may_have_it(cfg, monkeypatch, sql, at, error, raised, applied):
+    from contextlib import nullcontext
+    from core.store import DatabricksStore
+    monkeypatch.setenv("ARBITER_CATALOG", "arbiter_test")
+    store = DatabricksStore(cfg)
+
+    def fails(*a):
+        raise error
+    monkeypatch.setattr(store, "_connect", fails if at == "connect" else lambda: types.SimpleNamespace(cursor=lambda: nullcontext(types.SimpleNamespace(execute=fails))))
+    store._conn = "open"
+    with pytest.raises(Exception) as e:
+        store._run(sql, [])
+    assert type(e.value).__name__ == raised and getattr(e.value, "maybe_applied", None) in ((applied,) if applied is not None else (None, False))
+    assert store._conn == (None if raised == "StoreUnavailable" else "open")
+
+
+def test_a_question_that_was_withheld_or_names_somebody_opens_no_cluster(store):
+    from board import cases
+    said = lambda question, key="net revenue": cases._question(store, {"turn_id": store.insert("turns", {"turn_id": question, "question": question, "pattern_key": key, "person_hash": "p"}) and question, "pattern_key": key})  # noqa: E731
+    assert said("What was net revenue last month?") == "What was net revenue last month?"
+    assert said(privacy.WITHHELD) == "" and said("Visits for [NAME] last month") == "" and said("Visits for her last month", "visit zq0123456789abcdef") == ""
+
+
+def test_an_approved_reply_that_was_overtaken_is_taken_back_and_its_case_moves_on(store, cfg, monkeypatch):
+    nudged = []
+    monkeypatch.setattr(approvals, "nudge", lambda store, case: nudged.append(case))
+    store.insert("cases", {"case_id": "c1", "state": "act", "reopened_at": "2026-12-02T00:00:00.000Z"})
+    for n, at in ((1, "2026-12-01T00:00:00.000Z"), (2, "2026-12-03T00:00:00.000Z")):
+        store.insert("fixes", {"fix_id": f"f{n}", "case_id": "c1", "type": "reply", "state": "approved", "created_at": at, "decision_token": None})
+    assert approvals._overtaken(store, store.get("fixes", "f1")) and not approvals._overtaken(store, store.get("fixes", "f2"))
+    assert nudged == ["c1"] and [f["state"] for f in store.select("fixes", order="fix_id asc")] == ["rejected", "approved"]
+
+
+@pytest.mark.parametrize("sql,said", [("SELECT SUM(v) AS v FROM (SELECT AVG(net) AS v FROM main.f.r) t", "avg"), ("SELECT SUM(v) AS v FROM (SELECT region, AVG(net) AS v FROM main.f.r WHERE region = 'x' GROUP BY region) t", "avg"),
+                                      ("SELECT SUM(v) AS v FROM (SELECT plan, AVG(net) AS v FROM main.f.r GROUP BY plan) t", "sum_of_avg"), ("SELECT SUM(v) AS v FROM (SELECT AVG(net) AS v FROM main.f.r WHERE plan = 'a' HAVING COUNT(*) > 1) t", "avg")])
+def test_a_total_of_one_figure_is_that_figure(sql, said):
+    (v,) = [v for group in sqlshape.read(sql, util.iso(), "UTC", 1).values for v in group]
+    assert v.aggregate == said
+
+
+def test_what_an_investigation_cost_leaves_out_the_looks_at_a_waiting_case(store, cfg):
+    from core import health
+    for n, statements in enumerate((None, 0, 50, 51, 200)):
+        store.insert("work_runs", {"run_id": f"r{n}", "work_id": f"w{n}", "subject": f"c{n}", "result": "done", "attempt": 1, "duration_ms": 10 * n, "statements": statements, "finished_at": util.ago(hours=1)})
+    seen = health.snapshot(store, cfg)
+    assert seen["cost"]["statements_p50"] in (51, 125.5, 200) and seen["cost"]["statements_p95"] == 200 and seen["latency"]["work_p95_ms"] == 40
