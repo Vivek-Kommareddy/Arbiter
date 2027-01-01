@@ -83,7 +83,7 @@ def test_what_is_added_up_when_it_cannot_be_told():
 
 # ---- one total ---------------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("total, said", {
-    "SUM(CASE WHEN status = 'open' THEN 0 ELSE amount END)": {"filters": {but("status", "open")}}, "SUM(CASE WHEN status = 'open' THEN amount ELSE NULL END)": {"filters": {one_of("status", "open")}},
+    "SUM(CASE WHEN status <> 'open' THEN amount ELSE 0 END)": {"filters": {but("status", "open")}}, "SUM(CASE WHEN status = 'open' THEN amount ELSE NULL END)": {"filters": {one_of("status", "open")}},
     "SUM(COALESCE(amount, tax, 0))": {"measure": ("fn", "coalesce", AMOUNT, col("tax"), ("lit", 0))}, "AVG(CASE WHEN status = 'open' THEN 1 ELSE 0 END)": {"aggregate": "rate", "measure": ("fn", "is", col("status"), ("lit", "open"))},
     "COUNT_IF(status IN ('open', 'late')) / COUNT(*)": {"aggregate": "rate", "measure": ("fn", "is", col("status"), ("lit", "late"), ("lit", "open"))}, "COUNT_IF(status = 'closed') / COUNT(*)": {"aggregate": "rate", "measure": ("fn", "is", col("status"), ("lit", "closed"))}}.items())
 def test_a_condition_inside_a_total(total, said):
