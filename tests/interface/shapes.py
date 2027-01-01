@@ -25,7 +25,7 @@ ROLES = ("admin", "approver", "reviewer", "governance", "none")
 MAPS = ("/board.cases", ".kinds", ".posterior", ".by_case", ".priors[].counts", ".verdict_totals", "/recalls.counts", ".reconciler.broken", ".reconciler.repaired", ".pulse.checks", ".per_verdict", ".endpoints", ".windows", ".agents", *(f".labels.{k}" for k in (
     "action", "case_state", "cause", "claim", "feedback", "fix_state", "fix_type", "gap_part", "proof", "proposal", "recall_reason", "recall_state", "run_kind", "sent_back", "sql_outcome", "sql_part", "still_wrong", "verdict", "watch")))
 # Parts that carry something of another form for every kind of row: only that there is an object is checked.
-ANY = (".detail", ".mapping", ".findings[].value", ".payload", ".patch", ".undo", ".outcomes", ".loadtest", ".verdicts[].support", ".benchmark", ".value.*", ".restricted", ".labels.*")
+ANY = (".detail", ".mapping", ".findings[].value", ".payload", ".patch", ".undo", ".outcomes", ".verdicts[].support", ".benchmark", ".value.*", ".restricted", ".labels.*")
 # Places that were null in every answer seen here, with what stands there when something does: each read in the code that fills it. A
 # place that is not in this list is not checked at all. A guess from the name of a field is no knowledge: two such guesses made the page
 # call a correct alert and a correct suspension unreadable.
