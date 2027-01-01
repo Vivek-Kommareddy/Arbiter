@@ -572,20 +572,36 @@ def test_the_live_rules_are_unchanged_and_every_verdict_carries_the_new_fields(s
 
 
 def test_rule_set_two_fires_on_its_derived_names():
-    assert V2["version"] == "2027.01-2" and V2["order"] == ["ai_wrong_failed_turn", "org_other_definition", "ai_wrong", "ai_wrong_presentation", "data_wrong", "org_disagrees", "belief_wrong"]
+    assert V2["version"] == "2027.01-3" and V2["order"] == ["ai_wrong_failed_turn", "org_other_definition", "ai_wrong", "ai_wrong_presentation", "ai_wrong_unchecked", "data_wrong", "org_disagrees", "belief_wrong"]
     d = lambda *c: _decide(*c, rules=V2)  # noqa: E731
     right, wrong, cause = ("answer_correct", {}), ("answer_incorrect", {}), ("context_cause", {"sub_cause": "wrong_source", "basis": "experiment"})
     assert d(right, ("source_unhealthy", {"material": "yes"}))["verdict"] == "data_wrong"
-    assert d(right, ("source_unhealthy", {"material": "no"}))["verdict"] == d(right, ("source_unhealthy", {}))["verdict"] == "unresolved"
+    assert d(right, ("source_unhealthy", {"material": "no"}))["verdict"] == "unresolved"
+    v = d(right, ("source_unhealthy", {}))
+    assert v["verdict"] == "data_wrong" and v["review_reasons"] == ["source_unhealthy.untested"], "a table nobody tied to the figure is named, and a person decides"
     assert d(right, ("source_unhealthy", {"material": "yes", "asset": "a"}), ("source_unhealthy", {"material": "no", "asset": "b"}))["verdict"] == "data_wrong", "every table counts, not the last"
     assert d(wrong, cause)["verdict"] == "ai_wrong" and not d(wrong, cause)["needs_review"]
-    assert d(wrong, cause, ("visibility_scoped", {"affects_measure": "unknown"}))["verdict"] == "unresolved"
+    assert d(wrong, cause, ("visibility_scoped", {"affects_measure": "yes"}))["verdict"] == "unresolved"
+    v = d(wrong, cause, ("visibility_scoped", {"affects_measure": "unknown"}))
+    assert v["verdict"] == "ai_wrong" and v["review_reasons"] == ["visibility_scoped.open"], "a policy that may have hidden rows is for a person to weigh, and hides no cause"
+    whole = ("gap_part", {"part": "unexplained", "share": 0.0, "value": 0.0})
+    assert not _decide(("answer_incorrect", {"answer_value": 80.0}), cause, ("visibility_scoped", {"affects_measure": "unknown"}), whole, rules=V2)["needs_review"], "a query of ours gave the same answer: no rows were hidden"
     assert d(wrong, cause, ("visibility_scoped", {"affects_measure": "no"}))["verdict"] == "ai_wrong"
     v = d(right, ("unit_or_scale_mismatch", {"stated": "wrong"}))
     assert (v["verdict"], v["sub_cause"]) == ("ai_wrong", "presentation_error")
     assert d(right, ("unit_or_scale_mismatch", {"stated": "missing"}))["verdict"] == "unresolved"
     other, default = ("definition_match", {"definition": "b", "matches": True, "is_default": False}), ("definition_match", {"definition": "a", "matches": True, "is_default": True})
     assert d(wrong, cause, other)["rule"] == "org_other_definition" and d(wrong, cause, other, default)["rule"] == "ai_wrong"
+
+
+def test_rule_set_two_names_a_cause_two_certified_queries_show_without_a_check():
+    d = lambda *c: _decide(*c, rules=V2)  # noqa: E731
+    silent, shown = ("answer_unverifiable", {"reason": "no_route"}), ("context_cause", {"sub_cause": "missing_knowledge", "experiment": "metric_match", "basis": "experiment"})
+    assert (v := d(silent, shown))["verdict"] == "ai_wrong" and v["sub_cause"] == "missing_knowledge" and not v["needs_review"]
+    assert d(("answer_correct", {}), shown)["verdict"] == d(silent, shown, ("visibility_scoped", {"affects_measure": "yes"}))["verdict"] == "unresolved"
+    for weaker in ({"experiment": "metric_match", "basis": "coincidence"}, {"experiment": "deep_dive", "basis": "experiment"}):
+        assert d(silent, ("context_cause", {"sub_cause": "missing_knowledge", **weaker}))["verdict"] == "unresolved"
+    assert _decide(silent, shown)["verdict"] == "unresolved", "the live rules ask for a checked figure"
 
 
 def test_rule_set_two_sends_a_weak_cause_to_a_person():

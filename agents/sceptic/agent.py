@@ -43,7 +43,7 @@ class Sceptic(Agent):
             return [Finding(self.name, "skipped", {"reason": "not_applicable"})]
         ev, r = [{"table": "turns", "id": ctx.turn["turn_id"]}], figures.read(ctx)
         bench, spent, outcome, test = figures.Bench(ctx, r, BUDGET), 0.0, "could_not_test", None
-        if (shown := self._metric_match(ctx, lead, ev)):
+        if (shown := self._metric_match(ctx, lead, r, ev)):
             return [shown, *figures.gaps(ctx)]
         for name in self._tests(ctx, lead, r):
             got = getattr(self, "_" + name)(ctx, lead, r, bench)
@@ -103,18 +103,16 @@ class Sceptic(Agent):
         return False if CLAUSE[sub] in same else None
 
     @staticmethod
-    def _metric_match(ctx, lead, ev) -> Finding | None:
-        """Is the answer another metric's figure, by that metric's own certified query?"""
-        if lead[0] != "missing_knowledge" or any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in ctx.all("experiment")):
+    def _metric_match(ctx, lead, r, ev) -> Finding | None:
+        """Is the answer another metric's figure, by that metric's own certified query? Where the metric that was asked for has
+        a certified query as well, nothing was missing: `definition` says so."""
+        if lead[0] != "missing_knowledge" or r.certified.get("measure") and r.route.provenance != "ontology" or any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in ctx.all("experiment")):
             return None
-        said, near = (ctx.first("answer_incorrect") or {}).get("answer_value"), figures.taken(ctx)
-        if near is None or said is None:
+        said = (ctx.first("answer_incorrect") or {}).get("answer_value")
+        if (got := figures.taken(ctx, said, BUDGET)) is None:
             return None
-        bench = figures.Bench(ctx, near, BUDGET)
-        v = bench.value(bench.mix())
-        if v is None or not figures.same(v, said, figures.EXACT):
-            return None
-        out = trial("metric_match", "supports", lead[0], near.route.source, ev, value=v, compared_with=said)
+        bench, v = got
+        out = trial("metric_match", "supports", lead[0], bench.r.route.source, ev, value=v, compared_with=said)
         out.cost = bench.cost
         return out
 

@@ -9,7 +9,7 @@
 # - nothing is called wrong where a policy is known to hide rows from the person who asked.
 # A person is asked as often as the live rules ask, and always for a cause found by elimination or by a matching figure.
 #
-# Derived names: `.material` means material is yes, `.suspect` that it is not no. `.limits` means affects_measure is yes, `.affects`
+# Derived names: `.material` means material is yes, `.suspect` that it is not no, `.untested` that no table is known to have moved the figure and one may have. `.limits` means affects_measure is yes, `.affects`
 # that it is not no, `.open` that it may be why the answer differs: no query of ours gave the same figure. `definition_match.other` means a non-default definition matches the answer and the default does not.
 # `context_cause.elimination` and `.coincidence` say how the leading cause was established. The Diagnoser says so itself;
 # where it does not, its experiment tells. A cause that the statement shows by itself, or that one change puts right, is neither.
@@ -48,7 +48,7 @@ rules:
     needs: [answer_correct, source_healthy, stated_expectation]
     not: [source_unhealthy, visibility_scoped.affects]
 # Any of these on the board sends the verdict to a person. A plus sign means both.
-review_if: [context_cause.elimination, context_cause.coincidence, check_conflict.open, visibility_scoped.open, intermittent, answer_unverifiable+rating_split.team_lines]
+review_if: [context_cause.elimination, context_cause.coincidence, source_unhealthy.untested, check_conflict.open, visibility_scoped.open, intermittent, answer_unverifiable+rating_split.team_lines]
 confidence:
   corroboration_bonus: 0.04     # each further finding that agrees
   contradiction_penalty: 0.15   # each finding that disagrees

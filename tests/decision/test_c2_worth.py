@@ -28,7 +28,7 @@ UNCHECKED = f("answer_unverifiable", reason="no_number")
 @pytest.mark.parametrize("agent,board,held,failed,worthwhile", [
     ("sceptic", [WRONG, PROVEN], [], False, True), ("sceptic", [WRONG, PROVEN], ["compound_cause"], False, False), ("sceptic", [UNCHECKED], [], False, False),
     ("sceptic", [RIGHT, f("source_healthy"), f("stated_expectation", direction="higher")], [], False, False),      # telling somebody they are mistaken: a person looks anyway
-    ("analyst", [WRONG], [], False, True), ("analyst", [WRONG, PROVEN], [], False, False), ("analyst", [UNCHECKED], [], False, False), ("analyst", [FAILED], [], True, False),
+    ("analyst", [WRONG], [], False, True), ("analyst", [WRONG, PROVEN], [], False, False), ("analyst", [UNCHECKED], [], False, True), ("analyst", [FAILED], [], True, False),      # with no check at all, its own queries may still show whose figure the answer is
     ("repairer", [WRONG, PROVEN], [], False, True), ("repairer", [WRONG, PROVEN], ["agent_crashed"], False, False),
     ("repairer", [WRONG, f("context_cause", 0.85, sub_cause="wrong_time_window", experiment="window_match")], [], False, True),
     ("diagnoser", [WRONG, SURE], ["agent_crashed"], False, True),      # a second cause changes no verdict, and is one more thing to fix

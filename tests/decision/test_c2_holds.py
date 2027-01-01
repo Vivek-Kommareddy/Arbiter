@@ -47,6 +47,10 @@ SPLIT = ("rating_split", {"follows_team_lines": True, "ratings": 8}, 0.85)
 OTHER = [("definition_match", {"definition": "b", "matches": True, "is_default": False}, 0.9), ("definition_match", {"definition": "a", "matches": False, "is_default": True}, 0.9)]
 MATCH = ("experiment", {"name": "metric_match", "outcome": "supports"}, 0.9)
 TWICE = ("answer_incorrect", {**WRONG[1], "routes_agree": 2}, 0.92)      # a second route gives the checked figure too
+TRIED = ("experiment", {"name": "clause_repair", "outcome": "refutes", "subject": "window", "points_to": "wrong_time_window"}, 0.9)      # both readings of the period give one figure
+THIRD = ("check_conflict", {"between": "second_route", "gap": 0.1}, 0.88)
+FIXED = ("minimal_repair", {"clause": "window", "matches": True, "alternatives": 1}, 0.9)
+HIDES = ("visibility_scoped", {"asset": T, "affects_measure": "unknown"}, 0.9)
 DUAL = ("dual_definition", {"definitions": 2}, 0.9)
 
 
@@ -101,6 +105,18 @@ BOARDS = {
     "two routes, and a described part that could not be told": ([TWICE, *UNDEFINED[1:], unread("filter", expected="region"), NO_PAGE], {"cause_by_elimination"}),
     "two routes, and a HAVING": ([TWICE, *UNDEFINED[1:], unread("rows"), NO_PAGE], {"cause_by_elimination"}),
     "no page, and nothing read": ([WRONG, NO_PAGE], {"cause_by_elimination"}),
+    "no page, another metric's figure, and a period that alone could not be told": (UNDEFINED + [unread("window", expected_start="2025-07-01", expected_end="2025-08-01"), NO_PAGE, MATCH], set()),
+    "the same, and a period that is another one": (UNDEFINED + [part("window"), NO_PAGE, MATCH], {"cause_by_elimination", "compound_cause"}),
+    "a day in doubt on another table": (SOURCE + [unread("window", expected_start="2025-07-01", expected_end="2025-08-01"), TRIED], set()),
+    "a day in doubt on another table, and the day moves the figure": (SOURCE + [unread("window", expected_start="2025-07-01", expected_end="2025-08-01"), (TRIED[0], {**TRIED[1], "outcome": "supports"}, 0.9)], {"compound_cause"}),
+    "a third figure from the check, and the cause shown by the certified route": (WINDOW + [THIRD, FIXED], set()),
+    "a third figure from the check, and the certified route shows another cause": (WINDOW + [THIRD, (FIXED[0], {**FIXED[1], "clause": "filter"}, 0.9)], {"check_conflict"}),
+    "a third figure from the check, and two changes that would each do": (WINDOW + [THIRD] + [(FIXED[0], {**FIXED[1], "clause": c, "alternatives": 2}, 0.9) for c in ("window", "filter")], {"check_conflict"}),
+    "the check out by a thousand, and the certified route is not": ([off(80.0, 100_000.0), *WINDOW[1:], THIRD, (FIXED[0], {**FIXED[1], "target": 100.0}, 0.9)], set()),
+    "both out by a thousand": ([off(80.0, 100_000.0), *WINDOW[1:], (FIXED[0], {**FIXED[1], "target": 100_000.0}, 0.9)], {"ambiguous_number"}),
+    "a policy that may hide rows, and our own query gives the same answer": (WINDOW + [HIDES, ("gap_part", {"part": "unexplained", "share": 0.0, "value": 0.01}, 0.9)], set()),
+    "a policy that may hide rows, and our own query is a little off": (WINDOW + [HIDES, ("gap_part", {"part": "unexplained", "share": 0.01, "value": 0.2}, 0.9)], {"visibility_scoped"}),
+    "a policy that does hide rows, whatever else fits": (WINDOW + [(HIDES[0], {**HIDES[1], "affects_measure": "yes"}, 0.9), ("gap_part", {"part": "unexplained", "share": 0.0, "value": 0.0}, 0.9)], {"visibility_scoped"}),
     "what is left over": ([WRONG, cause("wrong_metric_definition", "ontology_lookup", 0.75)], {"cause_by_elimination"}),
     "a question with two readings, not compared": ([WRONG, cause("should_have_asked", "ambiguity")], {"cause_by_elimination"}),
     "a question with two readings, and the figure of the other one": ([WRONG, cause("should_have_asked", "ambiguity"), MATCH], set()),

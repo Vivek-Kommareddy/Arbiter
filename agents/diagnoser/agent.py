@@ -132,9 +132,10 @@ class _Work:
         if (r := figures.meant(ctx)):
             self.r, self.bench = r, figures.Bench(ctx, r, BUDGET)
             if (v := self.bench.value(self.bench.mix())) is not None:        # by its own certified route, whatever the checker said
-                self.trail.append(trial("metric_match", "supports" if figures.same(v, self.answer, figures.EXACT) else "refutes", "should_have_asked", self.target, self.ev, value=v, compared_with=self.answer))
+                self.trail.append(trial("metric_match", "supports" if figures.exact(v, self.answer) else "refutes", "should_have_asked", self.target, self.ev, value=v, compared_with=self.answer))
         elif context.variants:          # the statement works out neither of them: something else is going on, and nobody has said what
-            self.causes[-1].basis, self.whole = "elimination", self._took()
+            self.whole = self._took()
+            self.causes[-1].basis = "experiment" if self.whole else "elimination"
         return True
 
     def _took(self) -> bool:
@@ -147,7 +148,7 @@ class _Work:
         for v in near:
             self._ask(v.question)
         told = [(v, self._told[v.question].value) for v in near]
-        hits = [v for v, x in told if figures.same(x, self.answer, figures.EXACT)]
+        hits = [v for v, x in told if figures.exact(x, self.answer)]
         for v, x in told:
             if x is not None:
                 self.trail.append(trial("metric_match", "supports" if [v] == hits else "refutes", "should_have_asked", privacy.key(v.question), self.ev, value=x, compared_with=self.answer))
@@ -231,7 +232,7 @@ class _Work:
         mine, moved = (self.bench.value({**used, "window": w}) for w in (used["window"], want))
         if mine is None or moved is None:
             return
-        hit = figures.same(mine, self.answer, self.tol) and figures.same(moved, self.verified, figures.EXACT) and not figures.same(mine, moved, self.tol)
+        hit = figures.same(mine, self.answer, self.tol) and figures.exact(moved, self.verified) and not figures.same(mine, moved, self.tol)
         self.trail.append(trial("clause_repair", "supports" if hit else "inconclusive", "wrong_time_window", "window", self.ev, value=moved, compared_with=self.verified))
         if hit:
             self.causes.append(Cause("wrong_time_window", self.target))
@@ -362,7 +363,7 @@ class _Work:
         if v is None and sub == "wrong_metric_definition":      # the checker has none of it. The certified source has, and it is that metric by its own route
             v = self.bench.value(self.bench.mix(["measure", "aggregate"]))
         if v is not None:
-            self.trail.append(trial("metric_match", "supports" if figures.same(v, self.answer, figures.EXACT) else "refutes", sub, self.target, self.ev, value=v, compared_with=self.answer))
+            self.trail.append(trial("metric_match", "supports" if figures.exact(v, self.answer) else "refutes", sub, self.target, self.ev, value=v, compared_with=self.answer))
 
     def _scale(self, rebuilt: float | None, elsewhere: bool) -> None:
         """The right figure said in thousands, or as a fraction: exactly a power of ten off."""

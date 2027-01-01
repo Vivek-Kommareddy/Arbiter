@@ -102,17 +102,15 @@ class Analyst(Agent):
         said, context = ctx.answer_value(), ctx.context()
         if ctx.first("answer_incorrect") or ctx.first("answer_correct") or said is None or not (context.ambiguous and not ctx.signals.get("clarifying_question") or context.has_definition_page is False):
             return []
-        route, near = ctx.platform.certified_route(ctx.asked().question, ctx.turn.get("time")), figures.taken(ctx)
-        if near is None or route is not None and route.measure:          # what was asked for has a certified measure of its own: the Diagnoser's case
+        route = ctx.platform.certified_route(ctx.asked().question, ctx.turn.get("time"))
+        if route is not None and route.measure or (got := figures.taken(ctx, said, BUDGET)) is None:          # what was asked for has a certified measure of its own: the Diagnoser's case
             return []
-        bench = figures.Bench(ctx, near, BUDGET)
-        if not figures.same(bench.value(bench.mix()), said, figures.EXACT):
-            return []
+        bench = got[0]
         sub = "should_have_asked" if context.ambiguous else "missing_knowledge"
         if sub == "should_have_asked" and not figures.readings_differ(ctx, bench):
             return []
         return [Finding(Analyst.name, "deep_dive", {"hypothesis": "ai_wrong:" + sub, "probe": "recompute", "outcome": "supports", "rank": 1, "model": "none"}, ev, 0.85, bench.cost),
-                Finding(Analyst.name, "context_cause", {"sub_cause": sub, "asset": near.route.source, "experiment": "metric_match", "basis": "experiment", "derived_from": "none"}, ev, 0.85)]
+                Finding(Analyst.name, "context_cause", {"sub_cause": sub, "asset": bench.r.route.source, "experiment": "metric_match", "basis": "experiment", "derived_from": "none"}, ev, 0.85)]
 
     @staticmethod
     def _nameable(ctx: Ctx, hyp: str) -> bool:

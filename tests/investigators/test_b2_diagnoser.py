@@ -204,6 +204,55 @@ def test_with_no_certified_route_missing_knowledge_is_what_is_left_and_says_so(s
     assert causes(found) == {("missing_knowledge", "elimination")}
 
 
+SILENT = QuestionContext("net_sales", has_definition_page=True, window="2025-07", variants=[])       # the ontology has a page, and neither a table nor a column
+
+
+def test_with_no_route_the_period_is_shown_by_the_statements_own_query(store, cfg):
+    """Nobody can say what the certified figure is made of. The statement as it is gives the answer, and moved to the month that was
+    asked for it gives the checked figure: the month is what was wrong. A checked figure it does not reach shows nothing."""
+    sql, told = STATEMENTS["the month before"][0], total(rows(), spec(window=JUNE))
+    asked = Asked(QUESTION, window_start="2025-07-01", window_end="2025-08-01")
+    for answer, verified, want in ((told, RIGHT, {("wrong_time_window", "experiment")}), (told, 1.1 * RIGHT, set()), (1.1 * told, RIGHT, set())):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, sql, answer, [wrong(answer, verified)], route=None, context=SILENT, follow=asked))
+        assert causes(found) == want
+    _again(store)               # the right month: there is nothing to move
+    assert not [v for v in values(ran(Diagnoser(), scene(store, cfg, None, 5.0, [wrong(5.0)], route=None, context=SILENT, follow=asked)), "experiment") if v["name"] == "clause_repair"]
+
+
+TWO = QuestionContext("sales", ambiguous=True, has_definition_page=True, variants=[Variant("neighbor_metric", "What was gross sales last month for north?"), Variant("neighbor_metric", QUESTION)])
+
+
+def test_a_question_with_two_meanings_and_no_route_is_shown_by_the_checker_and_only_by_one_figure(store, cfg):
+    """Neither metric has a readable route. The checker gives a figure for each: an answer that is one of them to the digit took that metric."""
+    gross, net = (v.question for v in TWO.variants)
+    for told, basis, outcomes in (({gross: 500.0, net: 400.0}, "experiment", ["supports", "refutes"]), ({gross: 500.0, net: 500.0}, "elimination", ["refutes", "refutes"]),
+                                  ({gross: 503.0, net: 400.0}, "elimination", ["refutes", "refutes"]), ({gross: None, net: None}, "elimination", [])):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, None, 500.0, [wrong(500.0, 400.0)], route=None, context=TWO, others={}, checker=told.get))
+        assert ("should_have_asked", basis) in causes(found) and [v["outcome"] for v in values(found, "experiment") if v["name"] == "metric_match"] == outcomes, told
+
+
+def test_a_question_with_two_meanings_is_settled_by_the_metrics_own_query_whatever_the_checker_says(store, cfg):
+    told = total(rows(), spec(measure="gross"))
+    for verified in (RIGHT, 3 * RIGHT):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, STATEMENTS["gross"][0], told, [wrong(told, verified)], context=TWO))
+        assert causes(found) == {("should_have_asked", "experiment")} and "supports" in [v["outcome"] for v in values(found, "experiment") if v["name"] == "metric_match"]
+
+
+def test_a_day_in_doubt_that_moves_nothing_is_tried_and_said(store, cfg):
+    """BETWEEN two days may leave out most of the last one. Where that day holds one row in many, another table is the only thing left to blame."""
+    between = "o.sold_on BETWEEN '2025-07-01' AND '2025-07-31'"
+    sql = STATEMENTS["as certified"][0].replace(T, OLD).replace("o.sold_on >= DATE '2025-07-01' AND o.sold_on < DATE '2025-08-01'", between)
+    quiet = [r for r in rows() if r["sold_on"] != JULY.end - timedelta(days=1)]
+    for data, tried in ((quiet, True), (rows(), False)):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, sql, 5.0, [wrong(5.0, total(data, spec()))], turn={"cited_assets": [OLD]}, versions={T: [(AT - timedelta(hours=8), "data_load", data)]}))
+        assert ({"wrong_time_window": "refutes"}.items() <= {v.get("points_to"): v["outcome"] for v in values(found, "experiment") if v["name"] == "clause_repair"}.items()) is tried
+        assert ("unclear_sql" in seen(found)) is not tried and ("wrong_source", "experiment") in causes(found)
+
+
 CHECK = {"What was net sales in June for north?": 7.0, "What was gross sales last month for north?": 9.0}
 
 

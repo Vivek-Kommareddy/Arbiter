@@ -28,7 +28,7 @@ GUESSES = {"window_match": "coincidence", "metric_match": "coincidence", "deep_d
 ROW_COUNT = ("all_rows", "row_count")
 # Every name a rule may ask for: the claims, and what `board` derives from them.
 DERIVED = ("sql_diff.found", "context_cause.status", "context_cause.elimination", "context_cause.coincidence", "rating_split.team_lines", "source_unhealthy.material",
-           "source_unhealthy.suspect", "context_cause.unchecked", "check_conflict.open", "visibility_scoped.affects", "visibility_scoped.limits", "visibility_scoped.open", "unit_or_scale_mismatch.wrong", "definition_match.other")
+           "source_unhealthy.suspect", "source_unhealthy.untested", "context_cause.unchecked", "check_conflict.open", "visibility_scoped.affects", "visibility_scoped.limits", "visibility_scoped.open", "unit_or_scale_mismatch.wrong", "definition_match.other")
 EVIDENCE = frozenset(CLAIMS) | set(DERIVED)
 SHAPE = {"version", "order", "rules", "review_if", "confidence", "always_review"}
 RULE_SHAPE = {"verdict", "sub_cause", "needs", "needs_any", "not"}
@@ -128,6 +128,8 @@ def board(findings: list[dict]) -> Board:
             b["context_cause." + basis] = cause
     b.some("source_unhealthy.material", "source_unhealthy", lambda v: v.get("material") == "yes")
     b.some("source_unhealthy.suspect", "source_unhealthy", lambda v: v.get("material") != "no")
+    if "source_unhealthy.suspect" in b and "source_unhealthy.material" not in b:
+        b["source_unhealthy.untested"] = b["source_unhealthy.suspect"]
     b.some("context_cause.unchecked", "context_cause", lambda v: v.get("experiment") == "metric_match" and v.get("basis") == "experiment")
     b.some("check_conflict.open", "check_conflict", lambda v: v.get("between") != "second_route" or own_route(b, (b.get("context_cause") or {}).get("sub_cause")) is None)
     b.some("visibility_scoped.limits", "visibility_scoped", lambda v: v.get("affects_measure") == "yes")

@@ -133,11 +133,17 @@ def meant(ctx) -> Reading | None:
     return min(fits, key=lambda r: len(r.differ()), default=None)
 
 
-def taken(ctx) -> Reading | None:
-    """The statement as another metric's own query: the same as that metric's certified route in every part, and read whole.
-    Then its figure is that metric's, and not the one of what was asked. None: it is nobody's in full, or that is not known."""
-    r = meant(ctx)
-    return r if r and r.quality == "exact" and not r.differ() and not r.open() and all(p.part != "measure" or p.outcome == "same" for p in r.parts) else None
+def taken(ctx, said: float | None, budget: float) -> tuple[Bench, float] | None:
+    """The answer as another metric's figure: the statement is the same as that metric's certified route in every part and was read
+    whole, and the route gives `said` to the digit. (what it was worked out with, the figure). None: it is nobody's in full, or that is not known."""
+    r = meant(ctx) if said is not None else None
+    if r is None:
+        return None
+    bench = Bench(ctx, r, budget)
+    settle(bench, said, ctx.cfg.threshold("judge_tolerance", 0.02))
+    whole = r.quality == "exact" and not r.differ() and not r.open() and all(p.part != "measure" or p.outcome == "same" for p in r.parts)
+    v = bench.value(bench.mix()) if whole else None
+    return (bench, v) if exact(v, said) else None
 
 
 class Board:
@@ -408,6 +414,13 @@ def settle_share(bench: Bench, checked: float | None = None) -> bool | None:
 def same(a, b, tol: float) -> bool:
     """The same number by the judge's tolerance. A figure that is not known is the same as nothing."""
     return bool(util.same_number(a, b, tol))
+
+
+def exact(figure, said) -> bool:
+    """The same number to the digits `said` is written with: 26.8467 is given as 26.8. Three digits at the least, or it may be chance."""
+    if same(figure, said, EXACT):
+        return True
+    return same(figure, said, 2 * EXACT) and len(digits := f"{abs(said):.12g}".replace(".", "").strip("0")) >= 3 and float(f"{figure:.{len(digits)}g}") == said
 
 
 def scaled(figure, answer) -> bool:

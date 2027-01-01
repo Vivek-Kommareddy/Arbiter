@@ -14,6 +14,9 @@ def blames(sub, asset=T, confidence=0.88):
     return ("diagnoser", "context_cause", {"sub_cause": sub, "asset": asset, "experiment": "sql_forensics", "basis": "experiment", "derived_from": "sql_forensics"}, confidence)
 
 
+UNWRITTEN = QuestionContext("net_sales", has_definition_page=False, variants=[Variant("neighbor_metric", "What was gross sales last month for north?")])
+
+
 def verdicts(found):
     return [(v["against"], v["test"], v["outcome"]) for v in values(found, "sceptic_test")]
 
@@ -95,6 +98,20 @@ def test_a_missing_definition_that_is_there_breaks_the_explanation(store, cfg):
     assert verdicts(ran(Sceptic(), scene(store, cfg, None, RIGHT * 0.6, [wrong(RIGHT * 0.6), blames("missing_knowledge")]))) == [("missing_knowledge", "definition", "broke")]
     _again(store)
     assert verdicts(ran(Sceptic(), scene(store, cfg, STATEMENTS["gross"][0], 5.0, [wrong(5.0), blames("missing_knowledge")], route=NOBODY, context=NO_PAGE)))[0][2] == "could_not_test"
+
+
+def test_an_explanation_by_elimination_is_shown_or_stays_what_it_was(store, cfg):
+    """Nobody wrote the metric down. The Sceptic asks the certified source for gross sales by its own query: the answer to the digit, or not."""
+    gross = total(rows(), spec(measure="gross"))
+    guess = ("diagnoser", "context_cause", {"sub_cause": "missing_knowledge", "asset": T, "experiment": "ontology_lookup", "basis": "elimination", "derived_from": "none"}, 0.6)
+    for told, shown in ((gross, True), (1.1 * gross, False)):
+        _again(store)
+        ctx = scene(store, cfg, STATEMENTS["gross"][0], told, [wrong(told, 2 * RIGHT), guess], route=NOBODY, context=UNWRITTEN)
+        found = ran(Sceptic(), ctx)
+        assert [(v["name"], v["outcome"], v["value"]) for v in values(found, "experiment")] == ([("metric_match", "supports", gross)] if shown else []) and bool(verdicts(found)) is not shown
+    _again(store)               # the Diagnoser had that figure already
+    known = ("diagnoser", "experiment", {"name": "metric_match", "outcome": "supports"}, 0.9)
+    assert not values(ran(Sceptic(), scene(store, cfg, STATEMENTS["gross"][0], gross, [wrong(gross, 2 * RIGHT), known, guess], route=NOBODY, context=UNWRITTEN)), "experiment")
 
 
 def test_asked_again_only_when_reruns_are_on_and_nobody_did(store, cfg):
