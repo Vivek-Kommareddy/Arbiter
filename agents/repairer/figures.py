@@ -114,9 +114,13 @@ def read(ctx, question: str | None = None) -> Reading:
     if certified:
         out.certified = _certified(certified)
         out.parts = sqldiff.compare(shape, certified, turn.get("agent"), _repeats(ctx, shape, certified))
+        if out.certified["window"] and out.value and len({periods.spell(p) for p in shape.periods}) == 1 and sqldiff.names_period(shape, ctx.context().window or ctx.asked().window):
+            _by_name(out.parts)
         out.used = _used(out.value, certified, {p.part for p in out.parts} - {p.part for p in out.parts if p.outcome != "same"}) if out.value else {}
-        if (join := out.used.get("join")):
-            join["table"] = full_name(ctx, join["table"])
+    elif out.value:         # nobody can say what the figure should be made of. What the statement made it of can still be asked for again
+        out.used = _used(out.value, CertifiedRoute(out.value.tables[0] if len(out.value.tables) == 1 else None), set())
+    if (join := out.used.get("join")):
+        join["table"] = full_name(ctx, join["table"])
     return out
 
 
@@ -126,6 +130,14 @@ def meant(ctx) -> Reading | None:
     near = [read(ctx, v.question) for v in [v for v in ctx.context().variants if v.kind == "neighbor_metric"][:4]]
     fits = [r for r in near if r.route and None not in [d.get(c) for d in (r.used, r.certified) for c in ("measure", "aggregate")] and not {"measure", "aggregate"} & set(r.changed())]
     return min(fits, key=lambda r: len(r.differ()), default=None)
+
+
+def _by_name(parts: list) -> None:
+    """The statement asks for the period by the name it was asked for, and lets its table say which days those are. That is the
+    period of the question. Whether the table keeps the label right shows in the figure, which is worked out from the days."""
+    for p in parts:
+        if p.part == "window" and p.outcome != "same":
+            p.outcome, p.relation, p.why = "same", "none", None
 
 
 class Board:
@@ -280,9 +292,9 @@ class Bench:
 
     def spec(self, clauses: dict) -> RecomputeSpec | None:
         c, source = clauses, self.r.certified.get("source")
-        if c.get("rows", 0) is None or isinstance(c.get("measure"), Share) or any(c.get(k) is None for k in CLAUSES) or not sqldiff._table(c["source"], source):
+        if c.get("rows", 0) is None or isinstance(c.get("measure"), Share) or any(c.get(k) is None for k in CLAUSES) or self.r.route and not sqldiff._table(c["source"], source):
             return None
-        return RecomputeSpec(source, c["measure"], c["aggregate"], c["window"], dict(c["filter"]), dict(c["join"]) or None)
+        return RecomputeSpec(source or c["source"], c["measure"], c["aggregate"], c["window"], dict(c["filter"]), dict(c["join"]) or None)
 
     def mix(self, used: list | tuple = (), **other) -> dict:
         """The certified clauses, with those named in `used` as the statement has them, and any in `other` as given."""
@@ -354,19 +366,22 @@ def settle(bench: Bench, answer: float | None, tol: float) -> bool:
     return True
 
 
-def settle_share(bench: Bench) -> bool | None:
+def settle_share(bench: Bench, checked: float | None = None) -> bool | None:
     """Does the statement's rate count the value the certified rate counts? The route names the column alone. Worked out for the
-    question as it was asked, on the certified source, the two figures say. None: no rate, or one of them could not be had."""
+    question as it was asked, on the certified source, the two figures say. Where the certified one cannot be had in one query, a rate
+    that comes to the figure the checker reached by itself is the same rate; one that does not proves nothing. None: no rate, or not known."""
     r = bench.r
     mine, ours = r.used.get("measure"), r.certified.get("measure")
     if not isinstance(mine, Share) or ours is None or r.certified.get("aggregate") != "rate" or ours.lower() != mine.column.lower():
         return None
     a, b = bench.value(bench.mix(["measure", "aggregate"])), bench.value(bench.mix())
+    if a is not None and b is None and same(a, checked, 0.0005):
+        r.certified["measure"], b = mine, a
     if a is None or b is None:
         return None
     told = math.isclose(a, b, rel_tol=1e-4, abs_tol=1e-4)
     if told:
-        r.used["measure"] = ours
+        r.used["measure"] = r.certified["measure"]
     for p in r.parts:
         if p.part == "measure" and p.outcome == "cannot_tell":
             p.outcome, p.relation, p.why = ("same", "none", None) if told else ("different", "other", "recomputed")

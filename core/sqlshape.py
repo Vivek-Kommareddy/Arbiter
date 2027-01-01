@@ -945,7 +945,8 @@ def _share(of: tuple, rows: tuple = TRUE) -> tuple | None:
         return None
     c = extra[0]
     (column, any_case), values = (_bare(c[2]), c[3:4]) if c[:2] == ("cmp", "=") else (_bare(c[1]), c[2:]) if c[0] == "in" else ((NONE, False), ())
-    if column[0] != "col" or any_case or not values or any(v[0] != "lit" or v[1] is None for v in values) or periods.role(column[2]) or periods.timely(column[2], [v[1] for v in values]):
+    said = [v[1] for v in values if str(v[-1]).lower() != "closed"]       # a closed ticket, and no closed period: a column about time has shown itself by its name
+    if column[0] != "col" or any_case or not values or any(v[0] != "lit" or v[1] is None for v in values) or periods.role(column[2]) or periods.timely(column[2], said):
         return None
     return ("agg", "rate", ("fn", "is", column, *sorted(values, key=repr)), rows)
 

@@ -119,7 +119,7 @@ class _Look:
         self.near = ctx.cfg.threshold("changed_just_before_hours", 24)
         r, held = self.r, figures.windows(self.r.value)
         ours = r.certified.get("window")
-        self.window = (ours if ours in held else held[0]) if held else None if r.value else ours       # where the dates have two readings, either will do here
+        self.window = (ours if ours in held else held[0]) if held else r.used.get("window") if r.value else ours       # where the dates have two readings, either will do here
         self._events: dict[str, list] = {}
         self._rate = isinstance(r.used.get("measure"), figures.Share) and "measure" not in r.changed() and r.certified.get("measure") is not None
 
@@ -215,7 +215,8 @@ class _Look:
 
     # -- did it move the figure ------------------------------------------------------------------------
     def _certified(self, table: str) -> bool:
-        return bool(sqldiff._table(table, self.r.certified.get("source")))
+        """Can the figure on this table be asked for again? Where no route is on record, that is the platform's to say: it reads certified tables and no other."""
+        return bool(sqldiff._table(table, self.r.certified.get("source") if self.r.route else self.r.used.get("source")))
 
     def _moved(self, s: Suspect, failed: bool = False) -> str:
         """The figure now, and on the version of the answer's table from before any of the changes that may have done it."""
@@ -271,6 +272,8 @@ class _Look:
     def _mine(self, window: Interval) -> dict:
         """The answer's own figure where it can be asked for again, the certified one otherwise. A rate is asked for as the certified
         rate of the same column while the platform has that in one query: which value it counts says nothing about the table."""
+        if not self.r.route:
+            return {**self.r.used, "window": window}
         return self.bench.mix([c for c in ("measure", "aggregate", "filter", "join") if self.r.used.get(c) is not None and not (c == "measure" and self._rate)], window=window)
 
     def _figure(self, window: Interval | None, at: str) -> float | None:

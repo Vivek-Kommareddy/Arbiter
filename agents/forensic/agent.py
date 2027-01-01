@@ -57,7 +57,7 @@ def _told(parts: list, shape, asked: str | None) -> list:
     What cannot be told because of the statement, and not because the route is silent, says so by its `relation`: a condition
     that may be one too many, or something that may be otherwise. Without it the two look the same on the board."""
     unread = any(p.part == "aggregate" and p.outcome == "cannot_tell" and p.why == "several_aggregates" for p in parts)
-    named = asked and any(periods.named(lit) and periods.spell(lit) == periods.spell(asked) for lit in shape.periods)
+    named = sqldiff.names_period(shape, asked)
     for p in parts:
         if p.outcome == "different" and (p.part == "measure" and p.found == "expression" and unread or p.part == "window" and named):
             p.outcome, p.relation, p.why = "cannot_tell", "none", "several_aggregates" if p.part == "measure" else "calendar_not_stated"
@@ -102,7 +102,7 @@ class Forensic(Agent):
         if asked.grain not in (None, "", "total") or answer.read(ctx.turn.get("answer")).kind in ("list", "table"):      # a breakdown was asked for, or given: groups are no fault
             route = copy.copy(route)
             route.unknown = [*route.unknown, "grain"]
-        return route, known.window
+        return route, known.window or asked.window
 
     @staticmethod
     def _repeats(ctx: Ctx, shape, route) -> dict:

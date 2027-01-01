@@ -347,7 +347,7 @@ class ScenarioPlatform(Platform):
     def _spec(self, spec, m: datetime) -> Verified:
         """Run a query Arbiter built itself. It may read certified tables only, and names must be ones this company has."""
         cost, back = self.cfg.get("budget.cost_per_verification", 0.1), {v: k for k, v in self.c.col.items()}
-        column = back.get(spec.measure)
+        column = "row_id" if (spec.measure, spec.aggregate) == ("*", "count") else back.get(spec.measure)
         if spec.source != self.c.table["certified"] or column is None or not spec.window:
             return Verified(None, "sim", "no_route", cost)
         segment, status = [], False

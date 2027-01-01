@@ -70,6 +70,11 @@ def compare(shape: QueryShape, route: CertifiedRoute | None, agent: str | None =
     return [*parts, Part("agent", expected=route.agent, why="not_stated" if not route.agent else "not_read")]
 
 
+def names_period(shape: QueryShape, asked: str | None) -> bool:
+    """Does the statement name the very period that was asked for, as a label its table keeps (`period = 'last_fiscal_quarter'`)?"""
+    return bool(asked) and any(periods.named(lit) and periods.spell(lit) == periods.spell(asked) for lit in shape.periods)
+
+
 def headline(parts: list[Part]) -> str:
     """The one kind a `sql_diff` finding reports: the leading difference, `none`, or `unclear`.
 

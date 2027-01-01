@@ -28,9 +28,11 @@ def test_a_ratio_whose_totals_were_not_read_is_no_other_measure():
 
 
 RATES = ("100.0 * SUM(CASE WHEN state = 'settled' THEN 1 ELSE 0 END) / COUNT(*)", "COUNT_IF(state = 'settled') / NULLIF(COUNT(*), 0)", "100 * AVG(CASE WHEN state = 'settled' THEN 1 ELSE 0 END)",
-         "ROUND(100 * AVG(IF(state IN ('settled'), 1, 0)), 2)", "100.0 * COUNT(*) FILTER (WHERE state = 'settled') / COUNT(*)", "COUNT(CASE WHEN state = 'settled' THEN 1 END) / COUNT(1)")
+         "ROUND(100 * AVG(IF(state IN ('settled'), 1, 0)), 2)", "100.0 * COUNT(*) FILTER (WHERE state = 'settled') / COUNT(*)", "COUNT(CASE WHEN state = 'settled' THEN 1 END) / COUNT(1)",
+         "100.0 * SUM(CASE WHEN state = 'CLOSED' THEN 1 ELSE 0 END) / COUNT(*)")
 NO_RATES = ("SUM(CASE WHEN state = 'settled' THEN amount END) / SUM(amount)", "SUM(CASE WHEN day >= '2025-07-10' THEN 1 ELSE 0 END) / COUNT(*)", "SUM(CASE WHEN state = 'settled' AND region = 'n' THEN 1 ELSE 0 END) / COUNT(*)",
-            "COUNT_IF(state = 'settled') / COUNT_IF(region = 'n')", "COUNT_IF(lower(state) = 'settled') / COUNT(*)", "COUNT_IF(state = region) / COUNT(*)", "COUNT(*) / COUNT_IF(state = 'settled')")
+            "COUNT_IF(state = 'settled') / COUNT_IF(region = 'n')", "COUNT_IF(lower(state) = 'settled') / COUNT(*)", "COUNT_IF(state = region) / COUNT(*)", "COUNT(*) / COUNT_IF(state = 'settled')",
+            "COUNT_IF(period_state = 'closed') / COUNT(*)")
 
 
 @pytest.mark.parametrize("sql", RATES)
