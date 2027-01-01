@@ -723,6 +723,7 @@
   "verdict.issued": "A verdict was given",
   "verdict.confirmed": "A reviewer confirmed the verdict",
   "verdict.overturned": "A reviewer changed the verdict",
+  "verdict.reason_corrected": "A reviewer corrected the reason for a verdict",
   "verdict.second_look": "A second person looked",
   "verdict.ruling_unclear": "Two rulings apply and they disagree",
   "work.dead": "A piece of work was given up",
