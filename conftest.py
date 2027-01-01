@@ -1,5 +1,7 @@
 """Tests run on invented data only. No test reads production data."""
+import copy
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -19,12 +21,30 @@ from core.store import SqliteStore  # noqa: E402
 
 
 class World:
-    """A fresh invented workspace: sources loaded, intake run."""
+    """A fresh invented workspace: sources loaded, intake run. One whose board was worked is made once in a process, and every
+    other like it starts as a copy of it: the same rows, in a store of its own. `fresh`: work it anew, for a test that changed
+    how it is worked."""
+    _made: dict = {}
 
-    def __init__(self, reruns=False, outbound=False, investigate=False, path=":memory:"):
+    def __init__(self, reruns=False, outbound=False, investigate=False, path=":memory:", fresh=False):
+        from core import util
+        self.base = Config.load()
+        kind, plain = (reruns, outbound), investigate and path == ":memory:" and not util._CLOCK_OFFSET and not fresh
+        if plain and kind in self._made:
+            db, kept = self._made[kind]
+            self.store = SqliteStore(path)
+            db.backup(self.store._db)
+            self.__dict__.update(copy.deepcopy(kept))
+            return
+        self._make(reruns, outbound, investigate, path)
+        if plain:
+            db = sqlite3.connect(":memory:", check_same_thread=False)
+            self.store._db.backup(db)
+            self._made[kind] = db, copy.deepcopy({k: v for k, v in self.__dict__.items() if k not in ("store", "base")})
+
+    def _make(self, reruns, outbound, investigate, path):
         from fixtures.generate import seed
         from intake import pipeline as intake
-        self.base = Config.load()
         self.store = SqliteStore(path)
         self.store.ensure_schema()
         self.data = seed(self.store, self.base)

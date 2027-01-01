@@ -104,7 +104,7 @@ def test_a_skipped_agent_is_told_why_and_the_verdict_is_the_one_it_would_have_be
         with monkeypatch.context() as m:
             if whole:
                 m.setattr(worth, "could_matter", lambda *a, **k: True)
-            w = make_world(reruns=True, investigate=True)
+            w = make_world(reruns=True, investigate=True, fresh=True)
             case_of = {c["case_id"]: c["pattern_key"] for c in w.store.select("cases")}
             ended = sorted((case_of[v["case_id"]], v["verdict"], v["sub_cause"] or "", v["skipped_review"]) for v in w.store.select("verdicts", {"superseded": False}))
             skipped = [x["payload"]["agent"] for x in w.store.select("messages", {"kind": "skip"}) if x["payload"]["reason"] == "cannot_change_the_outcome"]
