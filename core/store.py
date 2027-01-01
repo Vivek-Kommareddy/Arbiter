@@ -141,7 +141,10 @@ class Store:
         if v is None:
             return None
         if kind == "json":
-            return json.dumps(v, separators=(",", ":"), default=str)
+            try:
+                return json.dumps(v, separators=(",", ":"), default=str, allow_nan=False)
+            except ValueError:          # a figure that is no number is no figure: written as it is, no JSON reader takes the row
+                return json.dumps(util.finite(v), separators=(",", ":"), default=str, allow_nan=False)
         if kind == "bool":
             return bool(v) if self.dialect != "sqlite" else int(bool(v))
         if kind == "ts":
@@ -149,7 +152,7 @@ class Store:
         if kind == "int":
             return int(v)
         if kind == "float":
-            return float(v)
+            return util.finite(float(v))
         return str(v)
 
     @staticmethod

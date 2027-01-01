@@ -7,7 +7,7 @@ from datetime import timedelta
 from agents.steward import agent as steward
 from core import approvals, benchmark, util
 from core.log import activity
-from core.platform import asked
+from core.platform import asked, stated
 
 
 WITHDRAWN = "withdrawn"         # a recall nobody was told about, taken back with the verdict it rested on (core/approvals.py)
@@ -69,11 +69,11 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
                     continue
                 if _mark(key) in done and turn["time"] < upto and turn["turn_id"] not in taken_back:
                     continue
-                answer = util.extract_number(turn["answer"])
-                if answer is None:
-                    continue
                 # Recheck: a past answer may have been right when it was given.
                 question = asked(store, platform, turn)
+                answer = stated(cfg, question, turn["answer"])
+                if answer is None:
+                    continue
                 same = (question.question, turn["time"][:10])
                 if same not in figures:
                     figures[same] = platform.verify(question.question, turn["time"], question)
@@ -95,7 +95,7 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
                         continue        # a history that starts after the case does not show every load
                     taken.add(turn["turn_id"])
                     reasons[turn["turn_id"]] = "source_was_stale" if sick.get("check") == "freshness" else "unknown"
-                    candidates.append((turn, util.extract_number(turn["answer"]), None))
+                    candidates.append((turn, stated(cfg, asked(store, platform, turn), turn["answer"]), None))
 
     signals = {s["turn_id"]: s for s in store.select("signals", {"turn_id": ("in", [c[0]["turn_id"] for c in candidates])})}
     # One wrong answer gets one recall, whichever case finds it first: nobody is told twice. A later case adds a

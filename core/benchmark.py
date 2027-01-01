@@ -9,7 +9,7 @@ import re
 
 from core import controls, util
 from core.log import activity
-from core.platform import Asked, Verified, asked
+from core.platform import Asked, Verified, asked, stated
 
 RELATIVE = re.compile(r"\b(last|this|current|previous|past|year to date|ytd|today|yesterday|recent)\b", re.I)
 
@@ -74,15 +74,17 @@ def harvest(store, cfg, platform, limit: int = 150) -> dict:
             break
         if turn["pattern_key"] in have or privacy_risk(turn["question"]):
             continue
-        answer = util.extract_number(turn["answer"])
-        if answer is None:
+        if not re.search(r"\d", turn["answer"] or ""):
+            continue
+        question = asked(store, platform, turn)         # a follow-up is stored as the full question it stood for
+        if stated(cfg, question, turn["answer"]) is None:
             continue
         stats["considered"] += 1
         have.add(turn["pattern_key"])
-        question = asked(store, platform, turn)         # a follow-up is stored as the full question it stood for
         v = platform.verify(question.question, turn["time"], question)
+        answer = stated(cfg, question, turn["answer"], v.unit)
         cost += v.cost
-        if not same_request(question, v):
+        if answer is None or not same_request(question, v):
             stats["not_compared"] = stats.get("not_compared", 0) + 1
         elif util.same_number(v.value, answer, tol) and not privacy_risk(question.question):
             add(store, question.question, v.value, "thumbs_up", turn["cited_assets"])

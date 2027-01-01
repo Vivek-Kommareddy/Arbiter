@@ -74,6 +74,28 @@ def test_a_liked_answer_is_not_kept_on_a_figure_for_another_period(store, cfg):
         assert (out["added"], out.get("not_compared", 0)) == (added, 1 - added)
 
 
+TWO_FIGURES = "Order count was 310. Net revenue was $1,250."
+
+
+def test_an_answer_is_read_with_what_was_asked(adapter, lake, workspace):
+    """Two figures in one answer: which one counts depends on the question. Read without it there is no figure, and the rerun, the
+    liked answer and the answer to take back were all passed over."""
+    p = adapter()
+    workspace.genie = lambda question, who: {"content": [{"type": "text", "text": TWO_FIGURES}], "structuredContent": {}}
+    questions = {"What was net revenue last month?": (1250.0, "USD"), "What was order count last month?": (310.0, None)}
+    for i, (q, (figure, unit)) in enumerate(questions.items()):
+        assert p.ask(q).value == figure
+        lake.insert("turns", {"turn_id": f"t{i}", "time": util.iso(), "question": q, "answer": TWO_FIGURES, "cited_assets": [TABLE], "person_hash": f"p{i}", "team": "finance", "status": "ok", "pattern_key": f"k{i}"})
+        lake.insert("signals", {"turn_id": f"t{i}", "thumb": "up", "impact_tier": 0, "follow_ups": 0})
+    p.verify = lambda q, at=None, asked=None: Verified(questions[q][0], unit=questions[q][1])
+    assert benchmark.harvest(lake, p.cfg, p)["added"] == 2
+    lake.insert("cases", {"case_id": "c0", "trigger": "thumbs_down", "state": "close", "turn_id": "x", "turn_ids": ["x"], "pattern_key": "k0", "cause": "ai_wrong", "opened_at": util.iso(), "updated_at": util.iso()})
+    p.verify = lambda q, at=None, asked=None: Verified(900.0, unit="USD")
+    lake.update("signals", {"turn_id": "t0"}, {"thumb": None})
+    recalls.sweep(lake, p.cfg, p, lake.get("cases", "c0"))
+    assert [(r["turn_id"], r["wrong_value"], r["corrected_value"]) for r in lake.select("recalls")] == [("t0", 1250.0, 900.0)]
+
+
 def test_with_no_checker_switched_on_nothing_is_retired(store, cfg):
     off = cfg.with_overrides({"deployment": {"mode": "databricks"}})
     benchmark.add(store, "What was net revenue last month?", 100.0, "correction")

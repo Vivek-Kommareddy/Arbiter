@@ -1,6 +1,7 @@
 """Small shared helpers: time, ids, text keys."""
 from __future__ import annotations
 
+import math
 import os
 import re
 import uuid
@@ -66,7 +67,10 @@ def ago(**kw) -> str:
 
 
 def new_id(prefix: str) -> str:
-    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+    """An id for a row. Never one with nine digits in a row: redaction takes those for somebody's number, and would remove the id."""
+    while re.search(r"\d{9}", tail := uuid.uuid4().hex[:12]):
+        pass
+    return f"{prefix}_{tail}"
 
 
 _STOP = set(
@@ -91,6 +95,15 @@ def pattern_key(text: str) -> str:
     """Order-free signature of a question. Rewordings of one question share a key."""
     numbers = {"n" + m.replace(",", "") for m in re.findall(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])", re.sub(r"\[[A-Z]+\]", " ", text or ""))}
     return " ".join(sorted(set(tokens(text)) | numbers))
+
+
+def finite(v):
+    """The same value with every number that is none (NaN, or without end) replaced by None, however deep it stands."""
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        return {k: finite(x) for k, x in v.items()}
+    return type(v)(finite(x) for x in v) if type(v) in (list, tuple) else v
 
 
 def similarity(a: str, b: str) -> float:

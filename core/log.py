@@ -41,7 +41,10 @@ def change_setting(store, key: str, fn, by: str):
 
     def change(old):
         seen["before"] = None if old is None else digest_of(old)
-        return fn(old)
+        new = fn(old)
+        if util.finite(new) != new:
+            raise ValueError("a setting takes ordinary numbers only: this one is not a number, or has no end")
+        return new
     value = store.update_setting(key, change, by)
     # A `privacy.` setting lists people by hash and questions by key. The log can never be erased from, so it gets the fingerprints only.
     said = {} if key.startswith("privacy.") else {"value": value} if not isinstance(value, dict) or len(str(value)) < 4000 else {"keys": sorted(value)}

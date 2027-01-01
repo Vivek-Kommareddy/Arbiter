@@ -85,7 +85,7 @@ _SIMPLE = [
     ("ADDRESS", re.compile(r"\bP\.?\s?O\.?\s+Box\s+\d+(?:,\s*[A-Za-z .]+?,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?)?", re.I)),
     ("POSTCODE", re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]?\s+\d[A-Z]{2}\b")),
 ]
-_NUMBER = re.compile(r"(?<![\d.,$%])(?:\d{9,}|\d{4}(?:[ -]\d{4}){2,4})(?![\d.,%])")       # long runs, and groups of four ("4991 1866 5246")
+_NUMBER = re.compile(r"(?<![\d$%])(?<!\d[.,])(?:\d{9,}|\d{4}(?:[ -]\d{4}){2,4})(?!\d|[.,]\d|%)")       # long runs, and groups of four ("4991 1866 5246")
 _AFTER_STRONG = re.compile(r"\b(" + _STRONG + r")(\s+)((?:[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]+)(?:\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]+)?)", re.I)
 _AFTER_WEAK = re.compile(r"\b(" + _WEAK + r")(\s+)(" + _CAP + r"(?:\s+" + _CAP + r")?)", re.I)
 _RUNS = re.compile(r"(?<![\w\[])(?:" + _LAST_FIRST + "|" + _RUN + r")(?:'s|’s)?(?![\w\]])")
