@@ -152,6 +152,14 @@ caught, and a failed night never becomes the new reference.
    this by itself) or change `rules/challenger.yaml` and compare.
 3. Do not relax the reference. It moves only when a better run is accepted.
 
+After an upgrade that reads statements or answers better, the stored turns read
+differently and the evaluation waits for an admin: Quality, **Accept the new
+reading**. In a workspace the app writes the request down and a job carries it
+out, the nightly one or at once `databricks bundle run arbiter_accept_evidence`
+(`python -m jobs.run accept_evidence`). It is refused when the rules would do
+worse on the new reading, and when the request is more than two days old; the
+job is then red and says why.
+
 ## A fix could not be sent
 
 The fix shows `failed`. Arbiter tries three times by itself, then raises an
