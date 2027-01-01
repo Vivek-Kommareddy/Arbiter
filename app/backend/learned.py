@@ -1,0 +1,62 @@
+"""What Arbiter learned, from which case, and what that has changed since.
+
+Each ruling of a person is one row in the memory. Its effects are not written down anywhere, so they are counted here from what
+happened after it: cases sent to a person because of a corrected verdict, investigations that began with the test that had
+settled earlier ones, and findings that were trusted less because of an agent's record.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+
+from core import learning, reasoning
+from core.dossier import W, agent_name, called, many
+
+
+def _after(times: list[str], at: str | None) -> int:
+    return sum((t or "") > (at or "") for t in times)
+
+
+def rows(store, most: int = 40) -> dict:
+    """{"from": [...], "effects": {...}}: what was learned from each case, newest first, and what it all came to."""
+    kept = {m["scope"]: m["value"] for m in store.select("memory", {"kind": "absorbed"})}
+    warned = defaultdict(list)          # the evidence of a corrected verdict -> when a later case with the same evidence was sent to a person
+    escalated = [m for m in store.select("messages", {"kind": "escalate"}, columns=["case_id", "payload", "time"]) if (m["payload"] or {}).get("truth_then")]
+    cases = {c["case_id"]: c for c in store.select("cases", columns=["case_id", "domain", "trigger", "turn_id", "state"])}
+    turns = {t["turn_id"]: t for t in store.select("turns_redacted", {"turn_id": ("in", [cases[m["case_id"]]["turn_id"] for m in escalated if m["case_id"] in cases])})} if escalated else {}
+    for m in escalated:
+        if m["case_id"] in cases:
+            seen = reasoning.observe(store.select("findings", {"case_id": m["case_id"]}, order="created_at asc"), turns.get(cases[m["case_id"]]["turn_id"]))
+            warned[learning.signature(seen)].append((m["time"], m["case_id"]))
+    led = defaultdict(list)             # the kind of case -> when one was begun with the test that had settled the others
+    for m in store.select("messages", {"kind": "plan"}, columns=["case_id", "payload", "time"]):
+        c = cases.get(m["case_id"])
+        if c and (m["payload"] or {}).get("reason") == "playbook":
+            led[f"{c['domain'] or '*'}|{c['trigger']}"].append(m["time"])
+    out = []
+    for case_id, v in kept.items():
+        at, lesson, book = (v.get("ruled") or [None, None])[1], v.get("lesson"), v.get("playbook")
+        taught, since = [], []
+        if lesson:
+            taught.append("A new case with the same evidence goes to a person, whatever the rules say.")
+            n = len({c for t, c in warned.get(lesson[0], []) if (t or "") > (at or "") and c != case_id})
+            since.append(f"{many(n, 'later case')} with the same evidence went to a person for this reason." if n else "No later case has had the same evidence.")
+        if book:
+            kind = "|".join(book[0].split("|")[:2])
+            n = _after(led.get(kind, []), at)
+            taught.append(f"In a case of this kind, the {agent_name(book[1])} removed most of the doubt.")
+            since.append(f"{many(n, 'later investigation')} of this kind began with the test that had settled the earlier ones." if n else "No later investigation has begun with it yet.")
+        out.append({"case_id": case_id, "at": at, "truth": v["truth"], "domain": v.get("domain"), "corrected": bool(lesson), "said": lesson[2] if lesson else None, "taught": taught, "since": since,
+                    "sentence": (f"The rules said \"{called(lesson[2])}\", and a person ruled \"{called(v['truth'])}\"." if lesson else f"A person confirmed \"{called(v['truth'])}\".")})
+    out.sort(key=lambda r: (r["at"] or "", r["case_id"]), reverse=True)
+    held = {c for hits in warned.values() for _, c in hits}
+    return {"from": out[:most], "effects": {"cases_sent_to_a_person": len(held), "investigations_led": sum(map(len, led.values())), "confidence_lowered": store.count("guard_events", {"rule": "confidence_above_record"}),
+                                            "changes_approved": store.count("proposals", {"state": "approved"})}}
+
+
+def prior_sentence(p: dict) -> str:
+    """Where FRIDAY starts from in one subject area, and how far that is from where it was built to start."""
+    top = max(p["shift"], key=lambda x: abs(x["learned"] - x["design"]), default=None) if p.get("shift") else None
+    if not top:
+        return "What was learned here comes from too few people to be shown."
+    where = "Across every subject area" if p["domain"] == "*" else f"In {W(p['domain'])}"
+    return f"{where}, \"{called(top['hypothesis'])}\" is now assumed in {top['learned']:.0%} of cases before any test. It was built with {top['design']:.0%}."

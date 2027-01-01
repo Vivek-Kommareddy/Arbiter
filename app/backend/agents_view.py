@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from agents.friday import agent as friday
+from app.backend import exchange, learned
 from board import messages
 from core import dossier, llm, reasoning
 from core.log import setting
@@ -13,14 +14,14 @@ AGENT_ORDER = ["friday", "context_keeper", "access_steward", "reader", "forensic
 
 def _msg(m: dict, found: dict | None = None) -> dict:
     """A message as a person reads it. A report says what was found, in figures, from the agent's typed findings."""
-    out = {**m, "text": messages.render(m)}
+    out = {**m, "text": messages.render(m) if m["kind"] == "report" else exchange.says(m)}
     if m["kind"] == "report" and found is not None:
         claims = set((m.get("payload") or {}).get("claims") or [])
         mine = [f for f in found.get((m["case_id"], m["sender"]), []) if f["claim"] in claims]
         lines = [dossier.describe(f) for f in mine if f["claim"] != "experiment"]
         trials = [dossier.trial(f["value"] or {}) for f in mine if f["claim"] == "experiment"]
         if lines or trials:
-            out["text"] = " ".join(lines) or f"{len(trials)} experiment(s) run."
+            out["text"] = " ".join(lines) or f"{dossier.many(len(trials), 'trial')}."
             out["trials"] = trials
     return out
 
@@ -53,7 +54,7 @@ def board(store, case_id: str | None = None, limit: int = 150) -> dict:
     return {"messages": [_msg(r, found) for r in rows], "cases": cases, "kinds": messages.KINDS,
             "threads": [{"case_id": cid, "messages": threads[cid], "time": h["time"], "steps": h["payload"].get("steps"), "cost": h["payload"].get("cost"),
                          "hold": h["payload"].get("hold") or [], "deep": cid in deep, **(cases.get(cid) or _case(store, cid))} for cid, h in latest.items()],
-            "totals": {"messages": sum(threads.values()), "investigations": len(threads)}}
+            "totals": {"messages": sum(threads.values()), "investigations": len(threads)}, "live": exchange.live(store)}
 
 
 def _case(store, cid):
@@ -67,7 +68,8 @@ def investigation(store, case_id: str, restricted_store=None) -> dict:
     final = beliefs[-1]["posterior"] if beliefs else {}
     lead = [h for h, _ in sorted(final.items(), key=lambda kv: -kv[1])[:4]]
     found = _found(store, [case_id])
-    out = {"messages": [_msg(m, found) for m in store.select("messages", {"case_id": case_id}, order="seq asc")],
+    rows = store.select("messages", {"case_id": case_id}, order="seq asc")
+    out = {"messages": [_msg(m, found) for m in rows], "story": exchange.story(rows, beliefs, store.select("findings", {"case_id": case_id}, order="created_at asc")),
            "beliefs": [{"step": b["step"], "after": b["after"], "entropy": b["entropy"], "top": b["top"], "posterior": b["posterior"]} for b in beliefs],
            "lead": lead, "hypotheses": reasoning.HYPOTHESES,
            "deep_dive": [f["value"] for f in store.select("findings", {"case_id": case_id, "claim": "deep_dive"}, order="created_at asc")],
@@ -95,6 +97,9 @@ def console(store, cfg) -> dict:
                        "calibration": None if not cal or not cal["n"] else {"n": cal["n"], "hit_rate": round(cal["hits"] / cal["n"], 3), "brier": round(cal["brier"] / cal["n"], 3),
                                                                             "ceiling": friday.learning.ceiling(store, name),
                                                                             "bins": [{"confidence": float(k), "n": v[1], "hit_rate": round(v[0] / v[1], 3)} for k, v in sorted(cal["bins"].items()) if v[1]]}})
+    worth = exchange.contribution(store)
+    for r in roster:
+        r["contribution"] = worth.get(r["agent"])
     handoffs = store.select("messages", {"kind": "handoff"})
     holds = Counter(h for m in handoffs for h in (m["payload"].get("hold") or []))
     skips = Counter(m["payload"].get("reason") for m in store.select("messages", {"kind": "skip"}))
@@ -130,9 +135,9 @@ def learning(store, cfg) -> dict:
     priors = []
     for m in mem["prior"]:
         total = sum(m["value"].values()) or 1
-        learned = reasoning.Belief({"prior": {m["scope"]: m["value"]}}, m["scope"]).prior
+        blended = reasoning.Belief({"prior": {m["scope"]: m["value"]}}, m["scope"]).prior
         priors.append({"domain": m["scope"], "cases": total, "counts": m["value"],
-                       "shift": sorted(({"hypothesis": h, "design": round(reasoning.PRIOR[h] / sum(reasoning.PRIOR.values()), 3), "learned": round(learned[h], 3)} for h in reasoning.HYPOTHESES),
+                       "shift": sorted(({"hypothesis": h, "design": round(reasoning.PRIOR[h] / sum(reasoning.PRIOR.values()), 3), "learned": round(blended[h], 3)} for h in reasoning.HYPOTHESES),
                                        key=lambda r: -abs(r["learned"] - r["design"]))[:5]})
     evidence = sum(sum(sum(c.values()) for c in m["value"].values()) for m in mem["likelihood"])
     absorbed = mem["absorbed"]
@@ -140,7 +145,7 @@ def learning(store, cfg) -> dict:
     return {"counts": {"cases_learned_from": len(absorbed), "observations": evidence, "playbooks": len(mem["playbook"]), "lessons": len(mem["lesson"]),
                        "proposals_waiting": store.count("proposals", {"state": "proposed"})},
             "truths": [{"hypothesis": h, "count": n} for h, n in truth.most_common()],
-            "priors": priors,
+            "priors": [{**p, "sentence": learned.prior_sentence(p)} for p in priors], "learned": learned.rows(store),
             "playbooks": [{"key": m["scope"], "cases": m["value"]["n"], "decisive": max(m["value"]["decisive"].items(), key=lambda kv: kv[1])[0],
                            "share": round(max(m["value"]["decisive"].values()) / m["value"]["n"], 2), "truth": max(m["value"]["truth"].items(), key=lambda kv: kv[1])[0]} for m in mem["playbook"]],
             "lessons": [{"signature": m["scope"], **m["value"], "updated_at": m["updated_at"]} for m in mem["lesson"]],

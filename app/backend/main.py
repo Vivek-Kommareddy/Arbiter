@@ -820,9 +820,10 @@ def _learning(user: dict) -> dict:
             if str(p["key"]).split("|")[0] in small:
                 p["truth"] = None
         out["lessons"] = [x for x in out["lessons"] if not set(x.get("cases") or []) & set(closed)]
+        out["learned"]["from"] = [x for x in out["learned"]["from"] if x["case_id"] not in closed]
         for p in out["priors"]:
             if p["domain"] in small:
-                p.update(counts=None, shift=[])
+                p.update(counts=None, shift=[], sentence=None)
         out["withheld"] = privacy.SMALL
     return out
 
