@@ -159,7 +159,7 @@ def test_on_another_table_a_column_is_judged_by_its_name():
     other = lambda expected, found, *more: asks(wrong(), cause("wrong_source"), diff(kind="source"), part("source", found=RAW), part("measure", "cannot_tell", **{k: v for k, v in (("expected", expected), ("found", found)) if v}), *more)  # noqa: E731
     assert other("net", "net") == set() and other("net", "gross") == {"compound_cause"} == other(None, "gross")
     for rows in engine.ROW_COUNT:
-        assert other("orders", rows, part("aggregate", "same")) == set() and other("orders", rows) == other("orders", rows, part("aggregate", "cannot_tell", relation="other")) == {"compound_cause"}
+        assert other("orders", rows, part("aggregate", "same")) == set() and other("orders", rows) == other("orders", rows, part("join", "same")) == other("orders", rows, part("aggregate", "cannot_tell", relation="other")) == {"compound_cause"}
     agent = (wrong(), cause("wrong_agent"), diff(kind="agent"), part("agent", found="x"), part("measure", "cannot_tell", expected="net", found="net"))
     assert asks(*agent) == set()
     assert asks(wrong(), cause("wrong_time_window"), diff(), part("window"), part("measure", "cannot_tell", expected="net", found="net")) == {"compound_cause"}, "on the certified table the same name would have been the same column"
@@ -182,8 +182,37 @@ def test_without_a_verdict_two_causes_are_worth_a_look_and_one_is_not():
 
 
 # ---- the answer read a second time -----------------------------------------------------------------------
-@pytest.mark.parametrize("text, asked", [("Net revenue was $80.", False), ("Net revenue was $95.", True), ("", False), (None, False)])
+@pytest.mark.parametrize("text, asked", [("Net revenue was $80.", False), ("Net revenue was $84.", True), ("Net revenue was $80.05.", False), ("", False), (None, False)])
 def test_an_answer_that_reads_differently_with_the_metrics_name_is_looked_at(text, asked):
     found = lambda first: asks(first, *PLAIN[1:], turn={"answer": text}, metric="net_revenue")  # noqa: E731
     assert found(wrong(unit="usd")) == ({"ambiguous_number"} if asked else set()) and found(wrong(None, unit="usd")) == set()
     assert found(wrong(unit="usd", routes_agree=1)) == set(), "a check that counted its routes has read the whole question"
+
+
+MATCH = ("experiment", {"name": "metric_match", "outcome": "supports"}, 0.9)
+
+
+def test_an_answer_that_is_another_metrics_own_figure_needs_no_other_explanation():
+    """Whatever the gap is, and however far apart the two figures are."""
+    for sub in ("missing_knowledge", "should_have_asked"):
+        far, near = (wrong(1.0), cause(sub, "metric_match"), MATCH), (wrong(1.0), cause(sub, "access_removed"))
+        assert "ambiguous_number" not in asks(*far) and "ambiguous_number" in asks(*near)
+    assert "ambiguous_number" in asks(wrong(1.0), cause("wrong_source"), MATCH), "a table a hundred times larger is not what another metric means"
+    open_ = (diff(kind="measure"), part("window", "cannot_tell", expected="last_month"))
+    assert "compound_cause" not in asks(wrong(), cause("missing_knowledge", "metric_match", basis="experiment"), MATCH, *open_) and "compound_cause" in asks(wrong(), cause("missing_knowledge", "metric_match", basis="experiment"), *open_)
+    assert "compound_cause" in asks(wrong(), cause("wrong_metric_definition", "metric_match", basis="experiment"), MATCH, *open_)
+
+
+def test_the_wrong_agent_is_explained_by_the_table_it_reads():
+    mended = ("minimal_repair", {"clause": "source", "matches": True, "alternatives": 1}, 0.9)
+    left = lambda sub: "unmodelled_evidence" in asks(wrong(), cause(sub), diff(kind="agent"), part("agent", found="x"), gap("unexplained", 0.9), mended)  # noqa: E731
+    assert not left("wrong_agent") and left("wrong_time_window")
+
+
+def test_a_disagreement_settles_the_measure_only_where_teams_split():
+    follows, dual = ("definition_match", {"definition": "b", "matches": True, "is_default": False}, 0.9), ("dual_definition", {"definitions": 2}, 0.9)
+    board = [{"agent": "x", "claim": c, "value": v, "confidence": k} for c, v, k in (wrong(), follows, diff(kind="measure"), part("measure"))]
+    v = {**engine.decide(board), "verdict": "org_disagrees", "sub_cause": None}
+    said = lambda *more: "answer_matches_other_definition" in holds.reasons(board + [{"agent": "x", "claim": c, "value": x, "confidence": k} for c, x, k in more], v)  # noqa: E731
+    assert said() and not said(SPLIT)
+    assert "answer_matches_other_definition" not in asks(wrong(), cause("wrong_source"), diff(kind="source"), part("source"), dual), "the measure is the certified one"
