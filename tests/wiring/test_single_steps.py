@@ -640,3 +640,73 @@ def test_not_like_is_the_opposite_of_like(one, other):
 def test_a_scale_written_against_the_number_is_read_with_it(scale, times):
     read = answer.read(f"Net revenue was 5.2{scale}.", "net_revenue", "usd").value
     assert read in (None, 5.2 * times)
+
+
+def test_a_rule_set_is_scored_on_every_case_confirmed_so_far_and_with_its_own_causes(store, cfg, monkeypatch):
+    from core import evals
+    steps, scored = [], []
+    monkeypatch.setattr(evals, "freeze", lambda *a: steps.append("freeze"))
+    monkeypatch.setattr(evals, "run", lambda *a, **k: steps.append("run") or {"baseline": {}, "metrics": {"n": 0}, "passed": True, "reasons": []})
+    learning.propose_rule_set(store, cfg, {"version": "9", "rules": []}, by=ADMIN)
+    assert steps == ["freeze", "run"]
+    monkeypatch.undo()
+    real = evals.score
+    monkeypatch.setattr(evals, "score", lambda items, *a, **k: scored.append(k.get("sub_causes")) or real(items, *a, **k))
+    evals.run(store, cfg, "a look", "what_if", sub_causes=["currency"], save=False, by=ADMIN)
+    evals.run(store, cfg, "a look", "what_if", threshold=0.9, save=False, by=ADMIN)
+    assert "currency" in scored[0] and set(scored[0]) > {"currency"} and "currency" not in (scored[1] or []) and scored[2:] == [None, None]
+
+
+@pytest.mark.parametrize("accuracy,falls", [(0.90, False), (0.88, False), (0.87, True)])
+def test_a_change_may_lose_exactly_what_is_allowed(cfg, accuracy, falls):
+    from core import evals
+    base = {"n": 100, "accuracy": 0.90, "cause_accuracy": 0.9, "escaped": 0, "escaped_rate": 0.0, "escaped_upper": 0.01, "review_rate": 0.1, "by_verdict": {}, "right_ids": [], "escaped_ids": []}
+    _, why = evals._judge_change({**base, "accuracy": accuracy}, {**base, "accuracy": 0.9}, 0.5, None)
+    assert any("verdict accuracy falls" in w for w in why) is falls
+
+
+def test_who_may_act_is_read_from_the_configuration_when_none_is_given(monkeypatch):
+    monkeypatch.setattr(duties, "_base", None)
+    first = duties._cfg()
+    assert first.get("slo") is not None and duties._cfg() is first and duties._cfg("another") == "another"
+
+
+def test_a_draft_that_changed_under_the_decision_is_not_called_somebody_elses_decision(world, monkeypatch):
+    store, cfg = world.store, world.cfg
+    fix = store.select("fixes", {"state": "awaiting_approval"}, order="fix_id asc")[0]
+    monkeypatch.setattr(approvals, "_settle", lambda *a, **k: False)
+    decide = lambda: approvals.decide(store, cfg, world.platform, fix["fix_id"], "approver@example.invalid", "approved", "Checked against the source.")  # noqa: E731
+    with pytest.raises(approvals.AlreadyDecided, match="changed while you were deciding"):
+        decide()
+    monkeypatch.setattr(approvals, "_settle", lambda store, fix, *a, **k: store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "rejected", "approver": "other@example.invalid"}) and False)
+    with pytest.raises(approvals.AlreadyDecided, match="Somebody else decided"):
+        decide()
+
+
+def test_a_source_of_an_unknown_kind_is_not_looked_at(api):
+    said = api("POST", "/admin/sources/inspect", "admin", ADMIN, {"kind": "payroll", "location": "main.finance.revenue"})
+    assert (said.status_code, said.json()["detail"]) == (400, "Unknown source kind.")
+
+
+def test_a_region_that_counted_no_failure_says_none(store):
+    from app.backend import views
+    store.insert("cases", {"case_id": "c1", "turn_id": "t1", "state": "review", "planted": False, "impact": 2})
+    for n, value in enumerate(({"failing_kinds": ["week"]}, {"tested": 5, "failed": 2})):
+        store.insert("findings", {"finding_id": f"f{n}", "case_id": "c1", "agent": "replayer", "claim": "failure_region", "value": value, "created_at": util.iso()})
+    assert sorted((r["tested"], r["failed"]) for r in views.regions(store)) == [(0, 0), (5, 2)]
+
+
+@pytest.mark.parametrize("state,reason,then", [("awaiting_approval", None, "act"), ("rejected", "Not worth it at all.", "close"), ("rejected", "sent back (unclear): say which table", "redrafted"), ("rejected", "withdrawn: the fix it announced was rolled back", "act")])
+def test_what_a_confirmed_verdict_does_with_the_drafts_it_finds(world, monkeypatch, state, reason, then):
+    from core import pipeline, review
+    store, went = world.store, []
+    fix = store.select("fixes", {"state": "awaiting_approval"}, order="fix_id asc")[0]
+    case = fix["case_id"]
+    for f in store.select("fixes", {"case_id": case}):
+        store.update("fixes", {"fix_id": f["fix_id"]}, {"state": state, "reason": reason, "created_at": util.iso()})
+    store.update("cases", {"case_id": case}, {"state": "review"})
+    monkeypatch.setattr(pipeline, "carry_on", lambda *a: None)
+    monkeypatch.setattr(review, "set_state", lambda store, case_id, to, *a, **k: went.append(to))
+    monkeypatch.setattr(review, "_draft_again", lambda *a, **k: went.append("redrafted"))
+    review.review(store, world.cfg, world.platform, case, "reviewer@example.invalid", "confirmed", "The evidence is clear.")
+    assert went == [then]

@@ -214,6 +214,10 @@ def read_out() -> dict:
     for sql in words.STATEMENTS + words.BOUNDS:
         shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
         out["spelt"][sql] = [plain(shape), *([plain(p) for p in sqldiff.compare(shape, test_golden.route(s))] for s in (None, "hmo")), str(sqlshape.moments([sql], periods.clock(test_golden.AT, "UTC", 2)))]
+    joined = test_golden.route(joins=[{"table": "main.finance.orders", "keys": ["id"], "on": ["id"], "kind": "left", "optional": True}, {"table": "main.finance.order_lines", "keys": ["order_id", "line_no"], "on": ["order_id"], "kind": "inner"}])
+    for sql in words.JOINED + [x for x in words.STATEMENTS if " JOIN " in x]:
+        shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
+        out["spelt"][f"joined {sql}"] = [plain(shape), *([plain(p) for p in sqldiff.compare(shape, r)] for r in (joined, test_golden.route()))]
     rng = random.Random(41)
     for n in range(160):
         plan = generator.base(rng)
