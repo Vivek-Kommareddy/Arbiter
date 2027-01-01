@@ -185,6 +185,40 @@ def told(months: int = 40) -> dict:
     return out
 
 
+def _heard(reply):
+    try:
+        return reply.json()
+    except ValueError:
+        return reply.text.splitlines()[:40]
+
+
+def clicked() -> dict:
+    """What every button answers and leaves (clicks.py), on a board that was worked once."""
+    from app.backend import guard
+    from conftest import World
+    from tests.control.people import Api
+    from tests.record import clicks
+    out: dict = {}
+    with still() as later:
+        w = World(reruns=True, outbound=True, investigate=True)
+        api = Api(w.store)
+        try:
+            for n, (who, role, method, path, body) in enumerate(clicks.clicks(w.store, w.base)):
+                later(seconds=20)
+                guard.RATES.buckets.clear()
+                said = api(method, path, role, who, body)
+                out[f"click {n} {role} {method} {path}"] = [body, said.status_code, _heard(said)]
+            for path in clicks.QUERIES:
+                guard.RATES.buckets.clear()
+                said = api("GET", path)
+                out[f"query {path}"] = [said.status_code, _heard(said)]
+        finally:
+            api.close()
+        for t in ("activity_log", "change_requests", "settings", "approvals", "delegations", "assignments", "agent_health", "precedents", "verdicts", "audit_samples", "alerts"):
+            out[f"left {t}"] = sorted(json.dumps({k: v for k, v in row.items() if k not in UNTIMED}, sort_keys=True, default=str) for row in w.store.select(t))
+    return out
+
+
 def read_out() -> dict:
     """What is read from the labelled statements, from generated ones, from date conditions, and from every sentence of the
     answer tests. Nothing is judged here."""
@@ -239,7 +273,7 @@ def read_out() -> dict:
 
 
 def record() -> dict[str, dict[str, str]]:
-    return {section: value if " GET " in section else lines(value) for section, value in json.loads(json.dumps({**played(), **investigated(), **told(), **read_out()}, default=lambda x: sorted(map(str, x)) if isinstance(x, (set, frozenset)) else str(x))).items()}
+    return {section: value if " GET " in section else lines(value) for section, value in json.loads(json.dumps({**played(), **investigated(), **told(), **clicked(), **read_out()}, default=lambda x: sorted(map(str, x)) if isinstance(x, (set, frozenset)) else str(x))).items()}
 
 
 def differences(old: dict, new: dict) -> list[str]:
