@@ -187,6 +187,41 @@ def test_the_figure_of_another_metric_proves_missing_knowledge_and_a_broken_chec
     assert not [v for v in values(ran(Diagnoser(), ctx), "experiment") if v["name"] == "metric_match"]
 
 
+def test_the_right_column_added_up_the_wrong_way_is_not_a_missing_page(store, cfg):
+    """Nobody wrote the metric down. The answer is the total of net sales, a metric of its own, and the average of the same column is the
+    checked figure: the sum is what is wrong. A cause nobody has approved is only seen, and a person looks."""
+    average, totals = total(rows(), spec(aggregate="avg")), QuestionContext("average_sale", has_definition_page=False, variants=[Variant("neighbor_metric", "What was total net sales last month for north?")])
+    others = {"What was total net sales last month for north?": CertifiedRoute(T, "net", "sum", JULY, {"status": "paid", "region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")}
+    for verified, cause in ((average, None), (1.1 * average, ("missing_knowledge", "experiment"))):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, None, RIGHT, [wrong(RIGHT, verified)], route=NOBODY, context=totals, others=others, checker=lambda q: RIGHT))
+        assert causes(found) == ({cause} if cause else set())
+        assert [v["observation"] for v in values(found, "no_context_cause")] == ([] if cause else ["aggregate"])
+
+
+def test_a_label_on_a_copy_is_in_doubt_until_the_copy_is_taken_away(store, cfg):
+    """The copy was asked for `last_month` by its label. Which days that is there nobody can work out. Once the answer comes right without the copy, it does not matter."""
+    sql = f"SELECT SUM(o.net) AS v FROM {OLD} AS o WHERE o.period = 'last_month' AND o.status = 'paid' AND o.region = 'north'"
+    context = QuestionContext("net_sales", has_definition_page=True, window="last_month", variants=[])
+    work = lambda **more: ran(Diagnoser(), scene(store, cfg, sql, 7.0, [wrong(7.0, 100.0)], turn={"cited_assets": [OLD]}, context=context, **more))  # noqa: E731
+    found = work()
+    assert causes(found) == {("wrong_source", "experiment")} and [v["observation"] for v in values(found, "no_context_cause")] == ["unclear_sql"]
+    cfg.data["features"]["reruns"] = True
+    for cured, left in ((True, []), (False, ["unclear_sql"])):
+        _again(store)
+        found = work(genie=lambda lacks: cured and OLD in lacks)
+        assert causes(found) == {("wrong_source", "experiment")} and [v["observation"] for v in values(found, "no_context_cause")] == left
+
+
+def test_the_number_of_rows_shows_no_metric(store, cfg):
+    """A count of rows is a metric, and the usual slip where buyers are to be counted. Its figure fits both, so neither is called shown."""
+    sql, n = f"SELECT COUNT(*) AS v FROM {T} AS o WHERE {WHERE}", total(rows(), spec(measure="*", aggregate="count"))
+    orders = QuestionContext("buyers", has_definition_page=False, variants=[Variant("neighbor_metric", "How many orders last month for north?")])
+    others = {"How many orders last month for north?": CertifiedRoute(T, "order_id", "count", JULY, {"status": "paid", "region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")}
+    found = ran(Diagnoser(), scene(store, cfg, sql, n, [wrong(n, 20.0)], route=NOBODY, context=orders, others=others, checker=lambda q: n))
+    assert not [v for v in values(found, "experiment") if v["name"] == "metric_match"]
+
+
 def test_another_metric_that_is_also_worked_out_otherwise_is_one_choice(store, cfg):
     """The certified figure counts buyers and the statement adds up gross sales: one other metric, not a wrong column and a wrong sum."""
     buyers = CertifiedRoute(T, "buyer_id", "count_distinct", JULY, {"status": "paid", "region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")

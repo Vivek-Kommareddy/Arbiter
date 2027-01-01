@@ -1276,7 +1276,6 @@ def _value(rel: Rel, owner, main: tuple, func, arg: tuple, only: tuple, lost: di
         else:
             lost.setdefault("join", "join_condition")
     found = Conditions(ck)
-    v.label = _label(kept)
     cases = found.cases(("and", *kept) if kept else TRUE)
     when, v.filters, v.mixed, more = found.merge(cases)
     for f, why in more.items():
@@ -1299,6 +1298,7 @@ def _value(rel: Rel, owner, main: tuple, func, arg: tuple, only: tuple, lost: di
             v.period = periods.readings(when) if when is not None else (periods.ALL,)
         except CannotTell as e:
             lost["window"] = e.reason
+    v.label = _label(kept) if lost.get("window") in (None, "unknown_period", "date_of_another_table") else None       # a second date column is no label, whatever it is called
     v.pinned |= {(f.ref, f.column.lower()) for f in v.filters if f.op == "in" and len(f.values) == 1}
     if when is not None and when.family[1] == "column":
         v.pinned |= {(when.family[0], when.family[2])} if any(periods.role(when.family[2]) == "period" and len(p) == 1 for p in v.period) else set()

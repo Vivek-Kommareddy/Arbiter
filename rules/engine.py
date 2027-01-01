@@ -28,7 +28,7 @@ GUESSES = {"window_match": "coincidence", "metric_match": "coincidence", "deep_d
 ROW_COUNT = ("all_rows", "row_count")
 # Every name a rule may ask for: the claims, and what `board` derives from them.
 DERIVED = ("sql_diff.found", "context_cause.status", "context_cause.elimination", "context_cause.coincidence", "rating_split.team_lines", "source_unhealthy.material",
-           "source_unhealthy.suspect", "source_unhealthy.untested", "context_cause.unchecked", "check_conflict.open", "visibility_scoped.affects", "visibility_scoped.limits", "visibility_scoped.open", "unit_or_scale_mismatch.wrong", "definition_match.other")
+           "source_unhealthy.suspect", "source_unhealthy.untested", "context_cause.unchecked", "visibility_scoped.affects", "visibility_scoped.limits", "visibility_scoped.open", "unit_or_scale_mismatch.wrong", "definition_match.other")
 EVIDENCE = frozenset(CLAIMS) | set(DERIVED)
 SHAPE = {"version", "order", "rules", "review_if", "confidence", "always_review"}
 RULE_SHAPE = {"verdict", "sub_cause", "needs", "needs_any", "not"}
@@ -131,7 +131,6 @@ def board(findings: list[dict]) -> Board:
     if "source_unhealthy.suspect" in b and "source_unhealthy.material" not in b:
         b["source_unhealthy.untested"] = b["source_unhealthy.suspect"]
     b.some("context_cause.unchecked", "context_cause", lambda v: v.get("experiment") == "metric_match" and v.get("basis") == "experiment")
-    b.some("check_conflict.open", "check_conflict", lambda v: v.get("between") != "second_route" or own_route(b, (b.get("context_cause") or {}).get("sub_cause")) is None)
     b.some("visibility_scoped.limits", "visibility_scoped", lambda v: v.get("affects_measure") == "yes")
     b.some("visibility_scoped.open", "visibility_scoped", lambda v: v.get("affects_measure") == "yes" or v.get("affects_measure") != "no" and not reproduced(b))
     b.some("visibility_scoped.affects", "visibility_scoped", lambda v: v.get("affects_measure") != "no")
@@ -235,14 +234,6 @@ def reproduced(b: Board) -> bool:
         return True
     answer = (b.get("answer_incorrect") or {}).get("answer_value")
     return bool(answer) and any(p.get("part") == "unexplained" and p.get("value") is not None and abs(p["value"]) <= 0.001 * abs(answer) for p in b.lists.get("gap_part", []))
-
-
-def own_route(b: Board, sub: str | None) -> dict | None:
-    """The repair that shows this cause by Arbiter's own query: with the one thing named put right, the answer is the certified
-    figure. It is wrong by the certified route, then, and the cause is shown there. A checker that gives a third figure is a matter of its own."""
-    if sub is None or not repaired(b) & {sub, "wrong_source" if sub == "wrong_agent" else None}:
-        return None
-    return next(r for r in b.lists["minimal_repair"] if r.get("matches"))
 
 
 def basis_of(cause: dict, b: Board) -> str | None:

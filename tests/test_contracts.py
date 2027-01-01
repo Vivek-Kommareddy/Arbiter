@@ -596,11 +596,11 @@ def test_rule_set_two_fires_on_its_derived_names():
 
 def test_rule_set_two_names_a_cause_two_certified_queries_show_without_a_check():
     d = lambda *c: _decide(*c, rules=V2)  # noqa: E731
-    silent, shown = ("answer_unverifiable", {"reason": "no_route"}), ("context_cause", {"sub_cause": "missing_knowledge", "experiment": "metric_match", "basis": "experiment"})
-    assert (v := d(silent, shown))["verdict"] == "ai_wrong" and v["sub_cause"] == "missing_knowledge" and not v["needs_review"]
+    silent, shown = ("answer_unverifiable", {"reason": "no_route"}), ("context_cause", {"sub_cause": "should_have_asked", "experiment": "metric_match", "basis": "experiment"})
+    assert (v := d(silent, shown))["verdict"] == "ai_wrong" and v["sub_cause"] == "should_have_asked" and not v["needs_review"]
     assert d(("answer_correct", {}), shown)["verdict"] == d(silent, shown, ("visibility_scoped", {"affects_measure": "yes"}))["verdict"] == "unresolved"
     for weaker in ({"experiment": "metric_match", "basis": "coincidence"}, {"experiment": "deep_dive", "basis": "experiment"}):
-        assert d(silent, ("context_cause", {"sub_cause": "missing_knowledge", **weaker}))["verdict"] == "unresolved"
+        assert d(silent, ("context_cause", {"sub_cause": "should_have_asked", **weaker}))["verdict"] == "unresolved"
     assert _decide(silent, shown)["verdict"] == "unresolved", "the live rules ask for a checked figure"
 
 

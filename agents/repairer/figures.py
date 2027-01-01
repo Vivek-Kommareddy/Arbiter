@@ -356,14 +356,20 @@ class Bench:
         return max(float(self.ctx.cfg.get("budget.cost_per_recompute", 0.02)), self.cost / self.asked if self.asked else 0.0)
 
 
-def readings_differ(ctx, bench: Bench) -> bool | None:
-    """Was there anything to ask? Two readings of a question that give one and the same figure need no question back. Paid from `bench`."""
-    tol, got = ctx.cfg.threshold("judge_tolerance", 0.02), []
+def readings(ctx, bench: Bench) -> list[float | None]:
+    """The certified figure of every metric the question fits, None where it is not known. Paid from `bench`."""
+    got = []
     for v in [v for v in ctx.context().variants if v.kind == "neighbor_metric"][:4]:
         r = read(ctx, v.question)
         other = Bench(ctx, r, bench.budget - bench.cost)
         got.append(other.value(other.mix()) if r.route else None)
         bench.cost = round(bench.cost + other.cost, 4)
+    return got
+
+
+def readings_differ(ctx, bench: Bench) -> bool | None:
+    """Was there anything to ask? Two readings of a question that give one and the same figure need no question back. Paid from `bench`."""
+    tol, got = ctx.cfg.threshold("judge_tolerance", 0.02), readings(ctx, bench)
     known = [v for v in got if v is not None]
     return any(not same(v, known[0], tol) for v in known[1:]) if len(known) > 1 else None
 

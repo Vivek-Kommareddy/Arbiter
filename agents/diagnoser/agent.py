@@ -85,6 +85,7 @@ class _Work:
         self.experiments, self.cost, self.whole = 0, 0.0, True
         self._told: dict = {}                   # what the checker said about another question
         self.settled = False
+        self.by_label = False                   # all that is open is which days a label stands for, on a table nobody can ask
         self.unshown: set[str] = set()          # clauses that differ, and nobody could work out whether that moves the figure
         self.r = figures.read(ctx)
         self.bench = figures.Bench(ctx, self.r, BUDGET)
@@ -216,6 +217,7 @@ class _Work:
         # Something is left: a clause nobody could read, or a figure the clauses do not account for.
         left = [c for c in r.open() if not (elsewhere and c == "measure" and self._same_words())]
         if left or r.quality != "exact":
+            self.by_label = left == ["window"] and r.quality == "exact" and any(p.part == "window" and p.why == "label_of_another_table" for p in r.parts)
             self.whole = False
             if self.causes:         # without one, `_elsewhere` looks further
                 self.unnamed.append("unclear")
@@ -334,13 +336,15 @@ class _Work:
         if r.used.get("measure") and r.used.get("aggregate"):
             # Everything as certified, and the statement's own measure. When that is the certified figure, the statement knew what to add up.
             others = [c for c in changed if c not in ("measure", "aggregate")]
-            if not others:
+            if not others and not r.counted():      # a count of rows is a metric, and the usual slip where something else is to be counted: its figure shows neither
                 self._other_metric(changed, "missing_knowledge")
             v = self.bench.value(self.bench.mix(["measure", "aggregate"]))
             if v is not None and self.verified is not None:
                 self.experiments += 1
                 right = figures.same(v, self.verified, self.tol)
                 self.trail.append(trial("clause_repair", "refutes" if right else "supports", "missing_knowledge", self.target, self.ev, value=v, compared_with=self.verified))
+                if not right and not others and self._added_up_otherwise(v):
+                    return
                 if not right:
                     self.causes.append(Cause("missing_knowledge", self.target, "ontology_lookup", derived="none", confidence=0.85))
                 return
@@ -352,6 +356,20 @@ class _Work:
             self.causes.append(Cause("missing_knowledge", self.target, "ontology_lookup", "elimination", "none", HALF))
         else:
             self.whole = False
+
+    def _added_up_otherwise(self, given: float) -> bool:
+        """Nobody has written down how the metric is worked out, and the statement may have the right column and the wrong sum. The same
+        column added up another way is the checked figure to the digit: then that is the mistake, whatever metric the answer is the
+        figure of."""
+        r = self.r
+        for how in [h for h in ("sum", "avg", "count_distinct") if h != r.used["aggregate"]] if isinstance(r.used["measure"], str) else []:
+            v = self.bench.value(self.bench.mix(["measure"], aggregate=how))
+            if v is not None and figures.exact(v, self.verified) and not figures.same(v, given, self.tol):
+                self.trail.append(trial("clause_repair", "supports", "wrong_aggregation", "aggregate", self.ev, value=v, compared_with=self.verified))
+                self.causes.append(Cause("wrong_aggregation", self.target))
+                self.whole = False
+                return True
+        return False
 
     def _other_metric(self, changed: list[str], sub: str) -> None:
         """The statement adds up what another metric is made of. Is the answer that metric's figure, by the checker's own account?
@@ -439,6 +457,8 @@ class _Work:
                 self.causes.append(mine := Cause(sub(got.named), got.named))
             if mine:
                 mine.asset, mine.experiment, mine.basis, mine.derived, mine.confidence = got.named, "access_removed", "experiment", "none", REPEATED
+                if self.by_label:               # without that table the answer is right, so what its label meant is no second fault
+                    self.whole, self.unnamed = True, [u for u in self.unnamed if u != "unclear"]
         return out
 
     def _suspects(self) -> list[str]:

@@ -232,6 +232,14 @@ def test_which_value_a_rate_counts_is_found_out_by_its_figure(store, cfg, known,
         assert r.changed() == (["measure"] if known and not same else []) and [p.outcome for p in r.parts if p.part == "measure"] == [{True: "same", False: "different"}[same] if known else "cannot_tell"]
 
 
+@pytest.mark.parametrize("off,same", [(1.0, True), (1.0003, True), (1.002, None), (1.05, None), (0.9, None), (None, None)])
+def test_a_checked_rate_settles_the_value_only_when_it_is_the_same_figure(store, cfg, off, same):
+    """The platform cannot give the certified rate. A check a little off may be a rate of another value, and proves nothing either way."""
+    ctx = scene(store, cfg, SHARE.format("paid"), share("paid"), route=PAID)
+    bench = figures.Bench(ctx, figures.read(ctx), 1.0)
+    assert figures.settle_share(bench, None if off is None else off * share("paid")) is same
+
+
 def test_what_cannot_be_put_in_the_closed_form_is_not_known_and_nothing_is_asked(store, cfg):
     for n, sql in enumerate((f"SELECT SUM(v) FROM (SELECT o.net AS v FROM {T} AS o WHERE {WHERE} LIMIT 10) AS x", f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE} AND o.region LIKE 'n%'",
                               f"SELECT SUM(o.net * o.buyer_id) AS v FROM {T} AS o WHERE {WHERE}", "SELECT", None)):

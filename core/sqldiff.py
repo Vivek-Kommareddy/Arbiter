@@ -79,12 +79,19 @@ def names_period(shape: QueryShape, asked: str | None) -> bool:
 def by_name(shape: QueryShape, parts: list[Part], asked: str | None) -> str:
     """The statement asks for the period by the name it was asked for, and lets its table say which days those are. That is the
     period of the question: `window` becomes the same, and a label nobody could turn into dates is no reason to call the reading
-    partial. Whether the table keeps the label right shows in the figure, which is worked out from the days. Returns the quality."""
-    if not names_period(shape, asked):
+    partial. Whether the table keeps the label right shows in the figure, which is worked out from the days. No figure can be worked
+    out on a table that is not the certified one, so there nobody knows which days its label stands for. Returns the quality."""
+    named = names_period(shape, asked)
+    if any(p.part == "source" and p.outcome != "same" for p in parts) and any(v.label for alts in shape.values for v in alts):
+        for p in parts:
+            if p.part == "window" and (named or p.outcome == "same"):
+                p.outcome, p.relation, p.why, p.found_window = "cannot_tell", "other", "label_of_another_table", None
+        return shape.quality
+    if not named:
         return shape.quality
     for p in parts:
         if p.part == "window" and p.outcome != "same":
-            p.outcome, p.relation, p.why = "same", "none", None
+            p.outcome, p.relation, p.why, p.found_window = "same", "none", None, p.expected_window
     return "exact" if shape.quality == "partial" and set(shape.reasons) == {"unknown_period"} else shape.quality
 
 

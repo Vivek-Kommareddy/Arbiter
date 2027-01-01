@@ -9,9 +9,6 @@ result could overturn that explanation, leaves out the ones that were already ru
 - `second_route`: ask the certified source itself for the figure. An answer said to be wrong that the source gives back is
   not wrong; an answer said to be right that it does not give is not right. Where Genie One should have asked which of two
   metrics was meant: two metrics with one and the same figure left nothing to ask.
-- `metric_match`: an explanation by elimination (nobody wrote the metric down, and the statement did something) fails unless the
-  statement did something known: it must be another metric's own certified query, and the answer that metric's figure to the
-  digit. Passing is more than survival. What was taken is then shown by a route the checker had no part in.
 - `value_as_of`: a table said to have moved the figure is read once more, one version earlier. A figure that moves as much
   from one ordinary day to the next was not moved by that change.
 - `repeat_baseline` (reruns only): does it still fail when it is asked again?
@@ -22,7 +19,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from agents.base import Agent, Ctx, rerun, trial
+from agents.base import Agent, Ctx, rerun
 from agents.repairer import figures
 from board.findings import Finding
 from core import controls, sqldiff, util
@@ -43,8 +40,6 @@ class Sceptic(Agent):
             return [Finding(self.name, "skipped", {"reason": "not_applicable"})]
         ev, r = [{"table": "turns", "id": ctx.turn["turn_id"]}], figures.read(ctx)
         bench, spent, outcome, test = figures.Bench(ctx, r, BUDGET), 0.0, "could_not_test", None
-        if (shown := self._metric_match(ctx, lead, r, ev)):
-            return [shown, *figures.gaps(ctx)]
         for name in self._tests(ctx, lead, r):
             got = getattr(self, "_" + name)(ctx, lead, r, bench)
             if isinstance(got, tuple):
@@ -101,20 +96,6 @@ class Sceptic(Agent):
         if CLAUSE[sub] in ("measure", "aggregate") and figures.kin(ctx, r) == "certified":
             return False                 # it used another certified definition: that is not a wrong one
         return False if CLAUSE[sub] in same else None
-
-    @staticmethod
-    def _metric_match(ctx, lead, r, ev) -> Finding | None:
-        """Is the answer another metric's figure, by that metric's own certified query? Where the metric that was asked for has
-        a certified query as well, nothing was missing: `definition` says so."""
-        if lead[0] != "missing_knowledge" or r.certified.get("measure") and r.route.provenance != "ontology" or any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in ctx.all("experiment")):
-            return None
-        said = (ctx.first("answer_incorrect") or {}).get("answer_value")
-        if (got := figures.taken(ctx, said, BUDGET)) is None:
-            return None
-        bench, v = got
-        out = trial("metric_match", "supports", lead[0], bench.r.route.source, ev, value=v, compared_with=said)
-        out.cost = bench.cost
-        return out
 
     def _clause_repair(self, ctx, lead, r, bench) -> bool | None:
         clause, changed = CLAUSE[lead[0]], r.changed()

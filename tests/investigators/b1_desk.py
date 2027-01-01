@@ -56,8 +56,9 @@ class Desk(Platform):
         return self.check
 
     def certified_route(self, question, at=None):
+        """`path`: one route, or a route for each question."""
         self._call("certified_route", (question, at))
-        return self.path
+        return self.path.get(question) if isinstance(self.path, dict) else self.path
 
     def definitions(self, question):
         self._call("definitions", question)

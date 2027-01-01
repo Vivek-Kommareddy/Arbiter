@@ -8,7 +8,7 @@ import pytest
 from agents.forensic.agent import Forensic
 from agents.reconciler.agent import ADDS_UP, Reconciler, _pieces
 from agents.verifier.agent import Verifier
-from core.platform import Definition, Interval, QuestionContext, Unavailable, Verified
+from core.platform import Definition, Interval, QuestionContext, Unavailable, Variant, Verified
 from tests.investigators.b1_desk import SQL, TABLE, desk, recomputes, route, run
 
 R = Reconciler()
@@ -83,6 +83,23 @@ def test_an_answer_that_agrees_with_the_check_by_a_wrong_route_puts_the_check_to
     assert found["check_conflict"][0]["between"] == "second_route" and recomputes(c) == 1        # both went the same wrong way
     found, c = work(answer=1000, check=1000)
     assert found == {"skipped": [{"reason": "not_applicable"}], "_cost": 0.0} and recomputes(c) == 0         # nothing gives a reason to pay
+
+
+EITHER = QuestionContext("revenue", ambiguous=True, has_definition_page=True, window="last_month", variants=[Variant("neighbor_metric", "net?"), Variant("neighbor_metric", "gross?")])
+BOTH = {"net?": route(), "gross?": route(measure="gross_amount")}
+
+
+@pytest.mark.parametrize("check, path, conflict", [(1000, BOTH, False), (1500, BOTH, False), (3000, BOTH, True), (1100, BOTH, True), (3000, {"net?": route()}, False), (3000, {}, False)])
+def test_where_a_question_fits_two_metrics_the_check_has_to_be_the_figure_of_one(check, path, conflict):
+    """Net is 1,000 and gross 1,500. Whichever was meant, a check of 3,000 is neither. Where one of the two is not known, it may be that one."""
+    found, _ = work(answer=700, check=check, path=path, known=EITHER, sql=SQL.replace("2026-03-01", "2026-02-01"))
+    assert [v["between"] for v in found.get("check_conflict", [])] == ["second_route"] * conflict
+
+
+def test_a_statement_that_follows_one_of_two_readings_does_not_accuse_the_check():
+    """The same board with a question that fits one metric only is a conflict, as above."""
+    found, _ = work(answer=700, check=1000, known=EITHER)
+    assert "check_conflict" not in found
 
 
 def test_a_check_of_another_question_is_no_figure_to_hold_anything_against():

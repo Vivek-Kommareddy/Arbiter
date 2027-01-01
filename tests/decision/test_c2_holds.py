@@ -109,10 +109,10 @@ BOARDS = {
     "the same, and a period that is another one": (UNDEFINED + [part("window"), NO_PAGE, MATCH], {"cause_by_elimination", "compound_cause"}),
     "a day in doubt on another table": (SOURCE + [unread("window", expected_start="2025-07-01", expected_end="2025-08-01"), TRIED], set()),
     "a day in doubt on another table, and the day moves the figure": (SOURCE + [unread("window", expected_start="2025-07-01", expected_end="2025-08-01"), (TRIED[0], {**TRIED[1], "outcome": "supports"}, 0.9)], {"compound_cause"}),
-    "a third figure from the check, and the cause shown by the certified route": (WINDOW + [THIRD, FIXED], set()),
+    "a third figure from the check, and the cause shown by the certified route": (WINDOW + [THIRD, FIXED], {"check_conflict"}),      # the cause is clear, the figure a reply would state is not
     "a third figure from the check, and the certified route shows another cause": (WINDOW + [THIRD, (FIXED[0], {**FIXED[1], "clause": "filter"}, 0.9)], {"check_conflict"}),
     "a third figure from the check, and two changes that would each do": (WINDOW + [THIRD] + [(FIXED[0], {**FIXED[1], "clause": c, "alternatives": 2}, 0.9) for c in ("window", "filter")], {"check_conflict"}),
-    "the check out by a thousand, and the certified route is not": ([off(80.0, 100_000.0), *WINDOW[1:], THIRD, (FIXED[0], {**FIXED[1], "target": 100.0}, 0.9)], set()),
+    "the check out by a thousand, and the certified route is not": ([off(80.0, 100_000.0), *WINDOW[1:], THIRD, (FIXED[0], {**FIXED[1], "target": 100.0}, 0.9)], {"check_conflict", "ambiguous_number"}),
     "both out by a thousand": ([off(80.0, 100_000.0), *WINDOW[1:], (FIXED[0], {**FIXED[1], "target": 100_000.0}, 0.9)], {"ambiguous_number"}),
     "a policy that may hide rows, and our own query gives the same answer": (WINDOW + [HIDES, ("gap_part", {"part": "unexplained", "share": 0.0, "value": 0.01}, 0.9)], set()),
     "a policy that may hide rows, and our own query is a little off": (WINDOW + [HIDES, ("gap_part", {"part": "unexplained", "share": 0.01, "value": 0.2}, 0.9)], {"visibility_scoped"}),

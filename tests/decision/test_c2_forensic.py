@@ -86,6 +86,39 @@ def test_a_label_is_the_period_only_when_it_alone_sets_it(where, same):
     assert (next(p for p in found if p.part == "window").outcome == "same") is same and (not same or quality == "exact")
 
 
+@pytest.mark.parametrize("column", ["shipped", "loaded", "booked", "approved", "ordered_on"])
+@pytest.mark.parametrize("says", ["{} >= current_date() - 7", "{} < DATE '2025-07-20'", "{} = '2025-07-20'", "year({}) = 2025", "NOT ({} < DATE '2025-07-20')", "{} BETWEEN '2025-07-03' AND '2025-07-09'"])
+def test_a_label_does_not_excuse_a_date_in_a_column_that_is_not_called_one(column, says):
+    """What is said of `shipped` shows that it holds dates. The label is then not all that sets the period."""
+    route = CertifiedRoute(T, "amount", "sum", Interval(date(2025, 6, 1), date(2025, 7, 1)), {"state": "settled"}, time_column="day")
+    read = lambda more: parts(f"SELECT SUM(amount) FROM {T} WHERE period = 'last_month' AND state = 'settled'{more}", route, "last_month")  # noqa: E731
+    assert read("")["window"].outcome == "same" and read(" AND " + says.format(column))["window"].outcome == "cannot_tell"
+
+
+def test_nobody_knows_which_days_a_label_stands_for_on_another_table():
+    """On the certified table a label that is kept wrong shows in the figure. No figure can be worked out on the copy."""
+    route = CertifiedRoute(T, "amount", "sum", Interval(date(2025, 6, 1), date(2025, 7, 1)), {}, time_column="day")
+    sql = "SELECT SUM(amount) FROM {} WHERE {}"
+    for where, here, there in (("period = 'last_month'", "same", "cannot_tell"), ("period = 'last_week'", "different", "different"), ("day >= '2025-06-01' AND day < '2025-07-01'", "same", "same")):
+        for table, outcome in ((T, here), ("main.old.orders_copy", there)):
+            assert parts(sql.format(table, where), route, "last_month")["window"].outcome == outcome, (table, where)
+    year = CertifiedRoute(T, "amount", "sum", Interval(date(2025, 4, 1), date(2025, 7, 1)), {}, time_column="day")      # asked for by name, and the settings give that name other days
+    copy = parts(sql.format("main.old.orders_copy", "period = 'last_fiscal_quarter'"), year, "last_fiscal_quarter", 2)
+    assert copy["window"].outcome == "cannot_tell" and copy["window"].found_window is None
+
+
+def test_the_ontologys_name_of_the_period_goes_before_the_conversations(store, cfg):
+    """Both name the period, and the certified route was worked out from the ontology's."""
+    from agents.forensic.agent import Forensic
+    from core.platform import Asked, QuestionContext
+    from tests.investigators.test_b2_figures import JULY as THEIRS, QUESTION, T as TABLE, ran, scene, values
+    sql = f"SELECT SUM(o.net) AS v FROM {TABLE} AS o WHERE o.period = 'last_30_days' AND o.status = 'paid' AND o.region = 'north'"
+    context = QuestionContext("net_sales", has_definition_page=True, window="last_30_days", variants=[])
+    found = ran(Forensic(), scene(store, cfg, sql, 5.0, context=context, follow=Asked(QUESTION, window="last_month")))
+    window = next(v for v in values(found, "sql_part") if v["part"] == "window")
+    assert (window["outcome"], window["found_start"]) == ("same", THEIRS.start.isoformat()) and values(found, "sql_diff")[0]["expected_window"] == "last_30_days"
+
+
 def test_a_period_asked_for_by_name_does_not_make_up_for_anything_else_that_was_not_read():
     route = CertifiedRoute(T, "amount", "sum", Interval(date(2025, 7, 2), date(2025, 8, 1)), {"state": "settled"}, time_column="day", unknown=["filters"])
     for what, quality in (("SUM(amount)", "exact"), ("SUM(my_rule(amount))", "partial"), ("MAX_BY(amount, day)", "partial")):

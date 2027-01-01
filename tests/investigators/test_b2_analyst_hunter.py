@@ -73,14 +73,14 @@ UNWRITTEN = QuestionContext("net_sales", has_definition_page=False, variants=TWO
 SILENT = ("verifier", "answer_unverifiable", {"reason": "no_route"}, 0.9)
 
 
-def test_with_no_check_at_all_two_certified_queries_can_show_the_cause(store, cfg, propose):
+def test_with_no_check_at_all_two_certified_queries_can_show_what_was_taken(store, cfg, propose):
     """The answer is gross sales to the digit. The question fitted two metrics, or nobody has written down the one it names."""
     propose["said"] = []
     sql, told = STATEMENTS["gross"][0], total(rows(), spec(measure="gross"))
     asked = lambda **change: [(v["sub_cause"], v["experiment"], v["basis"]) for v in values(ran(Analyst(), scene(store, cfg, sql, change.pop("told", told), change.pop("board", [SILENT]), **change)), "context_cause")]  # noqa: E731
-    shown = lambda sub: [(sub, "metric_match", "experiment")]  # noqa: E731
+    shown = lambda sub, basis="experiment": [(sub, "metric_match", basis)]  # noqa: E731
     both = {v.question: CertifiedRoute(T, m, "sum", JULY, {"status": "paid", "region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on") for v, m in zip(TWO.variants, ("gross", "net"))}
-    for want, change in ((shown("should_have_asked"), {"context": TWO, "route": None}), (shown("missing_knowledge"), {"context": UNWRITTEN, "route": None}),
+    for want, change in ((shown("should_have_asked"), {"context": TWO, "route": None}), (shown("missing_knowledge", "coincidence"), {"context": UNWRITTEN, "route": None}),      # two names nobody wrote down may mean one metric: then the answer is right
                          ([], {"context": UNWRITTEN, "route": None, "told": 1.1 * told}),                 # not that metric's figure
                          ([], {"context": UNWRITTEN}),                                                    # what was asked for has a certified route
                          ([], {"context": TWO, "route": None, "board": [right(told)]}),                   # it was checked, and is right

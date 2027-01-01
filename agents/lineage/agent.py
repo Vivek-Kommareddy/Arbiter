@@ -119,7 +119,9 @@ class _Look:
         self.near = ctx.cfg.threshold("changed_just_before_hours", 24)
         r, held = self.r, figures.windows(self.r.value)
         ours = r.certified.get("window")
-        self.window = (ours if ours in held else held[0]) if held else r.used.get("window") if r.value else ours       # where the dates have two readings, either will do here
+        # The period the figure was asked for, as the comparison with the route settled it: a label may stand for other days than this
+        # workspace's calendar says. Where the dates have two readings and nobody settled them, either will do here.
+        self.window = r.used.get("window") or (ours if ours in held else held[0] if held else None if r.value else ours)
         self._events: dict[str, list] = {}
         self._rate = isinstance(r.used.get("measure"), figures.Share) and "measure" not in r.changed() and r.certified.get("measure") is not None
 
@@ -278,7 +280,7 @@ class _Look:
 
     def _figure(self, window: Interval | None, at: str) -> float | None:
         v = self.bench.value(self._mine(window), at) if window else None
-        if v is None and window and self._rate and self.bench.why == "malformed":
+        if v is None and window and self._rate and self.bench.why in ("malformed", "not_configured"):      # the platform has no such query: two counts do
             self._rate = False
             v = self.bench.value(self._mine(window), at)
         return v

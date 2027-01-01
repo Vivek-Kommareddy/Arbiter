@@ -6,8 +6,8 @@ from datetime import timedelta
 import pytest
 
 from agents.lineage.agent import Lineage
-from core.platform import CertifiedRoute, Edge, Health, Interval, Unavailable
-from tests.investigators.test_b2_figures import AT, FEED, JULY, LANDING, MEMO, OLD, RIGHT, T, WHERE, ran, right, rows, scene, values
+from core.platform import CertifiedRoute, Edge, Health, Interval, QuestionContext, Unavailable
+from tests.investigators.test_b2_figures import AT, FEED, JULY, LANDING, MEMO, OLD, PAID, RIGHT, SHARE, T, WHERE, ran, right, rows, scene, values
 
 GRAPHS = 2000 if os.environ.get("ARBITER_DEEP") else 150
 
@@ -253,6 +253,32 @@ def test_stopped_loads_count_only_where_they_left_a_hole(store, cfg):
 def test_a_rate_that_cannot_be_asked_for_still_shows_a_hole_by_its_rows(store, cfg):
     route = CertifiedRoute(T, "status", "share_paid", JULY, {"region": "north"}, "north", None, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
     found = ran(Lineage(), scene(store, cfg, "SELECT", 100.0, [right()], route=route, health={T: STALE}, versions=loads((24 * 25, "data_load", without_last(25)))))
+    assert [s["material"] for s in values(found, "source_unhealthy")] == ["yes"]
+
+
+def test_a_rate_is_asked_for_by_two_counts_where_it_has_no_query_of_its_own(store, cfg):
+    """A load turned half of the paid orders into refunds. The number of rows is the same, the share of paid ones is not."""
+    bad = [{**r, "status": "refunded"} if r["order_id"] % 2 else r for r in rows()]
+    for now, material in ((bad, ["yes"]), (rows(), [])):
+        found = ran(Lineage(), scene(_clean(store), cfg, SHARE.format("paid"), 100.0, [right()], route=PAID, health=flagged(3), versions=loads((3, "data_load", now), *SAME)))
+        assert [s["material"] for s in values(found, "source_unhealthy")] == material
+
+
+def test_with_no_certified_route_the_figure_of_the_statement_itself_is_asked_for_again(store, cfg):
+    nobody = QuestionContext("net_sales", has_definition_page=True, variants=[])
+    for now, material in ((doubled(), ["yes"]), (rows(), [])):
+        found = ran(Lineage(), scene(_clean(store), cfg, None, 100.0, [right()], route=None, context=nobody, health=flagged(3), versions=loads((3, "data_load", now), *SAME)))
+        assert [s["material"] for s in values(found, "source_unhealthy")] == material
+
+
+def test_a_label_is_tested_over_the_days_the_certified_route_gives_it(store, cfg):
+    """The company's second quarter is May to July, and the settings say April to June. Only July was damaged."""
+    window = Interval(AT.date().replace(month=5, day=1), JULY.end)
+    route = CertifiedRoute(T, "net", "sum", window, {"status": "paid", "region": "north"}, "north", None, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+    sql = f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE o.period = 'last_quarter' AND o.status = 'paid' AND o.region = 'north'"
+    bad = [{**r, "net": 3 * r["net"]} if r["sold_on"] >= JULY.start else r for r in rows()]
+    asked = QuestionContext("net_sales", has_definition_page=True, window="last_quarter", variants=[])
+    found = ran(Lineage(), scene(store, cfg, sql, 100.0, [right()], route=route, context=asked, health=flagged(3), versions=loads((3, "data_load", bad), *SAME)))
     assert [s["material"] for s in values(found, "source_unhealthy")] == ["yes"]
 
 

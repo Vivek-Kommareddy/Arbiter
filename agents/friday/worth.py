@@ -36,7 +36,7 @@ def _answers(agent: str, claims: set[str], failed: bool) -> list[list[dict]] | N
     if agent == "repairer" and wrong:
         return [[f("minimal_repair", clause=c, matches=True, alternatives=1), f("gap_part", part="unexplained", share=0.0, value=0.0)] for c in CLAUSES] + [[f("no_single_repair", tried=6)]]
     if agent == "sceptic":
-        return [[f("sceptic_test", outcome="broke")], [f("sceptic_test", outcome="survived")], [f("experiment", name="metric_match", outcome="supports")]]
+        return [[f("sceptic_test", outcome="broke")], [f("sceptic_test", outcome="survived")]]
     if agent == "analyst":
         named = [[f("context_cause", 0.65, sub_cause=s, basis="coincidence", experiment="deep_dive")] for s in SUB_CAUSES] if "context_cause" not in claims else []
         return [[f("deep_dive", outcome="supports", hypothesis=h, probe="compare_window")] for h in HYPOTHESES if h != "unmodelled"] + [[f("deep_dive", outcome="inconclusive")], *named]
