@@ -610,3 +610,19 @@ def test_a_cause_without_a_draft_is_named_on_the_case(api, monkeypatch, note, dr
     assert pipeline._act(store, main.BASE, main.platform(), store.get("cases", "c_two"))
     after = store.get("cases", "c_two")
     assert after["note"] == said and after["state"] == "prove" and store.count("activity_log", {"action": "fix.cause_without_draft", "subject": "c_two"}) == (note is None and len(drafted) == 1)
+
+
+@pytest.mark.parametrize("theirs,ours,said", [(None, "main.f.r", "certified"), ("main.f.r", None, "certified"), ("main.f.r", "main.f.r", "certified"), ("main.f.other", "main.f.r", None)])
+def test_another_certified_definition_counts_on_the_same_table_only(cfg, theirs, ours, said):
+    from core.platform import Definition
+    other = Definition("gross", theirs, "Gross", "sum")
+    platform = types.SimpleNamespace(definitions=lambda question: [other], certified_route=lambda *a: None)
+    ctx = types.SimpleNamespace(asked=lambda: types.SimpleNamespace(question="q"), platform=platform, context=lambda: types.SimpleNamespace(variants=[]), turn={})
+    read = types.SimpleNamespace(used={"measure": "gross", "aggregate": "sum"}, certified={"measure": "net", "aggregate": "sum", "source": ours})
+    assert figures.kin(ctx, read) == said
+
+
+@pytest.mark.parametrize("group,keys", [("", 0), ("GROUP BY 'all'", 0), ("GROUP BY plan", 1), ("GROUP BY 'all', plan", 1), ("GROUP BY region", 0)])
+def test_a_key_that_is_the_same_for_every_row_splits_nothing(group, keys):
+    (v,) = [v for g in sqlshape.read(f"SELECT SUM(net) AS v FROM main.f.r WHERE region = 'x' {group}", util.iso(), "UTC", 1).values for v in g]
+    assert len(v.keys) == keys
