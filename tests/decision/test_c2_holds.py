@@ -41,6 +41,7 @@ def look(*claims, rules=None, **about):
 
 WINDOW = [WRONG, diff("window"), TABLE, part("window"), cause("wrong_time_window")]
 SOURCE = [WRONG, diff("source", tables=[RAW]), part("source", expected=T, found=RAW), part("measure", "cannot_tell", "amount", "amount"), cause("wrong_source", asset=RAW)]
+KNOWN = [WRONG, (WINDOW[1][0], {**WINDOW[1][1], "expected_source": T}, 0.88), *WINDOW[2:]]
 UNDEFINED = [WRONG, diff("unclear"), TABLE, part("measure", "cannot_tell", found="gross"), part("aggregate", "cannot_tell", found="sum")]
 NO_PAGE = cause("missing_knowledge", "ontology_lookup", 0.75)
 SPLIT = ("rating_split", {"follows_team_lines": True, "ratings": 8}, 0.85)
@@ -90,7 +91,10 @@ BOARDS = {
     "rows counted on another table, and nobody says what is to be counted": (SOURCE[:3] + [part("measure", "cannot_tell", "amount", "all_rows"), unread("aggregate", found="count"), SOURCE[-1]], {"compound_cause"}),
     "two wrong tables, nothing read": ([WRONG, cause("wrong_source", "access_removed", asset=RAW), cause("wrong_source", "access_removed", asset="main.x.z")], {"compound_cause"}),
     "a statement read only in part": ([WRONG, diff("unclear", "partial"), part("window"), cause("wrong_agent", asset="agent:b")], {"compound_cause"}),
-    "a wrong period on a bad table, both proven": (WINDOW + [sick("yes")], set()),
+    "a wrong period on a bad table, both proven": (WINDOW + [sick("yes")], {"check_conflict"}),      # the causes are clear, and the checked figure came from that table
+    "the same, and the table that feeds it is the bad one": (KNOWN + [sick("yes", asset="main.land.feed", cited=T, depth=1)], {"check_conflict"}),
+    "the same, and the bad table is a copy the check never read": (KNOWN + [sick("yes", asset=RAW)], set()),
+    "the same, and the bad table did not move the figure": (KNOWN + [sick("no")], set()),
     "a bad table and a statement that departs": ([RIGHT, diff("window"), part("window"), sick("yes")], {"compound_cause", "check_conflict"}),
     "two parts of the gap": ([WRONG, cause("wrong_source", "access_removed")] + [("gap_part", {"part": p, "share": 0.5}, 0.9) for p in ("window", "source")], {"compound_cause"}),
     "two parts of the gap, and a proven cause for each": (WINDOW + [part("source", expected=T, found=RAW)] + [("gap_part", {"part": p, "share": 0.5}, 0.9) for p in ("window", "source")], set()),

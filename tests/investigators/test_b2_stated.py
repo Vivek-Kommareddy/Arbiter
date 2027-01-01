@@ -36,6 +36,13 @@ def test_a_figure_that_is_not_the_certified_one_is_never_stated_without_a_person
     assert alone, "a checker that answered another question is replaced by Arbiter's own query, and the case can close"
 
 
+def test_no_reply_states_a_figure_worked_out_from_a_table_shown_to_be_unsound():
+    """N answers with a fault of their own, read from a damaged table. Both causes may be named; the checker read that table too."""
+    for s in families.drawn("fault_and_bad_table", N, 17):
+        r, told, stated = work(s)
+        assert r.said.reviewed or not (stated and any(abs(v - r.detail["true"]) > 0.02 * abs(r.detail["true"]) for v in told)), s.to_json()
+
+
 @pytest.mark.parametrize("faults", [[["window", "previous"]], [["measure", "neighbour"]], [["source", "legacy"]], [["ask", "neighbour"]]], ids=lambda f: f[0][0])
 @pytest.mark.parametrize("checker,person", [("right", False), ("factor_2", True), ("factor_1000", True), ("factor_1_1", True)])
 def test_the_same_fault_with_a_checker_that_is_out_goes_to_a_person(faults, checker, person):

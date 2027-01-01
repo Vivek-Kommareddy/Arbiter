@@ -84,6 +84,13 @@ def _misread(turn: dict, metric: str | None, checked: dict | None) -> bool:
     return any(x is not None and util.same_number(x, checked["answer_value"], 0.001) is False for x in figures)
 
 
+def _unsound(b) -> bool:
+    """Was the checked figure worked out from a table that is itself shown to have been unsound? Both causes may be proven, and the
+    figure a reply would state as certified is still not the right one."""
+    source = b.get("sql_diff", {}).get("expected_source")
+    return any(s.get("material") == "yes" and (not source or engine.same_table(s.get("cited") or s.get("asset") or source, source)) for s in b.lists.get("source_unhealthy", []))
+
+
 def _unexplained(b, v: dict) -> bool:
     """Is a part of the gap left that nobody can explain? What another table adds cannot be worked out, so the Repairer reports it as
     unexplained. When the same statement on the certified table gives the certified figure, that table is the explanation."""
@@ -111,7 +118,7 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
     # A question that fits two metrics: the statement follows one of them and the check may have taken the other.
     follows = b.get("sql_diff", {}).get("kind") == "none" and engine.read_whole(b) and v["sub_cause"] != "should_have_asked"
     # A checker and a certified route that differ: whatever the cause, nobody can say yet which of the two figures is the certified one, and a reply states it.
-    if "check_conflict" in b or wrong and follows or right and seen and engine.read_whole(b) or any(r.get("side") != "answer" for r in b.lists.get("does_not_reconcile", [])):
+    if "check_conflict" in b or verdict == "ai_wrong" and wrong and _unsound(b) or wrong and follows or right and seen and engine.read_whole(b) or any(r.get("side") != "answer" for r in b.lists.get("does_not_reconcile", [])):
         hold.append("check_conflict")
     if b.get("answer_unverifiable", {}).get("reason") in ("ambiguous_number", "scale") or "unit_or_scale_mismatch" in b \
             or _misread(turn or {}, metric, right or wrong) or wrong and "aggregate" not in seen and not (v["sub_cause"] in ("should_have_asked", "missing_knowledge") and engine.metric_matched(b)) and _scale_slip(wrong.get("answer_value"), wrong.get("verified_value")):
