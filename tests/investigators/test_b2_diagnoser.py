@@ -170,10 +170,122 @@ def test_missing_knowledge_is_shown_by_a_figure_and_refuted_by_one(store, cfg):
     assert causes(ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told)], route=NOBODY, context=NO_PAGE))) == {("wrong_time_window", "experiment")}
 
 
+def test_the_figure_of_another_metric_proves_missing_knowledge_and_a_broken_checker_does_not(store, cfg):
+    """Nobody wrote the metric down, and the statement adds up gross sales. The checker's own figure for gross sales is the answer:
+    the statement took that metric, and the checker is right about a question like this one. One that is out by a factor is not."""
+    sql, told = STATEMENTS["gross"][0], total(rows(), spec(measure="gross"))
+    unwritten = QuestionContext("net_sales", has_definition_page=False, variants=[Variant("neighbor_metric", "What was gross sales last month for north?")])
+    for checker, outcome in ((lambda q: told, "supports"), (lambda q: 2 * told, "refutes"), (lambda q: None, None)):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told)], route=NOBODY, context=unwritten, checker=checker))
+        match = [v for v in values(found, "experiment") if v["name"] == "metric_match"]
+        assert causes(found) == {("missing_knowledge", "experiment")} and [m["outcome"] for m in match] == ([outcome] if outcome else [])
+    _again(store)               # another month as well: the answer is not that metric's figure for this question, and the checker is not asked
+    told = total(rows(), spec(measure="gross", window=JUNE))
+    sql = STATEMENTS["gross"][0].replace("2025-07", "2025-06").replace("2025-08", "2025-07")
+    ctx = scene(store, cfg, sql, told, [wrong(told)], route=NOBODY, context=unwritten, checker=lambda q: told)
+    assert not [v for v in values(ran(Diagnoser(), ctx), "experiment") if v["name"] == "metric_match"]
+
+
+def test_the_right_column_added_up_the_wrong_way_is_not_a_missing_page(store, cfg):
+    """Nobody wrote the metric down. The answer is the total of net sales, a metric of its own, and the average of the same column is the
+    checked figure: the sum is what is wrong. A cause nobody has approved is only seen, and a person looks."""
+    average, totals = total(rows(), spec(aggregate="avg")), QuestionContext("average_sale", has_definition_page=False, variants=[Variant("neighbor_metric", "What was total net sales last month for north?")])
+    others = {"What was total net sales last month for north?": CertifiedRoute(T, "net", "sum", JULY, {"status": "paid", "region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")}
+    for verified, cause in ((average, None), (1.1 * average, ("missing_knowledge", "experiment"))):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, None, RIGHT, [wrong(RIGHT, verified)], route=NOBODY, context=totals, others=others, checker=lambda q: RIGHT))
+        assert causes(found) == ({cause} if cause else set())
+        assert [v["observation"] for v in values(found, "no_context_cause")] == ([] if cause else ["aggregate"])
+
+
+def test_a_label_on_a_copy_is_in_doubt_until_the_copy_is_taken_away(store, cfg):
+    """The copy was asked for `last_month` by its label. Which days that is there nobody can work out. Once the answer comes right without the copy, it does not matter."""
+    sql = f"SELECT SUM(o.net) AS v FROM {OLD} AS o WHERE o.period = 'last_month' AND o.status = 'paid' AND o.region = 'north'"
+    context = QuestionContext("net_sales", has_definition_page=True, window="last_month", variants=[])
+    work = lambda **more: ran(Diagnoser(), scene(store, cfg, sql, 7.0, [wrong(7.0, 100.0)], turn={"cited_assets": [OLD]}, context=context, **more))  # noqa: E731
+    found = work()
+    assert causes(found) == {("wrong_source", "experiment")} and [v["observation"] for v in values(found, "no_context_cause")] == ["unclear_sql"]
+    cfg.data["features"]["reruns"] = True
+    for cured, left in ((True, []), (False, ["unclear_sql"])):
+        _again(store)
+        found = work(genie=lambda lacks: cured and OLD in lacks)
+        assert causes(found) == {("wrong_source", "experiment")} and [v["observation"] for v in values(found, "no_context_cause")] == left
+
+
+def test_the_number_of_rows_shows_no_metric(store, cfg):
+    """A count of rows is a metric, and the usual slip where buyers are to be counted. Its figure fits both, so neither is called shown."""
+    sql, n = f"SELECT COUNT(*) AS v FROM {T} AS o WHERE {WHERE}", total(rows(), spec(measure="*", aggregate="count"))
+    orders = QuestionContext("buyers", has_definition_page=False, variants=[Variant("neighbor_metric", "How many orders last month for north?")])
+    others = {"How many orders last month for north?": CertifiedRoute(T, "order_id", "count", JULY, {"status": "paid", "region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")}
+    found = ran(Diagnoser(), scene(store, cfg, sql, n, [wrong(n, 20.0)], route=NOBODY, context=orders, others=others, checker=lambda q: n))
+    assert not [v for v in values(found, "experiment") if v["name"] == "metric_match"]
+
+
+def test_another_metric_that_is_also_worked_out_otherwise_is_one_choice(store, cfg):
+    """The certified figure counts buyers and the statement adds up gross sales: one other metric, not a wrong column and a wrong sum."""
+    buyers = CertifiedRoute(T, "buyer_id", "count_distinct", JULY, {"status": "paid", "region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+    sql, told, right = STATEMENTS["gross"][0], total(rows(), spec(measure="gross")), total(rows(), spec(measure="buyer_id", aggregate="count_distinct"))
+    for checker, hit in ((lambda q: told, True), (lambda q: 3 * told, False)):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told, right)], route=buyers, checker=checker))
+        assert causes(found) == {("wrong_metric_definition", "experiment")}
+        assert ("supports" in [v["outcome"] for v in values(found, "experiment") if v["name"] == "metric_match"]) is hit
+
+
 def test_with_no_certified_route_missing_knowledge_is_what_is_left_and_says_so(store, cfg):
     page = QuestionContext("net_sales", has_definition_page=False, source=T, measure="net", window="2025-07", segment="north", agent=OWN, variants=[])
     found = ran(Diagnoser(), scene(store, cfg, None, 5.0, [wrong(5.0)], route=None, context=page))
     assert causes(found) == {("missing_knowledge", "elimination")}
+
+
+SILENT = QuestionContext("net_sales", has_definition_page=True, window="2025-07", variants=[])       # the ontology has a page, and neither a table nor a column
+
+
+def test_with_no_route_the_period_is_shown_by_the_statements_own_query(store, cfg):
+    """Nobody can say what the certified figure is made of. The statement as it is gives the answer, and moved to the month that was
+    asked for it gives the checked figure: the month is what was wrong. A checked figure it does not reach shows nothing."""
+    sql, told = STATEMENTS["the month before"][0], total(rows(), spec(window=JUNE))
+    asked = Asked(QUESTION, window_start="2025-07-01", window_end="2025-08-01")
+    for answer, verified, want in ((told, RIGHT, {("wrong_time_window", "experiment")}), (told, 1.1 * RIGHT, set()), (1.1 * told, RIGHT, set())):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, sql, answer, [wrong(answer, verified)], route=None, context=SILENT, follow=asked))
+        assert causes(found) == want
+    _again(store)               # the right month: there is nothing to move
+    assert not [v for v in values(ran(Diagnoser(), scene(store, cfg, None, 5.0, [wrong(5.0)], route=None, context=SILENT, follow=asked)), "experiment") if v["name"] == "clause_repair"]
+
+
+TWO = QuestionContext("sales", ambiguous=True, has_definition_page=True, variants=[Variant("neighbor_metric", "What was gross sales last month for north?"), Variant("neighbor_metric", QUESTION)])
+
+
+def test_a_question_with_two_meanings_and_no_route_is_shown_by_the_checker_and_only_by_one_figure(store, cfg):
+    """Neither metric has a readable route. The checker gives a figure for each: an answer that is one of them to the digit took that metric."""
+    gross, net = (v.question for v in TWO.variants)
+    for told, basis, outcomes in (({gross: 500.0, net: 400.0}, "experiment", ["supports", "refutes"]), ({gross: 500.0, net: 500.0}, "elimination", ["refutes", "refutes"]),
+                                  ({gross: 503.0, net: 400.0}, "elimination", ["refutes", "refutes"]), ({gross: None, net: None}, "elimination", [])):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, None, 500.0, [wrong(500.0, 400.0)], route=None, context=TWO, others={}, checker=told.get))
+        assert ("should_have_asked", basis) in causes(found) and [v["outcome"] for v in values(found, "experiment") if v["name"] == "metric_match"] == outcomes, told
+
+
+def test_a_question_with_two_meanings_is_settled_by_the_metrics_own_query_whatever_the_checker_says(store, cfg):
+    told = total(rows(), spec(measure="gross"))
+    for verified in (RIGHT, 3 * RIGHT):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, STATEMENTS["gross"][0], told, [wrong(told, verified)], context=TWO))
+        assert causes(found) == {("should_have_asked", "experiment")} and "supports" in [v["outcome"] for v in values(found, "experiment") if v["name"] == "metric_match"]
+
+
+def test_a_day_in_doubt_that_moves_nothing_is_tried_and_said(store, cfg):
+    """BETWEEN two days may leave out most of the last one. Where that day holds one row in many, another table is the only thing left to blame."""
+    between = "o.sold_on BETWEEN '2025-07-01' AND '2025-07-31'"
+    sql = STATEMENTS["as certified"][0].replace(T, OLD).replace("o.sold_on >= DATE '2025-07-01' AND o.sold_on < DATE '2025-08-01'", between)
+    quiet = [r for r in rows() if r["sold_on"] != JULY.end - timedelta(days=1)]
+    for data, tried in ((quiet, True), (rows(), False)):
+        _again(store)
+        found = ran(Diagnoser(), scene(store, cfg, sql, 5.0, [wrong(5.0, total(data, spec()))], turn={"cited_assets": [OLD]}, versions={T: [(AT - timedelta(hours=8), "data_load", data)]}))
+        assert ({"wrong_time_window": "refutes"}.items() <= {v.get("points_to"): v["outcome"] for v in values(found, "experiment") if v["name"] == "clause_repair"}.items()) is tried
+        assert ("unclear_sql" in seen(found)) is not tried and ("wrong_source", "experiment") in causes(found)
 
 
 CHECK = {"What was net sales in June for north?": 7.0, "What was gross sales last month for north?": 9.0}
@@ -199,6 +311,18 @@ def test_a_question_with_two_meanings_and_a_wrong_period_has_two_causes(store, c
     sql, told = STATEMENTS["gross"][0].replace("2025-07", "2025-06").replace("2025-08", "2025-07"), total(rows(), spec(measure="gross", window=JUNE))
     found = ran(Diagnoser(), scene(store, cfg, sql, told, [wrong(told)], context=context))
     assert {c for c, _ in causes(found)} == {"should_have_asked", "wrong_time_window"}
+
+
+def test_a_question_with_two_meanings_hides_nothing_else_that_is_wrong(store, cfg):
+    """The statement takes gross sales, one of the two. On another table that has to show as well; and a statement that works out
+    neither leaves it open whether asking back would have helped."""
+    context = QuestionContext("sales", ambiguous=True, has_definition_page=True, variants=[Variant("neighbor_metric", "What was gross sales last month for north?"), Variant("neighbor_metric", QUESTION)])
+    told = total(rows(), spec(measure="gross"))
+    other = ran(Diagnoser(), scene(store, cfg, STATEMENTS["gross"][0].replace(T, OLD), 1.3 * told, [wrong(1.3 * told)], context=context, turn={"cited_assets": [OLD]}))
+    assert causes(other) == {("should_have_asked", "experiment"), ("wrong_source", "experiment")}
+    _again(store)
+    neither = ran(Diagnoser(), scene(store, cfg, STATEMENTS["gross"][0].replace("o.gross", "o.buyer_id"), 5.0, [wrong(5.0)], context=context))
+    assert ("should_have_asked", "elimination") in causes(neither) and max(confidence(neither).values()) < 0.7
 
 
 def test_what_the_conversation_lost_is_not_called_a_wrong_period(store, cfg):

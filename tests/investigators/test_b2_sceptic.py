@@ -5,13 +5,16 @@ from datetime import timedelta
 import pytest
 
 from agents.sceptic.agent import CLAUSE, Sceptic
-from core.platform import CertifiedRoute, Unavailable
+from core.platform import CertifiedRoute, QuestionContext, Unavailable, Variant
 from tests.investigators.test_b2_figures import AT, JULY, OLD, OWN, RIGHT, STATEMENTS, T, ran, right, rows, scene, spec, total, values, wrong
 from tests.investigators.test_b2_diagnoser import NO_PAGE, NOBODY, _again
 
 
 def blames(sub, asset=T, confidence=0.88):
     return ("diagnoser", "context_cause", {"sub_cause": sub, "asset": asset, "experiment": "sql_forensics", "basis": "experiment", "derived_from": "sql_forensics"}, confidence)
+
+
+UNWRITTEN = QuestionContext("net_sales", has_definition_page=False, variants=[Variant("neighbor_metric", "What was gross sales last month for north?")])
 
 
 def verdicts(found):
@@ -45,6 +48,15 @@ def test_what_the_repairer_settled_is_not_run_again(store, cfg):
 def test_an_answer_the_certified_source_gives_back_was_not_wrong(store, cfg):
     found = ran(Sceptic(), scene(store, cfg, STATEMENTS["as certified"][0].replace(T, OLD), RIGHT, [wrong(RIGHT, RIGHT * 1.3), blames("wrong_source", OLD)]))
     assert verdicts(found) == [("wrong_source", "second_route", "broke")]
+
+
+def test_two_meanings_with_one_figure_left_nothing_to_ask(store, cfg):
+    context = QuestionContext("sales", ambiguous=True, variants=[Variant("neighbor_metric", "What was gross sales last month for north?"), Variant("neighbor_metric", "What was net sales last month for north?")])
+    for data, outcome in ((rows(), "survived"), ([{**r, "gross": r["net"]} for r in rows()], "broke")):
+        _again(store)
+        told = total(data, spec(measure="gross"))
+        ctx = scene(store, cfg, STATEMENTS["gross"][0], told, [wrong(told, 1.0), blames("should_have_asked", confidence=0.85)], context=context, versions={T: [(AT.replace(month=1), "data_load", data)]})
+        assert verdicts(ran(Sceptic(), ctx)) == [("should_have_asked", "second_route", outcome)]
 
 
 def test_telling_somebody_they_are_mistaken_is_tested_first(store, cfg):
@@ -86,6 +98,15 @@ def test_a_missing_definition_that_is_there_breaks_the_explanation(store, cfg):
     assert verdicts(ran(Sceptic(), scene(store, cfg, None, RIGHT * 0.6, [wrong(RIGHT * 0.6), blames("missing_knowledge")]))) == [("missing_knowledge", "definition", "broke")]
     _again(store)
     assert verdicts(ran(Sceptic(), scene(store, cfg, STATEMENTS["gross"][0], 5.0, [wrong(5.0), blames("missing_knowledge")], route=NOBODY, context=NO_PAGE)))[0][2] == "could_not_test"
+
+
+def test_the_figure_of_another_metric_says_nothing_for_the_explanation(store, cfg):
+    """Nobody wrote the metric down, and the answer is gross sales to the digit. That shows what was taken and not that it was wrong:
+    the checker may be out, and the two names may mean one thing. The Sceptic looks for what breaks an explanation and posts nothing in its favour."""
+    gross = total(rows(), spec(measure="gross"))
+    guess = ("diagnoser", "context_cause", {"sub_cause": "missing_knowledge", "asset": T, "experiment": "ontology_lookup", "basis": "elimination", "derived_from": "none"}, 0.6)
+    found = ran(Sceptic(), scene(store, cfg, STATEMENTS["gross"][0], gross, [wrong(gross, 2 * RIGHT), guess], route=NOBODY, context=UNWRITTEN))
+    assert [f.claim for f in found] == ["sceptic_test"] and verdicts(found)[0][2] == "could_not_test"
 
 
 def test_asked_again_only_when_reruns_are_on_and_nobody_did(store, cfg):

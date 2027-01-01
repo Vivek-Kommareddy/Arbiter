@@ -37,7 +37,7 @@ def _broken():
             at[last] = value
         return rules
     first = ("rules", "ai_wrong_failed_turn")
-    yield from ({}, [], "2027.01-2", {"version": "9"}, change(("version",), 9), change(("version",), ""), change(("order",), []), change(("order",), KeyError),
+    yield from ({}, [], "2027.01-3", {"version": "9"}, change(("version",), 9), change(("version",), ""), change(("order",), []), change(("order",), KeyError),
                 change(("order",), ["ai_wrong", "ai_wrong"]), change(("order",), ["no_such_rule"]), change(("order",), "ai_wrong"), change(first, KeyError), change(first, None),
                 change((*first, "verdict"), "guilty"), change((*first, "verdict"), KeyError), change((*first, "sub_cause"), "bad_luck"), change((*first, "needs"), []),
                 change((*first, "needs"), "answer_correct"), change((*first, "not"), [1]), change(("always_review",), ["belief_wrong"]), change(("always_review",), KeyError),
@@ -49,12 +49,12 @@ def _broken():
 
 @pytest.mark.parametrize("rules", list(_broken()), ids=str)
 def test_a_set_this_engine_cannot_run_leaves_the_file_in_charge(store, rules):
-    _approve(store, rules, "2027.01-2")
+    _approve(store, rules, "2027.01-3")
     assert engine.active_rules(store) == engine.load_rules()
 
 
 def test_a_stored_set_must_be_the_version_that_was_approved(store):
-    _approve(store, engine.load_rules(V2), "2027.01-3")
+    _approve(store, engine.load_rules(V2), "2027.01-4")
     assert engine.active_rules(store)["version"] == engine.load_rules()["version"]
 
 
@@ -68,7 +68,7 @@ def test_rules_are_read_once_and_nobody_can_change_them_for_the_next_reader(stor
     first["order"].clear()
     first["rules"]["ai_wrong"]["verdict"] = "data_wrong"
     assert engine.load_rules(path) == whole and len(reads) == 1
-    path.write_text(V2.read_text().replace("2027.01-2", "2027.02-1"))
+    path.write_text(V2.read_text().replace("2027.01-3", "2027.02-1"))
     os.utime(path, ns=(1, 1))
     assert engine.load_rules(path)["version"] == "2027.02-1" and len(reads) == 2, "a changed file is read again"
     _approve(store, whole)
@@ -87,7 +87,8 @@ def test_a_board_holds_no_name_that_a_rule_may_not_ask_for():
     """The closed list of evidence names against what boards really hold: every claim, with values that derive every name."""
     from board.findings import CLAIMS
     from test_c2_policy import EVERY, findings
-    values = {"unit_or_scale_mismatch": {"stated": "wrong"}, "definition_match": {"matches": True, "is_default": False}}
+    values = {"unit_or_scale_mismatch": {"stated": "wrong"}, "definition_match": {"matches": True, "is_default": False}, "visibility_scoped": {"affects_measure": "yes"},
+              "context_cause": {"sub_cause": "missing_knowledge", "experiment": "metric_match", "basis": "experiment"}}
     seen = set(engine.board([{"claim": c, "value": values.get(c, {}), "confidence": 0.9} for c in CLAIMS]))
     for b in EVERY[::7]:
         seen |= set(engine.board(findings(b)))

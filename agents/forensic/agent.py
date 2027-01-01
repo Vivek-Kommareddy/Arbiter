@@ -15,6 +15,7 @@ import copy
 import re
 
 from agents.base import Agent, Ctx
+from agents.repairer import figures
 from board.findings import Finding
 from core import answer, periods, sqldiff, sqlshape
 from core.platform import CertifiedRoute
@@ -46,20 +47,18 @@ def _dates(w) -> str:
     return f"{w.start} to {periods.step(w.end, 'day', -1)}" if w else ""
 
 
-def _told(parts: list, shape, asked: str | None) -> list:
+def _told(parts: list) -> list:
     """Take back a difference this reading cannot be sure of.
 
     A ratio of two totals is an expression whose parts were not added up one by one: until the calculation itself was
-    read, it cannot be called another measure. A statement that names the very period that was asked for is about that
-    period: when the dates still disagree, it is the calendars that differ, and the statement is not at fault.
+    read, it cannot be called another measure.
 
     What cannot be told because of the statement, and not because the route is silent, says so by its `relation`: a condition
     that may be one too many, or something that may be otherwise. Without it the two look the same on the board."""
     unread = any(p.part == "aggregate" and p.outcome == "cannot_tell" and p.why == "several_aggregates" for p in parts)
-    named = asked and any(periods.named(lit) and periods.spell(lit) == periods.spell(asked) for lit in shape.periods)
     for p in parts:
-        if p.outcome == "different" and (p.part == "measure" and p.found == "expression" and unread or p.part == "window" and named):
-            p.outcome, p.relation, p.why = "cannot_tell", "none", "several_aggregates" if p.part == "measure" else "calendar_not_stated"
+        if p.outcome == "different" and p.part == "measure" and p.found == "expression" and unread:
+            p.outcome, p.relation, p.why = "cannot_tell", "none", "several_aggregates"
         if p.outcome == "cannot_tell" and p.relation == "none" and not p.expected and not p.expected_window and p.why not in SILENT:
             p.relation = "extra" if p.found and p.part == "filter" else "other"
     return parts
@@ -83,7 +82,9 @@ class Forensic(Agent):
         if shape.quality == "unreadable" and not elsewhere:
             why = shape.reasons[0] if shape.reasons else ""
             return [Finding(self.name, "sql_unavailable", {"reason": UNREAD.get(why, "unparsed" if why == "switched_off" else "unknown_syntax")}, ev, 0.9)]
-        parts = _told(sqldiff.compare(shape, route, turn.get("agent"), self._repeats(ctx, shape, route)), shape, asked)
+        parts = sqldiff.compare(shape, route, turn.get("agent"), self._repeats(ctx, shape, route))
+        shape.quality = sqldiff.by_name(shape, parts, asked)
+        parts = _told(parts)
         return [self._summary(shape, route, parts, turn, asked, ev), *(self._part(p, shape, ev) for p in parts if p.why not in ("not_stated", "not_read"))]
 
     @staticmethod
@@ -93,13 +94,15 @@ class Forensic(Agent):
         asked = ctx.asked()
         known = ctx.context()
         route = ctx.platform.certified_route(asked.question, ctx.turn.get("time"))
+        if route is None and known.ambiguous and ctx.cfg.get("features.sql_parser", True) and (r := figures.meant(ctx)):      # the question fits several metrics: the statement is read against the one it worked out
+            route = r.route
         if route is None:
             route = CertifiedRoute(known.source, known.measure, None, periods.window(known.window, ctx.turn.get("time"), fiscal, tz), segment=known.segment, agent=known.agent,
                                    provenance="ontology", unknown=["aggregate", "filters"])
         if asked.grain not in (None, "", "total") or answer.read(ctx.turn.get("answer")).kind in ("list", "table"):      # a breakdown was asked for, or given: groups are no fault
             route = copy.copy(route)
             route.unknown = [*route.unknown, "grain"]
-        return route, known.window
+        return route, known.window or asked.window
 
     @staticmethod
     def _repeats(ctx: Ctx, shape, route) -> dict:

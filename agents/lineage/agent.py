@@ -119,8 +119,11 @@ class _Look:
         self.near = ctx.cfg.threshold("changed_just_before_hours", 24)
         r, held = self.r, figures.windows(self.r.value)
         ours = r.certified.get("window")
-        self.window = (ours if ours in held else held[0]) if held else None if r.value else ours       # where the dates have two readings, either will do here
+        # The period the figure was asked for, as the comparison with the route settled it: a label may stand for other days than this
+        # workspace's calendar says. Where the dates have two readings and nobody settled them, either will do here.
+        self.window = r.used.get("window") or (ours if ours in held else held[0] if held else None if r.value else ours)
         self._events: dict[str, list] = {}
+        self._rate = isinstance(r.used.get("measure"), figures.Share) and "measure" not in r.changed() and r.certified.get("measure") is not None
 
     # -- which tables ------------------------------------------------------------------------------
     def reads(self) -> tuple[list[str], list[str]]:
@@ -214,7 +217,8 @@ class _Look:
 
     # -- did it move the figure ------------------------------------------------------------------------
     def _certified(self, table: str) -> bool:
-        return bool(sqldiff._table(table, self.r.certified.get("source")))
+        """Can the figure on this table be asked for again? Where no route is on record, that is the platform's to say: it reads certified tables and no other."""
+        return bool(sqldiff._table(table, self.r.certified.get("source") if self.r.route else self.r.used.get("source")))
 
     def _moved(self, s: Suspect, failed: bool = False) -> str:
         """The figure now, and on the version of the answer's table from before any of the changes that may have done it."""
@@ -231,6 +235,8 @@ class _Look:
         first = older[-1]
         if self._closed(written[first]) is None:               # a period of a day or two: only the latest versions had it whole
             first = len(written) - 2
+        if self._rate and not figures.same(self._figure(self.window, util.iso(self.at)), self.ctx.answer_value(), self.tol):
+            self._rate = False                     # the platform has no such query, or the answer counts some other value, and a load can change how often that occurs alone
         now, then = self._pair(written, first)
         if now is None or then is None:
             return "unknown"
@@ -268,8 +274,11 @@ class _Look:
         return Interval(self.window.start, end) if self.window.start < end else None
 
     def _mine(self, window: Interval) -> dict:
-        """The answer's own figure where it can be asked for again, the certified one otherwise."""
-        return self.bench.mix([c for c in ("measure", "aggregate", "filter", "join") if self.r.used.get(c) is not None], window=window)
+        """The answer's own figure where it can be asked for again, the certified one otherwise. A rate is asked for as the certified
+        rate of the same column where the platform has that in one query and it comes to the answer."""
+        if not self.r.route:
+            return {**self.r.used, "window": window}
+        return self.bench.mix([c for c in ("measure", "aggregate", "filter", "join") if self.r.used.get(c) is not None and not (c == "measure" and self._rate)], window=window)
 
     def _figure(self, window: Interval | None, at: str) -> float | None:
         return self.bench.value(self._mine(window), at) if window else None

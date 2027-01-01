@@ -347,15 +347,16 @@ class ScenarioPlatform(Platform):
     def _spec(self, spec, m: datetime) -> Verified:
         """Run a query Arbiter built itself. It may read certified tables only, and names must be ones this company has."""
         cost, back = self.cfg.get("budget.cost_per_verification", 0.1), {v: k for k, v in self.c.col.items()}
-        column = back.get(spec.measure)
+        column = "row_id" if (spec.measure, spec.aggregate) == ("*", "count") else back.get(spec.measure)
         if spec.source != self.c.table["certified"] or column is None or not spec.window:
             return Verified(None, "sim", "no_route", cost)
         segment, status = [], False
         values = {v: ("region", k) for k, v in self.c.regions.items()} | {v: ("tier", k) for k, v in self.c.tiers.items()}
         for name, v in (spec.filters or {}).items():
             col = back.get(name)
-            if col == "status":
+            if col == "status" and v in self.c.status.values():
                 status = v == self.c.status["complete"]
+                segment += [] if status else [("status", "=", next(k for k, w in self.c.status.items() if w == v))]
             elif v in values and col == values[v][0]:
                 segment.append((col, "=", values[v][1]))
             else:

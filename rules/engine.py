@@ -28,7 +28,7 @@ GUESSES = {"window_match": "coincidence", "metric_match": "coincidence", "deep_d
 ROW_COUNT = ("all_rows", "row_count")
 # Every name a rule may ask for: the claims, and what `board` derives from them.
 DERIVED = ("sql_diff.found", "context_cause.status", "context_cause.elimination", "context_cause.coincidence", "rating_split.team_lines", "source_unhealthy.material",
-           "visibility_scoped.affects", "unit_or_scale_mismatch.wrong", "definition_match.other")
+           "source_unhealthy.suspect", "source_unhealthy.untested", "context_cause.unchecked", "visibility_scoped.affects", "visibility_scoped.limits", "visibility_scoped.open", "unit_or_scale_mismatch.wrong", "definition_match.other")
 EVIDENCE = frozenset(CLAIMS) | set(DERIVED)
 SHAPE = {"version", "order", "rules", "review_if", "confidence", "always_review"}
 RULE_SHAPE = {"verdict", "sub_cause", "needs", "needs_any", "not"}
@@ -122,11 +122,17 @@ def board(findings: list[dict]) -> Board:
     exp = b.get("stated_expectation")
     if exp and exp.get("direction") in (None, "none"):
         b.pop("stated_expectation")
-    # What rule set 2027.01-2 asks for (rules/challenger.yaml). The live rules use none of these.
+    # What rule set 2027.01-3 asks for (rules/challenger.yaml). The live rules use none of these.
     for basis in ("elimination", "coincidence"):
         if cause and basis_of(cause, b) == basis:
             b["context_cause." + basis] = cause
     b.some("source_unhealthy.material", "source_unhealthy", lambda v: v.get("material") == "yes")
+    b.some("source_unhealthy.suspect", "source_unhealthy", lambda v: v.get("material") != "no")
+    if "source_unhealthy.suspect" in b and "source_unhealthy.material" not in b:
+        b["source_unhealthy.untested"] = b["source_unhealthy.suspect"]
+    b.some("context_cause.unchecked", "context_cause", lambda v: v.get("experiment") == "metric_match" and v.get("basis") == "experiment")
+    b.some("visibility_scoped.limits", "visibility_scoped", lambda v: v.get("affects_measure") == "yes")
+    b.some("visibility_scoped.open", "visibility_scoped", lambda v: v.get("affects_measure") == "yes" or v.get("affects_measure") != "no" and not reproduced(b))
     b.some("visibility_scoped.affects", "visibility_scoped", lambda v: v.get("affects_measure") != "no")
     b.some("unit_or_scale_mismatch.wrong", "unit_or_scale_mismatch", lambda v: v.get("stated") == "wrong")
     if other_definition(b.lists.get("definition_match", [])):
@@ -172,8 +178,10 @@ def doubts(b: Board) -> dict[str, dict]:
 
     A period, a condition or a calculation the route is silent about cannot be told in any case of this workspace, and says
     nothing about this one. The rows and the joins are the statement's own: a HAVING or a join that may repeat rows is in
-    doubt whatever the route says. So is any part Forensic gives a suspicion for (`relation`)."""
-    return {p["part"]: p for p in b.lists.get("sql_part", []) if p.get("outcome") == "cannot_tell"
+    doubt whatever the route says. So is any part Forensic gives a suspicion for (`relation`). A part that was tried both ways
+    and did not move the figure is in doubt no longer."""
+    tried = {t.get("subject") for t in b.lists.get("experiment", []) if t.get("name") == "clause_repair" and t.get("outcome") == "refutes"}
+    return {p["part"]: p for p in b.lists.get("sql_part", []) if p.get("outcome") == "cannot_tell" and p["part"] not in tried
             and (p["part"] in ("rows", "join") or p.get("expected") or p.get("expected_start") or p.get("relation") not in (None, "none"))}
 
 
@@ -187,11 +195,17 @@ def check_confirmed(b: Board) -> bool:
     return any((v.get("routes_agree") or 0) > 1 for v in b.lists.get("answer_incorrect", []))
 
 
+def metric_matched(b: Board) -> bool:
+    """Is the answer another metric's own figure, asked for by name?"""
+    return any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in b.lists.get("experiment", []))
+
+
 def shown_causes(b: Board) -> dict[str, dict]:
     """{sub-cause: the row that shows it}: what a full reading of the statement proves by itself.
 
     One mistake can show in two places. The wrong agent brings its own table; a count of rows where people should be
-    counted is a wrong calculation, not also a wrong metric; and what a person set earlier and Genie One dropped is
+    counted is a wrong calculation, not also a wrong metric; another metric, whose figure the answer is, comes with its own
+    way of adding up; and what a person set earlier and Genie One dropped is
     missing from the statement because it was dropped."""
     seen = departures(b)
     out = {PART_CAUSES[p]: rows[0] for p, rows in seen.items() if p in PART_CAUSES and (read_whole(b) or p == "agent")}
@@ -199,6 +213,8 @@ def shown_causes(b: Board) -> dict[str, dict]:
         out.pop("wrong_source", None)
     if "wrong_aggregation" in out and out.get("wrong_metric_definition", {}).get("found") in ROW_COUNT:
         out.pop("wrong_metric_definition")
+    elif {"wrong_aggregation", "wrong_metric_definition"} <= set(out) and metric_matched(b):
+        out.pop("wrong_aggregation")
     for claim in ("context_lost", "context_overcarried"):
         for v in b.lists.get(claim, []):
             out.pop(PART_CAUSES.get(SLOT_PARTS.get(v.get("slot"), ""), ""), None)
@@ -212,19 +228,28 @@ def repaired(b: Board) -> set[str]:
     return hits if len(hits) == 1 else set()
 
 
+def reproduced(b: Board) -> bool:
+    """Did a query of ours give the very answer the person got? Then no policy kept rows from them that this figure needs."""
+    if any(v.get("difference") is not None and v["difference"] <= 0.001 for v in b.lists.get("answer_correct", [])) or metric_matched(b):
+        return True
+    answer = (b.get("answer_incorrect") or {}).get("answer_value")
+    return bool(answer) and any(p.get("part") == "unexplained" and p.get("value") is not None and abs(p["value"]) <= 0.001 * abs(answer) for p in b.lists.get("gap_part", []))
+
+
 def basis_of(cause: dict, b: Board) -> str | None:
     """How a named cause was established. A cause the statement itself shows is proven, whatever first suggested it."""
     sub, given = cause.get("sub_cause"), cause.get("basis")
     if sub in shown_causes(b) or sub in repaired(b):
         return "experiment"
-    other = any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in b.lists.get("experiment", []))
+    other = metric_matched(b)
     if other and cause.get("experiment") == "ambiguity":
         return "experiment"      # the figure is the one the other reading gives
     if sub == "missing_knowledge" and cause.get("experiment") == "ontology_lookup":
         # That no page defines the metric does not show that this answer is wrong: where the statement follows the route in all the
         # route says, a wrong check looks the same. It takes the figure of another metric, or a second route to the checked figure.
-        clean = read_whole(b) and not departures(b) and not doubts(b) and undefined(b)
-        return "experiment" if clean and (other or check_confirmed(b)) else "elimination"
+        # An answer that is the other metric's whole figure leaves nothing open in the statement that could still matter.
+        bare = undefined(b) and not departures(b)
+        return "experiment" if bare and (other or read_whole(b) and not doubts(b) and check_confirmed(b)) else "elimination"
     return given or (GUESSES.get(cause["experiment"], "experiment") if cause.get("experiment") else None)
 
 

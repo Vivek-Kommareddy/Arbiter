@@ -57,7 +57,7 @@ class Company(Platform):
         self.health, self.edges = {}, []
         self.context = QuestionContext("net_sales", "sales", "sales_team", False, True, 1, [Variant("rewording", "Net sales last month, north"), Variant("time_window", "What was net sales in June for north?"),
                                                                                              Variant("neighbor_metric", "What was gross sales last month for north?")])
-        self.others = {"What was gross sales last month for north?": CertifiedRoute(T, "gross", "sum", JULY, {"status": "paid", "region": "north"}, "north", OWN)}
+        self.others = {"What was gross sales last month for north?": CertifiedRoute(T, "gross", "sum", JULY, {"status": "paid", "region": "north"}, "north", OWN, time_column="sold_on")}
         self.known, self.checker, self.away, self.asked, self.gapped, self.cost = [], None, set(), [], [], 0.02
         self.genie = lambda lacks: False              # does Genie One get it right, with these taken away?
         self.follow = Asked(QUESTION)
@@ -206,6 +206,40 @@ def test_a_statement_can_be_rebuilt_as_a_closed_query_that_gives_its_own_figure(
     assert bench.value(bench.mix()) == RIGHT and bench.value(bench.mix(r.changed())) == told
 
 
+PAID = CertifiedRoute(T, "status", "rate", JULY, {"region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+SHARE = f"SELECT 100.0 * SUM(CASE WHEN o.status = '{{}}' THEN 1 ELSE 0 END) / COUNT(*) AS v FROM {T} AS o WHERE {WHERE.replace(" AND o.status = 'paid'", '')}"
+
+
+def share(value, window=JULY):
+    """The share of rows with this status, in percent, straight from the rows."""
+    held = [r for r in rows() if window.start <= r["sold_on"] < window.end and r["region"] == "north"]
+    return 100.0 * sum(r["status"] == value for r in held) / len(held)
+
+
+
+@pytest.mark.parametrize("known", (True, False))
+def test_which_value_a_rate_counts_is_found_out_by_its_figure(store, cfg, known, monkeypatch):
+    """Two counts of the closed form make a rate. The same figure as the certified rate: the same value. A platform that cannot give
+    the certified rate leaves it open, and nothing is called different on the checker's word."""
+    told = Company._told
+    monkeypatch.setattr(Company, "_told", lambda self, data, spec: Verified(share("paid", spec.window), cost=0.02) if known and spec.aggregate == "rate" else told(self, data, spec))
+    for value, same in (("paid", True), ("refunded", False)):
+        ctx = scene(_new(store), cfg, SHARE.format(value), share(value), route=PAID)
+        r = figures.read(ctx)
+        bench = figures.Bench(ctx, r, 1.0)
+        assert r.changed() == [] and bench.value(r.used) == pytest.approx(share(value), abs=1e-4)
+        assert figures.settle_share(bench) is (same if known else None)
+        assert r.changed() == (["measure"] if known and not same else []) and [p.outcome for p in r.parts if p.part == "measure"] == [{True: "same", False: "different"}[same] if known else "cannot_tell"]
+
+
+@pytest.mark.parametrize("off,same", [(1.0, True), (1.0003, True), (1.002, None), (1.05, None), (0.9, None), (None, None)])
+def test_a_checked_rate_settles_the_value_only_when_it_is_the_same_figure(store, cfg, off, same):
+    """The platform cannot give the certified rate. A check a little off may be a rate of another value, and proves nothing either way."""
+    ctx = scene(store, cfg, SHARE.format("paid"), share("paid"), route=PAID)
+    bench = figures.Bench(ctx, figures.read(ctx), 1.0)
+    assert figures.settle_share(bench, None if off is None else off * share("paid")) is same
+
+
 def test_what_cannot_be_put_in_the_closed_form_is_not_known_and_nothing_is_asked(store, cfg):
     for n, sql in enumerate((f"SELECT SUM(v) FROM (SELECT o.net AS v FROM {T} AS o WHERE {WHERE} LIMIT 10) AS x", f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE} AND o.region LIKE 'n%'",
                               f"SELECT SUM(o.net * o.buyer_id) AS v FROM {T} AS o WHERE {WHERE}", "SELECT", None)):
@@ -265,11 +299,55 @@ def test_dates_with_two_readings_are_settled_by_the_one_that_gives_the_answer(st
         assert figures.settle(figures.Bench(ctx, r, 1.0), told, 0.0001) is (held is not None) and r.used["window"] == held
 
 
-def test_two_readings_that_give_the_same_figure_settle_nothing(store, cfg):
+def test_two_readings_that_give_the_same_figure_are_the_certified_period(store, cfg):
     data = [r for r in rows() if r["sold_on"] != date(2025, 7, 31)]
     ctx = scene(store, cfg, STATEMENTS["as certified"][0].replace("o.sold_on >= DATE '2025-07-01' AND o.sold_on < DATE '2025-08-01'", "o.sold_on BETWEEN '2025-07-01' AND '2025-07-31'"), 5.0, versions={T: [(AT.replace(month=1), "data_load", data)]})
     r = figures.read(ctx)
-    assert figures.settle(figures.Bench(ctx, r, 1.0), total(data, spec()), 0.0001) is False and r.used["window"] is None
+    assert figures.settle(figures.Bench(ctx, r, 1.0), total(data, spec()), 0.0001) is True and r.used["window"] == JULY
+
+
+def test_a_day_in_doubt_that_moves_nothing_leaves_the_certified_period(store, cfg):
+    """On another table neither reading can give the answer. Where both give one certified figure, the day is not what is wrong."""
+    sql = STATEMENTS["as certified"][0].replace(T, OLD).replace("o.sold_on >= DATE '2025-07-01' AND o.sold_on < DATE '2025-08-01'", "o.sold_on BETWEEN '2025-07-01' AND '2025-07-31'")
+    last = JULY.end - timedelta(days=1)
+    for data, settled in (([r for r in rows() if r["sold_on"] != last], True), (rows(), False)):
+        ctx = scene(_new(store), cfg, sql, 5.0, versions={T: [(AT.replace(month=1), "data_load", data)]})
+        r = figures.read(ctx)
+        assert figures.settle(figures.Bench(ctx, r, 1.0), 5.0, 0.001) is settled and r.used["window"] == (JULY if settled else None)
+        assert ("window" in r.open()) is not settled
+
+
+LABEL = f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE o.period = 'last_month' AND o.status = 'paid' AND o.region = 'north'"
+
+
+def test_a_statement_that_names_the_period_asked_for_is_read_as_that_period(store, cfg):
+    for label, window, same in (("last_month", "last_month", True), ("last_30_days", "last_month", False), ("last_30_days", "last_30_days", True)):
+        ctx = scene(_new(store), cfg, LABEL.replace("last_month", label), RIGHT, context=QuestionContext("net_sales", has_definition_page=True, window=window, variants=[]))
+        r = figures.read(ctx)
+        assert (r.quality == "exact" and r.used.get("window") == JULY and "window" not in r.changed()) is same, (label, window)
+
+
+@pytest.mark.parametrize("figure,said,same", [(26.8467, 26.8, True), (26.8467, 26.9, False), (26.84, 27.0, False), (1.0049, 1.0, False), (1234.56, 1234.6, True), (1_500_900.0, 1_500_000.0, True), (1_503_000.0, 1_500_000.0, False),
+                                              (None, 5.0, False), (5.0, None, False), (-26.8467, -26.8, True), (26.8467, -26.8, False), (0.0, 0.0, True)])
+def test_a_figure_agrees_to_the_digits_it_was_given_with(figure, said, same):
+    assert bool(figures.exact(figure, said)) is same
+
+
+OTHER = QuestionContext("net_sales", has_definition_page=False, variants=[Variant("neighbor_metric", "What was gross sales last month for north?")])
+UNWRITTEN = CertifiedRoute(T, None, None, JULY, {"status": "paid", "region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", ["measure"], "sold_on")
+
+
+def test_an_answer_is_another_metrics_only_as_a_whole_and_to_the_digit(store, cfg):
+    gross = total(rows(), spec(measure="gross"))
+    for name, told, hit in (("gross", gross, True), ("gross", 1.004 * gross, False), ("gross", None, False), ("as certified", RIGHT, False),
+                            ("another region", total(rows(), spec(measure="gross", filters={"status": "paid", "region": "south"})), False)):
+        sql = STATEMENTS[name][0] if name != "another region" else STATEMENTS["gross"][0].replace("'north'", "'south'")
+        got = figures.taken(scene(_new(store), cfg, sql, told, route=UNWRITTEN, context=OTHER), told, 1.0)
+        assert (got is not None) is hit and (not hit or got[1] == gross), (name, told)
+    _new(store)                 # the very figure, and a statement that cannot have given it, or that nobody can say gave it
+    for sql in (STATEMENTS["gross"][0].replace("'north'", "'south'"), STATEMENTS["gross"][0] + " AND is_last_month = true"):
+        ctx = scene(_new(store), cfg, sql, gross, route=UNWRITTEN, context=OTHER)
+        assert figures.meant(ctx).quality == "exact" and figures.taken(ctx, gross, 1.0) is None, sql
 
 
 def test_an_outage_is_not_a_figure(store, cfg):

@@ -90,8 +90,12 @@ def charter(agent: str) -> dict:
 
 
 # ---- agent health ----------------------------------------------------------------------------
+def _blank(agent: str) -> dict:
+    return {"agent": agent, "state": "active", "strikes": 0, "runs": 0, "violations": 0, "reason": None, "calibration": {}, "updated_at": None}
+
+
 def health(store, agent: str) -> dict:
-    return store.get("agent_health", agent) or {"agent": agent, "state": "active", "strikes": 0, "runs": 0, "violations": 0, "reason": None, "calibration": {}, "updated_at": None}
+    return store.get("agent_health", agent) or _blank(agent)
 
 
 def _save(store, row: dict) -> None:
@@ -137,9 +141,10 @@ def suspend(store, agent: str, by: str, reason: str) -> dict:
 
 
 # ---- guardrails -------------------------------------------------------------------------------
-def inspect(store, case_id: str, agent: str, rows: list[dict]) -> list[dict]:
-    """Hold one agent's findings to its charter. Returns the findings that may stay on the board."""
-    ch, kept, there = charter(agent), [], {}
+def inspect(store, case_id: str, agent: str, rows: list[dict], there: dict | None = None) -> list[dict]:
+    """Hold one agent's findings to its charter. Returns the findings that may stay on the board. `there` remembers, for
+    one case, which rows evidence may point at."""
+    ch, kept, there = charter(agent), [], {} if there is None else there
 
     def exists(table, key) -> bool:      # nearly every finding points at the same turn: look once
         if (table, key) not in there:
@@ -226,6 +231,7 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
         lambda found, v: _doubted(cfg, belief.with_more(reasoning.observe(found, turn)), v, _broken(found)), **_about(ctx))
     suspended = {h["agent"] for h in store.select("agent_health") if h["state"] != "active"}      # as the case begins: an agent runs once in it
     ran: set[str] = set(idle)
+    there: dict = {}
     ran_ok: list[str] = []
     while remaining and step < 2 * len(ROSTER):
         ready = [a for a in remaining if all(d in ran or d not in ROSTER or (settled and d in SETTLED_SKIPS) for d in reasoning.EXPERIMENTS[a]["after"])]
@@ -266,7 +272,7 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
             continue
         if agent == "analyst" and ROSTER[agent].last_call.get("status") in ("injection", "off_schema", "unparsed"):
             strike(store, case_id, agent, "model_output_" + ROSTER[agent].last_call["status"], "output_discarded", {"model": ROSTER[agent].last_call.get("model")})
-        rows = inspect(store, case_id, agent, rows)
+        rows = inspect(store, case_id, agent, rows, there)
         ran_ok.append(agent)
         cost = sum(r["cost"] or 0 for r in rows)
         total_cost += cost
@@ -297,14 +303,10 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
         raise ValueError(f"unknown hold reason {sorted(set(hold) - set(HOLD_REASONS))[0]!r}")
     messages.post(store, case_id, NAME, "rules", "handoff", {"steps": step, "cost": round(total_cost, 3), "next": "a person reviews" if hold else "the rules decide", "hold": hold})
     known_health = {h["agent"]: h for h in store.select("agent_health")}
-    for a in ran_ok + [NAME]:                       # one read, then one small write per agent that ran
-        if a in known_health:
-            store.update("agent_health", {"agent": a}, {"runs": known_health[a]["runs"] + 1, "updated_at": util.iso()})
-        else:
-            try:
-                _save(store, {**health(store, a), "runs": 1})
-            except Exception:                       # another worker recorded this agent's first run a moment ago
-                store.update("agent_health", {"agent": a}, {"runs": 2, "updated_at": util.iso()})
+    if (new := [a for a in ran_ok + [NAME] if a not in known_health]):      # the first case an agent ever ran in
+        store.upsert_many("agent_health", [{**_blank(a), "runs": 1, "updated_at": util.iso()} for a in new])
+    for a in known_health.keys() & {*ran_ok, NAME}:                         # one read, then one small write per agent that ran
+        store.update("agent_health", {"agent": a}, {"runs": known_health[a]["runs"] + 1, "updated_at": util.iso()})
     activity(store, NAME, "investigation.closed", case_id, {"steps": step, "hold": hold, "top": belief.ranked()[0][0], "entropy": round(belief.entropy(), 3)}, total_cost)
     return {"settled": settled, "known": known, "steps": step, "cost": total_cost, "hold": hold}
 

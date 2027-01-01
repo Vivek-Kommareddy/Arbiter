@@ -7,7 +7,8 @@ result could overturn that explanation, leaves out the ones that were already ru
   certified period; a missing definition, when a certified one is on record.
 - `clause_repair`: put the blamed clause right and leave everything else as it was. A figure that does not move clears it.
 - `second_route`: ask the certified source itself for the figure. An answer said to be wrong that the source gives back is
-  not wrong; an answer said to be right that it does not give is not right.
+  not wrong; an answer said to be right that it does not give is not right. Where Genie One should have asked which of two
+  metrics was meant: two metrics with one and the same figure left nothing to ask.
 - `value_as_of`: a table said to have moved the figure is read once more, one version earlier. A figure that moves as much
   from one ordinary day to the next was not moved by that change.
 - `repeat_baseline` (reruns only): does it still fail when it is asked again?
@@ -109,6 +110,8 @@ class Sceptic(Agent):
     def _second_route(self, ctx, lead, r, bench) -> bool | None:
         right = lead[0] == "belief_wrong"
         said = (ctx.first("answer_correct" if right else "answer_incorrect") or {}).get("answer_value")
+        if lead[0] == "should_have_asked":
+            return None if said is None else figures.readings_differ(ctx, bench)
         v = bench.value(bench.mix()) if r.route else None
         if v is None or said is None:
             return None

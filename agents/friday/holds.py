@@ -44,7 +44,7 @@ def _compound(b, v: dict, approved) -> bool:
     beside, seen, doubts = v["contributing"], engine.departures(b), engine.doubts(b)
     if v["verdict"] == "unresolved":
         return len(beside) > 1
-    if v["verdict"] == "data_wrong" and seen:
+    if v["verdict"] == "data_wrong" and (seen or engine.undefined(b)):      # a metric nobody wrote down: the checker may have taken the same wrong one
         return True
     if engine.undefined(b) and v["sub_cause"] != "missing_knowledge":      # the wrong figure may come from there
         doubts.setdefault("measure", {})
@@ -53,12 +53,14 @@ def _compound(b, v: dict, approved) -> bool:
         counted = m.get("found") in engine.ROW_COUNT and any(p.get("part") == "aggregate" and p.get("outcome") == "same" for p in b.lists.get("sql_part", []))
         if m.get("expected") and (m.get("found") == m["expected"] or counted):      # a count of rows is right where rows are to be counted
             doubts = {p: d for p, d in doubts.items() if p != "measure"}
+    if b.get("context_cause", {}).get("experiment") == "access_removed" and doubts.get("window", {}).get("relation") == "other":
+        del doubts["window"]      # a label on another table: without that table the answer came right, so what the label stands for there holds nothing more
     if beside:
         settled = v["basis"] == "experiment" and all(c.get("basis") == "experiment" and _names(c["cause"]) in (*approved, "data_wrong") for c in beside)
         return not (settled and engine.read_whole(b) and not doubts)
     if v["verdict"] != "ai_wrong" or v["basis"] != "experiment" or "answer_incorrect" not in b:
         return False
-    if v["sub_cause"] in engine.repaired(b) or v["sub_cause"] == "should_have_asked" or b["context_cause"].get("experiment") == "access_removed":
+    if v["sub_cause"] in engine.repaired(b) or v["sub_cause"] == "should_have_asked" or v["sub_cause"] == "missing_knowledge" and engine.metric_matched(b) or b["context_cause"].get("experiment") == "access_removed":
         return False                          # with this one thing put right the figure came right: nothing else is wrong
     if not engine.read_whole(b):              # what was not read may hold another
         return "sql_diff" in b
@@ -82,6 +84,13 @@ def _misread(turn: dict, metric: str | None, checked: dict | None) -> bool:
     frame = answer.read(turn["answer"], metric, checked.get("unit"))
     figures = frame.candidates if frame.ambiguous else [frame.value]
     return any(x is not None and util.same_number(x, checked["answer_value"], 0.001) is False for x in figures)
+
+
+def _unsound(b) -> bool:
+    """Was the checked figure worked out from a table that is itself shown to have been unsound? Both causes may be proven, and the
+    figure a reply would state as certified is still not the right one."""
+    source = b.get("sql_diff", {}).get("expected_source")
+    return any(s.get("material") == "yes" and (not source or engine.same_table(s.get("cited") or s.get("asset") or source, source)) for s in b.lists.get("source_unhealthy", []))
 
 
 def _unexplained(b, v: dict) -> bool:
@@ -108,16 +117,18 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
         hold.append("cause_by_elimination")
     if verdict == "ai_wrong" and v["basis"] == "coincidence":
         hold.append("cause_by_coincidence")
-    follows = b.get("sql_diff", {}).get("kind") == "none" and engine.read_whole(b)
-    if "check_conflict" in b or wrong and follows or right and seen and engine.read_whole(b) or any(r.get("side") != "answer" for r in b.lists.get("does_not_reconcile", [])):
+    # A question that fits two metrics: the statement follows one of them and the check may have taken the other.
+    follows = b.get("sql_diff", {}).get("kind") == "none" and engine.read_whole(b) and v["sub_cause"] != "should_have_asked"
+    # A checker and a certified route that differ: whatever the cause, nobody can say yet which of the two figures is the certified one, and a reply states it.
+    if "check_conflict" in b or verdict == "ai_wrong" and wrong and _unsound(b) or wrong and follows or right and seen and engine.read_whole(b) or any(r.get("side") != "answer" for r in b.lists.get("does_not_reconcile", [])):
         hold.append("check_conflict")
     if b.get("answer_unverifiable", {}).get("reason") in ("ambiguous_number", "scale") or "unit_or_scale_mismatch" in b \
-            or _misread(turn or {}, metric, right or wrong) or wrong and "aggregate" not in seen and _scale_slip(wrong.get("answer_value"), wrong.get("verified_value")):
+            or _misread(turn or {}, metric, right or wrong) or wrong and "aggregate" not in seen and not (v["sub_cause"] in ("should_have_asked", "missing_knowledge") and engine.metric_matched(b)) and _scale_slip(wrong.get("answer_value"), wrong.get("verified_value")):
         hold.append("ambiguous_number")
     sick = b.lists.get("source_unhealthy", [])
     if any(s.get("material") not in ("yes", "no") and _touches(s, b) for s in sick) or verdict == "data_wrong" and "source_unhealthy.material" not in b:
         hold.append("source_material_unknown")
-    if "visibility_scoped.affects" in b:
+    if "visibility_scoped.open" in b:
         hold.append("visibility_scoped")
     if "intermittent" in b:
         hold.append("intermittent")

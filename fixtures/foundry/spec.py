@@ -157,7 +157,7 @@ def problem(s: Scenario) -> str | None:
         return "the second fault hides the first"
     if s.has("join") and s.metric in ("customers", "avg_amount", "completion"):
         return "repeated rows do not move this measure"
-    if s.how("unit") == "fraction" and s.metric != "completion" or s.how("unit") in ("thousands", "millions") and s.metric in ("completion", "avg_amount", "row_count", "customers"):
+    if s.how("unit") == "fraction" and (s.metric != "completion" or s.has("ask")) or s.how("unit") in ("thousands", "millions") and s.metric in ("completion", "avg_amount", "row_count", "customers"):
         return "no such unit for this measure"
     if s.how("filter") in ("no_segment", "other_segment", "negated") and not s.segment or s.how("filter") == "extra_region" and s.segment == "region":
         return "no such filter"

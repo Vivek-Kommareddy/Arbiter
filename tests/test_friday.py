@@ -231,7 +231,7 @@ def test_a_case_that_matches_an_overturned_verdict_goes_to_a_person(make_world):
 
 def test_a_threshold_changes_only_when_an_admin_approves_the_proposal(make_world):
     w = make_world(reruns=True, investigate=True)
-    done = [c for c in w.store.select("cases") if c["state"] == "prove" and (c["confidence"] or 0) >= 0.7][:2]
+    done = [c for c in w.store.select("cases") if c["state"] == "prove" and 0.7 <= (c["confidence"] or 0) < 0.94][:2]      # no threshold an admin may set would have caught one that was surer than that
     for c in done:
         pipeline.second_look(w.store, w.base, c["case_id"], "rev@example.invalid", False, "On a second look this verdict is wrong.", verdict="data_wrong")
     waiting = w.store.select("proposals", {"state": "proposed"})

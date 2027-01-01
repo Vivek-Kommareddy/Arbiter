@@ -37,6 +37,7 @@ logging.getLogger("sqlglot").disabled = True      # its warnings quote the state
 
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9_$\-]+")
 TRUE, FALSE, NONE = ("true",), ("false",), ("none",)
+RATE = ("rate",)                                        # the average of a yes or no is the share of rows that say yes
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,7 @@ class Value:
     dated_by: object = None                             # the row source whose column the period is on
     dated_on: str | None = None                         # the column of the figure's own rows that the period is on
     dated_as: str | None = None                         # the calendar's column, when the period is on a calendar joined to that one
+    label: tuple | None = None                          # (row source, name) the period goes by (`period = 'last_30_days'`), when that alone sets it
     loose: list = field(default_factory=list)           # conditions that hold in one branch of an OR only
     divisor: object = 1                                 # what the total was divided by before it was shown
     keys: list = field(default_factory=list)            # what the figure is still split by
@@ -734,11 +736,14 @@ class Reader:
             return self.outer(name, NONE, only) if name == "count" and not _set(inner) else ("unk", "unknown_function")
         inner = inner.unnest()
         if isinstance(inner, (exp.If, exp.Case)):
+            before = only
             only, inner = self.conditional(name, inner, only, scope, env, aliases)
             if inner is None:
                 return self.outer(name, only, TRUE)
             if inner is NONE:
                 return self.outer("count", NONE, only)
+            if inner is RATE:
+                return self.outer("rate", only, before)
         arg = go(inner) if isinstance(inner, exp.Expression) else inner
         if name == "sum" and arg[:2] == ("fn", "coalesce") and arg[3:] == (("lit", 0),):      # a sum skips empty values anyway
             arg = arg[2]
@@ -763,6 +768,8 @@ class Reader:
         c = self.cond(test, scope, env, aliases)
         if name not in ("sum", "count", "avg", "min", "max", "count_distinct"):
             return lost
+        if name == "avg" and (a, b) == (("lit", 1), ("lit", 0)) and (one := _share(self.both(only, c), only)):
+            return one[2], RATE
         if b in empty and a not in empty:
             picked, c = a, c
         elif a in empty and b not in empty:
@@ -922,10 +929,27 @@ def _tens(x) -> Fraction | None:
 
 
 def _ratio(e: tuple) -> tuple | None:
-    """(AVG(x), divisor) for SUM(x) / COUNT(x)."""
+    """(AVG(x), divisor) for SUM(x) / COUNT(x), and (the share of rows where c holds, divisor) for COUNT(rows where c) / COUNT(rows)."""
     (a, scale, rough), b = core(e[2]), e[3]
     b = b[2] if b[0] == "fn" and b[1] == "nullif" and b[3] == ("lit", 0) else b
+    if not rough and a[:3] == b[:3] == ("agg", "count", NONE) and (one := _share(a[3], b[3])):
+        return one, scale
     return (("agg", "avg", a[2], a[3]), scale) if not rough and a[0] == b[0] == "agg" and a[1] == "sum" and b[1] == "count" and a[2:] == b[2:] and a[2] != NONE else None
+
+
+def _share(of: tuple, rows: tuple = TRUE) -> tuple | None:
+    """The rate of `of` among `rows`: one condition more than all rows are held to, on one column, for one or more values. Dates are
+    left alone: a total of another period over this one's is no share."""
+    shared, more = Reader.conjuncts(rows), Reader.conjuncts(of)
+    extra = [c for c in more if c not in shared]
+    if any(c not in more for c in shared) or len(extra) != 1:
+        return None
+    c = extra[0]
+    (column, any_case), values = (_bare(c[2]), c[3:4]) if c[:2] == ("cmp", "=") else (_bare(c[1]), c[2:]) if c[0] == "in" else ((NONE, False), ())
+    said = [v[1] for v in values if str(v[-1]).lower() != "closed"]       # a closed ticket, and no closed period: a column about time has shown itself by its name
+    if column[0] != "col" or any_case or not values or any(v[0] != "lit" or v[1] is None for v in values) or periods.role(column[2]) or periods.timely(column[2], said):
+        return None
+    return ("agg", "rate", ("fn", "is", column, *sorted(values, key=repr)), rows)
 
 
 def plain(e: tuple) -> tuple:
@@ -1216,13 +1240,13 @@ def _values(rel: Rel, e: tuple, ck: periods.Clock) -> list[Value]:
     refs = [r for c in columns(arg) for r in [c[1]]]
     several = next((r for r in refs if isinstance(r, tuple)), None)
     owners = list(several) if several and not any(isinstance(r, int) for r in refs) and len(set(refs)) == 1 else \
-        [r for r in rel.refs if r in refs][:1] or list(rel.refs)[:1] if not (arg == NONE and len(rel.refs) > 1) else list(rel.refs)
+        [r for r in rel.refs if r in refs][:1] or list(rel.refs)[:1] if not (arg == NONE or func == "rate") or len(rel.refs) < 2 else list(rel.refs)
     if several and len(set(refs)) > 1:
         lost.setdefault("source", "ambiguous_column")
     if func in ("sum", "avg", "min", "max", "median", "measure", None):
         arg, by = _measured(arg)
         scale *= by
-    return [_value(rel, o, main, func, arg, only, dict(lost), ck, scale, {o} if several or arg == NONE else {r for r in refs if isinstance(r, int)} or {o}) for o in owners] or \
+    return [_value(rel, o, main, func, arg, only, dict(lost), ck, scale, {o} if several or arg == NONE or func == "rate" else {r for r in refs if isinstance(r, int)} or {o}) for o in owners] or \
         [Value(unknown=lost, measure=arg, aggregate=func)]
 
 
@@ -1274,6 +1298,7 @@ def _value(rel: Rel, owner, main: tuple, func, arg: tuple, only: tuple, lost: di
             v.period = periods.readings(when) if when is not None else (periods.ALL,)
         except CannotTell as e:
             lost["window"] = e.reason
+    v.label = _label(kept) if lost.get("window") in (None, "unknown_period", "date_of_another_table") else None       # a second date column is no label, whatever it is called
     v.pinned |= {(f.ref, f.column.lower()) for f in v.filters if f.op == "in" and len(f.values) == 1}
     if when is not None and when.family[1] == "column":
         v.pinned |= {(when.family[0], when.family[2])} if any(periods.role(when.family[2]) == "period" and len(p) == 1 for p in v.period) else set()
@@ -1313,6 +1338,15 @@ def _side(e: tuple) -> tuple | None:
     if x[0] == "fn" and (x[1] in ("to_date", "to_ts") or x[1:3] == ("trunc", "day")) and x[-1][0] == "col":
         return x[-1][1], x[-1][2].lower(), "day"
     return (x[1], x[2].lower(), True) if x[0] == "col" else (cols[0][1], cols[0][2].lower(), False) if len(cols) == 1 and not unknown(e) else None
+
+
+def _label(conditions: list) -> tuple | None:
+    """(the row source, the name of the period), when one plain `period = 'last_30_days'` is all that is said of any time."""
+    timed = [c for c in conditions if unknown(c) or any(periods.role(x[2]) for x in columns(c))]
+    if len(timed) != 1 or timed[0][:2] != ("cmp", "="):
+        return None
+    x, y = sorted(timed[0][2:4], key=lambda e: e[0] != "col")
+    return (x[1], y[1]) if x[0] == "col" and not isinstance(x[1], tuple) and periods.role(x[2]) == "period" and y[0] == "lit" and isinstance(y[1], str) else None
 
 
 def _single(c: tuple, ck) -> list[Filter]:

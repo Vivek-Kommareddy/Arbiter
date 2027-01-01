@@ -126,7 +126,7 @@ EXPERIMENTS = {
     "diagnoser": {"variables": ["cause", "variation"], "cost": 0.6, "after": ["verifier", "forensic", "lineage"]},
     "repairer": {"variables": ["repair"], "cost": 0.6, "after": ["diagnoser", "access_steward"]},
     "sceptic": {"variables": [], "cost": 0.3, "after": ["repairer"]},       # it tests the leading cause and is never evidence for one
-    "analyst": {"variables": ["deep"], "cost": 1.2, "after": ["diagnoser"]},
+    "analyst": {"variables": ["deep"], "cost": 1.2, "after": ["repairer"]},
     "hunter": {"variables": ["region"], "cost": 3.5, "after": ["diagnoser"]},
 }
 # Experiments that only read another finding again. A cause they name says nothing the board did not say already.

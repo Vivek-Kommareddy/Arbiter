@@ -7,7 +7,8 @@ The Verifier compares an answer with one check. This agent asks what else has to
 * Arithmetic an admin declared for the metric (`verify.metric_identities`): both figures are held against it, never only the
   answer. When it is the checked figure that breaks the rule, the check is in doubt.
 * The SQL follows the certified route in every part and the check still disagrees: one of the two cannot be right.
-* Two independent routes give different figures.
+* Two independent routes give different figures. Where the question fits several metrics, the checked figure has to be the
+  certified figure of one of them.
 
 It decides nothing: every conflict it reports is for a person. Its own queries read certified sources only, and a test that
 cannot be finished within its budget is not begun, because half a sum says nothing.
@@ -19,6 +20,7 @@ import re
 from dataclasses import replace
 
 from agents.base import Agent, Ctx
+from agents.repairer import figures
 from board.findings import Finding
 from core import certified, periods, util
 from core.platform import Interval, RecomputeSpec
@@ -98,6 +100,12 @@ class Reconciler(Agent):
             second = purse.run(spec)
             if second is not None and not self._same(ctx, second, verified):
                 out.append(Finding(self.name, "check_conflict", {"between": "second_route", "gap": _gap(verified, second)}, ev, 0.88))
+        if spec is None and verified is not None and not figure["agree"] and ctx.context().ambiguous:
+            bench = figures.Bench(ctx, figures.read(ctx), purse.limit - purse.spent)
+            told = figures.readings(ctx, bench)
+            purse.spent = round(purse.spent + bench.cost, 4)
+            if told and None not in told and not any(self._same(ctx, v, verified) for v in told):       # whichever metric was meant, the check gives another figure
+                out.append(Finding(self.name, "check_conflict", {"between": "second_route", "gap": min(_gap(verified, v) for v in told)}, ev, 0.88))
         return out
 
     # -- the arithmetic declared for the metric ------------------------------------------------
@@ -161,6 +169,8 @@ def _sql_follows_route(ctx: Ctx) -> bool | None:
     """True: every part of the SQL is what the certified route does. False: one is known to differ. None: it cannot be told.
     The groups may stay open: the answer states one figure."""
     diff, parts = ctx.first("sql_diff"), ctx.all("sql_part")
+    if ctx.context().ambiguous:
+        return None            # the question fits several metrics: the statement was read against the one it took, and the check may have taken another
     if not diff or diff.get("quality") != "exact" or not parts:
         return None
     if any(p["outcome"] == "different" for p in parts):

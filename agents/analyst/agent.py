@@ -14,9 +14,20 @@ It works in two halves that never mix:
    counts only if its probe supports it, and one that another agent has settled
    is not tested again: the same evidence must not count twice.
 
+Where the checker had nothing to say, there is no wrong figure to explain, and
+the other agents stay silent. Two things can be shown without it, by Arbiter's
+own queries alone: a question that fits two metrics was answered with the figure
+of one, and the other's is different; or nobody has written down what the metric
+is, and the answer is the figure of another one. Those are tested first. The
+first shows that Genie One should have asked. The second shows what was taken
+and not that it was wrong: a second name for the same metric, which nobody has
+written down either, looks the same. It is posted as a coincidence.
+
 Without a model, the hypotheses come from FRIDAY's belief instead, and the same
 probes run. A cause first proposed here is posted below the review threshold on
-purpose: a person always looks at it.
+purpose: a person always looks at it. A question that had to be asked back, as
+above, is posted as an experiment, and the live rules still leave it to a person, because nothing is
+wrong by their word without a checked figure.
 """
 from __future__ import annotations
 
@@ -69,8 +80,11 @@ class Analyst(Agent):
         model = info["model"] if proposals else "none"
         if not proposals:      # no model, or nothing usable came back: test what the belief ranks highest
             proposals = [(h, p) for h in ranked for p in PROBES[h][:1] + PROBES[h][1:2] * ((h, PROBES[h][0]) in settled) if (h, p) not in settled][:3]
-        out, supported = [], None
         bench = figures.Bench(ctx, r, BUDGET)
+        if (shown := self._unchecked(ctx, ev)):
+            shown[0].cost = round(shown[0].cost + info["cost"], 4)
+            return shown + figures.gaps(ctx)
+        out, supported = [], None
         for rank, (hyp, probe) in enumerate(dict.fromkeys(proposals), 1):
             before = bench.cost
             outcome, c = self._probe(ctx, hyp, probe, r, bench)
@@ -83,6 +97,24 @@ class Analyst(Agent):
         if out:
             out[0].cost = round(out[0].cost + info["cost"], 4)
         return out + figures.gaps(ctx) or [Finding(self.name, "skipped", {"reason": "settled" if settled else "not_applicable"}, [], 1.0, info["cost"])]
+
+    @staticmethod
+    def _unchecked(ctx: Ctx, ev: list) -> list[Finding]:
+        """No check, and the statement is another metric's own certified query in every part. Is the answer that metric's figure, and
+        was there another one to give? By queries on certified tables, none of them the checker's. Where nobody defined the metric
+        there is no second figure to hold the answer against, so the match is a coincidence: the two names may mean one thing."""
+        said, context = ctx.answer_value(), ctx.context()
+        if ctx.first("answer_incorrect") or ctx.first("answer_correct") or said is None or not (context.ambiguous and not ctx.signals.get("clarifying_question") or context.has_definition_page is False):
+            return []
+        route = ctx.platform.certified_route(ctx.asked().question, ctx.turn.get("time"))
+        if route is not None and route.measure or (got := figures.taken(ctx, said, BUDGET)) is None:          # what was asked for has a certified measure of its own: the Diagnoser's case
+            return []
+        bench = got[0]
+        sub, basis, sure = ("should_have_asked", "experiment", 0.85) if context.ambiguous else ("missing_knowledge", "coincidence", 0.6)
+        if sub == "should_have_asked" and not figures.readings_differ(ctx, bench):
+            return []
+        return [Finding(Analyst.name, "deep_dive", {"hypothesis": "ai_wrong:" + sub, "probe": "recompute", "outcome": "supports", "rank": 1, "model": "none"}, ev, sure, bench.cost),
+                Finding(Analyst.name, "context_cause", {"sub_cause": sub, "asset": bench.r.route.source, "experiment": "metric_match", "basis": basis, "derived_from": "none"}, ev, sure)]
 
     @staticmethod
     def _nameable(ctx: Ctx, hyp: str) -> bool:

@@ -70,6 +70,31 @@ def compare(shape: QueryShape, route: CertifiedRoute | None, agent: str | None =
     return [*parts, Part("agent", expected=route.agent, why="not_stated" if not route.agent else "not_read")]
 
 
+def names_period(shape: QueryShape, asked: str | None) -> bool:
+    """Does the statement ask for the very period that was asked for, by the label its table keeps (`period = 'last_fiscal_quarter'`), and by nothing else?"""
+    named = lambda v: v.label and periods.named(v.label[1]) and periods.spell(v.label[1]) == periods.spell(asked)  # noqa: E731
+    return bool(asked and shape.values) and all(all(map(named, alts)) and any(v.label[0] == v.owner for v in alts) for alts in shape.values)      # COUNT(*) over a join: either table may be the one that is counted
+
+
+def by_name(shape: QueryShape, parts: list[Part], asked: str | None) -> str:
+    """The statement asks for the period by the name it was asked for, and lets its table say which days those are. That is the
+    period of the question: `window` becomes the same, and a label nobody could turn into dates is no reason to call the reading
+    partial. Whether the table keeps the label right shows in the figure, which is worked out from the days. No figure can be worked
+    out on a table that is not the certified one, so there nobody knows which days its label stands for. Returns the quality."""
+    named = names_period(shape, asked)
+    if any(p.part == "source" and p.outcome != "same" for p in parts) and any(v.label for alts in shape.values for v in alts):
+        for p in parts:
+            if p.part == "window" and (named or p.outcome == "same"):
+                p.outcome, p.relation, p.why, p.found_window = "cannot_tell", "other", "label_of_another_table", None
+        return shape.quality
+    if not named:
+        return shape.quality
+    for p in parts:
+        if p.part == "window" and p.outcome != "same":
+            p.outcome, p.relation, p.why, p.found_window = "same", "none", None, p.expected_window
+    return "exact" if shape.quality == "partial" and set(shape.reasons) == {"unknown_period"} else shape.quality
+
+
 def headline(parts: list[Part]) -> str:
     """The one kind a `sql_diff` finding reports: the leading difference, `none`, or `unclear`.
 
@@ -118,11 +143,21 @@ def _figure(alts: list[Value], shape: QueryShape, route: CertifiedRoute, repeats
         # statement that ran cannot have it in two of them, so then it is that table's.
         near = [v for v in alts if len(v.tables) == 1 and _table(v.tables[0], _side(v, route).source) is True]
         wanted = _measure(_side(near[0], route)) if len(near) == 1 else None
-        if wanted and wanted[1] == alts[0].measure:
+        if wanted and (wanted[1] == alts[0].measure or alts[0].aggregate == "rate"):
             alts = near
+        else:
+            alts = counted_from(alts, route)
     if len(alts) == 1:
         return _value(alts[0], shape, route, repeats)
     return _agree([_value(v, shape, route, repeats) for v in alts])
+
+
+def counted_from(alts: list[Value], route: CertifiedRoute) -> list[Value]:
+    """Whose rows a count over several joined tables counts. A table the certified route joins only to look something up, one row
+    for each key, adds no row of its own: what is counted is the other table."""
+    once = lambda t: (j := _stated(t, route)) and (j.get("optional") or j.get("kind") == "many_to_one" or any(_table(t, k) for k in route.unique_keys or {}))  # noqa: E731
+    left = [v for v in alts if not (v.tables and all(once(t) for t in v.tables))]
+    return left if len(left) == 1 and (alts[0].measure == sqlshape.NONE or alts[0].aggregate == "rate") else alts
 
 
 def _value(v: Value, shape: QueryShape, route: CertifiedRoute, repeats: dict) -> list[Part]:

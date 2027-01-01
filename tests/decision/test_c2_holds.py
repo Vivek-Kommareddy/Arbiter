@@ -41,12 +41,18 @@ def look(*claims, rules=None, **about):
 
 WINDOW = [WRONG, diff("window"), TABLE, part("window"), cause("wrong_time_window")]
 SOURCE = [WRONG, diff("source", tables=[RAW]), part("source", expected=T, found=RAW), part("measure", "cannot_tell", "amount", "amount"), cause("wrong_source", asset=RAW)]
+KNOWN = [WRONG, (WINDOW[1][0], {**WINDOW[1][1], "expected_source": T}, 0.88), *WINDOW[2:]]
 UNDEFINED = [WRONG, diff("unclear"), TABLE, part("measure", "cannot_tell", found="gross"), part("aggregate", "cannot_tell", found="sum")]
+BY_LABEL = ("sql_part", {"part": "window", "outcome": "cannot_tell", "relation": "other", "expected_start": "2025-07-01", "expected_end": "2025-08-01"}, 0.5)
 NO_PAGE = cause("missing_knowledge", "ontology_lookup", 0.75)
 SPLIT = ("rating_split", {"follows_team_lines": True, "ratings": 8}, 0.85)
 OTHER = [("definition_match", {"definition": "b", "matches": True, "is_default": False}, 0.9), ("definition_match", {"definition": "a", "matches": False, "is_default": True}, 0.9)]
 MATCH = ("experiment", {"name": "metric_match", "outcome": "supports"}, 0.9)
 TWICE = ("answer_incorrect", {**WRONG[1], "routes_agree": 2}, 0.92)      # a second route gives the checked figure too
+TRIED = ("experiment", {"name": "clause_repair", "outcome": "refutes", "subject": "window", "points_to": "wrong_time_window"}, 0.9)      # both readings of the period give one figure
+THIRD = ("check_conflict", {"between": "second_route", "gap": 0.1}, 0.88)
+FIXED = ("minimal_repair", {"clause": "window", "matches": True, "alternatives": 1}, 0.9)
+HIDES = ("visibility_scoped", {"asset": T, "affects_measure": "unknown"}, 0.9)
 DUAL = ("dual_definition", {"definitions": 2}, 0.9)
 
 
@@ -68,6 +74,8 @@ BOARDS = {
     "two differences, both approved causes": (WINDOW + [part("source", expected=T, found=RAW)], set()),
     "two differences, and a part the route does not describe": (WINDOW + [part("source", expected=T, found=RAW), part("aggregate", "cannot_tell", found="sum")], set()),
     "two differences, and a described part that could not be told": (WINDOW + [part("source", expected=T, found=RAW), part("filter", "cannot_tell", "region", "region")], {"compound_cause"}),
+    "another metric's column and its way of adding up, and nothing that shows it is that metric": ([WRONG, diff("measure"), TABLE, part("measure", found="gross"), part("aggregate", found="sum"), cause("wrong_metric_definition")], {"compound_cause"}),
+    "the same, and the answer is that metric's own figure": ([WRONG, diff("measure"), TABLE, part("measure", found="gross"), part("aggregate", found="sum"), cause("wrong_metric_definition"), MATCH], set()),
     "a difference no admin has approved a cause for": (WINDOW + [part("filter", expected="region")], {"compound_cause"}),
     "a period the route gives and nobody could place": (SOURCE + [unread("window", expected_start="2025-07-01", expected_end="2025-08-01")], {"compound_cause"}),
     "a second part that could not be told": (WINDOW + [part("filter", "cannot_tell", "region", "region")], {"compound_cause"}),
@@ -84,7 +92,14 @@ BOARDS = {
     "rows counted on another table, and nobody says what is to be counted": (SOURCE[:3] + [part("measure", "cannot_tell", "amount", "all_rows"), unread("aggregate", found="count"), SOURCE[-1]], {"compound_cause"}),
     "two wrong tables, nothing read": ([WRONG, cause("wrong_source", "access_removed", asset=RAW), cause("wrong_source", "access_removed", asset="main.x.z")], {"compound_cause"}),
     "a statement read only in part": ([WRONG, diff("unclear", "partial"), part("window"), cause("wrong_agent", asset="agent:b")], {"compound_cause"}),
-    "a wrong period on a bad table, both proven": (WINDOW + [sick("yes")], set()),
+    "another table, asked for the period by its label": (SOURCE + [BY_LABEL], {"compound_cause"}),      # nobody knows which days that label stands for there
+    "the same, and a period named on top of that doubt": (SOURCE + [BY_LABEL, cause("wrong_time_window")], {"compound_cause"}),
+    "the same, and without that table the answer came right": (SOURCE[:-1] + [BY_LABEL, cause("wrong_source", "access_removed", 0.9, RAW), cause("wrong_time_window")], set()),
+    "the same, and the dates can be read in two ways": (SOURCE[:-1] + [part("window", "cannot_tell", expected_start="2025-07-01"), cause("wrong_source", "access_removed", 0.9, RAW), cause("wrong_time_window")], {"compound_cause"}),
+    "a wrong period on a bad table, both proven": (WINDOW + [sick("yes")], {"check_conflict"}),      # the causes are clear, and the checked figure came from that table
+    "the same, and the table that feeds it is the bad one": (KNOWN + [sick("yes", asset="main.land.feed", cited=T, depth=1)], {"check_conflict"}),
+    "the same, and the bad table is a copy the check never read": (KNOWN + [sick("yes", asset=RAW)], set()),
+    "the same, and the bad table did not move the figure": (KNOWN + [sick("no")], set()),
     "a bad table and a statement that departs": ([RIGHT, diff("window"), part("window"), sick("yes")], {"compound_cause", "check_conflict"}),
     "two parts of the gap": ([WRONG, cause("wrong_source", "access_removed")] + [("gap_part", {"part": p, "share": 0.5}, 0.9) for p in ("window", "source")], {"compound_cause"}),
     "two parts of the gap, and a proven cause for each": (WINDOW + [part("source", expected=T, found=RAW)] + [("gap_part", {"part": p, "share": 0.5}, 0.9) for p in ("window", "source")], set()),
@@ -99,6 +114,18 @@ BOARDS = {
     "two routes, and a described part that could not be told": ([TWICE, *UNDEFINED[1:], unread("filter", expected="region"), NO_PAGE], {"cause_by_elimination"}),
     "two routes, and a HAVING": ([TWICE, *UNDEFINED[1:], unread("rows"), NO_PAGE], {"cause_by_elimination"}),
     "no page, and nothing read": ([WRONG, NO_PAGE], {"cause_by_elimination"}),
+    "no page, another metric's figure, and a period that alone could not be told": (UNDEFINED + [unread("window", expected_start="2025-07-01", expected_end="2025-08-01"), NO_PAGE, MATCH], set()),
+    "the same, and a period that is another one": (UNDEFINED + [part("window"), NO_PAGE, MATCH], {"cause_by_elimination", "compound_cause"}),
+    "a day in doubt on another table": (SOURCE + [unread("window", expected_start="2025-07-01", expected_end="2025-08-01"), TRIED], set()),
+    "a day in doubt on another table, and the day moves the figure": (SOURCE + [unread("window", expected_start="2025-07-01", expected_end="2025-08-01"), (TRIED[0], {**TRIED[1], "outcome": "supports"}, 0.9)], {"compound_cause"}),
+    "a third figure from the check, and the cause shown by the certified route": (WINDOW + [THIRD, FIXED], {"check_conflict"}),      # the cause is clear, the figure a reply would state is not
+    "a third figure from the check, and the certified route shows another cause": (WINDOW + [THIRD, (FIXED[0], {**FIXED[1], "clause": "filter"}, 0.9)], {"check_conflict"}),
+    "a third figure from the check, and two changes that would each do": (WINDOW + [THIRD] + [(FIXED[0], {**FIXED[1], "clause": c, "alternatives": 2}, 0.9) for c in ("window", "filter")], {"check_conflict"}),
+    "the check out by a thousand, and the certified route is not": ([off(80.0, 100_000.0), *WINDOW[1:], THIRD, (FIXED[0], {**FIXED[1], "target": 100.0}, 0.9)], {"check_conflict", "ambiguous_number"}),
+    "both out by a thousand": ([off(80.0, 100_000.0), *WINDOW[1:], (FIXED[0], {**FIXED[1], "target": 100_000.0}, 0.9)], {"ambiguous_number"}),
+    "a policy that may hide rows, and our own query gives the same answer": (WINDOW + [HIDES, ("gap_part", {"part": "unexplained", "share": 0.0, "value": 0.01}, 0.9)], set()),
+    "a policy that may hide rows, and our own query is a little off": (WINDOW + [HIDES, ("gap_part", {"part": "unexplained", "share": 0.01, "value": 0.2}, 0.9)], {"visibility_scoped"}),
+    "a policy that does hide rows, whatever else fits": (WINDOW + [(HIDES[0], {**HIDES[1], "affects_measure": "yes"}, 0.9), ("gap_part", {"part": "unexplained", "share": 0.0, "value": 0.0}, 0.9)], {"visibility_scoped"}),
     "what is left over": ([WRONG, cause("wrong_metric_definition", "ontology_lookup", 0.75)], {"cause_by_elimination"}),
     "a question with two readings, not compared": ([WRONG, cause("should_have_asked", "ambiguity")], {"cause_by_elimination"}),
     "a question with two readings, and the figure of the other one": ([WRONG, cause("should_have_asked", "ambiguity"), MATCH], set()),
@@ -130,6 +157,7 @@ BOARDS = {
     "a figure ten times too small": ([("answer_incorrect", {"answer_value": 10.0, "verified_value": 100.0}, 0.9), *WINDOW[1:]], set()),
     "a wrong unit": ([RIGHT, ("source_healthy", {}, 0.85), ("unit_or_scale_mismatch", {"factor": 1000, "stated": "missing"}, 0.9)], {"ambiguous_number"}),
     "a bad table that moved the figure": ([RIGHT, sick("yes")], set()),
+    "the same, and nobody wrote the metric down": ([RIGHT, *UNDEFINED[1:], sick("yes")], {"compound_cause"}),      # the checker may have taken the same wrong one
     "a bad table nobody tied to the figure": ([RIGHT, sick()], {"source_material_unknown"}),
     "a table that changed and did not matter": ([RIGHT, sick("no")], {"source_material_unknown"}),
     "a bad table the statement never read, and the data is blamed": ([RIGHT, diff(), sick(asset="main.hr.staff")], {"source_material_unknown"}),

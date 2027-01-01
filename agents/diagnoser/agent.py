@@ -22,13 +22,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date
 
 from agents.base import Agent, Ctx, rerun, trial
 from agents.diagnoser import rates
 from agents.repairer import figures
 from board.findings import Finding
 from board.schema import active_sub_causes
-from core import controls, privacy, sqldiff, stats, util
+from core import controls, periods, privacy, sqldiff, stats, util
 
 BUDGET, MATCHES = 1.2, 8               # what the recomputed figures of one case may cost; how many other questions are looked through for one that fits
 SURE, REPEATED, HALF = 0.88, 0.9, 0.6  # shown by the statement; shown by asking again too; true, and not the whole story
@@ -84,6 +85,7 @@ class _Work:
         self.experiments, self.cost, self.whole = 0, 0.0, True
         self._told: dict = {}                   # what the checker said about another question
         self.settled = False
+        self.by_label = False                   # all that is open is which days a label stands for, on a table nobody can ask
         self.unshown: set[str] = set()          # clauses that differ, and nobody could work out whether that moves the figure
         self.r = figures.read(ctx)
         self.bench = figures.Bench(ctx, self.r, BUDGET)
@@ -93,7 +95,9 @@ class _Work:
     def findings(self) -> list[Finding]:
         ctx, extra = self.ctx, []
         asked_first = self._ambiguous()
-        figures.settle(self.bench, self.answer, self.tol)
+        if figures.settle(self.bench, self.answer, self.tol) and self.r.used["window"] == self.r.certified.get("window"):
+            self.trail.append(trial("clause_repair", "refutes", "wrong_time_window", "window", self.ev))
+        figures.settle_share(self.bench, self.verified)
         self._statement(asked_first)
         self._context()
         extra += self._again()
@@ -126,21 +130,46 @@ class _Work:
             return False
         self.trail.append(trial("ambiguity", "supports", "should_have_asked", context.metric or self.target, self.ev))
         self.causes.append(Cause("should_have_asked", self.target, "ambiguity", derived="none", confidence=0.85))
-        tried = []
-        for v in [v for v in context.variants if v.kind == "neighbor_metric"][:4]:
-            r = figures.read(ctx, v.question)
-            if r.route and {p.part: p.outcome for p in r.parts}.get("measure") == "same" and "aggregate" not in r.differ():
-                tried.append(r)
-        if tried:
-            self.r = min(tried, key=lambda r: len(r.differ()))
-            self.bench = figures.Bench(ctx, self.r, BUDGET)
+        if (r := figures.meant(ctx)):
+            self.r, self.bench = r, figures.Bench(ctx, r, BUDGET)
+            if (v := self.bench.value(self.bench.mix())) is not None:        # by its own certified route, whatever the checker said
+                self.trail.append(trial("metric_match", "supports" if figures.exact(v, self.answer) else "refutes", "should_have_asked", self.target, self.ev, value=v, compared_with=self.answer))
+        elif context.variants:          # the statement works out neither of them: something else is going on, and nobody has said what
+            self.whole = self._took()
+            self.causes[-1].basis = "experiment" if self.whole else "elimination"
         return True
+
+    def _took(self) -> bool:
+        """Nobody can say how the metrics this question fits are worked out, so the statement cannot be held against them. Their
+        figures can still be asked for. An answer that is the figure of one, to the digit, and of no other, is that metric's answer."""
+        near = [v for v in self.ctx.context().variants if v.kind == "neighbor_metric"][:4]
+        routes = [figures.route(self.ctx, v.question) for v in near]
+        if self.answer is None or not self._may_check() or any(r and r.measure and r.aggregate for r in routes):
+            return False
+        for v in near:
+            self._ask(v.question)
+        told = [(v, self._told[v.question].value) for v in near]
+        hits = [v for v, x in told if figures.exact(x, self.answer)]
+        for v, x in told:
+            if x is not None:
+                self.trail.append(trial("metric_match", "supports" if [v] == hits else "refutes", "should_have_asked", privacy.key(v.question), self.ev, value=x, compared_with=self.answer))
+        return len(hits) == 1
+
+    def _may_check(self) -> bool:
+        return bool(self.ctx.cfg.sim or self.ctx.cfg.flag("genie_code_task") or self.ctx.cfg.flag("metric_view_verifier"))
+
+    def _ask(self, question: str) -> float | None:
+        """The checker's figure for another question, asked for once in a case."""
+        if question not in self._told:
+            self._told[question] = got = self.ctx.platform.verify(question, self.ctx.turn["time"])
+            self.experiments, self.cost = self.experiments + 1, self.cost + got.cost
+        return self._told[question].value
 
     # -- the statement ---------------------------------------------------------------------------------
     def _statement(self, asked_first: bool) -> None:
         r, bench = self.r, self.bench
         if not r.route:
-            return
+            return self._period()
         differ = r.differ() if r.quality == "exact" else []
         parts = {p.part: p for p in r.parts if p.outcome == "different"}
         other = {p.part for p in r.parts if p.outcome == "different"} - set(figures.CLAUSES) if r.quality == "exact" else set()
@@ -175,6 +204,8 @@ class _Work:
                 self.trail.append(trial("clause_repair", "inconclusive" if effect[c] is None else "supports" if c in moved else "refutes", CAUSE[c], c, self.ev, value=bench.value(bench.mix([x for x in changed if x != c])), compared_with=target))
         self._name(moved, parts, "agent" in other, asked_first)
         self._no_page(asked_first, changed)
+        if {"measure", "aggregate"} <= set(moved) and not asked_first:
+            self._other_metric(changed, "wrong_metric_definition")
         self._scale(rebuilt, elsewhere)
         if other & {"rows"}:
             self.unnamed.append("rows")
@@ -186,11 +217,27 @@ class _Work:
         # Something is left: a clause nobody could read, or a figure the clauses do not account for.
         left = [c for c in r.open() if not (elsewhere and c == "measure" and self._same_words())]
         if left or r.quality != "exact":
+            self.by_label = left == ["window"] and r.quality == "exact" and any(p.part == "window" and p.why == "label_of_another_table" for p in r.parts)
             self.whole = False
             if self.causes:         # without one, `_elsewhere` looks further
                 self.unnamed.append("unclear")
         if explained is False and not other & {"rows"}:
             self.whole = False
+
+    def _period(self) -> None:
+        """No certified route is on record. The period the person named still is, and the statement shows which one it took. When its
+        own query, moved to the period that was asked for and changed in nothing else, comes to the checked figure, the period was it."""
+        asked, used = self.ctx.asked_period(), self.r.used
+        if None in (asked, used.get("window"), self.verified, self.answer) or self.ctx.one_period((used["window"].start.isoformat(), used["window"].end.isoformat()), asked):
+            return
+        want = periods.Interval(*(date.fromisoformat(d) for d in asked))
+        mine, moved = (self.bench.value({**used, "window": w}) for w in (used["window"], want))
+        if mine is None or moved is None:
+            return
+        hit = figures.same(mine, self.answer, self.tol) and figures.exact(moved, self.verified) and not figures.same(mine, moved, self.tol)
+        self.trail.append(trial("clause_repair", "supports" if hit else "inconclusive", "wrong_time_window", "window", self.ev, value=moved, compared_with=self.verified))
+        if hit:
+            self.causes.append(Cause("wrong_time_window", self.target))
 
     def _own_up(self, subs: set[str], several: bool) -> None:
         """A difference whose effect nobody could work out: with nothing beside it, it is what is left. Beside another, it is only there."""
@@ -214,19 +261,17 @@ class _Work:
             kind, fits = "time_window", lambda near: near.window == r.used["window"]
         elif changed <= {"measure", "aggregate"}:
             want = {c: r.used[c] if c in changed else r.certified.get(c) for c in ("measure", "aggregate")}
+            want["measure"] = getattr(want["measure"], "column", want["measure"])
             kind, fits = "neighbor_metric", lambda near: near.measure and near.measure.lower() == str(want["measure"]).lower() and near.aggregate == want["aggregate"]
         else:
             return None
-        if not (ctx.cfg.sim or ctx.cfg.flag("genie_code_task") or ctx.cfg.flag("metric_view_verifier")):
+        if not self._may_check():
             return None
         for v in [v for v in ctx.context().variants if v.kind == kind][:MATCHES]:
             near = figures.route(ctx, v.question)
             if near is None or not fits(near):
                 continue
-            if v.question not in self._told:
-                self._told[v.question] = got = ctx.platform.verify(v.question, ctx.turn["time"])
-                self.experiments, self.cost = self.experiments + 1, self.cost + got.cost
-            return self._told[v.question].value
+            return self._ask(v.question)
         return None
 
     def _moves(self, clause: str | set, changed: list[str]) -> bool | None:
@@ -291,11 +336,15 @@ class _Work:
         if r.used.get("measure") and r.used.get("aggregate"):
             # Everything as certified, and the statement's own measure. When that is the certified figure, the statement knew what to add up.
             others = [c for c in changed if c not in ("measure", "aggregate")]
+            if not others and not r.counted():      # a count of rows is a metric, and the usual slip where something else is to be counted: its figure shows neither
+                self._other_metric(changed, "missing_knowledge")
             v = self.bench.value(self.bench.mix(["measure", "aggregate"]))
             if v is not None and self.verified is not None:
                 self.experiments += 1
                 right = figures.same(v, self.verified, self.tol)
                 self.trail.append(trial("clause_repair", "refutes" if right else "supports", "missing_knowledge", self.target, self.ev, value=v, compared_with=self.verified))
+                if not right and not others and self._added_up_otherwise(v):
+                    return
                 if not right:
                     self.causes.append(Cause("missing_knowledge", self.target, "ontology_lookup", derived="none", confidence=0.85))
                 return
@@ -307,6 +356,32 @@ class _Work:
             self.causes.append(Cause("missing_knowledge", self.target, "ontology_lookup", "elimination", "none", HALF))
         else:
             self.whole = False
+
+    def _added_up_otherwise(self, given: float) -> bool:
+        """Nobody has written down how the metric is worked out, and the statement may have the right column and the wrong sum. The same
+        column added up another way is the checked figure to the digit: then that is the mistake, whatever metric the answer is the
+        figure of."""
+        r = self.r
+        for how in [h for h in ("sum", "avg", "count_distinct") if h != r.used["aggregate"]] if isinstance(r.used["measure"], str) else []:
+            v = self.bench.value(self.bench.mix(["measure"], aggregate=how))
+            if v is not None and figures.exact(v, self.verified) and not figures.same(v, given, self.tol):
+                self.trail.append(trial("clause_repair", "supports", "wrong_aggregation", "aggregate", self.ev, value=v, compared_with=self.verified))
+                self.causes.append(Cause("wrong_aggregation", self.target))
+                self.whole = False
+                return True
+        return False
+
+    def _other_metric(self, changed: list[str], sub: str) -> None:
+        """The statement adds up what another metric is made of. Is the answer that metric's figure, by the checker's own account?
+        Then the other metric is what was taken, whole, and the checker is right about a question like this one. A checker that is
+        always out by the same factor gives another number here. Nothing is asked when anything else was changed as well."""
+        if set(changed) - {"measure", "aggregate"} or figures.kin(self.ctx, self.r) != "neighbour":
+            return
+        v = self._checked({"measure", "aggregate"})
+        if v is None and sub == "wrong_metric_definition":      # the checker has none of it. The certified source has, and it is that metric by its own route
+            v = self.bench.value(self.bench.mix(["measure", "aggregate"]))
+        if v is not None:
+            self.trail.append(trial("metric_match", "supports" if figures.exact(v, self.answer) else "refutes", sub, self.target, self.ev, value=v, compared_with=self.answer))
 
     def _scale(self, rebuilt: float | None, elsewhere: bool) -> None:
         """The right figure said in thousands, or as a fraction: exactly a power of ten off."""
@@ -382,6 +457,8 @@ class _Work:
                 self.causes.append(mine := Cause(sub(got.named), got.named))
             if mine:
                 mine.asset, mine.experiment, mine.basis, mine.derived, mine.confidence = got.named, "access_removed", "experiment", "none", REPEATED
+                if self.by_label:               # without that table the answer is right, so what its label meant is no second fault
+                    self.whole, self.unnamed = True, [u for u in self.unnamed if u != "unclear"]
         return out
 
     def _suspects(self) -> list[str]:
@@ -400,21 +477,19 @@ class _Work:
     def _elsewhere(self) -> None:
         """Does the answer equal another period's figure, or another metric's? Asked only for what the statement left open.
         A match is a coincidence until something else shows it, and two matches show that there are such coincidences."""
-        ctx, r, cfg = self.ctx, self.r, self.ctx.cfg
+        ctx, r = self.ctx, self.r
         parts = {p.part: p.outcome for p in r.parts}
         unread = r.quality == "unreadable" or not r.route or not r.parts
         left = [c for c in ("window", "measure") if unread or parts.get(c, "cannot_tell") == "cannot_tell"]
         hits: list[Cause] = []
-        if self.answer is not None and (cfg.sim or cfg.flag("genie_code_task") or cfg.flag("metric_view_verifier")):
+        if self.answer is not None and self._may_check():
             for kind, clause, sub, name in (("time_window", "window", "wrong_time_window", "window_match"), ("neighbor_metric", "measure", "wrong_metric_definition", "metric_match")):
                 for v in [v for v in ctx.context().variants if v.kind == kind and clause in left][:4]:
                     if privacy.key(v.question) == ctx.case["pattern_key"]:
                         continue
-                    self.experiments += 1
-                    got = ctx.platform.verify(v.question, ctx.turn["time"])
-                    self.cost += got.cost
-                    hit = bool(util.same_number(got.value, self.answer, self.tol))
-                    self.trail.append(trial(name, "supports" if hit else "refutes", sub, privacy.key(v.question), self.ev, value=got.value, compared_with=self.answer))
+                    value = self._ask(v.question)
+                    hit = bool(util.same_number(value, self.answer, self.tol))
+                    self.trail.append(trial(name, "supports" if hit else "refutes", sub, privacy.key(v.question), self.ev, value=value, compared_with=self.answer))
                     if hit:
                         hits.append(Cause(sub, self.target, name, "coincidence", "none", 0.65))
         if len(hits) == 1:
