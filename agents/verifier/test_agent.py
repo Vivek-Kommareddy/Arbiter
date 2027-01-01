@@ -1,7 +1,7 @@
 """verifier: the smallest checks that it stays inside its job. Invented data only."""
 from board.findings import CLAIMS
 
-ALLOWED = {'answer_incorrect', 'answer_correct', 'answer_unverifiable'}
+ALLOWED = {'answer_incorrect', 'answer_correct', 'answer_unverifiable', 'unit_or_scale_mismatch', 'could_not_check'}
 
 
 def test_verifier_writes_only_its_own_typed_claims(stage3):

@@ -2,11 +2,9 @@
 
 **Question it answers:** Could a policy have limited what the person saw?
 
-**What it does:** Reports row filters, column masks and dynamic views on cited tables, and whether they touch the measure.
+**What it does:** Reports row filters, column masks and dynamic views on the tables the answer cites or its SQL reads, and whether they touch the measure. It says what a policy could do, never what it did to one person. "No policy" is said only when every table of the statement is known.
 
-**Status:** not built yet. It posts `skipped: not_built` on every case and settles nothing.
-
-**Reads:** Policy metadata of the cited tables. No rows.
+**Reads:** Policy metadata of those tables. No rows, and nothing about who asked.
 
 **Tools:** The platform's `visibility` call.
 

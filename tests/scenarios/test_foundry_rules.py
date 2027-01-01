@@ -83,7 +83,12 @@ def test_of_two_causes_the_better_evidenced_one_leads_in_any_order(rules):
 
 # ---- how ratings are read ---------------------------------------------------------------------------
 def _split(change):
-    return harness.run(Scenario(raters="split"), change=change)
+    """Four people of each team have rated: with three against three, chance is not ruled out (p = 0.1)."""
+    def fourth(data):
+        for rows, own in ((data["traces"], "conversation_id"), (data["annotations"], "annotation_id")):
+            rows += [{**r, "trace_id": r["trace_id"] + "x", own: r[own] + "x", "user": r["user"].replace("-3@", "-4@")} for r in rows if r["trace_id"] in ("r2", "r5")]
+        return change(data) if change else data
+    return harness.run(Scenario(raters="split"), change=fourth)
 
 
 def test_teams_that_are_divided_inside_themselves_are_not_a_team_split():
