@@ -550,7 +550,9 @@ def changes(state: str | None = None, user=Depends(current_user)):
     if state and state not in duties.REQUEST_STATES:
         raise HTTPException(400, "state is one of: " + ", ".join(duties.REQUEST_STATES))
     rows = duties.waiting(STORE, state)
-    return {"requests": [{**r, "yours": duties.same_person(r["requested_by"], user["email"])} for r in rows], "two_person": duties.two_person(BASE),
+    behind = {r["subject"] for r in rows if r["action"] == "proposal"}          # the request holds only the id: nobody decides on what they cannot read
+    learned = {p["proposal_id"]: {**p, "sentence": agents_view.proposal_sentence(p)} for p in _seen(user).select("proposals", {"proposal_id": ("in", sorted(behind))})} if behind else {}
+    return {"requests": [{**r, "yours": duties.same_person(r["requested_by"], user["email"]), **({"proposal": learned.get(r["subject"])} if r["action"] == "proposal" else {})} for r in rows], "two_person": duties.two_person(BASE),
             "waiting": STORE.count("change_requests", {"state": duties.WAITING, "expires_at": (">", util.iso())})}
 
 

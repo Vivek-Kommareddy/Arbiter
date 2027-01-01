@@ -57,6 +57,8 @@ POLICY = {
     ("GET", "/api/incidents"): (STAFF, None),
     ("GET", "/api/incidents/{incident_id}"): (STAFF, None),
     ("GET", "/api/ops"): ((R, A, D), None),
+    ("GET", "/api/ops/records"): (STAFF, None),                               # do the records agree, what is sealed, what is watched: counts only
+    ("GET", "/api/second-looks"): (STAFF, None),                              # the queue as rows of the case list; giving one is below
     ("POST", "/api/cases/{case_id}/review"): ((R, D), {"outcome": "confirmed", **REASON}),
     ("POST", "/api/cases/{case_id}/second-look"): ((R, D), {"agrees": True, **REASON}),
     ("POST", "/api/contested/{case_id}/decide"): ((G, D), {"decision": "Net revenue is after refunds.", **REASON}),

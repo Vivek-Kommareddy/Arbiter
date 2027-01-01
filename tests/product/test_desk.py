@@ -5,11 +5,13 @@ from collections import Counter
 from datetime import timedelta
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app.backend import desk
+from app.backend import desk, main
 from control.people import APP, REV, WHY, Api
 from core import approvals, util
 from core.config import Config
+from core.log import set_setting
 from product import stores
 
 DEEP = os.environ.get("ARBITER_DEEP") == "1"
@@ -240,3 +242,64 @@ def test_requests_about_different_tables_are_never_decided_together(make_world):
             assert got.status_code == 400 and all(s.get("fixes", f["fix_id"])["state"] == "awaiting_approval" for f in asked[:2])
     finally:
         api.close()
+
+
+@pytest.mark.parametrize("seed", range(20 if DEEP else 5))
+def test_the_next_fix_is_the_next_one_of_the_list_on_the_screen(seed):
+    """Every list, filter and order: walking from fix to fix gives the pages of the list, in their order, and nothing else."""
+    rng, s, n = random.Random(seed), stores.empty(), 0
+    _queue(s, rng, 60)
+    rows = desk.short(s, CFG, "waiting")
+    picks = [{}, {"order": "due"}, {"overdue": True}, {"name": "held"}, {"name": "decided"}, {"type": rng.choice(rows)["type"]}, {"verdict": rng.choice(rows)["verdict"], "order": "due"}, {"cause": rng.choice(rows)["cause"]}]
+    for view in picks:
+        view = {"name": "waiting", **view}
+        want = [x["fix_id"] for p in (1, 2, 3, 4) for x in desk.items(s, s, CFG, USER, page=p, **view)["items"]]
+        at, seen = want[0] if want else None, []
+        while at:
+            one = desk.item(s, s, CFG, USER, at, **view)
+            assert one["before_id"] == (seen[-1] if seen else None) and (one["place"]["at"], one["place"]["of"]) == (len(seen) + 1, len(want))
+            seen.append(at)
+            at = one["next_id"]
+        assert seen == want, view
+        n += len(want)
+    other = next((r["fix_id"] for r in rows if r["type"] != picks[5]["type"]), None)
+    if other:           # a fix that the filter leaves out has no neighbours in it, and is not given those of another list
+        out = desk.item(s, s, CFG, USER, other, name="waiting", type=picks[5]["type"])
+        assert (out["before_id"], out["next_id"], out["place"]["at"]) == (None, None, None)
+    print(f"\n{n} steps")
+
+
+def test_an_open_fix_says_what_its_policy_allows(stage3):
+    s = stage3.store
+    for f in s.select("fixes", {"state": "awaiting_approval"})[:12]:
+        out = desk.item(s, s, stage3.cfg, USER, f["fix_id"])["item"]
+        assert out["policy"] == {"mode": stage3.cfg.get(f"approval.types.{f['type']}.mode") or "manual", "undoable": bool(stage3.cfg.get(f"approval.types.{f['type']}.undoable"))}
+        assert [c["name"] for c in out["auto_checks"]] == ["policy", "proof_passed", "confidence_met", "undo_exists", "first_attempt", "logged_like_a_person"]
+
+
+def test_the_second_looks_are_read_by_governance_and_opened_by_nobody(make_world, monkeypatch):
+    """Governance answers for the figure, so it may read the queue. Reading it puts nobody down as having read a case."""
+    w = make_world(investigate=True)
+    s = w.store
+    monkeypatch.setattr(main, "STORE", s)
+    ids = [c["case_id"] for c in s.select("cases")][:13]
+    set_setting(s, "audit.queue", [*ids, "case_gone"], "test")
+    c, before, seen = TestClient(main.app), s.count("activity_log") + 1, []          # one line: the refusal below
+    for role, code in (("governance", 200), ("reviewer", 200), ("approver", 200), ("admin", 200), ("none", 403)):
+        r = c.get("/api/second-looks?page_size=5", headers={"x-arbiter-dev-role": role})
+        assert r.status_code == code
+        if code == 200:
+            assert r.json()["total"] == 13 and r.json()["pages"] == 3 and r.json()["may_look"] == (role in ("reviewer", "admin")) and "sentence" in r.json()["escapes"]
+    for page in (1, 2, 3):
+        seen += [x["case_id"] for x in c.get(f"/api/second-looks?page_size=5&page={page}", headers={"x-arbiter-dev-role": "governance"}).json()["cases"]]
+    assert seen == ids and s.count("activity_log", {"action": "restricted.viewed"}) == 0 and s.count("activity_log") == before
+
+
+def test_a_change_that_waits_shows_the_proposal_it_would_carry_out(make_world, monkeypatch):
+    s = make_world().store
+    monkeypatch.setattr(main, "STORE", s)
+    s.insert("proposals", {"proposal_id": "prp_1", "kind": "threshold", "target": "review_confidence", "change": {"from": 0.8, "to": 0.7}, "state": "proposed", "created_at": "2026-12-01T00:00:00Z", "replay": {}, "evidence": {}})
+    for i, (action, subject) in enumerate([("proposal", "prp_1"), ("proposal", "prp_gone"), ("features", "features")]):
+        s.insert("change_requests", {"request_id": f"r{i}", "action": action, "subject": subject, "change": {}, "state": "waiting", "requested_by": "a@example.invalid", "created_at": f"2026-12-0{i + 1}T00:00:00Z", "expires_at": "2999-01-01T00:00:00Z", "reason": "-"})
+    rows = {r["request_id"]: r for r in TestClient(main.app).get("/api/changes", headers={"x-arbiter-dev-role": "governance"}).json()["requests"]}
+    assert rows["r0"]["proposal"]["sentence"].startswith("Send a verdict to a person when") and rows["r1"]["proposal"] is None and "proposal" not in rows["r2"]

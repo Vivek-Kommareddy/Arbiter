@@ -22,7 +22,7 @@ from app.backend.labels import LABELS
 from board.findings import CLAIMS
 from board.schema import CASE_STATES, DECISIONS, FIX_STATES, HOLD_REASONS, SUB_CAUSES, VERDICTS, active_sub_causes
 from core import approvals, duties, pipeline, privacy, util
-from core.log import activity
+from core.log import activity, setting
 
 router = APIRouter(prefix="/api")
 
@@ -49,10 +49,11 @@ def desk_items(list: str = "waiting", type: str | None = None, verdict: str | No
 
 
 @router.get("/desk/items/{fix_id}")
-def desk_item(fix_id: str, user=Depends(current_user)):
+def desk_item(fix_id: str, list: str | None = None, type: str | None = None, verdict: str | None = None, cause: str | None = None, proof: str | None = None, asset: str | None = None, assignee: str | None = None,
+              overdue: bool = False, order: str = "priority", user=Depends(current_user)):
     main = _main()
     main.need(user, *main.STAFF)
-    out = desk.item(main._seen(user), main.STORE, main.cfg(), user, fix_id)
+    out = desk.item(main._seen(user), main.STORE, main.cfg(), user, fix_id, list, order, assignee, overdue, type=type, verdict=verdict, cause=cause, proof=proof, asset=asset)
     if out is None:
         raise HTTPException(404, "No such fix.")
     return out
@@ -196,6 +197,24 @@ def _moment(text: str | None) -> str | None:
     if not "2000" <= at[:4] < "2200":
         raise HTTPException(400, "A time is written like 2027-01-31T09:00:00Z.")
     return at
+
+
+# ---- the second look -------------------------------------------------------------------------------------------------------
+@router.get("/second-looks")
+def second_looks(page: int = 1, page_size: int = 10, user=Depends(current_user)):
+    """The cases drawn for a second look, and what the second looks so far say about the verdicts nobody read. Each case is a row
+    of the case list: reading the queue is not reading a case."""
+    from agents.auditor import agent as auditor
+    main = _main()
+    main.need(user, *main.STAFF)
+    page, page_size = main._page(page, page_size)
+    store = main._seen(user)
+    queue = [c for c in setting(main.STORE, "audit.queue", []) or [] if store.get("cases", c)]
+    some = queue[(page - 1) * page_size:page * page_size]
+    rows = {r["case_id"]: r for r in views.case_rows(store, [store.get("cases", c) for c in some])}
+    done = auditor.report(store, main.cfg())
+    return {"cases": [rows[c] for c in some], "total": len(queue), "page": page, "page_size": page_size, "pages": max(1, -(-len(queue) // page_size)), "escapes": views._escapes(done["escapes"]),
+            "may_look": bool(set(user["roles"]) & {"reviewer", "admin"})}
 
 
 # ---- definitions people do not agree on -----------------------------------------------------------------------------------
