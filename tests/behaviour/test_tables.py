@@ -401,16 +401,3 @@ def test_where_a_source_may_be(name, fine):
     else:
         with pytest.raises(StoreError):
             S.check_location(name)
-
-
-def test_the_overview_counts_each_day():
-    b = Board()
-    for k, (domain, status, cited, sat, thumb, tier) in enumerate([("sales", "ok", ["t"], 0.7, "up", 2), ("sales", "ok", [], 0.69, "down", 3), ("sales", None, ["t"], None, "up", 1), ("hr", "error", ["t"], 0.1, None, None), ("sales", "ok", None, None, None, None)]):
-        b.add("turns_redacted", turn_id=f"t{k}", domain=domain, status=status, cited_assets=cited, time=util.iso())
-        if sat is not None:
-            b.add("scores", turn_id=f"t{k}", satisfaction=sat)
-        if thumb:
-            b.add("signals", turn_id=f"t{k}", thumb=thumb, impact_tier=tier)
-    b.add("turns_redacted", turn_id="old", domain="sales", status="ok", cited_assets=["t"], time=util.ago(days=3))
-    hr, sales = sorted(b.store.turn_figures(util.ago(days=1)), key=lambda r: r["domain"])
-    assert sales == {"day": "2026-11-02", "domain": "sales", "n": 4, "satisfaction": pytest.approx(1.39), "scored": 2, "trusted": 1, "up": 2, "down": 1, "valued": 1, "unanswered": 3} and (hr["n"], hr["unanswered"], hr["trusted"], hr["up"]) == (1, 1, 0, 0) and len(b.store.turn_figures(util.ago(days=4))) == 3

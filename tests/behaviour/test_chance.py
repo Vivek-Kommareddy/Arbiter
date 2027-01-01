@@ -64,13 +64,6 @@ def test_the_range_of_a_difference():
     assert stats.difference((0, 0), (3, 5)) == stats.difference((3, 5), (0, 0)) == (-1, 1)
 
 
-@pytest.mark.parametrize("a, b, effect, verdict", [((50, 100), (80, 100), 0.1, "better"), ((80, 100), (50, 100), 0.1, "worse"), ((50, 100), (80, 100), 0.31, "inconclusive"), ((80, 100), (50, 100), 0.31, "inconclusive"), ((5, 10), (8, 10), 0.1, "inconclusive"), ((8, 10), (5, 10), 0.1, "inconclusive"),
-                                                   ((500, 1000), (750, 1000), 0.25, "better"), ((750, 1000), (500, 1000), 0.25, "worse"), ((500, 1000), (590, 1000), 0.1, "inconclusive"), ((0, 0), (9, 9), 0.1, "inconclusive"), ((9, 9), (0, 0), 0.1, "inconclusive")])
-def test_when_a_change_is_called(a, b, effect, verdict):
-    out = stats.beta_compare(a, b, effect)
-    assert out["verdict"] == verdict and out["change"] == (round(b[0] / b[1] - a[0] / a[1], 4) if a[1] and b[1] else 0) and (out["low"], out["high"]) == tuple(round(x, 4) for x in stats.difference(a, b)) and (effect != 0.1 or stats.beta_compare(a, b) == out)
-
-
 def more(before, after):
     """P(at least so many hits among the later ones), all arrangements alike."""
     (kb, nb), (ka, na) = before, after

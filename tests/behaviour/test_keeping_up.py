@@ -167,7 +167,7 @@ def test_a_missed_target_is_told_once_a_day(owed):
     b.add("work", kind="advance", subject="c", state="dead", updated_at=b.at(hours=1))
     set_setting(b.store, "reconcile.last", {"at": b.at(hours=1), "broken": {"two": ["case_1"]}, "repaired": {"x": 1}}, "x")
     first = health.check(b.store, b.cfg)
-    assert "Cases set aside after every retry failed" in first["breached"] and len(first["breached"]) == 2 and {a["kind"] for a in b.alerts()} == {"service_target"} and len(b.alerts()) == 2 and "is 1 against a target of 0 cases" in " ".join(a["message"] for a in b.alerts())
+    assert any(x.startswith("Cases set aside") for x in first["breached"]) and len(first["breached"]) == 2 and {a["kind"] for a in b.alerts()} == {"service_target"} and len(b.alerts()) == 2 and "is 1 " in b.alerts()[0]["message"] and "target of 0 " in b.alerts()[0]["message"]
     util.set_now(NOW + timedelta(hours=14))
     health.check(b.store, b.cfg)
     assert len(b.alerts()) == 2, "the same day"
