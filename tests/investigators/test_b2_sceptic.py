@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 
 from agents.sceptic.agent import CLAUSE, Sceptic
-from core.platform import CertifiedRoute, Unavailable
+from core.platform import CertifiedRoute, QuestionContext, Unavailable, Variant
 from tests.investigators.test_b2_figures import AT, JULY, OLD, OWN, RIGHT, STATEMENTS, T, ran, right, rows, scene, spec, total, values, wrong
 from tests.investigators.test_b2_diagnoser import NO_PAGE, NOBODY, _again
 
@@ -45,6 +45,15 @@ def test_what_the_repairer_settled_is_not_run_again(store, cfg):
 def test_an_answer_the_certified_source_gives_back_was_not_wrong(store, cfg):
     found = ran(Sceptic(), scene(store, cfg, STATEMENTS["as certified"][0].replace(T, OLD), RIGHT, [wrong(RIGHT, RIGHT * 1.3), blames("wrong_source", OLD)]))
     assert verdicts(found) == [("wrong_source", "second_route", "broke")]
+
+
+def test_two_meanings_with_one_figure_left_nothing_to_ask(store, cfg):
+    context = QuestionContext("sales", ambiguous=True, variants=[Variant("neighbor_metric", "What was gross sales last month for north?"), Variant("neighbor_metric", "What was net sales last month for north?")])
+    for data, outcome in ((rows(), "survived"), ([{**r, "gross": r["net"]} for r in rows()], "broke")):
+        _again(store)
+        told = total(data, spec(measure="gross"))
+        ctx = scene(store, cfg, STATEMENTS["gross"][0], told, [wrong(told, 1.0), blames("should_have_asked", confidence=0.85)], context=context, versions={T: [(AT.replace(month=1), "data_load", data)]})
+        assert verdicts(ran(Sceptic(), ctx)) == [("should_have_asked", "second_route", outcome)]
 
 
 def test_telling_somebody_they_are_mistaken_is_tested_first(store, cfg):

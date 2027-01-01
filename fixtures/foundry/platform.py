@@ -354,8 +354,9 @@ class ScenarioPlatform(Platform):
         values = {v: ("region", k) for k, v in self.c.regions.items()} | {v: ("tier", k) for k, v in self.c.tiers.items()}
         for name, v in (spec.filters or {}).items():
             col = back.get(name)
-            if col == "status":
+            if col == "status" and v in self.c.status.values():
                 status = v == self.c.status["complete"]
+                segment += [] if status else [("status", "=", next(k for k, w in self.c.status.items() if w == v))]
             elif v in values and col == values[v][0]:
                 segment.append((col, "=", values[v][1]))
             else:

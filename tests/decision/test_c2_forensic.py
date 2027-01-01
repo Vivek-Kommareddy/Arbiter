@@ -21,10 +21,42 @@ def parts(sql, route, asked=None, fiscal=None):
 def test_a_ratio_whose_totals_were_not_read_is_no_other_measure():
     route = CertifiedRoute(T, "state", "rate", JULY, {}, time_column="day")
     where = f"FROM {T} WHERE day >= '2025-07-01' AND day < '2025-07-31'"
-    ratio = parts(f"SELECT 100.0 * SUM(CASE WHEN state = 'settled' THEN 1 ELSE 0 END) / COUNT(*) AS value {where}", route)
+    ratio = parts(f"SELECT 100.0 * SUM(CASE WHEN state = 'settled' THEN amount ELSE 0 END) / SUM(amount) AS value {where}", route)
     assert ratio["aggregate"].outcome == ratio["measure"].outcome == "cannot_tell"
     other = parts(f"SELECT SUM(fee * 2) AS value {where}", CertifiedRoute(T, "amount", "sum", JULY, {}, time_column="day"))
     assert other["measure"].outcome == "different", "an expression that was read is still another measure"
+
+
+RATES = ("100.0 * SUM(CASE WHEN state = 'settled' THEN 1 ELSE 0 END) / COUNT(*)", "COUNT_IF(state = 'settled') / NULLIF(COUNT(*), 0)", "100 * AVG(CASE WHEN state = 'settled' THEN 1 ELSE 0 END)",
+         "ROUND(100 * AVG(IF(state IN ('settled'), 1, 0)), 2)", "100.0 * COUNT(*) FILTER (WHERE state = 'settled') / COUNT(*)", "COUNT(CASE WHEN state = 'settled' THEN 1 END) / COUNT(1)")
+NO_RATES = ("SUM(CASE WHEN state = 'settled' THEN amount END) / SUM(amount)", "SUM(CASE WHEN day >= '2025-07-10' THEN 1 ELSE 0 END) / COUNT(*)", "SUM(CASE WHEN state = 'settled' AND region = 'n' THEN 1 ELSE 0 END) / COUNT(*)",
+            "COUNT_IF(state = 'settled') / COUNT_IF(region = 'n')", "COUNT_IF(lower(state) = 'settled') / COUNT(*)", "COUNT_IF(state = region) / COUNT(*)", "COUNT(*) / COUNT_IF(state = 'settled')")
+
+
+@pytest.mark.parametrize("sql", RATES)
+def test_a_share_of_the_rows_is_read_as_a_rate_whatever_way_it_is_written(sql):
+    """What it is a share of is told like any other figure. Which value the certified rate counts is not on record, and that stays open."""
+    route = CertifiedRoute(T, "state", "rate", JULY, {"region": "n"}, time_column="day")
+    found = parts(f"SELECT {sql} AS value FROM {T} WHERE day >= '2025-07-01' AND day < '2025-07-31' AND region = 'n'", route)
+    assert {k: p.outcome for k, p in found.items() if k != "agent"} == {**dict.fromkeys(("source", "aggregate", "window", "filter", "join", "grain", "rows"), "same"), "measure": "cannot_tell"}
+    june = parts(f"SELECT {sql} AS value FROM {T} WHERE day >= '2025-06-01' AND day < '2025-07-01' AND region = 'n'", route)
+    assert june["window"].outcome == "different" and june["measure"].found == "state"
+
+
+@pytest.mark.parametrize("sql", NO_RATES)
+def test_any_other_division_is_not_called_a_rate(sql):
+    shape = sqlshape.read(f"SELECT {sql} AS value FROM {T} WHERE day >= '2025-07-01'", AT, "UTC", None)
+    assert [v.aggregate for alts in shape.values for v in alts] == [None] and "several_aggregates" in shape.reasons
+
+
+def test_a_count_over_a_table_that_only_looks_something_up_counts_the_other_one():
+    """`COUNT(*)` names no table. The certified route joins the accounts to look up their class, one row each."""
+    route = CertifiedRoute(T, "order_id", "count", JULY, {}, joins=[{"table": "main.sales.accounts", "keys": ["account_id"], "on": ["account_id"], "kind": "many_to_one"}],
+                           unique_keys={T: ["order_id"], "main.sales.accounts": ["account_id"]}, time_column="day")
+    sql = "SELECT COUNT(*) AS v FROM {} AS o JOIN {} AS a ON a.account_id = o.account_id WHERE o.day >= '2025-07-01' AND o.day < '2025-07-31'"
+    copy = parts(sql.format("main.old.orders", "main.sales.accounts"), route)
+    assert (copy["source"].outcome, copy["source"].found) == ("different", "main.old.orders") and copy["window"].outcome == "same"
+    assert parts(sql.format("main.old.orders", "main.old.returns"), route)["source"].outcome == "cannot_tell", "nothing is known of that table: either may be what is counted"
 
 
 def test_a_period_asked_for_by_name_and_named_so_in_the_statement_is_the_same_period():

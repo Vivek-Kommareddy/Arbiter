@@ -161,6 +161,8 @@ def _sql_follows_route(ctx: Ctx) -> bool | None:
     """True: every part of the SQL is what the certified route does. False: one is known to differ. None: it cannot be told.
     The groups may stay open: the answer states one figure."""
     diff, parts = ctx.first("sql_diff"), ctx.all("sql_part")
+    if ctx.context().ambiguous:
+        return None            # the question fits several metrics: the statement was read against the one it took, and the check may have taken another
     if not diff or diff.get("quality") != "exact" or not parts:
         return None
     if any(p["outcome"] == "different" for p in parts):

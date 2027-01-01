@@ -15,6 +15,7 @@ import copy
 import re
 
 from agents.base import Agent, Ctx
+from agents.repairer import figures
 from board.findings import Finding
 from core import answer, periods, sqldiff, sqlshape
 from core.platform import CertifiedRoute
@@ -93,6 +94,8 @@ class Forensic(Agent):
         asked = ctx.asked()
         known = ctx.context()
         route = ctx.platform.certified_route(asked.question, ctx.turn.get("time"))
+        if route is None and known.ambiguous and ctx.cfg.get("features.sql_parser", True) and (r := figures.meant(ctx)):      # the question fits several metrics: the statement is read against the one it worked out
+            route = r.route
         if route is None:
             route = CertifiedRoute(known.source, known.measure, None, periods.window(known.window, ctx.turn.get("time"), fiscal, tz), segment=known.segment, agent=known.agent,
                                    provenance="ontology", unknown=["aggregate", "filters"])

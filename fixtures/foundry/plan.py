@@ -60,9 +60,9 @@ def certified(i: Intent, at: datetime, fiscal: int = 1, currencies: bool = False
 def faulty(p: Plan, i: Intent, s: Scenario, at: datetime, standalone: bool = True) -> Plan:
     """The plan Genie runs for this question in this scenario. A fault reaches only the questions it applies to:
     the same measure, and for a wrong period the same kind of period. A question asked in full loses nothing."""
-    if i.metric is None:                              # it should have asked which one
-        return replace(p, **_measure("gross_amount")) if s.has("ask") else p
-    if i.metric != s.metric:
+    if i.metric is None and s.has("ask"):             # it should have asked which one. What else went wrong goes wrong here too
+        p = replace(p, **_measure("gross_amount"))
+    elif i.metric is None or i.metric != s.metric:
         return p
     d = at.date()
     for f in s.faults:

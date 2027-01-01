@@ -45,6 +45,7 @@ class Repairer(Agent):
             out = [trial("clause_repair", "refutes", "", r.route.source, ev, value=target, compared_with=verified)]
         else:
             figures.settle(bench, answer, tol)
+            figures.settle_share(bench)
             out = self._repairs(r, bench, answer, target, tol, ev)
             if verified is not None and not figures.same(target, verified, tol):
                 out.append(trial("clause_repair", "inconclusive", "", r.route.source, ev, value=target, compared_with=verified))

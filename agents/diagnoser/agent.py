@@ -94,6 +94,7 @@ class _Work:
         ctx, extra = self.ctx, []
         asked_first = self._ambiguous()
         figures.settle(self.bench, self.answer, self.tol)
+        figures.settle_share(self.bench)
         self._statement(asked_first)
         self._context()
         extra += self._again()
@@ -126,14 +127,10 @@ class _Work:
             return False
         self.trail.append(trial("ambiguity", "supports", "should_have_asked", context.metric or self.target, self.ev))
         self.causes.append(Cause("should_have_asked", self.target, "ambiguity", derived="none", confidence=0.85))
-        tried = []
-        for v in [v for v in context.variants if v.kind == "neighbor_metric"][:4]:
-            r = figures.read(ctx, v.question)
-            if r.route and {p.part: p.outcome for p in r.parts}.get("measure") == "same" and "aggregate" not in r.differ():
-                tried.append(r)
-        if tried:
-            self.r = min(tried, key=lambda r: len(r.differ()))
-            self.bench = figures.Bench(ctx, self.r, BUDGET)
+        if (r := figures.meant(ctx)):
+            self.r, self.bench = r, figures.Bench(ctx, r, BUDGET)
+        elif context.variants:          # the statement works out neither of them: something else is going on, and nobody has said what
+            self.causes[-1].basis, self.whole = "elimination", False
         return True
 
     # -- the statement ---------------------------------------------------------------------------------
@@ -216,6 +213,7 @@ class _Work:
             kind, fits = "time_window", lambda near: near.window == r.used["window"]
         elif changed <= {"measure", "aggregate"}:
             want = {c: r.used[c] if c in changed else r.certified.get(c) for c in ("measure", "aggregate")}
+            want["measure"] = getattr(want["measure"], "column", want["measure"])
             kind, fits = "neighbor_metric", lambda near: near.measure and near.measure.lower() == str(want["measure"]).lower() and near.aggregate == want["aggregate"]
         else:
             return None

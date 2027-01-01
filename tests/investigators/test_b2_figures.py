@@ -206,6 +206,32 @@ def test_a_statement_can_be_rebuilt_as_a_closed_query_that_gives_its_own_figure(
     assert bench.value(bench.mix()) == RIGHT and bench.value(bench.mix(r.changed())) == told
 
 
+PAID = CertifiedRoute(T, "status", "rate", JULY, {"region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+SHARE = f"SELECT 100.0 * SUM(CASE WHEN o.status = '{{}}' THEN 1 ELSE 0 END) / COUNT(*) AS v FROM {T} AS o WHERE {WHERE.replace(" AND o.status = 'paid'", '')}"
+
+
+def share(value, window=JULY):
+    """The share of rows with this status, in percent, straight from the rows."""
+    held = [r for r in rows() if window.start <= r["sold_on"] < window.end and r["region"] == "north"]
+    return 100.0 * sum(r["status"] == value for r in held) / len(held)
+
+
+
+@pytest.mark.parametrize("known", (True, False))
+def test_which_value_a_rate_counts_is_found_out_by_its_figure(store, cfg, known, monkeypatch):
+    """Two counts of the closed form make a rate. The same figure as the certified rate: the same value. A platform that cannot give
+    the certified rate leaves it open, and nothing is called different on the checker's word."""
+    told = Company._told
+    monkeypatch.setattr(Company, "_told", lambda self, data, spec: Verified(share("paid", spec.window), cost=0.02) if known and spec.aggregate == "rate" else told(self, data, spec))
+    for value, same in (("paid", True), ("refunded", False)):
+        ctx = scene(_new(store), cfg, SHARE.format(value), share(value), route=PAID)
+        r = figures.read(ctx)
+        bench = figures.Bench(ctx, r, 1.0)
+        assert r.changed() == [] and bench.value(r.used) == pytest.approx(share(value), abs=1e-4)
+        assert figures.settle_share(bench) is (same if known else None)
+        assert r.changed() == (["measure"] if known and not same else []) and [p.outcome for p in r.parts if p.part == "measure"] == [{True: "same", False: "different"}[same] if known else "cannot_tell"]
+
+
 def test_what_cannot_be_put_in_the_closed_form_is_not_known_and_nothing_is_asked(store, cfg):
     for n, sql in enumerate((f"SELECT SUM(v) FROM (SELECT o.net AS v FROM {T} AS o WHERE {WHERE} LIMIT 10) AS x", f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE} AND o.region LIKE 'n%'",
                               f"SELECT SUM(o.net * o.buyer_id) AS v FROM {T} AS o WHERE {WHERE}", "SELECT", None)):

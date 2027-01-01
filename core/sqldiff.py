@@ -118,11 +118,21 @@ def _figure(alts: list[Value], shape: QueryShape, route: CertifiedRoute, repeats
         # statement that ran cannot have it in two of them, so then it is that table's.
         near = [v for v in alts if len(v.tables) == 1 and _table(v.tables[0], _side(v, route).source) is True]
         wanted = _measure(_side(near[0], route)) if len(near) == 1 else None
-        if wanted and wanted[1] == alts[0].measure:
+        if wanted and (wanted[1] == alts[0].measure or alts[0].aggregate == "rate"):
             alts = near
+        else:
+            alts = counted_from(alts, route)
     if len(alts) == 1:
         return _value(alts[0], shape, route, repeats)
     return _agree([_value(v, shape, route, repeats) for v in alts])
+
+
+def counted_from(alts: list[Value], route: CertifiedRoute) -> list[Value]:
+    """Whose rows a count over several joined tables counts. A table the certified route joins only to look something up, one row
+    for each key, adds no row of its own: what is counted is the other table."""
+    once = lambda t: (j := _stated(t, route)) and (j.get("optional") or j.get("kind") == "many_to_one" or any(_table(t, k) for k in route.unique_keys or {}))  # noqa: E731
+    left = [v for v in alts if not (v.tables and all(once(t) for t in v.tables))]
+    return left if len(left) == 1 and (alts[0].measure == sqlshape.NONE or alts[0].aggregate == "rate") else alts
 
 
 def _value(v: Value, shape: QueryShape, route: CertifiedRoute, repeats: dict) -> list[Part]:

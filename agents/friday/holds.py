@@ -108,7 +108,8 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
         hold.append("cause_by_elimination")
     if verdict == "ai_wrong" and v["basis"] == "coincidence":
         hold.append("cause_by_coincidence")
-    follows = b.get("sql_diff", {}).get("kind") == "none" and engine.read_whole(b)
+    # A question that fits two metrics: the statement follows one of them and the check may have taken the other.
+    follows = b.get("sql_diff", {}).get("kind") == "none" and engine.read_whole(b) and v["sub_cause"] != "should_have_asked"
     if "check_conflict" in b or wrong and follows or right and seen and engine.read_whole(b) or any(r.get("side") != "answer" for r in b.lists.get("does_not_reconcile", [])):
         hold.append("check_conflict")
     if b.get("answer_unverifiable", {}).get("reason") in ("ambiguous_number", "scale") or "unit_or_scale_mismatch" in b \

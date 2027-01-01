@@ -28,6 +28,14 @@ _NAME = re.compile(r"(agent:)?[A-Za-z0-9_$\-]+(\.[A-Za-z0-9_$\-]+){0,3}")
 AGGREGATES = ("sum", "avg", "min", "max", "count", "count_distinct")
 
 
+@dataclass(frozen=True)
+class Share:
+    """A rate as a statement works it out: of all rows, those where `column` has one of these values, times a round number."""
+    column: str
+    values: tuple
+    times: float
+
+
 @dataclass
 class Reading:
     route: CertifiedRoute | None = None
@@ -51,7 +59,8 @@ class Reading:
     def changed(self) -> list[str]:
         """The clauses the statement has otherwise than the certified route, by the words of both. The table is not among them: no
         figure of another table can be asked for here."""
-        return [c for c in CLAUSES if c != "source" and self._otherwise(self.used.get(c), self.certified.get(c))]
+        told = isinstance(self.used.get("measure"), Share) and "measure" in self.differ()      # the same column and another value of it: only the figures say so
+        return [c for c in CLAUSES if c != "source" and (self._otherwise(self.used.get(c), self.certified.get(c)) or c == "measure" and told)]
 
     def counted(self) -> bool:
         """The statement counts rows. It names no column, so it cannot be said to have added up the wrong one."""
@@ -66,6 +75,7 @@ class Reading:
     def _otherwise(a, b) -> bool:
         if a is None or b is None:
             return False
+        a = a.column if isinstance(a, Share) else a
         if isinstance(a, str):
             return a.lower() != b.lower()
         if isinstance(a, dict):
@@ -89,7 +99,10 @@ def route(ctx, question: str | None = None) -> CertifiedRoute | None:
 
 
 def read(ctx, question: str | None = None) -> Reading:
-    """The statement of this turn against the certified route of `question` (what was asked, when none is given)."""
+    """The statement of this turn against the certified route of `question`: what was asked, when none is given, or the metric the
+    statement took where the question fits several."""
+    if question is None and ctx.context().ambiguous and (r := meant(ctx)):
+        return r
     turn, certified = ctx.turn, route(ctx, question)
     tz, fiscal = ctx.cfg.get("calendar.timezone", "UTC"), ctx.cfg.get("calendar.fiscal_year_start_month", 1)
     out = Reading(certified)
@@ -105,6 +118,14 @@ def read(ctx, question: str | None = None) -> Reading:
         if (join := out.used.get("join")):
             join["table"] = full_name(ctx, join["table"])
     return out
+
+
+def meant(ctx) -> Reading | None:
+    """A question that fits several metrics, with the statement read against the one it did work out. By its words, on whatever table
+    it read: what else is wrong with the statement has to show as well. None: it works out none of them."""
+    near = [read(ctx, v.question) for v in [v for v in ctx.context().variants if v.kind == "neighbor_metric"][:4]]
+    fits = [r for r in near if r.route and None not in [d.get(c) for d in (r.used, r.certified) for c in ("measure", "aggregate")] and not {"measure", "aggregate"} & set(r.changed())]
+    return min(fits, key=lambda r: len(r.differ()), default=None)
 
 
 class Board:
@@ -165,6 +186,7 @@ def _one(shape, route) -> sqlshape.Value | None:
     if len(shape.values) != 1:
         return None
     alts = shape.values[0]
+    alts = sqldiff.counted_from(alts, route) if route and len(alts) > 1 else alts
     near = [v for v in alts if route and v.tables and all(sqldiff._table(t, route.source) for t in v.tables)]
     v = alts[0] if len(alts) == 1 else near[0] if len(near) == 1 else None
     return None if v is None or v.unknown.get("measure") == "no_figure" else v        # a statement that returns no figure says nothing about one
@@ -195,8 +217,10 @@ def _used(v: sqlshape.Value, r: CertifiedRoute, same: set) -> dict:
     ours, out = _certified(r), {}
     out["source"] = v.tables[0] if len(v.tables) == 1 and "source" not in v.unknown else None
     col = "*" if v.measure == sqlshape.NONE and v.aggregate == "count" else v.measure[1] if v.measure[0] == "col" and v.divisor == 1 else None
+    if v.aggregate == "rate" and v.measure[:2] == ("fn", "is"):
+        col = Share(v.measure[2][1], tuple(x[1] for x in v.measure[3:]), float(1 / v.divisor))
     out["measure"] = None if "measure" in v.unknown else col
-    out["aggregate"] = v.aggregate if "aggregate" not in v.unknown and v.aggregate in AGGREGATES else None
+    out["aggregate"] = v.aggregate if "aggregate" not in v.unknown and v.aggregate in (*AGGREGATES, "rate") else None
     if v.unknown.get("aggregate") == "several_aggregates":      # a rate: nothing said it is another one than the certified
         out["measure"], out["aggregate"] = ours["measure"], ours["aggregate"]
     out["window"] = held[0] if len(held := windows(v)) == 1 else None
@@ -256,7 +280,7 @@ class Bench:
 
     def spec(self, clauses: dict) -> RecomputeSpec | None:
         c, source = clauses, self.r.certified.get("source")
-        if c.get("rows", 0) is None or any(c.get(k) is None for k in CLAUSES) or not sqldiff._table(c["source"], source):
+        if c.get("rows", 0) is None or isinstance(c.get("measure"), Share) or any(c.get(k) is None for k in CLAUSES) or not sqldiff._table(c["source"], source):
             return None
         return RecomputeSpec(source, c["measure"], c["aggregate"], c["window"], dict(c["filter"]), dict(c["join"]) or None)
 
@@ -266,6 +290,8 @@ class Bench:
 
     def value(self, clauses: dict, version_at: str | None = None) -> float | None:
         """The figure of this mix, now or on the table as it stood at a time. None: not in the closed form, refused, or out of budget."""
+        if isinstance(clauses.get("measure"), Share):
+            return self._share(clauses, version_at)
         spec = self.spec(clauses)
         if spec is None:
             self.why = "malformed"
@@ -281,6 +307,17 @@ class Bench:
         if value is None:
             self.why = WHY.get(reason, "malformed")
         return value
+
+    def _share(self, clauses: dict, version_at: str | None) -> float | None:
+        """A rate is no query of the closed form, and two counts are: the rows that count, and all of them."""
+        s, held = clauses["measure"], clauses.get("filter")
+        if clauses.get("aggregate") != "rate" or held is None or s.column.lower() in {c.lower() for c in held}:
+            self.why = "malformed"
+            return None
+        rows = {**clauses, "measure": self._key() or "*", "aggregate": "count"}
+        every = self.value(rows, version_at)
+        some = self.value({**rows, "filter": {**held, s.column: s.values[0] if len(s.values) == 1 else list(s.values)}}, version_at) if every else None
+        return None if some is None else round(s.times * some / every, 6)
 
     def empty(self, clauses: dict, version_at: str | None = None) -> bool | None:
         """Is there no row at all for this mix? Rows are counted where the figure itself is a rate, or has no closed form. None: not known."""
@@ -317,6 +354,25 @@ def settle(bench: Bench, answer: float | None, tol: float) -> bool:
     return True
 
 
+def settle_share(bench: Bench) -> bool | None:
+    """Does the statement's rate count the value the certified rate counts? The route names the column alone. Worked out for the
+    question as it was asked, on the certified source, the two figures say. None: no rate, or one of them could not be had."""
+    r = bench.r
+    mine, ours = r.used.get("measure"), r.certified.get("measure")
+    if not isinstance(mine, Share) or ours is None or r.certified.get("aggregate") != "rate" or ours.lower() != mine.column.lower():
+        return None
+    a, b = bench.value(bench.mix(["measure", "aggregate"])), bench.value(bench.mix())
+    if a is None or b is None:
+        return None
+    told = math.isclose(a, b, rel_tol=1e-4, abs_tol=1e-4)
+    if told:
+        r.used["measure"] = ours
+    for p in r.parts:
+        if p.part == "measure" and p.outcome == "cannot_tell":
+            p.outcome, p.relation, p.why = ("same", "none", None) if told else ("different", "other", "recomputed")
+    return told
+
+
 def same(a, b, tol: float) -> bool:
     """The same number by the judge's tolerance. A figure that is not known is the same as nothing."""
     return bool(util.same_number(a, b, tol))
@@ -334,11 +390,15 @@ def kin(ctx, r: Reading) -> str | None:
     """What the statement added up, when that has a name: `same` for what the certified figure adds up, `certified` for another
     certified definition of the metric, `neighbour` for another metric. By the words only: on another table they prove nothing."""
     col, how = r.used.get("measure"), r.used.get("aggregate")
+    col = col.column if isinstance(col, Share) else col
     ours, by, source = r.certified.get("measure"), r.certified.get("aggregate"), r.certified.get("source")
     if not col or not how:
         return None
     if ours and col.lower() == ours.lower() and by in (None, how):
-        return "same"
+        if not isinstance(r.used["measure"], Share):
+            return "same"
+        if "measure" not in r.differ():
+            return None                 # which value of the column is counted is open
     question = ctx.asked().question
     for d in ctx.platform.definitions(question):
         if not d.is_default and d.measure and (d.measure.lower(), d.aggregate) == (col.lower(), how) and (not d.source or not source or sqldiff._table(d.source, source)):

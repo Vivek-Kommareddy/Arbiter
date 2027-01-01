@@ -37,6 +37,7 @@ logging.getLogger("sqlglot").disabled = True      # its warnings quote the state
 
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9_$\-]+")
 TRUE, FALSE, NONE = ("true",), ("false",), ("none",)
+RATE = ("rate",)                                        # the average of a yes or no is the share of rows that say yes
 
 
 @dataclass(frozen=True)
@@ -734,11 +735,14 @@ class Reader:
             return self.outer(name, NONE, only) if name == "count" and not _set(inner) else ("unk", "unknown_function")
         inner = inner.unnest()
         if isinstance(inner, (exp.If, exp.Case)):
+            before = only
             only, inner = self.conditional(name, inner, only, scope, env, aliases)
             if inner is None:
                 return self.outer(name, only, TRUE)
             if inner is NONE:
                 return self.outer("count", NONE, only)
+            if inner is RATE:
+                return self.outer("rate", only, before)
         arg = go(inner) if isinstance(inner, exp.Expression) else inner
         if name == "sum" and arg[:2] == ("fn", "coalesce") and arg[3:] == (("lit", 0),):      # a sum skips empty values anyway
             arg = arg[2]
@@ -763,6 +767,8 @@ class Reader:
         c = self.cond(test, scope, env, aliases)
         if name not in ("sum", "count", "avg", "min", "max", "count_distinct"):
             return lost
+        if name == "avg" and (a, b) == (("lit", 1), ("lit", 0)) and (one := _share(self.both(only, c), only)):
+            return one[2], RATE
         if b in empty and a not in empty:
             picked, c = a, c
         elif a in empty and b not in empty:
@@ -922,10 +928,26 @@ def _tens(x) -> Fraction | None:
 
 
 def _ratio(e: tuple) -> tuple | None:
-    """(AVG(x), divisor) for SUM(x) / COUNT(x)."""
+    """(AVG(x), divisor) for SUM(x) / COUNT(x), and (the share of rows where c holds, divisor) for COUNT(rows where c) / COUNT(rows)."""
     (a, scale, rough), b = core(e[2]), e[3]
     b = b[2] if b[0] == "fn" and b[1] == "nullif" and b[3] == ("lit", 0) else b
+    if not rough and a[:3] == b[:3] == ("agg", "count", NONE) and (one := _share(a[3], b[3])):
+        return one, scale
     return (("agg", "avg", a[2], a[3]), scale) if not rough and a[0] == b[0] == "agg" and a[1] == "sum" and b[1] == "count" and a[2:] == b[2:] and a[2] != NONE else None
+
+
+def _share(of: tuple, rows: tuple = TRUE) -> tuple | None:
+    """The rate of `of` among `rows`: one condition more than all rows are held to, on one column, for one or more values. Dates are
+    left alone: a total of another period over this one's is no share."""
+    shared, more = Reader.conjuncts(rows), Reader.conjuncts(of)
+    extra = [c for c in more if c not in shared]
+    if any(c not in more for c in shared) or len(extra) != 1:
+        return None
+    c = extra[0]
+    (column, any_case), values = (_bare(c[2]), c[3:4]) if c[:2] == ("cmp", "=") else (_bare(c[1]), c[2:]) if c[0] == "in" else ((NONE, False), ())
+    if column[0] != "col" or any_case or not values or any(v[0] != "lit" or v[1] is None for v in values) or periods.role(column[2]) or periods.timely(column[2], [v[1] for v in values]):
+        return None
+    return ("agg", "rate", ("fn", "is", column, *sorted(values, key=repr)), rows)
 
 
 def plain(e: tuple) -> tuple:
@@ -1216,13 +1238,13 @@ def _values(rel: Rel, e: tuple, ck: periods.Clock) -> list[Value]:
     refs = [r for c in columns(arg) for r in [c[1]]]
     several = next((r for r in refs if isinstance(r, tuple)), None)
     owners = list(several) if several and not any(isinstance(r, int) for r in refs) and len(set(refs)) == 1 else \
-        [r for r in rel.refs if r in refs][:1] or list(rel.refs)[:1] if not (arg == NONE and len(rel.refs) > 1) else list(rel.refs)
+        [r for r in rel.refs if r in refs][:1] or list(rel.refs)[:1] if not (arg == NONE or func == "rate") or len(rel.refs) < 2 else list(rel.refs)
     if several and len(set(refs)) > 1:
         lost.setdefault("source", "ambiguous_column")
     if func in ("sum", "avg", "min", "max", "median", "measure", None):
         arg, by = _measured(arg)
         scale *= by
-    return [_value(rel, o, main, func, arg, only, dict(lost), ck, scale, {o} if several or arg == NONE else {r for r in refs if isinstance(r, int)} or {o}) for o in owners] or \
+    return [_value(rel, o, main, func, arg, only, dict(lost), ck, scale, {o} if several or arg == NONE or func == "rate" else {r for r in refs if isinstance(r, int)} or {o}) for o in owners] or \
         [Value(unknown=lost, measure=arg, aggregate=func)]
 
 

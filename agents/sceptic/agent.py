@@ -7,7 +7,8 @@ result could overturn that explanation, leaves out the ones that were already ru
   certified period; a missing definition, when a certified one is on record.
 - `clause_repair`: put the blamed clause right and leave everything else as it was. A figure that does not move clears it.
 - `second_route`: ask the certified source itself for the figure. An answer said to be wrong that the source gives back is
-  not wrong; an answer said to be right that it does not give is not right.
+  not wrong; an answer said to be right that it does not give is not right. Where Genie One should have asked which of two
+  metrics was meant: two metrics with one and the same figure left nothing to ask.
 - `value_as_of`: a table said to have moved the figure is read once more, one version earlier. A figure that moves as much
   from one ordinary day to the next was not moved by that change.
 - `repeat_baseline` (reruns only): does it still fail when it is asked again?
@@ -109,11 +110,27 @@ class Sceptic(Agent):
     def _second_route(self, ctx, lead, r, bench) -> bool | None:
         right = lead[0] == "belief_wrong"
         said = (ctx.first("answer_correct" if right else "answer_incorrect") or {}).get("answer_value")
+        if lead[0] == "should_have_asked":
+            return self._readings(ctx, bench, said)
         v = bench.value(bench.mix()) if r.route else None
         if v is None or said is None:
             return None
         same = figures.same(v, said, ctx.cfg.threshold("judge_tolerance", 0.02))
         return same if right else not same
+
+    @staticmethod
+    def _readings(ctx, bench, said) -> bool | None:
+        """Was there anything to ask? Two readings of the question that give one and the same figure need no question back."""
+        tol, got = ctx.cfg.threshold("judge_tolerance", 0.02), []
+        for v in [v for v in ctx.context().variants if v.kind == "neighbor_metric"][:4]:
+            r = figures.read(ctx, v.question)
+            other = figures.Bench(ctx, r, bench.budget - bench.cost)
+            got.append(other.value(other.mix()) if r.route else None)
+            bench.cost = round(bench.cost + other.cost, 4)
+        known = [v for v in got if v is not None]
+        if said is None or len(known) < 2:
+            return None
+        return any(not figures.same(v, known[0], tol) for v in known[1:])
 
     def _value_as_of(self, ctx, lead, r, bench) -> bool | None:
         """Did the figure move more across the change than it does from one ordinary version to the next?"""

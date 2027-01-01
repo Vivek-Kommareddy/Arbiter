@@ -229,6 +229,18 @@ def test_a_question_with_two_meanings_and_a_wrong_period_has_two_causes(store, c
     assert {c for c, _ in causes(found)} == {"should_have_asked", "wrong_time_window"}
 
 
+def test_a_question_with_two_meanings_hides_nothing_else_that_is_wrong(store, cfg):
+    """The statement takes gross sales, one of the two. On another table that has to show as well; and a statement that works out
+    neither leaves it open whether asking back would have helped."""
+    context = QuestionContext("sales", ambiguous=True, has_definition_page=True, variants=[Variant("neighbor_metric", "What was gross sales last month for north?"), Variant("neighbor_metric", QUESTION)])
+    told = total(rows(), spec(measure="gross"))
+    other = ran(Diagnoser(), scene(store, cfg, STATEMENTS["gross"][0].replace(T, OLD), 1.3 * told, [wrong(1.3 * told)], context=context, turn={"cited_assets": [OLD]}))
+    assert causes(other) == {("should_have_asked", "experiment"), ("wrong_source", "experiment")}
+    _again(store)
+    neither = ran(Diagnoser(), scene(store, cfg, STATEMENTS["gross"][0].replace("o.gross", "o.buyer_id"), 5.0, [wrong(5.0)], context=context))
+    assert ("should_have_asked", "elimination") in causes(neither) and max(confidence(neither).values()) < 0.7
+
+
 def test_what_the_conversation_lost_is_not_called_a_wrong_period(store, cfg):
     approve(store, *ALL)
     sql, told = STATEMENTS["the month before"][0], total(rows(), spec(window=JUNE))

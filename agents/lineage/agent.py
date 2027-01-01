@@ -121,6 +121,7 @@ class _Look:
         ours = r.certified.get("window")
         self.window = (ours if ours in held else held[0]) if held else None if r.value else ours       # where the dates have two readings, either will do here
         self._events: dict[str, list] = {}
+        self._rate = isinstance(r.used.get("measure"), figures.Share) and "measure" not in r.changed() and r.certified.get("measure") is not None
 
     # -- which tables ------------------------------------------------------------------------------
     def reads(self) -> tuple[list[str], list[str]]:
@@ -268,11 +269,16 @@ class _Look:
         return Interval(self.window.start, end) if self.window.start < end else None
 
     def _mine(self, window: Interval) -> dict:
-        """The answer's own figure where it can be asked for again, the certified one otherwise."""
-        return self.bench.mix([c for c in ("measure", "aggregate", "filter", "join") if self.r.used.get(c) is not None], window=window)
+        """The answer's own figure where it can be asked for again, the certified one otherwise. A rate is asked for as the certified
+        rate of the same column while the platform has that in one query: which value it counts says nothing about the table."""
+        return self.bench.mix([c for c in ("measure", "aggregate", "filter", "join") if self.r.used.get(c) is not None and not (c == "measure" and self._rate)], window=window)
 
     def _figure(self, window: Interval | None, at: str) -> float | None:
-        return self.bench.value(self._mine(window), at) if window else None
+        v = self.bench.value(self._mine(window), at) if window else None
+        if v is None and window and self._rate and self.bench.why == "malformed":
+            self._rate = False
+            v = self.bench.value(self._mine(window), at)
+        return v
 
     def _missing(self, table: str, hours: float | None) -> str:
         """A table that stopped loading holds nothing after its last load. The figure asks for those days, or it does not."""
