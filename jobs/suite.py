@@ -6,9 +6,10 @@
     python -m jobs.suite night --map                   the same, and write down again which test runs which line (tests/map.json.gz)
 
 The gate goes by that record. It takes every test of a changed test file, then the quickest tests that run a changed function,
-and fills the time that is left with the tests that reach most of the other functions per second. So it always covers the whole
+then, for a file the record cannot know (configuration, rules, fixtures), those that name it or run code that names it, and
+fills the time that is left with the tests that reach most of the other functions per second. So it always covers the whole
 product a little and the change a lot. It says what it left out. It is no replacement for the night: a test that only notices
-after a long history, or a change to a file that is not Python, may fail there first. Needs no workspace and no network.
+after a long history may fail there first. Needs no workspace and no network.
 """
 from __future__ import annotations
 
@@ -193,6 +194,11 @@ def chosen(rec: Record, changed: dict[str, set[int]], seconds: float, root: Path
             wanted += [spread(rec.of_function(f, n), cpu, KEEP) for n in sorted(hit)] + ([spread(rec.of_file(f), cpu, KEEP)] if loose else [])
     for n in range(max(map(len, wanted), default=0)):                          # a little for every changed function before much for any
         add([w[n] for w in wanted if n < len(w)], "it runs a changed function")
+    other = sorted(f for f in changed if f not in files and not (f.startswith(tuple(p + "/" for p in PRODUCT)) and f.endswith(".py")))
+    if other:                                                                  # configuration, rules, fixtures, a page: found by name
+        named = re.compile("|".join(rf"\b{re.escape(Path(f).stem if f.endswith('.py') else Path(f).name)}\b" for f in other))
+        add(spread([t for f in sorted(files & set(known)) if named.search((root / f).read_text()) for t in known[f]], cpu, 10 * KEEP), "it names a changed file")
+        add(spread({t for f in product_files(root) if named.search((root / f).read_text()) for t in rec.of_file(f)}, cpu, KEEP), "it runs code that names a changed file")
     reach = defaultdict(set)
     for f, v in rec.data["files"].items():
         for n in v["functions"]:
@@ -211,7 +217,7 @@ def chosen(rec: Record, changed: dict[str, set[int]], seconds: float, root: Path
     for t in spread(pool, cpu, len(pool)):
         add([t], "there was time left")
     return {"tests": take, "seconds": spent, "untested": [x for x in touched if not any(x in reach.get(t, ()) for t in take)], "unreached": sorted(left),
-            "left_out": [t for t in rec.ids if t not in take and t.split("::")[0] in files], "other": sorted(f for f in changed if not f.endswith(".py"))}
+            "left_out": [t for t in rec.ids if t not in take and t.split("::")[0] in files], "other": other}
 
 
 # ---- running ----------------------------------------------------------------------------------------------
@@ -302,7 +308,7 @@ def main(argv=None) -> int:
         if pick["unreached"]:
             print(f"{len(pick['unreached'])} functions of the product are not reached by the gate")
         if pick["other"]:
-            print("Changed and not Python, so the record says nothing about them: " + ", ".join(pick["other"][:12]) + (" ..." if len(pick["other"]) > 12 else ""))
+            print("Changed and not in the record, so their tests were found by name: " + ", ".join(pick["other"][:12]) + (" ..." if len(pick["other"]) > 12 else ""))
         if o.list:
             print("\n".join(sorted(tests)))
             return 0

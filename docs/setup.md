@@ -86,7 +86,7 @@ Then:
 
 ```bash
 python -m dashboards.build      # regenerates the dashboard for your catalog
-python -m pytest -q             # must pass before deploying
+python -m jobs.suite night      # every test, on 4 processes; must pass before deploying
 ```
 
 ## 3. Build the interface

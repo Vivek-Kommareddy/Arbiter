@@ -125,6 +125,19 @@ def test_the_gate_takes_what_changed_first_and_says_what_it_leaves(repo):
     assert suite.chosen(rec, {"tests/test_other.py": {1}}, 1.0, where)["tests"] == {"tests/test_other.py::test_nothing": "its test file changed or is new"}
 
 
+def test_a_changed_file_the_record_cannot_know_brings_the_tests_that_name_it_or_run_code_that_does(repo):
+    where, rec = repo
+    (where / "config").mkdir()
+    (where / "config" / "limits.yaml").write_text("limit: 3")
+    (where / "tests" / "test_other.py").write_text("# reads config/limits.yaml\ndef test_nothing():\n    pass\n")
+    rec.cpu.update({t: 1.0 for t in rec.cpu})
+    assert suite.chosen(rec, {"config/limits.yaml": {1}}, 1.0, where)["tests"] == {"tests/test_other.py::test_nothing": "it names a changed file"}
+    (where / "tests" / "test_other.py").write_text("def test_nothing():\n    pass\n")
+    (where / "core" / "thing.py").write_text(CODE + "# limits.yaml\n")
+    got = suite.chosen(rec, {"config/limits.yaml": {1}}, 10.0, where)["tests"]
+    assert names(t for t, why in got.items() if why == "it runs code that names a changed file") == names(rec.of_file("core/thing.py")) != set()
+
+
 def test_work_that_is_committed_counts_as_changed_since_the_branch_began(repo):
     where, _ = repo
     git(where, "checkout", "-q", "-b", "mine")

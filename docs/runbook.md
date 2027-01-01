@@ -356,6 +356,28 @@ learned from the confirmed cases it still holds, and reports how many
   `OPTIMIZE` on `work`, `cases`, `fixes` and `settings`, or enable predictive
   optimisation on the two schemas.
 
+## Testing a change
+
+Invented data only; none of it needs a workspace.
+
+| When | Command | What runs |
+|---|---|---|
+| Before a merge | `python -m jobs.suite gate` | Every test of a changed test file, the quickest tests that run a changed function, and with the time left the tests that reach the most other functions. Chosen to end within five minutes on four free cores. |
+| Every night, and before a deploy | `python -m jobs.suite night` | Every test, on four processes. |
+| Every night | `ARBITER_DEEP=1 python -m jobs.suite night` | The same tests with the large generated inputs: hours. |
+| Every night | `python -m jobs.mutate --random 120 --seed <a new number>` | Breaks the product in 120 places drawn by chance and says which breaks no test noticed. |
+| After a change to a fault's place | `python -m jobs.mutate --jobs 4` | The known faults of `tests/mutants.yaml`. |
+
+- The gate goes by a record of which test runs which line, `tests/map.json.gz`.
+  `python -m jobs.suite night --map` writes it again; do that when the gate says
+  that it does not know many of the changed functions, and commit it.
+- The gate prints what it left out. What depends on configuration, rules or
+  fixtures is not in the record: the gate takes tests that name the file, or run
+  code that names it, and the night has the rest. It does not build or test the
+  interface (`npm run build`).
+- A break that survives is either a missing test, code nobody needs, or a place
+  where the change makes no difference. Write the reason in `tests/mutants.yaml`.
+
 ## Changing the rules
 
 Edit `rules/challenger.yaml`, deploy, and press Compare in Operations. The
