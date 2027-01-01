@@ -286,6 +286,15 @@ def asked(store, platform, turn: dict) -> Asked:
     return found if found.question else Asked(turn.get("question") or "")
 
 
+def stated(cfg, want: Asked, text: str | None, unit: str | None = None) -> float | None:
+    """The one figure an answer states to what was asked, or None. It is read as the Verifier reads it: with the question, the
+    metric and its unit at hand, so that a second figure beside it, or another way to write it, does not hide or replace it."""
+    from agents.verifier import reading
+    from core import certified
+    known = certified.metrics(cfg).get(want.metric or "")
+    return reading.read(text, want.question, want.metric, (known.unit if known else None) or unit, want.segment).value
+
+
 def get_platform(cfg, store) -> Platform:
     if cfg.sim:
         from fixtures.sim import SimPlatform

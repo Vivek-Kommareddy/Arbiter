@@ -14,6 +14,7 @@ from core import approvals, breaker, controls, queue, reconcile, util
 from core.log import setting
 
 NO_CHECKER = "no_checker"       # reruns may run and no checker may: somebody has to put that right
+INVESTIGATED = 50                # statements: a queue item that sent more was an investigation, not a look at a case that waits
 MOVING = ("open", "enrich", "investigate", "verdict", "act", "close")     # states a worker moves on without a person
 
 def _pct(values: list[float], q: float) -> float | None:
@@ -49,7 +50,6 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
     for r in done:
         if hour(r["finished_at"]) in series:
             series[hour(r["finished_at"])]["worked"] += 1
-    moved = [r for r in done if (r["statements"] or 0) > 0]
     rows = store.group("work", ["kind", "state"])
     states = {s: sum(r["n"] for r in rows if r["state"] == s) for s in ("queued", "leased", "dead")}
     aside = {r["kind"]: r["n"] for r in rows if r["state"] == "dead"}
@@ -98,6 +98,7 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
 
     watching = store.select("fixes", {"state": "watching", "watch_until": ("<", util.iso())}, columns=["fix_id", "case_id", "watch_until"], order="watch_until asc")
     late = _minutes(watching[0]["watch_until"], util.iso()) / 60 if watching else 0.0
+    worked = [w for w in done if (w["statements"] or 0) > INVESTIGATED]
 
     out = {
         "window_hours": hours,
@@ -112,10 +113,9 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
                   "waiting_to_retry": sum(1 for w in queued if w["not_before"] and w["not_before"] > util.iso())},
         "latency": {"time_to_verdict_p50_minutes": _pct(to_verdict, 0.5), "time_to_verdict_p95_minutes": _pct(to_verdict, 0.95),
                     "held_up_by_an_outage": len(delayed & set(took)), "time_to_verdict_p95_minutes_not_held_up": _pct([m for cid, m in took.items() if cid not in delayed], 0.95),
-                    "work_p50_ms": _pct([w["duration_ms"] or 0 for w in moved if (w["statements"] or 0) > 50], 0.5),
-                    "work_p95_ms": _pct([w["duration_ms"] or 0 for w in moved if (w["statements"] or 0) > 50], 0.95)},
+                    "work_p50_ms": _pct([w["duration_ms"] or 0 for w in worked], 0.5), "work_p95_ms": _pct([w["duration_ms"] or 0 for w in worked], 0.95)},
         "cost": {"investigations": len(handoffs), "per_investigation": round(sum(costs) / len(costs), 2) if costs else None, "total": round(sum(costs), 2),
-                 "statements_p50": _pct([w["statements"] for w in moved if w["statements"] > 50], 0.5), "statements_p95": _pct([w["statements"] for w in moved if w["statements"] > 50], 0.95),
+                 "statements_p50": _pct([w["statements"] for w in worked], 0.5), "statements_p95": _pct([w["statements"] for w in worked], 0.95),
                  "held_for_person_share": round(held / len(handoffs), 3) if handoffs else None},
         "series": list(series.values()),
         "checks": _checks(store, cfg, sum(n for k, n in aside.items() if k != "advance")),

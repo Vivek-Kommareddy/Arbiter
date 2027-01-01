@@ -15,7 +15,7 @@ def fresh_rates():
 
 @pytest.fixture()
 def world():
-    return World(investigate=True)
+    return World(investigate=True, copied=True)
 
 
 @pytest.fixture()
@@ -29,7 +29,7 @@ def api(world):
 @pytest.fixture(scope="module")
 def shared():
     """One world for tests that leave it usable for the next one."""
-    w = World(investigate=True)
+    w = World(investigate=True, copied=True)
     a = Api(w.store)
     a.world = w
     yield a

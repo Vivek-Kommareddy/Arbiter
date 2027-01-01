@@ -16,21 +16,21 @@ def cut_short(store, monkeypatch, step, finish, most=40):
     for n in range(most):
         db = store.__class__(":memory:")
         store._db.backup(db._db)
-        real, count = db._write, [0]
+        real, count = db._run, [0]
 
         def write(sql, params, n=n, count=count, real=real):
-            count[0] += 1
+            count[0] += not sql.lstrip().upper().startswith(("SELECT", "PRAGMA"))
             if count[0] > n:                # and every one after it, as when a process dies
                 raise StoreUnavailable("injected", maybe_applied=False)
             return real(sql, params)
         db.WAITS = (0, 0)
-        db._write = write
+        db._run = write
         try:
             step(db)
             failed = False
         except StoreUnavailable:
             failed = True
-        db._write = real
+        db._run = real
         if not failed and count[0] <= n:
             assert n > 1, "no write failed, so this proves nothing"
             return
@@ -73,8 +73,8 @@ def test_a_draft_reaches_the_desk_with_its_entry(bare, cfg, monkeypatch):
     step = lambda s: approvals.submit(s, cfg, None, "f1")  # noqa: E731
     for n, s in cut_short(bare, monkeypatch, step, lambda s: (intents.replay(s, "case_1"), s.get("fixes", "f1")["state"] == "drafted" and step(s))):
         f = s.get("fixes", "f1")
-        assert f["state"] == "awaiting_approval" and f["digest"] == approvals.digest(f) and "555" not in f["title"] and logged(s, "fix.submitted") == 1, n
-        assert "555" not in str(s.select("intents")), "a step that is written down never holds a text"
+        assert f["state"] == "awaiting_approval" and f["digest"] == approvals.digest(f) and "123-4567" not in f["title"] and logged(s, "fix.submitted") == 1, n
+        assert "123-4567" not in str(s.select("intents")), "a step that is written down never holds a text"
 
 
 def test_a_ruling_cut_short_and_given_again_is_one_ruling(bare, cfg, monkeypatch):
@@ -248,3 +248,60 @@ def test_a_note_handed_over_twice_is_the_same_words(store):
     other = privacy.staff_text(store, "case_1", WHO, "Something else was meant.")
     assert [privacy.same_words(store, note, x) for x in (note, other, WHY, f"  {WHY} ", "Something else was meant.", None)] == [True, False, True, True, False, False]
     assert not privacy.same_words(store, None, WHY)
+
+
+def test_no_ruling_is_in_force_that_the_log_does_not_name(bare, cfg, monkeypatch):
+    """Governance settles a definition. The row used to come first, and a stop between the two lost who decided, and why."""
+    from core import review
+    bare.update("cases", {}, {"cause": "org_disagrees"})
+    rule = lambda s: review.rule_on_definition(s, cfg, "case_1", WHO, "Net revenue excludes refunds.", WHY)  # noqa: E731
+    cuts = 0
+    for n, s in cut_short(bare, monkeypatch, rule, lambda s: None):
+        cuts += 1
+        assert s.count("precedents", {"binding": True}) <= logged(s, "governance.decided")
+        rule(s)                         # the person presses again
+        assert s.count("precedents", {"binding": True, "state": "active"}) == 1
+    assert cuts >= 4
+    pid = rule(bare)
+    said = bare.select("activity_log", {"action": "governance.decided"})[0]
+    assert said["actor"] == WHO and bare.get("precedents", pid)["decision"] == said["detail"]["decision"]
+    assert [bare.get("staff_notes", said["detail"][k])["text"] for k in ("decision", "reason")] == ["Net revenue excludes refunds.", WHY]
+    bare.update("cases", {}, {"cause": "ai_wrong"})
+    for case_id in ("case_1", "nobody"):
+        with pytest.raises(ValueError, match="no contested definition"):
+            review.rule_on_definition(bare, cfg, case_id, WHO, "Net revenue excludes refunds.", WHY)
+
+
+def test_the_button_rules_by_the_step_that_logs_first(make_world):
+    """The same through the app: where the log cannot be written, the click fails and nothing binds. Pressed again, one ruling binds."""
+    from tests.control.people import GOV, Api
+    s = make_world(investigate=True).store
+    case, api, real = s.select("cases", {"cause": "org_disagrees"})[0]["case_id"], Api(s), s.insert
+    press = lambda: api("POST", f"/contested/{case}/decide", "governance", GOV, {"decision": "Net revenue excludes refunds.", "reason": WHY})  # noqa: E731
+
+    def no_log(table, rows):
+        if table == "activity_log" and (rows if isinstance(rows, list) else [rows])[0]["action"] == "governance.decided":
+            raise StoreUnavailable("gone")
+        return real(table, rows)
+    try:
+        s.insert = no_log
+        assert press().status_code >= 400 and not s.count("precedents", {"binding": True})
+        s.insert = real
+        pid = press().json()["precedent_id"]
+        said = s.select("activity_log", {"action": "governance.decided"})
+        assert [a["actor"] for a in said] == [GOV] and s.get("precedents", pid)["decision"] == said[0]["detail"]["decision"] and s.count("precedents", {"binding": True}) == 1
+        assert press().status_code == 200 and s.count("precedents", {"binding": True, "state": "active"}) == 1, "ruled again, the new ruling replaces the old"
+    finally:
+        s.insert = real
+        api.close()
+
+
+def test_who_complained_does_not_rule(make_world):
+    """The step itself looks at separation of duties, whoever calls it."""
+    from core import duties, privacy, review
+    w = make_world(investigate=True)
+    case = w.store.select("cases", {"cause": "org_disagrees"})[0]
+    w.store.update("turns_redacted", {"turn_id": case["turn_id"]}, {"person_hash": privacy.hash_person(WHO, w.base)})
+    with pytest.raises(duties.NotAllowed, match="complaints"):
+        review.rule_on_definition(w.store, w.base, case["case_id"], WHO, "Net revenue excludes refunds.", WHY)
+    assert not w.store.count("precedents", {"binding": True}) and not w.store.count("activity_log", {"action": "governance.decided"})

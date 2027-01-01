@@ -9,15 +9,13 @@ import random
 
 import pytest
 
-from core import health
+from core import approvals, controls, health, pipeline
 from tests.reliability import harness as H
 
 SCENARIOS = ["B1", "B2", "D1", "D2", "D3", "D4", "D5", "D6", "N1", "O1", "S1", "S2", "U1"]
 # A person's own click can be cut short as well. What they are about to decide is written to the log before it is decided
 # (core/approvals.py), so a click that failed and was repeated leaves two announcements of the one decision.
 REPEATED_CLICK = {("log:fix.deciding", "+")}
-# One module changes a row first and logs it afterwards. A stop between the two loses the entry, never the row.
-LOGGED_AFTERWARDS = {(f"log:{a}", "-") for a in ("steward.drafted", "steward.follow_up")}
 # A send whose reply was lost is never repeated by itself: somebody looks at the target. That is one alert, and the
 # entry the worker did not get to write, with one about the interruption in its place.
 LOOKED_UP = {("alerts:handoff_interrupted", "+"), ("log:fix.sent", "-")} | {(f"log:fix.{a}", "+") for a in ("handoff_interrupted", "found_at_target", "handoff_retried")}
@@ -39,20 +37,15 @@ def _trial(board, scenario, at=(), kind="burst", mode="before", rate=0.0, seed=0
 def _kinds(clean, seen) -> set:
     """What is different, as (what, more or fewer)."""
     out = set()
-    for key, (a, b) in H.differences(clean, seen).items():
-        if not isinstance(a, dict):
-            out.add((key, "+" if b > a else "-"))
-            continue
-        for k in set(a) | set(b):
-            if a.get(k, 0) != b.get(k, 0):
-                name = key if key == "approvals" else f"{key}:{k}"
-                out.add((name, "+" if b.get(k, 0) > a.get(k, 0) else "-"))
+    for key, by in H.differences(clean, seen).items():
+        for k, (a, b) in (by if isinstance(by, dict) else {None: by}).items():
+            out.add((key if k is None or key == "approvals" else f"{key}:{k}", "+" if b > a else "-"))
     return out
 
 
 def _judge(clean, store, out, seen, where) -> set:
     """The differences that nothing explains. `where` is only for the message."""
-    left = _kinds(clean, seen) - LOGGED_AFTERWARDS
+    left = _kinds(clean, seen)
     if left & {("alerts:handoff_interrupted", "+"), ("log:fix.handoff_interrupted", "+"), ("log:fix.handoff_retried", "+")}:
         left -= LOOKED_UP
     if out["people"]:
@@ -121,6 +114,34 @@ def test_random_store_faults(board, clean, rate):
         _judge(clean[scenario][0], store, out, got, f"{scenario} rate {rate} seed {seed}")
 
 
+@pytest.mark.parametrize("patient", [True, False])
+def test_a_question_to_the_owner_is_sent_or_taken_back_by_the_review_and_never_both(board, patient):
+    """It was approved while the stop switch was on, so it waits. A reviewer who waits changes nothing. One who settles the case first takes the
+    question back: it does not leave any more, the log says why, and what the approver decided stays on record."""
+    path, expected = board
+    with H.clock():
+        store = H.copy_of(path)
+        case, platform = H.one_case(store, expected, "N1"), H.platform_for(store)
+        for _ in range(3):
+            pipeline.run(store, H.BASE, platform)
+            H.later(16)
+        q = store.select("fixes", {"case_id": case, "type": "follow_up"})[0]
+        controls.set_stop(store, True, "admin@example.invalid", "Held for this test.")
+        approvals.decide(store, H.BASE, platform, q["fix_id"], "approver@example.invalid", "approved", "Ask the owner.")
+        assert store.get("fixes", q["fix_id"])["state"] == "approved" and store.get("cases", case)["state"] == "review"
+        if not patient:
+            pipeline.review(store, H.BASE, platform, case, "reviewer@example.invalid", "confirmed", "Reviewed and the verdict is right.")
+        controls.set_stop(store, False, "admin@example.invalid", "Held for this test.")
+        out = H.drive(store, platform)
+        now = store.get("fixes", q["fix_id"])
+        said = [a["action"] for a in store.select("activity_log", {"subject": q["fix_id"]}, order="time asc") if a["action"] in ("fix.approved", "fix.sent", "fix.withdrawn")]
+        assert store.get("cases", case)["state"] == "learn" and [a["decision"] for a in store.select("approvals", {"fix_id": q["fix_id"]})][0] == "approved"
+        if patient:
+            assert now["state"] == "handed_off" and out["sent"][q["fix_id"]] == 1 and said == ["fix.approved", "fix.sent"]
+        else:
+            assert now["state"] == "rejected" and now["reason"] == "withdrawn: the case was reviewed" and not out["sent"][q["fix_id"]] and said == ["fix.approved", "fix.withdrawn"]
+
+
 def test_a_case_that_is_stuck_is_reported(board):
     """0 stuck cases that health does not report: a worker that never comes back leaves its mark within the lease."""
     path, expected = board
@@ -129,7 +150,6 @@ def test_a_case_that_is_stuck_is_reported(board):
         case = H.one_case(store, expected, "D1")
         platform = H.platform_for(store)
         store.arm({30}, "outage", "before")
-        from core import pipeline
         try:
             pipeline.run(store, H.BASE, platform)
         except Exception:

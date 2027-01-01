@@ -1,5 +1,7 @@
 """The foundry itself: truth fixed by construction, figures that were run, and calls that never guess. Invented data only."""
 import ast
+import collections
+import itertools
 import random
 from dataclasses import replace
 from pathlib import Path
@@ -7,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from agents.base import Ctx
-from core import fixes, util
+from core import answer, fixes, util
 from core.config import effective
 from core.platform import Interval, Platform, RecomputeSpec, Unavailable
 from fixtures.foundry import calendar as cal
@@ -387,3 +389,22 @@ def test_each_kind_of_fault_can_be_told_apart_in_the_plan():
         assert plans[a] != base or a == "context:over", a                        # kept on purpose: here it is the segment that was asked for
         assert not [b for b in plans if a < b and plans[a] == plans[b] and {a, b} not in same], a
     assert len(DATA) == 6
+
+
+def test_the_figure_on_record_is_the_one_the_answer_states_and_the_checker_speaks_its_unit():
+    """Every fault that can stand beside a wrong unit, in every style a figure is written in. "0.00 million" used to be recorded as
+    the 79.43 behind it. An answer in euros used to be checked in dollars, so that a right answer was contradicted."""
+    tried = collections.Counter()
+    beside = (None, "measure:neighbour", "knowledge:neighbour", "aggregate:other", "filter:no_status", "window:previous")
+    for metric, unit, other, number in itertools.product(("net_amount", "completion"), (None, "thousands", "millions", "fraction"), beside, LAYERS["number"]):
+        s = Scenario(metric=metric, number=number, told="full", faults=plant(*(f for f in (unit and f"unit:{unit}", other) if f)))
+        try:
+            facts = harness.planted(s)
+        except (harness.NotPlanted, render.NotWritable):
+            continue
+        read = answer.read(facts["turn"]["text"])
+        assert any(abs(v - facts["given"]) <= 0.006 * abs(facts["given"]) for v in ([read.value] if read.value is not None else read.candidates)), (s, facts["turn"]["text"], facts["given"])
+        says = facts["platform"].verify(facts["platform"].text).unit
+        assert (says == "eur") == ("€" in facts["turn"]["text"]) and (says == "percent") == (metric == "completion"), s
+        tried[unit or "as measured"] += 1
+    assert min(tried.values()) >= 4 and len(tried) == 4 and sum(tried.values()) >= 50, tried

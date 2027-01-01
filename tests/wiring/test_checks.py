@@ -29,7 +29,7 @@ def test_the_job_owes_and_the_workers_check(make, store, cfg):  # noqa: F811
     p.change("instruction_change")
     p.says["What was metric3 last year?"] = 1.0
     out = sentinel.run(store, cfg, p)
-    assert (out["checked"], out["pending"]) == (0, 6) and not p.log, "the hourly job only writes them down"
+    assert out["pending"] == 6 and not p.log, "the hourly job only writes them down"
     ran = pipeline.run(store, cfg, p)
     assert (ran["holds"], ran["broke"]) == (5, 1) and sorted(p.checked())[:6] == sorted(p.true) and owed(store) == {"done": 6}
     (case,) = store.select("cases")

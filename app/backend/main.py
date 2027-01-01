@@ -29,7 +29,7 @@ from intake.extract import mapped, suggest_mapping  # noqa: E402
 from jobs.run import job as run_job  # noqa: E402
 
 approvals.LEAVE_SENDING_TO_WORKERS = os.environ.get("ARBITER_MODE", "databricks") != "sim"
-from rules import engine, precedents  # noqa: E402
+from rules import engine  # noqa: E402
 
 app = FastAPI(title="Arbiter", docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(product.router)
@@ -495,11 +495,7 @@ def rule_on_definition(case_id: str, body: Ruling, user=Depends(current_user)):
     c = STORE.get("cases", case_id)
     if not c or c["cause"] != "org_disagrees":
         raise HTTPException(404, "No contested definition under that case.")
-    duties.check(STORE, "case.rule", case_id, user["email"], BASE)
-    said = privacy.staff_text(STORE, case_id, user["email"], body.decision)
-    pid = precedents.record(STORE, c, {"verdict": "org_disagrees", "sub_cause": None}, said, binding=True, actor=user["email"])
-    activity(STORE, user["email"], "governance.decided", case_id, {"precedent": pid, "decision": said, "reason": privacy.staff_text(STORE, case_id, user["email"], body.reason)})
-    return {"precedent_id": pid}
+    return {"precedent_id": review_work.rule_on_definition(STORE, BASE, case_id, user["email"], body.decision, body.reason)}
 
 
 # ---- operations -------------------------------------------------------------------

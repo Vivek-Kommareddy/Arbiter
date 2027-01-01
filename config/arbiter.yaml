@@ -307,7 +307,16 @@ calendar:
 verify:
   certified_sources: []          # the tables and metric views Arbiter may recompute a figure from, by full name. Empty = none
   recompute_seconds: 120
-  metric_identities: {}          # metric → the parts it must add up to, for the Reconciler. Empty = nothing is checked
+  # What a metric must add up to, for the Reconciler. Empty = nothing is checked. A metric maps to a list of parts, or to rules:
+  #   net_revenue: [new_business, renewals]                       # names of metrics configured above
+  #   net_revenue: [{identity: sum_of_parts, parts: [gross_revenue, {metric: refunds, sign: -1}]}]
+  #   net_revenue: [{identity: sum_of_parts, by: region, values: [west, east], adds_up: true}]     # every value of a column
+  #   net_revenue: [{identity: sub_periods, adds_up: true}]       # the months, weeks or days of the period
+  #   denial_rate: [{identity: numerator_over_denominator, over: [denied, claims], scale: 100}]
+  #   closing:     [{identity: roll_forward, opening: balance, changes: [paid_in, {metric: paid_out, sign: -1}]}]
+  # `adds_up: true` says that the measure of a metric view is a sum. A metric view does not say so itself, and customers of
+  # two weeks are not the customers of both: without it, a rule with `by` or `sub_periods` does nothing on a metric view.
+  metric_identities: {}
 lineage:
   table_location: ""             # for example system.access.table_lineage; empty = lineage is not known
   column_location: ""

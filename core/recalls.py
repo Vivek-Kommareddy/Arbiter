@@ -7,7 +7,7 @@ from datetime import timedelta
 from agents.steward import agent as steward
 from core import approvals, benchmark, util
 from core.log import activity
-from core.platform import asked
+from core.platform import Asked, asked, stated
 
 
 WITHDRAWN = "withdrawn"         # a recall nobody was told about, taken back with the verdict it rested on (core/approvals.py)
@@ -55,7 +55,6 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
 
     if case["cause"] == "ai_wrong":
         keys = set((board.get("failure_region") or {}).get("failing_keys") or []) | {case["pattern_key"]}
-        tol = cfg.threshold("judge_tolerance", 0.02)
         # What an earlier sweep of this case already rechecked is not paid for again: only questions new to the
         # region, and answers given since. An answer another case recalled with a corrected figure is settled too.
         earlier = store.select("activity_log", {"action": "recall.sweep", "subject": case["case_id"]}, order="time desc", limit=1)
@@ -69,18 +68,20 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
                     continue
                 if _mark(key) in done and turn["time"] < upto and turn["turn_id"] not in taken_back:
                     continue
-                answer = util.extract_number(turn["answer"])
-                if answer is None:
+                if not any(c.isdigit() for c in turn["answer"] or ""):
                     continue
                 # Recheck: a past answer may have been right when it was given.
                 question = asked(store, platform, turn)
+                if stated(cfg, question, turn["answer"]) is None:
+                    continue
                 same = (question.question, turn["time"][:10])
                 if same not in figures:
                     figures[same] = platform.verify(question.question, turn["time"], question)
                     cost += figures[same].cost
                 v = figures[same]
-                if v.value is not None and benchmark.same_request(question, v) and not util.same_number(v.value, answer, tol):
-                    candidates.append((turn, answer, v.value))
+                agrees, wrong, right = benchmark.compared(cfg, question, turn["answer"], v, "unit_or_scale_mismatch" in board)
+                if agrees is False and benchmark.same_request(question, v):
+                    candidates.append((turn, wrong, right))
     elif case["cause"] == "data_wrong":
         origin = store.get("turns", case["turn_id"]) or {}
         taken = members | already
@@ -95,7 +96,7 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
                         continue        # a history that starts after the case does not show every load
                     taken.add(turn["turn_id"])
                     reasons[turn["turn_id"]] = "source_was_stale" if sick.get("check") == "freshness" else "unknown"
-                    candidates.append((turn, util.extract_number(turn["answer"]), None))
+                    candidates.append((turn, stated(cfg, Asked(turn["question"] or ""), turn["answer"]), None))       # of every answer on that table: not worth a call each
 
     signals = {s["turn_id"]: s for s in store.select("signals", {"turn_id": ("in", [c[0]["turn_id"] for c in candidates])})}
     # One wrong answer gets one recall, whichever case finds it first: nobody is told twice. A later case adds a

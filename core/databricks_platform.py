@@ -32,7 +32,7 @@ from datetime import date, timedelta
 from email.utils import parsedate_to_datetime
 
 from core import answer as reading, certified, controls, privacy, util
-from core.platform import TRANSIENT, Answer, Asked, Edge, Health, HistoryEvent, Platform, QuestionContext, Unavailable, Variant, Verified, Visibility
+from core.platform import TRANSIENT, Answer, Asked, Edge, Health, HistoryEvent, Platform, QuestionContext, Unavailable, Variant, Verified, Visibility, stated
 from core.store import check_location
 
 RETRY_STATUS = (408, 425, 429)  # and every code from 500 up: a gateway has codes of its own (520, 524, 529), and none of them is an answer
@@ -387,7 +387,7 @@ class DatabricksPlatform(Platform):
         structured = result.get("structuredContent")
         structured = structured if isinstance(structured, dict) else {}
         cited = structured.get("cited_assets")
-        value = util.extract_number(text)
+        value = stated(self.cfg, self.resolve([{"question": question}]), text)
         return Answer(text=text, value=value, cited_assets=[a for a in (cited if isinstance(cited, list) else []) if certified.is_agent(a)],
                       agent=structured.get("agent") if certified.is_agent(structured.get("agent")) else None, status="error" if failed else "ok",
                       error="tool_error" if failed else None, clarifying=not failed and reading.asks_back(text), cost=cost)

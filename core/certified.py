@@ -411,7 +411,7 @@ def _names(expr) -> set:
 def _already(text, own: dict | None, columns: dict, uses: dict[str, set]) -> dict:
     """What a view's filter keeps, by each name it can be said again under on the view: the dimension that is the filtered
     column, whatever it is called there, and the column itself when no dimension has its name."""
-    keeps = {k.lower(): v for k, v in own.items()} if own is not None else dict.fromkeys(_names(text))
+    keeps = {k.lower(): v for k, v in own.items()} if own is not None else dict.fromkeys(sorted(_names(text)))
     out = {name: keeps[columns[name].lower()] if columns[name] else None for name, of in uses.items() if of & set(keeps)}
     return {**{k: v for k, v in keeps.items() if k not in columns}, **out}
 

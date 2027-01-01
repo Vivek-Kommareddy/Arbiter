@@ -295,13 +295,17 @@ def _proposed(made: int) -> dict:
 
 
 @router.post("/quality/accept-evidence")
-def accept_evidence(body: Why, user=Depends(current_user)):
+def accept_evidence(body: Why, response: Response, user=Depends(current_user)):
     """After the agents changed: keep their new reading of the labelled cases as what later runs are compared with."""
     main = _main()
     main.need(user, "admin")
-    if not main.BASE.sim:       # it reads the raw questions again: that belongs to the job's identity, not to the app's
-        raise HTTPException(409, "Run this from the workspace's Jobs screen. The app's own identity is not allowed to read stored questions again.")
     from core import evals
     privacy.reason_given(body.reason)
-    n = evals.accept_evidence(main.STORE, main.cfg(), main.platform(), user["email"], privacy.staff_text(main.STORE, "eval_set", user["email"], body.reason))
+    note = privacy.staff_text(main.STORE, "eval_set", user["email"], body.reason)
+    if not main.BASE.sim:       # it reads the raw questions again: that belongs to the job's identity, not to the app's
+        from jobs.run import ask_for_evidence
+        ask_for_evidence(main.STORE, user["email"], note)
+        response.status_code = 202
+        return {"cases": None, "sentence": "Your request is written down. The nightly evaluation carries it out, or the job arbiter_accept_evidence at once if somebody starts it. Nothing has changed yet."}
+    n = evals.accept_evidence(main.STORE, main.cfg(), main.platform(), user["email"], note)
     return {"cases": n, "sentence": f"{n or 'No'} labelled case{'' if n == 1 else 's'} read{'s' if n == 1 else ''} differently now, and the new reading was kept. No label changed."}

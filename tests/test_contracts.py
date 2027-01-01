@@ -183,7 +183,7 @@ def test_every_hold_reason_and_alert_kind_in_the_code_is_in_its_closed_list():
         alerts |= set(re.findall(r"""\balert\(store, "(\w+)\"""", text))
     assert len(holds) >= 5 and holds <= set(HOLD_REASONS)
     assert len(alerts) >= 9 and alerts <= set(ALERT_KINDS)
-    assert len(HOLD_REASONS) == len(set(HOLD_REASONS)) == 18 and len(ALERT_KINDS) == len(set(ALERT_KINDS)) == 18
+    assert len(HOLD_REASONS) == len(set(HOLD_REASONS)) == 18 and len(ALERT_KINDS) == len(set(ALERT_KINDS)) == 19
 
 
 def test_the_screens_have_words_for_every_hold_reason_and_new_alert():

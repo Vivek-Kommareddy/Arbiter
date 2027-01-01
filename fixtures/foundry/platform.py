@@ -217,7 +217,7 @@ class ScenarioPlatform(Platform):
         except render.NotWritable:
             if person:
                 raise
-            text = render.answer(value, p, i, replace(self.s, number="digits" if p.unit == "fraction" else "commas"), self.c, when)      # another question, whose figure this style cannot say
+            text = render.answer(value, p, i, replace(self.s, number="digits" if p.unit else "commas"), self.c, when)      # another question, whose figure this style cannot say
         style, dates = self.s.sql, self.s.dates
         try:
             sql = render.sql(replace(p, seen=()), self.c, style, dates)          # a row filter is applied by the catalog, it is not in the SQL
@@ -270,7 +270,7 @@ class ScenarioPlatform(Platform):
         if self.s.told != "bare" and v is not None:
             out.period_start, out.period_end = str(p.period.start), str(p.period.end)
         if self.s.told == "full" and v is not None:
-            out.unit = {"rate": "percent", "money": "usd", "count": "rows"}[render.measure_kind(p)]
+            out.unit = {"rate": "percent", "money": "eur" if self.s.number == "european" else "usd", "count": "rows"}[render.measure_kind(p)]
             out.segment = self.c.segment(*p.segment[0][::2]) if p.segment else None
             out.source, out.definition = self.c.table["certified"], self.c.token[next(m for m, x in MEASURES.items() if x == (p.aggregate, p.column))]
         return out

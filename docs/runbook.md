@@ -14,8 +14,9 @@
 ## Stop everything
 
 Operations, stop switch. Anyone on staff may press it, with a reason, and it
-works at once. Reruns stop, auto mode stops, approved fixes are held. Intake
-keeps reading so nothing is lost.
+works at once. No case is investigated, reruns stop, auto mode stops, approved
+fixes are held. A case that is being worked stops after the step it is in.
+Intake keeps reading, so cases wait and nothing is lost.
 
 Releasing it takes two admins: one asks, another approves the request. Held
 fixes then go out if outbound is on. (With `duties.two_person: false` in the
@@ -26,8 +27,11 @@ incident.)
 
 Approval desk, Decided, **Roll back** (with a reason). The fix is marked
 reverted and its case goes back to a reviewer. Arbiter can undo at the target
-only what its connector can undo; when it cannot, the message says so and you
-undo the change at the target by hand. If the fix type was in auto mode it has
+only what its connector can undo. When it cannot, or when the step was cut
+short and nobody knows, an alert stays open under Incidents: **the change may
+still be live**, although the fix reads "Rolled back". Look at the target, undo
+the change there by hand, then mark the alert as seen. (No connector for a real
+workspace can undo anything yet, so there every rollback ends this way.) If the fix type was in auto mode it has
 already returned to manual by itself and raised an alert.
 
 ## A verdict was wrong
@@ -96,6 +100,7 @@ variable `notify`) is the only thing that reaches you without opening the app.
 | A service target was missed | System health; alert, once a day per target | failure mail from the hourly job |
 | The nightly evaluation got worse | Quality; alert | failure mail from the nightly job |
 | A fix could not be sent, or a send was interrupted | alert; the fix shows `failed` | **nothing** |
+| A fix was taken back and may still be live at its target | alert; Incidents | **nothing** |
 | An agent or an auto mode was suspended | alert; FRIDAY, Approval modes | **nothing** |
 | A fix is waiting for approval, a verdict for review | Approval desk, Cases | **nothing** |
 
@@ -150,6 +155,17 @@ caught, and a failed night never becomes the new reference.
 2. If one rule is behind it, put it under standing review (Learning proposes
    this by itself) or change `rules/challenger.yaml` and compare.
 3. Do not relax the reference. It moves only when a better run is accepted.
+
+After an upgrade that reads statements or answers better, the stored turns read
+differently and the evaluation waits for an admin: Quality, **Accept the new
+reading**. In a workspace the app writes the request down and a job carries it
+out, the nightly one or at once `databricks bundle run arbiter_accept_evidence`
+(`python -m jobs.run accept_evidence`). It is refused when an agent crashed on
+a stored turn, and when the request is more than two days old; the job is then
+red and says why. It is **not** refused because the rules decide worse on the
+new reading: look at the comparison on Quality before you ask. Accepting hides
+nothing, though: the night after still compares with the runs accepted before,
+and is red when cases they got right are now wrong.
 
 ## A fix could not be sent
 
@@ -346,6 +362,37 @@ learned from the confirmed cases it still holds, and reports how many
   several times per case and will collect small files. Schedule a weekly
   `OPTIMIZE` on `work`, `cases`, `fixes` and `settings`, or enable predictive
   optimisation on the two schemas.
+
+## Testing a change
+
+Invented data only; none of it needs a workspace.
+
+| When | Command | What runs |
+|---|---|---|
+| Before a merge | `python -m jobs.suite gate` | Every test of a changed test file, the quickest tests that run a changed function, and with the time left the tests that reach the most other functions. On four free cores it took 4.2, 4.1 and 3.7 minutes for a change of one function, of the configuration, and of 70 files. It measures the change against `main`, or against the remote's when there is no local one; name another branch with `--since`. |
+| Every night, and before a deploy | `python -m jobs.suite night` | Every test, on four processes: 10.3 minutes on four free cores. |
+| Every night | `ARBITER_DEEP=1 python -m jobs.suite night` | The same tests with the large generated inputs. The reliability and control proofs alone took nearly five hours of one process on a busy machine. |
+| Every night | `python -m jobs.mutate --random 120 --seed <a new number>` | Breaks the product in 120 places drawn by chance and says which breaks no test noticed. |
+| After a change to a fault's place | `python -m jobs.mutate --jobs 4` | The known faults of `tests/mutants.yaml`. |
+
+- `tests/record` keeps what one played fortnight leaves in every table, shows on
+  every page and sends outside, what is found in eight complaints of every fault
+  family, and what is read from some 1,300 statements, conditions and sentences. A
+  change shows as lines, from what to what. Read them: `python -m tests.record.build`.
+  If all of them are meant, `--write` keeps them (`ARBITER_WRITE_RECORD=1` with the
+  tests of `test_workspace_record.py`). The record says that something changed,
+  never that it is right, and every meant change of behaviour needs it written again.
+- The gate goes by a record of which test runs which line, `tests/map.json.gz`.
+  `python -m jobs.suite night --map` writes it again; do that when the gate says
+  that it does not know many of the changed functions, and commit it.
+- The gate prints what it left out. What depends on configuration, rules or
+  fixtures is not in the record: the gate takes tests that name the file, or run
+  code that names it, and the night has the rest. It does not build or test the
+  interface (`npm run build`).
+- A break that survives is either a missing test, code nobody needs, or a place
+  where the change makes no difference. `docs/test-honesty.md` holds the rate and a
+  reason for every survivor of the last sample; a known fault that survives has its
+  reason in `tests/mutants.yaml`.
 
 ## Changing the rules
 

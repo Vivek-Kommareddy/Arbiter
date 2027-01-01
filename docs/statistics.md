@@ -62,31 +62,64 @@ of runs, at most three sets. The test is exact, compares each question only with
 
 | What was true | What the proof said | Limit | Measured |
 | --- | --- | --- | --- |
-| The fix did nothing, 1 to 8 questions of any difficulty | passed | 5% | 144 of 10,000 = 1.4% (1.2% to 1.7%) |
+| The fix did nothing, 1 to 8 questions of any difficulty | passed | 5% | 148 of 10,000 = 1.5% (1.3% to 1.7%) |
 | The same, one question right half of the time | passed | 5% | 84 of 10,000 = 0.8% (0.7% to 1.0%) |
 | The same, four such questions | passed | 5% | 177 of 10,000 = 1.8% (1.5% to 2.1%) |
 | The same, eight such questions | passed | 5% | 228 of 10,000 = 2.3% (2.0% to 2.6%) |
-| The fix works and breaks one of twelve benchmark questions | passed | 5% | 78 of 3,000 = 2.6% (2.1% to 3.2%) |
-| The fix works and harms nothing | not passed | none set | 189 of 3,000 = 6.3% (5.5% to 7.2%) |
+| The fix works and breaks one of twelve benchmark questions | passed | 5% | 0 of 10,000 (0% to 0.04%) |
+| The fix works and harms nothing, and every benchmark answer varies a lot | not passed | none set | 1,023 of 10,000 = 10.2% (9.6% to 10.8%) |
 
-| Failing questions | Right without, with the fix | Runs on average | Passed |
+| Failing questions | Right without, with the fix | Runs on average, benchmark included | Passed |
 | --- | --- | --- | --- |
-| 1 | 0%, 100% | 48 | 99.95% of 2,000 |
-| 1 | 10%, 90% | 47 | 90.5% of 2,000 |
-| 4 | 10%, 90% | 61 | 99.9% of 2,000 |
-| 8 | 20%, 70% | 89 | 99.8% of 2,000 |
-| 4 | 30%, 60% | 80 | 61.5% of 2,000 |
+| 1 | 0%, 100% | 72 | 99.98% of 10,000 |
+| 1 | 10%, 90% | 69 | 91.2% of 10,000 |
+| 4 | 10%, 90% | 84 | 99.96% of 10,000 |
+| 8 | 20%, 70% | 113 | 99.9% of 10,000 |
+| 4 | 30%, 60% | 94 | 60.6% of 10,000 |
 
-**The benchmark check finds a question that breaks. It often misses one that only fails some of the time from now on.** Three
-runs of a question cannot show more, and stopping at every single miss would stop most good fixes. The proof says so to
-the person who approves it. No limit is set for these:
+**Does it break what is right today?** Twelve benchmark questions at most are looked at, those that use the same sources as the
+case first. Each is asked six times with the fix. One that is right every time is done. One that fails is in doubt, and is asked
+again three times without the fix and three times with it, until the pairs say that it got worse or that it did not, for at most
+ten rounds. All questions in doubt are also judged together, so that a small loss everywhere is seen. The check stops at the first
+harm it is sure of.
 
-| What the fix does to twelve benchmark questions that were always right | Passed all the same |
-| --- | --- |
-| One is now right a third of the time | 807 of 3,000 = 26.9% (25.3% to 28.5%) |
-| One is now right half of the time | 1,655 of 3,000 = 55.2% (53.4% to 57.0%) |
-| Two are now right half of the time | 929 of 3,000 = 31.0% (29.3% to 32.7%) |
-| All twelve are now right 80% of the time | 918 of 3,000 = 30.6% (29.0% to 32.3%) |
+A question whose answers vary anyway soon looks alike with and without the fix, even when it lost half of its right answers. So the
+runs that are left go to those questions, the least settled first, until their runs are 20 times likelier without harm than with
+half of the right answers lost (a likelihood ratio, each side at the rate that suits it best), or 60 runs each way are made, or all
+72 sets are used (216 runs, the most a proof of harm may cost, as before). A question right less than a third of the time without
+the fix has little to lose and gets no more runs. Questions that are still open then do not stop the fix by themselves. They are
+counted, and **the person who approves reads how many they are and that one of them can have lost half of its right answers.**
+
+| What the fix does to twelve benchmark questions that were always right | Passed all the same, of 10,000 | With three runs each way, of 3,000 |
+| --- | --- | --- |
+| One is now right a third of the time | 15 = 0.2% (0.1% to 0.3%) | 26.9% |
+| One is now right half of the time | 188 = 1.9% (1.6% to 2.2%) | 55.2% |
+| Two are now right half of the time | 4 = 0.04% (0.01% to 0.1%) | 31.0% |
+| All twelve are now right 80% of the time | 38 = 0.4% (0.3% to 0.5%) | 30.6% |
+| One is now right 70% of the time (no limit set) | 2,646 = 26% (26% to 27%) | not measured |
+| All twelve are now right 90% of the time (no limit set) | 5,967 = 60% (59% to 61%) | not measured |
+
+| One of twelve loses half of its right answers, and answers varied before | Passed, of 10,000 | Passed, and the approver was not told of open questions |
+| --- | --- | --- |
+| It was right 90% of the time, the others always | 2.3% | 2.3% |
+| It was right 80% of the time, the others always | 3.1% | 2.8% |
+| It was right 70% of the time, the others always | 3.9% | 3.0% |
+| All were right 90% of the time | 3.3% | 2.0% |
+| All were right 80% of the time | 8.2% | 0.4% |
+| All were right between 90% and 100% of the time | 2.1% | 2.1% |
+| All were right between 70% and 100% of the time | 5.4% | 1.1% |
+
+Before the runs that were left were used this way, 14% to 45% of such fixes passed (1,500 to 2,000 worlds of each kind), and the text said that they are found.
+
+**What it still misses is a question that lost less than half of its right answers.** The proof says so to the person
+who approves it, and says it when no benchmark question uses a source the case is about.
+
+| A good fix that harms nothing, when the benchmark answers | Passed, of 10,000 | Benchmark runs, average and most |
+| --- | --- | --- |
+| never vary | 100% | 72, 72 |
+| vary for three of twelve questions (right 70% to 100% of the time) | 97.7% | 109, 216 |
+| vary a little everywhere (right 90% to 100% of the time) | 99.6% | 120, 216 |
+| vary a lot everywhere (right 70% to 100% of the time) | 89.7% | 194, 216 |
 
 One question right 0 of 3 times before and 3 of 3 after is not proof: chance does that once in twenty. It now takes a second set.
 

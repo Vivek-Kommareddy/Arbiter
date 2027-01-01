@@ -111,9 +111,40 @@ def proof_verdict(runs: list[tuple[tuple[int, int], tuple[int, int]]], look: int
     return {"verdict": "failed" if high < 0.5 * (1 - kb / nb) else "unclear", **out}
 
 
-def worse_again(before: tuple[int, int], after: tuple[int, int]) -> str:
-    """A question that looked worse with the fix was asked again. Runs made after the suspicion arose are the only
-    fair evidence for it: `worse`, `same`, or `unclear`."""
-    if stats.rose(after, before) <= 0.05:
+def more_runs(runs: list[tuple[tuple[int, int], tuple[int, int]]], min_effect: float = 0.1, most: int = 20) -> int | None:
+    """How many more runs in all would settle an unclear proof, if the answers went on as they have. None when they show no gain
+    worth having, or when `most` times as many would not do."""
+    kb, nb, ka, na = (sum(col) for col in zip(*[(*b, *a) for b, a in runs])) if runs else (0, 0, 0, 0)
+    if not nb or not na or ka / na - kb / nb < min_effect:
+        return None
+    return next(((m - 1) * (nb + na) for m in range(2, most + 1) if stats.rose_together([((b[0] * m, b[1] * m), (a[0] * m, a[1] * m)) for b, a in runs]) <= LOOKS[-1]), None)
+
+
+# ---- does it break what is right today? -------------------------------------------------------------
+HARM_ALPHA = 0.005      # one question got worse, or all those in doubt together did: chance is ruled out at this level each time it is judged
+
+
+def harm(first: tuple[int, int], before: tuple[int, int], after: tuple[int, int]) -> str:
+    """A question went wrong at least once with the fix (`first`), so it was asked again in pairs, without the fix (`before`) and with it
+    (`after`): `worse`, `same` or `unclear`. Only runs made after the doubt arose can convict the fix. To clear it the first ones
+    count as well: leaving them out would forget the very failure that raised the doubt."""
+    if stats.rose(after, before) <= HARM_ALPHA:
         return "worse"
-    return "same" if before[0] / max(before[1], 1) - after[0] / max(after[1], 1) <= 0.2 else "unclear"
+    short = before[0] / before[1] - (first[0] + after[0]) / (first[1] + after[1])
+    return "same" if short <= (0.1 if before[1] <= 3 else 0.2) else "unclear"
+
+
+def halved(first: tuple[int, int], before: tuple[int, int], after: tuple[int, int]) -> float:
+    """How many times likelier these runs are if the fix changed nothing than if it cost the question half of its right answers.
+    Each side is given the rate that suits it best. `harm` clears a question as soon as its rates look alike, which a few
+    runs of a question whose answers vary anyway often do; this says how much that is worth."""
+    kb, nb, ka, na = *before, first[0] + after[0], first[1] + after[1]
+    k, n, by = kb + ka, nb + na, 1.5 * (kb + ka) + (nb - kb) + 0.5 * (na - ka)
+    p = (by - math.sqrt(max(0.0, by * by - 2 * n * k))) / n          # the rate without the fix that explains a loss of half best
+    log = lambda hits, runs, q: sum(x * math.log(max(y, 1e-12)) for x, y in ((hits, q), (runs - hits, 1 - q)) if x)  # noqa: E731
+    return math.exp(log(k, n, k / n) - log(kb, nb, p) - log(ka, na, p / 2))
+
+
+def harm_together(pairs: list[tuple[tuple[int, int], tuple[int, int]]]) -> bool:
+    """Every question in doubt lost a little, which alone says nothing. Together it can be too much for chance. `pairs`: (without, with)."""
+    return stats.rose_together([(after, before) for before, after in pairs]) <= HARM_ALPHA

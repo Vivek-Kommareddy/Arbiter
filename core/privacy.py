@@ -66,6 +66,14 @@ _ID_CUE = (r"(?:MRN|SSN|NHS|NPI|EIN|TIN|MBI|passport|licen[cs]e|social\s+securit
            r"member|patient|subscriber|beneficiary|claim|policy|invoice|order|customer|employee|card|case|ticket|booking|reservation|loan|device)")
 _STREET = r"(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|terrace|court|ct|way|place|pl|square|close|crescent|highway|hwy)"
 
+# A named period is not an id, and neither are two dates that make a range. One date after a word for a person is taken for a
+# date of birth, whatever its year. After a word for a thing it is when that was, unless it lies in the last century.
+_DAY = r"20\d{2}-\d{2}-\d{2}"
+_NO_PERIOD = r"(?!(?:[QH][1-4][ -]?(?:19|20)\d{2}|(?:19|20)\d{2}[ -][QH][1-4]|FY ?(?:19|20)\d{2}|" + _DAY + r"(?=\s*(?:to|until|till|through|thru|[-–—]|\.\.)\s*" + _DAY + r"))\b(?!-?\d))"
+_NO_DAY = r"(?<!\bclaim )(?<!\bpolicy )(?<!\binvoice )(?<!\border )(?<!\bticket )(?<!\bbooking )(?<!\breservation )(?<!\bloan )(?<!\bdevice )(?<!\bcase )"
+# What follows "called" when nobody is named.
+_CALLED = set("about after again and as at back because before between by during every for from in into last less more next not of off on once or out since than the they this to today twice up us was when while who with without yesterday".split())
+
 _SIMPLE = [
     ("EMAIL", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
     ("IP", re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")),
@@ -73,9 +81,9 @@ _SIMPLE = [
     ("SSN", re.compile(r"(?<!\d)\d{3}[ -]\d{2}[ -]\d{4}(?!\d)")),
     ("IBAN", re.compile(r"\b[A-Z]{2}\d{2}[ ]?(?:[A-Z0-9]{4}[ ]?){2,7}[A-Z0-9]{1,4}\b")),
     ("DOB", re.compile(r"\b(?:DOB|d\.o\.b\.?|date\s+of\s+birth|birth\s*date|birthday|born(?:\s+on)?)\s*(?:is|was|of)?\s*[:#]?\s*" + _DATE, re.I)),
-    # An id after a word that announces one. A bare 4-digit year ("invoice 2024 totals") is not an id.
+    # An id after a word that announces one. A bare 4-digit year ("invoice 2024 totals") is not an id, nor is a date or a named period.
     ("ID", re.compile(r"\b" + _ID_CUE + r"\s*(?:(?:id|no\.?|number|num|#)\s*)?[:#]?\s*"
-                      r"(?=[A-Z0-9][A-Z0-9 -]*\d)(?!(?:19|20)\d{2}\b(?![-\d]))(?:(?=[A-Z0-9]*\d)[A-Z0-9]+(?:[- ](?=[A-Z0-9]*\d)[A-Z0-9]+){1,3}|[A-Z0-9-]*\d[A-Z0-9-]{3,}|\d{5,})\b", re.I)),
+                      r"(?=[A-Z0-9][A-Z0-9 -]*\d)(?!(?:19|20)\d{2}\b(?![-\d]))" + _NO_PERIOD + r"(?:" + _NO_DAY + r"|(?!" + _DAY + r"\b(?!-?\d)))(?:(?=[A-Z0-9]*\d)[A-Z0-9]+(?:[- ](?=[A-Z0-9]*\d)[A-Z0-9]+){1,3}|[A-Z0-9-]*\d[A-Z0-9-]{3,}|\d{5,})\b", re.I)),
     ("ID", re.compile(r"\b(?:(?:MRN|SSN|NHS|NPI|EIN|TIN|MBI)\s*(?:id|no\.?|number|#)?|" + _ID_CUE + r"\s*(?:id|no\.?|number|num|#))\s*[:#]?\s*\d[\d-]{2,}\b", re.I)),
     ("PHONE", re.compile(r"(?<![\w.])\+\d[\d\s().-]{6,17}\d(?!\d)")),                                     # anything written with a country code
     ("PHONE", re.compile(r"(?<![\d.])0\d{2,4}[\s.-]\d{3,4}[\s.-]?\d{3,4}(?!\d)")),                         # national formats that start with 0
@@ -85,8 +93,8 @@ _SIMPLE = [
     ("ADDRESS", re.compile(r"\bP\.?\s?O\.?\s+Box\s+\d+(?:,\s*[A-Za-z .]+?,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?)?", re.I)),
     ("POSTCODE", re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]?\s+\d[A-Z]{2}\b")),
 ]
-_NUMBER = re.compile(r"(?<![\d.,$%])(?:\d{9,}|\d{4}(?:[ -]\d{4}){2,4})(?![\d.,%])")       # long runs, and groups of four ("4991 1866 5246")
-_AFTER_STRONG = re.compile(r"\b(" + _STRONG + r")(\s+)((?:[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]+)(?:\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]+)?)", re.I)
+_NUMBER = re.compile(r"(?<![\d$%])(?<!\d[.,])(?:\d{9,}|\d{4}(?:[ -]\d{4}){2,4})(?!\d|[.,]\d|%)")       # long runs, and groups of four ("4991 1866 5246")
+_AFTER_STRONG = re.compile(r"\b(" + _STRONG + r")(\s+)(?=((?:[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]+)(?:\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]+)?))", re.I)     # looked at, not used up: in "a patient called ann", "called" is read next
 _AFTER_WEAK = re.compile(r"\b(" + _WEAK + r")(\s+)(" + _CAP + r"(?:\s+" + _CAP + r")?)", re.I)
 _RUNS = re.compile(r"(?<![\w\[])(?:" + _LAST_FIRST + "|" + _RUN + r")(?:'s|’s)?(?![\w\]])")
 _INITIALS = re.compile(r"(?<![\w\[])(?:(?:[A-Z]\.\s?){1,3}(?P<s>" + _CAP + r")|(?P<s2>[A-Za-zÀ-ÿ]{3,}),\s+[A-Za-z]\.(?![\w]))(?:'s|’s)?")
@@ -138,7 +146,7 @@ def _spans(text: str) -> list[tuple[int, int, str]]:
         words = m.group(3).split()
         explicit = m.group(1).lower().startswith(("named", "called", "name"))
         first = words[0]
-        if _plain(first) and not _is_name(first):
+        if _plain(first) and not _is_name(first) or first in _CALLED:
             continue
         if not (first[0].isupper() or explicit or _is_name(first) or first.lower() in _GIVEN_ALSO_WORDS):
             continue                                             # "patient readmissions": an ordinary lower-case word
@@ -310,7 +318,7 @@ def second_pass(texts: list[str], cfg, store, platform, batch: int = 20) -> tupl
                 reply = json.loads(raw[raw.index("{"):raw.rindex("}") + 1])
                 if isinstance(reply, dict) and set(reply) == {str(n + 1) for n in range(len(part))} and all(isinstance(v, list) for v in reply.values()):
                     found = reply
-                controls.spend(store, float(cfg.get("budget.cost_per_model_call", 0.01) or 0))
+                controls.spend(store, float(cfg.get("budget.cost_per_model_call", 0.02) or 0))
             except Exception as exc:
                 if type(exc).__name__ == "LostLease":
                     raise
@@ -814,9 +822,3 @@ def project(row: dict, viewer, cohort: int | None = None, floor: int = 5) -> dic
     if cohort is None or cohort >= floor:
         return row
     return {k: (None if k in WHO or k in WHEN else v) for k, v in row.items()}
-
-
-def apply_floor(groups: list[dict], people_field: str, minimum: int) -> tuple[list[dict], int]:
-    """Drop groups with fewer distinct people than the floor. Returns (kept, hidden count)."""
-    kept = [g for g in groups if g.get(people_field, 0) >= minimum]
-    return kept, len(groups) - len(kept)

@@ -66,7 +66,7 @@ REMEDIES: dict[str, dict] = {
     "reinstate_agent": {"label": "Reinstate", "roles": ("admin",), "needs_reason": True, "targets": "agent",
                         "calls": "agents.friday.agent.reinstate", "confirm": "The agent works cases again with its strikes cleared. Fix the cause and run the agent's tests first."},
     "release_stop": {"label": "Release the stop switch", "roles": ("admin",), "needs_reason": True, "targets": None,
-                     "calls": "core.controls.set_stop, then core.approvals.release_held", "confirm": "Reruns and auto mode start again, and held fixes go out if outbound actions are on."},
+                     "calls": "core.controls.set_stop, then core.approvals.release_held", "confirm": "Investigations, reruns and auto mode start again, and held fixes go out if outbound actions are on."},
     "run_pulse": {"label": "Check the dependencies again", "roles": ("admin",), "needs_reason": False, "targets": None,
                   "calls": "jobs.run.job('pulse')", "confirm": "The pulse reads every source again. Safe mode ends by itself when every critical check passes; this never switches it off by hand."},
     "run_intake": {"label": "Run intake now", "roles": ("admin",), "needs_reason": False, "targets": None,
@@ -100,8 +100,8 @@ RUNBOOK: dict[str, dict] = {
         "Fix the cause (usually a prompt or a platform change) and run the agent's tests.",
         "Then Reinstate, with a reason."]},
     "stop_switch": {"section": "Stop everything", "steps": [
-        "While the stop switch is on, reruns stop, auto mode stops and approved fixes are held. Intake keeps reading so nothing is lost.",
-        "Release it with a reason once the cause is dealt with; held fixes then go out if outbound is on."]},
+        "While the stop switch is on, no case is investigated, reruns stop, auto mode stops and approved fixes are held. Intake keeps reading, so cases wait and nothing is lost.",
+        "Release it with a reason once the cause is dealt with. Waiting cases are then worked and held fixes go out if outbound is on."]},
     "safe_mode": {"section": "Every day", "steps": [
         "A failing critical check put Arbiter in safe mode by itself: reruns and outbound actions pause, intake continues.",
         "Operations, Health checks shows which source cannot be read. Restore it (attach the table, or grant the app's identity SELECT).",
@@ -147,7 +147,8 @@ RUNBOOK: dict[str, dict] = {
 _ALERT_KINDS = {"work_dead": "set_aside", "handoff_failed": "send_failed", "handoff_interrupted": "send_interrupted", "agent_suspended": "agent_suspended",
                 "safe_mode": "safe_mode", "eval_regression": "eval_regression", "service_target": "service_target", "auto_suspended": "auto_suspended",
                 "dependency_down": "dependency_down", "invariant_broken": "invariant_broken"}
-_MAJOR_ALERTS = ("planted_missed", "overturn_rate")
+_MAJOR_ALERTS = {"planted_missed": "the quality of verdicts is in question", "overturn_rate": "the quality of verdicts is in question",
+                 "undo_by_hand": "a change that was found harmful may still be live"}
 _ACTIONS = ["work.dead", "work.requeued", "work.retry", "work.lease_expired", "fix.handoff_failed", "fix.handoff_interrupted", "fix.handoff_retried",
             "fix.handed_off", "agent.suspended", "agent.reinstated", "stop_switch.on", "stop_switch.off", "eval.run", "intake.skipped",
             "approval.auto_suspended", "approval.mode_set", "alerts.seen", "job.started",
@@ -554,7 +555,7 @@ def _stop_and_safe(store, bucket, by_action, alerts) -> None:
         b.fixes = {f["fix_id"]: f for f in held}
         b.title = "The stop switch is on" if b.active else "The stop switch was on"
         b.cause = (f"{stop.get('by') or 'An admin'} turned the stop switch on" + (f": \"{stop.get('reason')}\"" if stop.get("reason") else "") + ". " if b.active else "An admin turned the stop switch on. ") + \
-                  "Reruns stop, auto mode stops and approved fixes are held. Intake keeps reading, so nothing is lost."
+                  "No case is investigated, reruns stop, auto mode stops and approved fixes are held. Intake keeps reading, so cases wait and nothing is lost."
         b.severity, b.why = "critical", "nothing leaves Arbiter while the stop switch is on"
         b.remedies = [_remedy("release_stop", None, b.active, "" if b.active else "the stop switch is off")]
     safe = setting(store, "safe_mode", {}) or {}
@@ -612,7 +613,7 @@ def _records(store, bucket, by_action, alerts) -> None:
         b.event(a["time"], "activity", a["actor"], a["action"], _say(a), a["subject"], a["activity_id"])
     if not broken and (last := (setting(store, "reconcile.last", {}) or {}).get("at")):
         b.resolves.append(last)
-    for subject in {s for subjects in broken.values() for s in subjects if _is_case(s)}:
+    for subject in sorted({s for subjects in broken.values() for s in subjects if _is_case(s)}):      # the first 200 are shown: always the same ones
         b.cases[subject] = None
     b.title = f"Records do not agree: {_plural(len(broken), 'rule')} broken" if broken else "Records did not agree and have been put right"
     b.cause = ("The hourly check could not repair: " + "; ".join(f"{_words(k)} ({len(v)})" for k, v in sorted(broken.items())) + ". " if broken else "") + \
@@ -798,9 +799,11 @@ def _other_alerts(bucket, by_action, alerts) -> None:
         b.title = f"{_words(b.key).capitalize()}: {_plural(b.unseen, 'unread alert')}" if b.active else f"{_words(b.key).capitalize()}: {_plural(n, 'alert')}, all read"
         b.cause = {"planted_missed": "A planted bad case went through without being caught. The rules or the Verifier let a known-wrong answer pass.",
                    "overturn_rate": "People are overturning more reviewed verdicts than the threshold allows. The rules need tuning (Operations, Auditor shows which rule).",
+                   "undo_by_hand": "A fix was taken back, and Arbiter's connector did not undo it or nobody knows whether it did. Every page says that it was rolled back, and the change may still be live at its target. "
+                                   "Look there, undo it by hand, then mark the alert as seen.",
                    "trust_drop": "Trust in an asset fell in the ledger, often after a table change. Open the Trust ledger for the asset."}.get(
                        b.key, "Arbiter raised an alert of this kind. It stays open until someone marks the alerts as seen.")
-        b.severity, b.why = ("major", "the quality of verdicts is in question") if b.key in _MAJOR_ALERTS else ("minor", "an alert nobody has read yet")
+        b.severity, b.why = ("major", _MAJOR_ALERTS[b.key]) if b.key in _MAJOR_ALERTS else ("minor", "an alert nobody has read yet")
 
 
 def _finish(b: _Bucket, people: list[dict], unseen_total: int) -> dict:

@@ -51,6 +51,17 @@ class AlreadyDecided(ApprovalError, duties.Moved):
     """Somebody else decided first, or the text is no longer the one that was read."""
 
 
+# What became of a draft, for a person who came second. Every state a fix can be in has its words here.
+BECAME = {"drafted": "it is still being prepared", "proving": "it is being tried out again", "awaiting_approval": "it is waiting for a decision", "held": "it is held", "approved": "it was approved",
+          "sending": "it is being sent", "check_at_target": "it was sent and nobody knows yet whether it arrived", "rejected": "it was refused or withdrawn", "handed_off": "it was sent",
+          "watching": "it was sent and is being watched", "confirmed": "it was sent and its watch has ended", "reverted": "it was rolled back", "failed": "sending it failed"}
+
+
+def _now(fix: dict) -> str:
+    """What became of a draft, and who decided where a person did."""
+    return BECAME.get(fix["state"], "it has moved on") + (f", by {fix['approver']}" if fix.get("approver") and fix["state"] in ("approved", "rejected") else "")
+
+
 DIGESTED = ("fix_id", "type", "title", "target", "draft", "patch", "proof")
 
 
@@ -180,7 +191,7 @@ def decide(store, cfg, platform, fix_id: str, approver: str, decision: str, reas
     if intents.replay(store, fix["case_id"]):       # putting it on the desk was cut short after the draft was there: that is finished before it moves on
         fix = store.get("fixes", fix_id)
     if fix["state"] != "awaiting_approval":
-        raise AlreadyDecided(f"this draft is not waiting for approval (state: {fix['state']})" + (f": decided by {fix['approver']}" if fix["approver"] else ""))
+        raise AlreadyDecided(f"This draft is not waiting for approval any more: {_now(fix)}.")
     if decision not in DECISIONS:
         raise ApprovalError("decision must be " + ", ".join(DECISIONS[:-1]) + " or " + DECISIONS[-1])
     if (decision == "sent_back") != (sent_back is not None) or (sent_back is not None and sent_back not in SENT_BACK):
@@ -189,14 +200,14 @@ def decide(store, cfg, platform, fix_id: str, approver: str, decision: str, reas
         raise ApprovalError("an approval needs a named person")
     _reason(reason)
     if digest_seen is not None and digest_seen != digest(fix):
-        raise AlreadyDecided("the draft has changed since you opened it: read it again before you decide")
+        raise AlreadyDecided("The draft has changed since you opened it. Read it again before you decide.")
     duties.check(store, "fix.decide", fix_id, approver, cfg)
     note = privacy.staff_text(store, fix_id, approver, reason)
     if not _settle(store, fix, decision, "manual", approver, note, {"sent_back": sent_back} if sent_back else None, opened):
         now = store.get("fixes", fix_id)
         if now["state"] == "awaiting_approval":
-            raise AlreadyDecided("the draft changed while you were deciding: read it again before you decide")
-        raise AlreadyDecided(f"this draft was already decided by {now['approver'] or 'somebody else'} (state: {now['state']})")
+            raise AlreadyDecided("The draft changed while you were deciding. Read it again before you decide.")
+        raise AlreadyDecided(f"Somebody else decided on this draft first: {_now(now)}.")
     if decision == "approved":
         return handoff(store, cfg, platform, fix_id)
     if decision == "sent_back":
@@ -483,14 +494,16 @@ def at_target(store, cfg, platform, fix_id: str, by: str, found: bool, reason: s
     if found is not True and found is not False:
         raise ApprovalError("say whether the fix is at the target: true or false")
     _reason(reason)
-    if not fix or not (fix["state"] == "check_at_target" or (fix["state"] == "failed" and fix["handoff_ref"] == "interrupted")):
-        raise AlreadyDecided("only a fix whose delivery is in doubt can be settled this way")
+    if not fix:
+        raise ApprovalError("no such fix")
+    if not (fix["state"] == "check_at_target" or (fix["state"] == "failed" and fix["handoff_ref"] == "interrupted")):
+        raise AlreadyDecided(f"Only a fix whose delivery is in doubt can be settled this way, and {_now(fix)}.")
     note, was = privacy.staff_text(store, fix_id, by, reason), fix["state"]
     if not found:
         return retry_handoff(store, cfg, platform, fix_id, by, note)
     token = util.new_id("send")
     if not store.claim("fixes", {"fix_id": fix_id, "state": was}, {"state": "sending", "handoff_ref": token}, "handoff_ref"):
-        raise AlreadyDecided("somebody else settled this fix first")
+        raise AlreadyDecided("Somebody else settled this fix first.")
     activity(store, by, "fix.found_at_target", fix_id, {"reason": note})
     return _sent(store, effective(cfg, store), store.get("fixes", fix_id), {"ref": "found at the target by a person", "undo": {}})
 
@@ -543,7 +556,7 @@ def retry_handoff(store, cfg, platform, fix_id: str, by: str, reason: str = "") 
         raise ValueError("only a fix whose hand-off failed can be sent again")
     undo = {k: v for k, v in (fix.get("undo") or {}).items() if k != "sending_since"}
     if not store.claim("fixes", {"fix_id": fix_id, "state": fix["state"], "handoff_ref": fix["handoff_ref"]}, {"state": "approved", "undo": {**undo, "handoff_tries": 0}}, "handoff_ref"):
-        raise AlreadyDecided("somebody else sent this fix again first")
+        raise AlreadyDecided("Somebody else sent this fix again first.")
     activity(store, by, "fix.handoff_retried", fix_id, {"reason": privacy.staff_text(store, fix_id, by, reason)} if reason else {})
     return handoff(store, cfg, platform, fix_id)
 
@@ -581,28 +594,48 @@ def release_held(store, cfg, platform) -> int:
     return n
 
 
+LIVE_STILL = "A fix was taken back here, and Arbiter could not undo it at its target. The change is live there until somebody undoes it by hand."
+LIVE_PERHAPS = "A fix was taken back here, and it is not known whether that reached its target. Look there: if the change is still live, undo it by hand."
+
+
 def rollback(store, cfg, platform, fix_id: str, by: str, reason: str) -> dict:
     fix = store.get("fixes", fix_id)
     if not fix or fix["state"] not in DONE:
         raise ApprovalError("only a shipped fix can be rolled back")
     if not type_policy(effective(cfg, store), fix["type"]).get("undoable"):
         raise ApprovalError("this fix type cannot be undone once sent")
+    # Whoever moves the fix undoes it, and nobody else does: two people press the button at once, and some changes cannot be undone twice.
+    asked = {"by": by, "reason": privacy.staff_text(store, fix_id, by, reason), "at": util.iso(), "token": util.new_id("undo")}
+    kept = {**(fix.get("undo") or {}), "undone_at_target": None, "rollback": asked}          # None: nobody knows yet
+    if not intents.EFFECTS["move"](store, table="fixes", where={"fix_id": fix_id, "state": fix["state"]}, values={"state": "reverted", "undo": kept}):
+        raise AlreadyDecided("Somebody else changed this fix first. Read it again before you roll it back.")
+    # Arbiter can only undo what its connector can undo. Where it cannot, the rollback is still recorded, and an alert
+    # says plainly that the change must be undone at the target by hand.
     try:
         undone = bool(platform.undo(fix))
-    except Exception:
-        undone = False
-    reason = privacy.staff_text(store, fix_id, by, reason)
-    # Arbiter can only undo what its connector can undo. Where it cannot, the rollback is still recorded, and the
-    # person is told plainly that the change must be undone at the target by hand.
-    store.update("fixes", {"fix_id": fix_id}, {"state": "reverted", "undo": {**(fix.get("undo") or {}), "undone_at_target": undone}})
-    activity(store, by, "fix.rolled_back", fix_id, {"reason": reason, "undone_at_target": undone})
+    except Exception:           # it may have reached the target all the same
+        undone = None
+    return record_rollback(store, {**fix, "undo": {**kept, "undone_at_target": undone}})
+
+
+def record_rollback(store, fix: dict, again: bool = False) -> dict:
+    """What follows once a fix was taken back: its log entry, the reply that announced it, and its case. Run again by the hourly
+    check when the first run was cut short; nobody then knows whether the target was undone, so a person is told to look.
+    Whoever pressed the button may never have seen its answer, so what is left to do by hand is an alert and not only a reply."""
+    fix_id, asked, undone = fix["fix_id"], fix["undo"]["rollback"], fix["undo"]["undone_at_target"]
+    by = asked["by"]
+    store.update("fixes", {"fix_id": fix_id}, {"undo": fix["undo"]})
     if fix["type"] not in TELLING:          # a reply that says it was made would no longer be true
         withdraw_unsent(store, fix["case_id"], by, "the fix it announced was rolled back", types=("reply",))
     case = store.get("cases", fix["case_id"])
-    if case and case["state"] in ("prove", "close", "learn"):       # the problem is open again: a person decides what follows
+    if case and case["state"] in ("prove", "close", "learn") and not (again and (case["updated_at"] or "") > asked["at"]):       # the problem is open again: a person decides what follows
         from board.cases import set_state
         set_state(store, case["case_id"], "review", by, note="a shipped fix was rolled back", closed_at=None)
-    return {**store.get("fixes", fix_id), "undone_at_target": undone}
+    if undone is not True and not any(a["time"] >= asked["at"] for a in store.select("alerts", {"kind": "undo_by_hand", "subject": fix_id}, columns=["time"])):
+        alert(store, "undo_by_hand", LIVE_STILL if undone is False else LIVE_PERHAPS, fix_id)
+    # Last, so that a run cut short anywhere above is found by what is missing here.
+    intents.EFFECTS["log"](store, **{k: v for k, v in intents.log(by, "fix.rolled_back", fix_id, {"reason": asked["reason"], "undone_at_target": undone}, once=asked["token"]).items() if k != "do"})
+    return {**store.get("fixes", fix_id), "undone_at_target": undone is True}
 
 
 # ---- admin: modes, thresholds, suspension ----------------------------------------

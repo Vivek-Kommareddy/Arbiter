@@ -560,6 +560,9 @@ def test_the_watch_as_it_is_today_leaves_no_old_draft_in_the_way(one):
     store.update("cases", {"case_id": case}, {"state": "investigate", "reopened": 1, "closed_at": None, "updated_at": util.iso()})
     before = {f["fix_id"] for f in store.select("fixes")}
     pipeline.run(store, H.BASE, platform)
+    if store.get("cases", case)["state"] == "review":           # whether a person looks first is the evidence's business, not this test's
+        pipeline.review(store, H.BASE, platform, case, "reviewer@example.invalid", "confirmed", "Reviewed and the verdict is right.")
+        pipeline.run(store, H.BASE, platform)
     c, new = store.get("cases", case), [f for f in store.select("fixes") if f["fix_id"] not in before]
     assert c["state"] == "prove" and c["reopened_at"] and c["reopened_by_fix"] == fix["fix_id"] and {"ontology_page", "reply"} <= {f["type"] for f in new}
 
@@ -746,7 +749,15 @@ def test_a_cause_without_a_draft_is_named_even_when_the_first_try_was_cut_short_
     from rules import engine
     real, move, draft, cut, drafted = engine.decide, pipeline.set_state, pipeline.steward.draft, [], []
     monkeypatch.setattr(engine, "decide", lambda *a, **k: {**real(*a, **k), "contributing": [{"cause": "ai_wrong:wrong_time_window", "asset": None, "basis": "experiment"}]})
-    monkeypatch.setattr(pipeline.steward, "draft", lambda *a, **k: drafted.append(1) or [r for r in draft(*a, **k) if "wrong_time_window" not in str(r["cause"])])
+
+    def forgetful(*a, **k):         # a Steward that drafts nothing for the second cause: no row of it either, or the retry would rightly find it
+        drafted.append(1)
+        rows = draft(*a, **k)
+        for r in rows:
+            if "wrong_time_window" in str(r["cause"]):
+                store.delete("fixes", {"fix_id": r["fix_id"]})
+        return [r for r in rows if "wrong_time_window" not in str(r["cause"])]
+    monkeypatch.setattr(pipeline.steward, "draft", forgetful)
 
     def once(st, cid, state, *a, **k):
         if state == "prove" and not cut:
@@ -895,7 +906,7 @@ def test_every_job_in_the_bundle_exists_ships_paused_and_the_restore_is_never_sc
     for name, j in _bundle().items():
         for t in j["tasks"]:
             assert f'"{t["spark_python_task"]["parameters"][0]}"' in source, t
-        if name in ("arbiter_setup", "arbiter_restore"):
+        if name in ("arbiter_setup", "arbiter_restore", "arbiter_accept_evidence"):       # started by a person only
             assert "schedule" not in j
         else:
             assert j["schedule"]["pause_status"] == "PAUSED"

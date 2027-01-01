@@ -141,7 +141,10 @@ class Store:
         if v is None:
             return None
         if kind == "json":
-            return json.dumps(v, separators=(",", ":"), default=str)
+            try:
+                return json.dumps(v, separators=(",", ":"), default=str, allow_nan=False)
+            except ValueError:          # a figure that is no number is no figure: written as it is, no JSON reader takes the row
+                return json.dumps(util.finite(v), separators=(",", ":"), default=str, allow_nan=False)
         if kind == "bool":
             return bool(v) if self.dialect != "sqlite" else int(bool(v))
         if kind == "ts":
@@ -149,7 +152,7 @@ class Store:
         if kind == "int":
             return int(v)
         if kind == "float":
-            return float(v)
+            return util.finite(float(v))
         return str(v)
 
     @staticmethod
@@ -290,6 +293,9 @@ class Store:
         rows = [rows] if isinstance(rows, dict) else list(rows)
         if table in self.GATHERED and getattr(_mine, "gathers", None) is self:
             _mine.waiting += [(table, r) for r in rows]
+            for (t, column, _), known in _mine.totals.items():
+                if t == table:
+                    known["figure"] += sum(float(r.get(column) or 0) for r in rows if all(_meets(c, r.get(k)) for k, c in known["where"].items()))
             if len(_mine.waiting) >= self.GATHER:
                 self._send_waiting()
             return len(rows)
@@ -341,10 +347,19 @@ class Store:
     def total(self, table: str, column: str, where: dict | None = None) -> float:
         if TABLES[table]["columns"].get(column) not in ("int", "float"):
             raise StoreError(f"{table}.{column} is not a number")
-        self._read(table)
         where = _settled(where)
+        if table in self.GATHERED and getattr(_mine, "gathers", None) is self:
+            # Asked before every rerun (the day's spend). This thread knows what it adds itself: only what others add has to be read.
+            known = _mine.totals.get(at := (table, column, repr(where)))
+            if known is None or time.time() - known["at"] >= self.TOTAL_TTL:
+                self._send_waiting()
+                known = _mine.totals[at] = {"at": time.time(), "where": where or {}, "figure": self._total(table, column, where)}
+            return known["figure"]
+        return self._total(table, column, where)
+
+    def _total(self, table: str, column: str, where: dict | None) -> float:
         if long := self._long(where):
-            return sum(self.total(table, column, w) for w in self._pieces(where, long))
+            return sum(self._total(table, column, w) for w in self._pieces(where, long))
         params: list = []
         rows = self._ask(f"SELECT SUM({column}) AS n FROM {self._table(table)}" + self._where(table, where, params), params)
         return float(rows[0]["n"] or 0)
@@ -472,17 +487,19 @@ class Store:
         return rows[0] if rows else None
 
     GATHERED, GATHER = ("reruns", "spend"), 60      # tables that only record a call that was made, and how many rows may wait
+    TOTAL_TTL = 20.0        # seconds a total of one of them may leave out what other workers have added
 
     @contextmanager
     def gathering(self):
         """Inside, the rows this thread adds to `reruns` and `spend` wait until it writes anything else, reads one of
         the two, or has 60 of them, and then go out together: a proof makes a hundred calls, and would send two
-        statements for each. So whatever is written next always finds the calls it rests on in the tables. Rows that
+        statements for each. So whatever is written next always finds the calls it rests on in the tables. A total of
+        one of them is kept up here and read again every 20 seconds, so the day's spend can lag by what other workers spent in that time. Rows that
         could not be sent go with the next ones. Only a process that is killed loses what waits."""
         if getattr(_mine, "gathers", None):
             yield
             return
-        _mine.gathers, _mine.waiting = self, []
+        _mine.gathers, _mine.waiting, _mine.totals = self, [], {}
         try:
             yield
             self._send_waiting()

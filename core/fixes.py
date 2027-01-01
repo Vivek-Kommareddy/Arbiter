@@ -9,14 +9,17 @@ import logging
 
 from agents.base import Ctx, rerun
 from core.platform import LostLease
+from core.store import StoreUnavailable
 from board import cases
 from core import approvals, controls, effect, intents, privacy, util
 from core.log import activity
 
 WATCH_LOOKS = 2         # an unclear watch runs once more for the same time; each look may be wrong 2.5% of the time
 CONTROL_MIN = 30        # answers people reacted to, before and after, that a comparison group needs
-BENCH_ITEMS, FRESH_SETS = 12, 2
-HARM_ALPHA = 0.01       # the benchmark as a whole got worse, ruled out as chance at this level
+BENCH_ITEMS, FIRST_SETS, MOST_SETS = 12, 2, 72       # questions of the benchmark, sets of runs each gets with the fix, and what all of them may cost together
+ROUNDS = 10             # how often a question in doubt is asked again, without the fix and with it
+SURE, MOST_RUNS = 20, 60        # a question is settled when its runs are this many times likelier without harm than with half of its right answers lost
+BROKEN_AFTER = 12       # so many runs without the fix, and fewer than a third of them right: that question has little to lose, and no more runs go to it
 CHANGES = (*approvals.PROVABLE, "access_request", "data_incident")      # what is sent to change answers; the other types only tell somebody something
 
 
@@ -31,8 +34,8 @@ def prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
     store.update("fixes", {"fix_id": fix["fix_id"]}, {"state": "proving"})
     try:
         return _prove(ctx, fix, verdict)
-    except LostLease:
-        raise           # the case is another worker's now, and so is this fix: touch nothing
+    except (LostLease, StoreUnavailable):
+        raise           # another worker's now, or the store may hold the finished proof as a step to complete (core/intents.py): touch nothing
     except BaseException:
         # A proof that could not finish leaves the fix as it was, so the retry proves it again.
         store.update("fixes", {"fix_id": fix["fix_id"], "state": "proving"}, {"state": "drafted"})
@@ -52,11 +55,12 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
     questions = [own] + [q for k, q in hunted.items() if k != ctx.case["pattern_key"]][:7]
     cost, expected = 0.0, {}
 
-    def ask(question, value, purpose, seen=None, clarify=False) -> list[dict]:
-        """One more set of runs without the fix and one with it, added to what is already known."""
+    def ask(question, value, purpose, seen=None, clarify=False, sides=(0, 1)) -> list[dict]:
+        """One more set of runs without the fix (side 0) and one with it (side 1), added to what is already known."""
         nonlocal cost
         seen = seen or [_no_runs(), _no_runs()]
-        for side, extra in ((0, {"phase": "before"}), (1, {"phase": "after", "candidate_fix": candidate})):
+        for side in sides:
+            extra = {"phase": "after", "candidate_fix": candidate} if side else {"phase": "before"}
             r = rerun(ctx, question, value, purpose, fix_id=fix["fix_id"], accept_clarification=clarify, **extra)
             cost += r["cost"]
             for k, n in (r.get("votes") or {r["judge"]: 1}).items():
@@ -85,7 +89,9 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
             break
     status = {"passed": "passed", "failed": "failed"}.get(measured["verdict"], "inconclusive") if not reason else "inconclusive"
     if status == "inconclusive" and not reason:
+        more = effect.more_runs(read, least)
         reason = f"stopped before the answer was clear: {blocked}" if blocked else "the runs with and without the fix differ too little, or vary too much, to tell"
+        reason += f". About {more} more runs would settle it if the answers go on like this" if more else "" if blocked else ". More runs of these questions would not change that"
     elif status == "failed" and not reason:
         reason = "the fix cannot be removing even half of the failures"
     failing = {"total": len(questions), "before_pass": sum(_majority(b) == "pass" for b, _ in seen.values()), "after_pass": sum(_majority(a) == "pass" for _, a in seen.values()),
@@ -103,46 +109,94 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
             status, reason = "inconclusive", trouble or "no benchmark question could be asked, so harm is not ruled out"
     proof = {"status": status, "reason": reason, "failing": failing, "benchmark": bench,
              "improved": measured["verdict"] == "passed", "cost": round(cost, 3), "questions": rows, "identity": cfg.get("identities.hunter"),
-             "caution": "Reruns use a service identity, so answers can differ from the original person's. "
-                        "The benchmark shows a question that breaks. One that now fails only some of the time can pass unnoticed."}
+             "caution": "Reruns use a service identity, so answers can differ from the original person's. " + _limits(bench)
+                        + (" No question in it uses a source this case is about, so harm close to the fix was not looked for." if bench and bench["total"] and not bench["near"] else "")}
     intents.run(store, "fix.proved", ctx.case["case_id"], None, [           # never over a fix that moved on
         {"do": "move", "table": "fixes", "where": {"fix_id": fix["fix_id"], "state": "proving"}, "values": {"proof": proof, "state": "drafted"}},
         intents.log("prover", "fix.proved", fix["fix_id"], {"status": status, "reason": reason, "failing": failing, "benchmark": bench}, cost)])
     return proof
 
 
+def _limits(bench: dict | None) -> str:
+    """What this benchmark could miss, in the approver's words. docs/statistics.md has the numbers behind them."""
+    if not bench or not bench["total"]:
+        return "No benchmark question was asked, so harm to other questions was not looked for."
+    if n := bench["unsettled"]:
+        return (f"{n} of the {bench['total']} benchmark questions {'does' if n == 1 else 'do'} not always give the same answer, and the runs ran out before "
+                f"{'it was' if n == 1 else 'they were'} settled: {'it' if n == 1 else 'one of them'} can have lost half of its right answers.")
+    return ("A benchmark question that is mostly right today and lost half of its right answers is found about 19 times in 20. "
+            "One that lost less can pass unnoticed.")
+
+
 def _benchmark(ctx: Ctx, ask) -> tuple[dict, list[dict], str | None]:
-    """Does the fix break questions that are right today? One set of runs each way for every question. One that looks worse is
-    asked again, and only the new runs count: with twelve questions one of them looks worse by chance about every fifth time."""
+    """Does the fix break questions that are right today?
+
+    Each is asked six times with the fix, and one that is right every time is done: without the fix it could be no better.
+    One that fails is in doubt, and from there on it is asked in pairs, without and with the fix, until the pairs say that it
+    got worse, or that it did not, or the runs are used up. So the runs go where something can be wrong, those a question near the
+    fix needs first. What is left of them goes to the questions whose answers vary anyway: a few runs of such a question look
+    alike whether or not it lost half of its right answers. Those that stay open are counted (`unsettled`), and the approver is told."""
     store, cfg = ctx.store, ctx.cfg
-    out = {"total": 0, "before_pass": 0, "after_pass": 0, "regressions": 0, "unclear": 0, "asked_again": 0, "worse_overall": False}
     items = store.select("benchmark", {"state": "active"})
-    items.sort(key=lambda i: (not (set(i["assets"] or []) & set(ctx.case["assets"] or [])), i["benchmark_id"]))
-    rows, runs, trouble = [], [], None
-    for item in items[:BENCH_ITEMS]:
-        if stop := controls.reruns_allowed(store, cfg):
-            trouble = f"the benchmark was cut short: {stop}"
+    mine, own = set(ctx.case["assets"] or []), ctx.asked().question
+    near = lambda i: bool(set(i["assets"] or []) & mine)  # noqa: E731
+    items.sort(key=lambda i: (not near(i), -round(util.similarity(i["question"], own), 2), i["benchmark_id"]))
+    items, seen, doubt, sets, stop = items[:BENCH_ITEMS], {}, {}, 0, None
+    for item in items:
+        for _ in range(FIRST_SETS):
+            if stop := controls.reruns_allowed(store, cfg):
+                break
+            seen[item["benchmark_id"]] = ask(item["question"], item["verified_value"], "benchmark", seen.get(item["benchmark_id"]), sides=(1,))
+            sets += 1
+            passes, runs = _score(seen[item["benchmark_id"]][1])
+            if passes < runs:
+                doubt[item["benchmark_id"]] = "unclear"
+                break
+        if stop:
             break
-        b, a = ask(item["question"], item["verified_value"], "benchmark")
-        runs.append((_score(a), _score(b)))
-        result = "same"
-        if b["pass"] - a["pass"] >= 0.6 * _runs(b):
-            out["asked_again"] += 1
-            fresh, result = None, "unclear"
-            for _ in range(FRESH_SETS):
-                if controls.reruns_allowed(store, cfg):
-                    break
-                fresh = ask(item["question"], item["verified_value"], "benchmark", fresh)
-                result = effect.worse_again(_score(fresh[0]), _score(fresh[1]))
-        out["total"] += 1
-        out["before_pass"] += _majority(b) == "pass"
-        out["after_pass"] += _majority(a) == "pass"
-        out["regressions"] += result == "worse"
-        out["unclear"] += result == "unclear"
-        rows.append({"key": item["pattern_key"], "set": "benchmark", "before": _majority(b), "after": _majority(a), "checked": result})
-    out["worse_overall"] = effect.stats.rose_together(runs) <= HARM_ALPHA
-    if out["unclear"] and not trouble:
-        trouble = f"{out['unclear']} benchmark question(s) may have got worse and more runs did not settle it"
+    items, asked = [i for i in items if i["benchmark_id"] in seen], len(items)
+    pairs, together = {}, False
+    for _ in range(ROUNDS):
+        for item in [i for i in items if doubt.get(i["benchmark_id"]) == "unclear"]:
+            if stop or "worse" in doubt.values() or sets + 2 > MOST_SETS or (stop := controls.reruns_allowed(store, cfg)):
+                break
+            k = item["benchmark_id"]
+            pairs[k] = ask(item["question"], item["verified_value"], "benchmark", pairs.get(k))
+            sets += 2
+            doubt[k] = effect.harm(_score(seen[k][1]), _score(pairs[k][0]), _score(pairs[k][1]))
+        together = bool(pairs) and effect.harm_together([(_score(b), _score(a)) for b, a in pairs.values()])
+        if stop or together or "worse" in doubt.values() or sets + 2 > MOST_SETS or "unclear" not in doubt.values():
+            break
+    sure = lambda k: effect.halved(_score(seen[k][1]), *map(_score, pairs[k]))  # noqa: E731
+
+    def unsettled(k, below=SURE) -> bool:
+        right, runs = _score(pairs[k][0])
+        return doubt[k] == "same" and sure(k) < below and (3 * right >= runs or runs < BROKEN_AFTER)
+    while not (stop or together) and set(doubt.values()) == {"same"} and sets + 2 <= MOST_SETS and not controls.reruns_allowed(store, cfg):
+        open_ = [i for i in items if i["benchmark_id"] in pairs and unsettled(i["benchmark_id"]) and _runs(pairs[i["benchmark_id"]][0]) < MOST_RUNS]
+        if not open_:
+            break
+        item = min(open_, key=lambda i: sure(i["benchmark_id"]))
+        k = item["benchmark_id"]
+        pairs[k] = ask(item["question"], item["verified_value"], "benchmark", pairs[k])
+        sets += 2
+        if effect.harm(_score(seen[k][1]), *map(_score, pairs[k])) == "worse":
+            doubt[k] = "worse"
+        together = effect.harm_together([(_score(b), _score(a)) for b, a in pairs.values()])
+    for k in [k for k in pairs if unsettled(k, 1)]:          # what came after the first look speaks for harm rather than against it
+        doubt[k] = "unclear"
+    results = list(doubt.values())
+    rows = [{"key": i["pattern_key"], "set": "benchmark", "before": _majority(pairs[k][0]) if k in pairs else None, "after": _majority(pairs[k][1] if k in pairs else seen[k][1]),
+             "near": near(i), "checked": doubt.get(k, "same")} for i in items for k in [i["benchmark_id"]]]
+    out = {"total": len(items), "near": sum(r["near"] for r in rows), "before_pass": sum(r["before"] == "pass" for r in rows) if all(r["before"] for r in rows) and rows else None,
+           "after_pass": sum(r["after"] == "pass" for r in rows), "regressions": results.count("worse"), "unclear": results.count("unclear"), "asked_again": len(pairs),
+           "worse_overall": together, "sets": sets, "unsettled": sum(map(unsettled, pairs))}
+    trouble = None
+    if stop:
+        left = asked - len(items) + results.count("unclear")
+        trouble = f"the benchmark was cut short: {stop}. {left} of {asked} questions still have to be asked"
+    elif out["unclear"]:
+        trouble = f"{out['unclear']} benchmark question(s) may have got worse and more runs did not settle it: their answers vary with the fix and without it"
     return out, rows, trouble
 
 

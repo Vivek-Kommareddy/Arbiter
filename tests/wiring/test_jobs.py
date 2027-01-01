@@ -101,3 +101,58 @@ def test_the_nightly_evaluation_is_given_the_platform(monkeypatch, make_world):
     monkeypatch.setattr(evals, "nightly", lambda store, cfg, platform=None: got.append(platform) or {"passed": True})
     jobs.job("evals", w.store, w.base)
     assert got[0] is not None
+
+
+def test_the_job_accepts_a_new_reading_only_when_an_admin_asked(monkeypatch, make_world):
+    """By hand or in the nightly run. Whoever may start a job is not by that an admin: with no request nothing is accepted."""
+    from core import evals, util
+    from core.log import set_setting, setting
+    w, took = make_world(), []
+    monkeypatch.setattr(evals, "nightly", lambda *a: {"passed": True})
+    monkeypatch.setattr(evals, "accept_evidence", lambda store, cfg, platform, by, reason: took.append((by, reason)) or 3)
+    ask = lambda days=0: set_setting(w.store, jobs.ACCEPT, {"by": "admin@example.invalid", "reason": "note_1", "at": util.ago(days=days)}, "admin@example.invalid")  # noqa: E731
+    for job in ("accept_evidence", "evals"):
+        out = jobs.job(job, w.store, w.base)
+        assert not took and jobs.failed(job, out) is None and "accepted" not in (out if job == "evals" else {})
+        ask()
+        out = jobs.job(job, w.store, w.base)
+        assert took == [("admin@example.invalid", "note_1")] and (out if job == "accept_evidence" else out["accepted"]) == {"accepted": 3} and jobs.failed(job, out) is None
+        jobs.job(job, w.store, w.base)
+        assert len(took) == 1 and setting(w.store, jobs.ACCEPT) == {}, "one request is carried out once"
+        ask(days=3)
+        assert "older than two days" in jobs.failed(job, jobs.job(job, w.store, w.base)) and len(took) == 1
+        took.clear()
+
+    def refuses(*a):
+        raise ValueError("nothing was accepted, because an agent could not finish its reading: reader on 1 turn(s)")
+    monkeypatch.setattr(evals, "accept_evidence", refuses)
+    ask()
+    assert "reader on 1 turn" in jobs.failed("accept_evidence", jobs.job("accept_evidence", w.store, w.base))
+
+
+def test_jobs_started_by_hand_have_no_schedule():
+    b = BUNDLE["resources"]["jobs"]
+    assert {n for n, j in b.items() if "schedule" not in j} == {"arbiter_setup", "arbiter_restore", "arbiter_accept_evidence"}
+    assert all(j["schedule"]["pause_status"] == "PAUSED" for j in b.values() if "schedule" in j)
+
+
+def test_what_an_admin_asks_for_in_the_app_is_what_the_job_carries_out(make_world, monkeypatch):
+    """In a workspace the app may not read stored questions again. The button used to send the admin to the job, and the job back to the button."""
+    from core import evals
+    from tests.control.people import A1, WHY, Api
+    w = make_world(investigate=True)
+    assert evals.freeze(w.store, w.base)["size"] > 0
+    api = Api(w.store)
+    monkeypatch.setattr(api.main, "BASE", w.base.with_overrides({"deployment": {"mode": "databricks"}}))
+    monkeypatch.setattr(api.main.app.state, "cfg", lambda: w.cfg)         # who signs in is another matter
+    try:
+        assert api("POST", "/quality/accept-evidence", "reviewer", body={"reason": WHY}).status_code == 403
+        assert jobs.job("accept_evidence", w.store, w.base)["why"] == jobs.NOBODY
+        asked = api("POST", "/quality/accept-evidence", "admin", A1, {"reason": WHY})
+    finally:
+        api.close()
+    assert asked.status_code == 202 and "Nothing has changed yet" in asked.json()["sentence"] and not w.store.count("activity_log", {"action": "eval.evidence_accepted"})
+    done = jobs.job("accept_evidence", w.store, w.base)
+    said = w.store.select("activity_log", {"action": "eval.evidence_accepted"})
+    assert isinstance(done["accepted"], int) and len(said) == 1 and said[0]["actor"] == A1 and w.store.get("staff_notes", said[0]["detail"]["reason"])["text"] == WHY
+    assert jobs.job("accept_evidence", w.store, w.base)["why"] == jobs.NOBODY

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from core import platform as P
-from core import util
+from core import review, util
 from core.platform import Interval, RecomputeSpec
 from fixtures import world as W
 from tests.adapter.conftest import VIEW
@@ -106,7 +106,9 @@ def reads():
     for c in TYPES:
         c.__getattribute__ = watched(c)
     try:
-        World(reruns=True, investigate=True)
+        w = World(reruns=True, investigate=True)
+        for c in w.store.select("cases", {"state": "review", "cause": "ai_wrong", "sub_cause": "should_have_asked"}):      # only the proof of this cause looks for a question asked back
+            review.review(w.store, w.cfg, w.platform, c["case_id"], "reviewer@example.invalid", "confirmed", "The measure was never named.")
     finally:
         for c in TYPES:
             if plain[c] is object.__getattribute__:
@@ -123,8 +125,8 @@ def test_no_agent_reads_a_field_the_adapter_never_sets(reads):
 
 def test_what_agents_read_the_simulator_sets_too(reads):
     seen, given = reads
-    # Fields that say "this went wrong" or "not known" stay empty when nothing did, and `already` when a view adds no condition; the default route is the simulator's own.
-    quiet = {("CertifiedRoute", "unknown"), ("CertifiedRoute", "already"), ("Verified", "reason"), ("Verified", "route")}
+    # Fields that say "this went wrong" or "not known" stay empty when nothing did, `already` when a view adds no condition, and `mechanism` where no table has a policy; the default route is the simulator's own.
+    quiet = {("CertifiedRoute", "unknown"), ("CertifiedRoute", "already"), ("Verified", "reason"), ("Verified", "route"), ("Visibility", "mechanism")}
     # The checker's own words about its period, unit and segment are optional: silence is a normal reply.
     optional = {("Verified", f) for f in ("unit", "period_start", "period_end", "segment", "source", "definition")}
     # The simulated platform does not read conversations yet (docs/enterprise-plan.md, stream G).

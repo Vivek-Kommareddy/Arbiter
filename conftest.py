@@ -1,5 +1,7 @@
 """Tests run on invented data only. No test reads production data."""
+import copy
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -19,12 +21,30 @@ from core.store import SqliteStore  # noqa: E402
 
 
 class World:
-    """A fresh invented workspace: sources loaded, intake run."""
+    """A fresh invented workspace: sources loaded, intake run. With `copied`, one whose board was worked is made once in a
+    process and every other like it starts as a copy of it: the same rows, in a store of its own. Not for a test that changes
+    or watches how a board is worked."""
+    _made: dict = {}
 
-    def __init__(self, reruns=False, outbound=False, investigate=False, path=":memory:"):
+    def __init__(self, reruns=False, outbound=False, investigate=False, path=":memory:", copied=False):
+        from core import util
+        self.base = Config.load()
+        kind, plain = (reruns, outbound), copied and investigate and path == ":memory:" and not util._CLOCK_OFFSET
+        if plain and kind in self._made:
+            db, kept = self._made[kind]
+            self.store = SqliteStore(path)
+            db.backup(self.store._db)
+            self.__dict__.update(copy.deepcopy(kept))
+            return
+        self._make(reruns, outbound, investigate, path)
+        if plain:
+            db = sqlite3.connect(":memory:", check_same_thread=False)
+            self.store._db.backup(db)
+            self._made[kind] = db, copy.deepcopy({k: v for k, v in self.__dict__.items() if k not in ("store", "base")})
+
+    def _make(self, reruns, outbound, investigate, path):
         from fixtures.generate import seed
         from intake import pipeline as intake
-        self.base = Config.load()
         self.store = SqliteStore(path)
         self.store.ensure_schema()
         self.data = seed(self.store, self.base)
@@ -99,7 +119,7 @@ def store():
 
 @pytest.fixture()
 def make_world():
-    return World
+    return lambda *a, **k: World(*a, **{"copied": True, **k})
 
 
 @pytest.fixture(scope="session")
@@ -111,10 +131,10 @@ def stage1():
 @pytest.fixture(scope="session")
 def stage2():
     """Verdicts with reruns and outbound off, exactly as shipped. Read-only tests."""
-    return World(investigate=True)
+    return World(investigate=True, copied=True)
 
 
 @pytest.fixture(scope="session")
 def stage3():
     """Reruns on, outbound off. Read-only tests."""
-    return World(reruns=True, investigate=True)
+    return World(reruns=True, investigate=True, copied=True)
