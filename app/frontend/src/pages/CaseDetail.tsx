@@ -4,7 +4,7 @@ import { post, useApi, VERDICT_ORDER, verdictColor } from "../api";
 import { can, useMe } from "../App";
 import { RangeBar } from "../charts";
 import { clock, count, day, dec, fig, num, pct, person, units, prose } from "../format";
-import { Coded, Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Icon, Meter, Panel, pending, Segmented, StateChip, VerdictChip, When } from "../ui";
+import { Coded, Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Icon, Meter, Panel, pending, Segmented, StateChip, useNarrow, VerdictChip, When } from "../ui";
 import { agent, cause, codes, say, says, verdictLine, words } from "../words";
 import { Investigation } from "./Agents";
 import { Claims, Decision, Lifecycle, PageHead, Proof, shortId, teamName, Watch } from "./common";
@@ -139,7 +139,7 @@ function Fixes({ fixes }: { fixes: any[] }) {
 
 export function CaseDetail() {
   const { id } = useParams(), me = useMe(), r = useApi(`/cases/${id}`, [], true), data = r.data, [q, setQ] = useSearchParams();
-  const [ask, setAsk] = useState<"review" | "second" | "assign" | null>(null), [who, setWho] = useState("");
+  const narrow = useNarrow(1240), [ask, setAsk] = useState<"review" | "second" | "assign" | null>(null), [who, setWho] = useState("");
   const ops = useApi(can(me, "reviewer", "admin") ? "/ops" : null).data;
   if (!data) return <div className="page"><PageHead title={r.error ? "Case" : "Opening the case"} />{pending(r, 4)}</div>;
   const c = data.case, verdict = data.verdicts.find((v: any) => !v.superseded) || data.verdicts[0], ev = data.evidence, done = () => { r.reload(); me.refresh?.(); };
@@ -155,6 +155,7 @@ export function CaseDetail() {
       <div className="grid cols-21">
         <div className="grid">
           <Next c={c} next={ev?.next} go={() => setAsk("review")} />
+          {narrow && <Verdict data={data} verdict={verdict} />}
           <Glass label="The case file" className="stack">
             <Segmented label="The case file" tabs="case" value={tab} onChange={(t) => setQ(t === "evidence" ? {} : { tab: t }, { replace: true })} options={tabs.map(([value, label]) => ({ value, label }))} />
             <Panel tabs="case" value={tab}>
@@ -163,7 +164,7 @@ export function CaseDetail() {
           <Fixes fixes={data.fixes} />
         </div>
         <div className="grid">
-          <Verdict data={data} verdict={verdict} />
+          {!narrow && <Verdict data={data} verdict={verdict} />}
           {data.recalls.length > 0 && <Glass label="Recalls"><Head title="Recalls" aside={<Link className="link" to="/recalls">The register</Link>}>People who received the wrong answer.</Head><ul className="list">{Object.entries(data.recalls.reduce((a: any, x: any) => ({ ...a, [x.state]: (a[x.state] || 0) + 1 }), {})).map(([s, n]: any) => <li key={s} className="row between"><StateChip kind="recall_state" state={s} /><b className="num">{num(n)}</b></li>)}</ul></Glass>}
           {c.related_cases?.length > 0 && <Glass label="Related cases"><Head title="Related cases" /><ul className="list">{c.related_cases.map((x: string) => <li key={x}><Link className="link" to={`/cases/${x}`}>Case <span className="mono">{shortId(x)}</span></Link></li>)}</ul></Glass>}
         </div>

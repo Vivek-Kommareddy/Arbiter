@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { post, useApi } from "../api";
 import { can, useMe } from "../App";
@@ -9,6 +9,7 @@ import { agent, say, says, words } from "../words";
 import { PageHead, shortId, Table } from "./common";
 
 const ICON: Record<string, string> = { plan: "target", dispatch: "send", report: "check", belief: "pulse", skip: "skip", objection: "scale", answer: "undo", challenge: "scale", rebuttal: "undo", escalate: "up", consensus: "check", dissent: "warn", guard: "friday", learn: "learn", handoff: "arrow" };
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const initials = (a: string) => (a === "friday" ? "FR" : say("agent", a).replace(/^The /, "").slice(0, 2).toUpperCase());
 /** Why a case was held for a person, in one sentence. */
 export const heldFor = (codes: string[]) => codes.map((h) => says("hold", h)).join("; ");
@@ -137,9 +138,9 @@ export function AgentBoard() {
   );
 }
 
-function Card({ a, limit, admin, act }: { a: any; limit: number; admin: boolean; act: (a: string, what: "suspend" | "reinstate") => void }) {
+function Card({ a, limit, admin, act, children }: { a: any; limit: number; admin: boolean; act: (a: string, what: "suspend" | "reinstate") => void; children?: ReactNode }) {
   return (
-    <Glass className="stack" as="section">
+    <Glass className={children ? "stack lead" : "stack"} as="section">
       <div className="row between top"><h3 style={{ fontSize: 15.5 }}>{agent(a.agent)}</h3>{a.built === false ? <Chip>Not built yet</Chip> : a.state === "active" ? <Chip tone="good" icon="check">Active</Chip> : <Chip tone="critical" icon="stop">Suspended</Chip>}</div>
       <p className="muted small">{a.role}</p>
       {a.state !== "active" && a.reason && <Banner tone="critical">{a.reason}</Banner>}
@@ -154,6 +155,7 @@ function Card({ a, limit, admin, act }: { a: any; limit: number; admin: boolean;
       </dl>
       <details><summary>{a.claims.length ? `May post ${count(a.claims.length, "kind")} of finding` : "May post no finding"}</summary>{a.claims.length > 0 ? <ul className="ticks small">{a.claims.map((c: string) => <li key={c}><Icon name="check" />{say("claim", c)}</li>)}</ul> : <p className="small faint">It works on what the others found.</p>}</details>
       {admin && a.agent !== "friday" && a.built !== false && <div className="row end" style={{ marginTop: "auto" }}>{a.state === "active" ? <Button size="sm" kind="ghost" icon="stop" onClick={() => act(a.agent, "suspend")}>Suspend</Button> : <Button size="sm" kind="primary" icon="play" onClick={() => act(a.agent, "reinstate")}>Reinstate</Button>}</div>}
+      {children}
     </Glass>
   );
 }
@@ -183,17 +185,16 @@ export function Friday() {
       <div className="grid cols-4">
         <Stat label="Investigations" value={s.investigations} sub={`${dec(s.avg_steps)} tests each on average`} icon="friday" />
         <Stat label="Held for a person" value={s.held} sub={`${count(s.dissent, "time")} FRIDAY disagreed with the rules`} icon="user" color="var(--warning)" />
-        <Stat label="Doubt removed" value={<>{dec(s.avg_bits_removed)}<small>bits a case</small></>} still sub={`For ${units(s.avg_cost)} on average`} icon="pulse" color="var(--s3)" />
+        <Stat label="Doubt removed" value={<>{dec(s.avg_bits_removed)}<small>bits a case</small></>} still sub={`One bit halves the doubt. ${units(s.avg_cost)} a case`} icon="pulse" color="var(--s3)" />
         <Stat label="Model calls" value={s.model_calls} sub={m.on ? `${count(s.model_rejected, "answer")} refused by the screen` : "Hosted models are off"} icon="bolt" color="var(--s1)" />
       </div>
       <Head title={`${count(specialists, "specialist")} and FRIDAY`}>Each may post only the findings its charter lists, spend up to its limit, and speak only as surely as its record allows.</Head>
-      <div className="grid cols-auto roster">{data.roster.map((a: any) => <Card key={a.agent} a={a} limit={data.strikes_to_suspend} admin={can(me, "admin")} act={(x, what) => setAct({ agent: x, what })} />)}</div>
+      <div className="grid roster">{data.roster.map((a: any) => <Card key={a.agent} a={a} limit={data.strikes_to_suspend} admin={can(me, "admin")} act={(x, what) => setAct({ agent: x, what })}>{a.agent === "friday" ? <section className="beside"><Head level={3} title="Why it did not send an agent" />{data.skips.length ? <ul className="list">{data.skips.map((h: any) => <li key={h.reason} className="row between"><span>{capital(say("skipped", h.reason))}</span><b className="num">{num(h.count)}</b></li>)}</ul> : <p className="faint">None.</p>}</section> : null}</Card>)}</div>
       <Brought roster={data.roster} />
       <div className="grid cols-2">
         <Glass label="Worth of each test"><Head title="What each test is worth">The average doubt removed when an agent reports, as measured. Some score low on purpose: the Hunter maps how far a failure reaches once the cause is known.</Head><GainBars data={data.gain} /></Glass>
         <Glass label="Held and skipped" className="stack loose">
           <section><Head title="Why cases were held" />{data.holds.length ? <ul className="list">{data.holds.map((h: any) => <li key={h.reason} className="row between"><span>{say("hold", h.reason)}</span><b className="num">{num(h.count)}</b></li>)}</ul> : <Empty>No case has been held.</Empty>}</section>
-          <section><Head level={3} title="Tests it chose not to run" />{data.skips.length ? <ul className="list">{data.skips.map((h: any) => <li key={h.reason} className="row between"><span>{say("skipped", h.reason)}</span><b className="num">{num(h.count)}</b></li>)}</ul> : <p className="faint">None.</p>}</section>
           <section><Head level={3} title="Models">Only models served by Databricks, by the name of the endpoint. A web address is refused.</Head><dl className="kv">{Object.entries(m.endpoints).map(([k, v]: any) => <div key={k} style={{ display: "contents" }}><dt>{k === "default" ? "Everything else" : agent(k)}</dt><dd>{v ? <span className="mono">{v}</span> : <span className="faint">{k === "default" ? "Not set" : "As everything else"}</span>}</dd></div>)}</dl></section>
         </Glass>
       </div>

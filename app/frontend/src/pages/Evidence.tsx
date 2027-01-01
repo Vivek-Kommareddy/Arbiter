@@ -1,4 +1,4 @@
-import { ReactNode, useState } from "react";
+import { Fragment, ReactNode, useState } from "react";
 import { count, fig, long, num, pct, units } from "../format";
 import { Coded, Banner, Chip, Empty, Icon } from "../ui";
 import { agent, cause, say, says, words } from "../words";
@@ -36,7 +36,8 @@ function Figure({ r, gap }: { r: any; gap: any }) {
 }
 
 /* ---------- the SQL, part by part ---------- */
-const value = (v: any): ReactNode => (v == null || v === "" ? null : Array.isArray(v) ? v.join(", ") : String(v));
+/* A long name breaks after a dot, a dash or a blank, never inside a word. */
+const value = (v: any): ReactNode => (v == null || v === "" ? null : (Array.isArray(v) ? v.join(", ") : String(v)).split(/(?<=[._:])/).map((x, i) => <Fragment key={i}>{i > 0 && <wbr />}{/^[\d-]+( to [\d-]+)?$/.test(x) ? x.split(" ").map((d, k) => <Fragment key={k}>{k > 0 && " "}<span className="nowrap">{d}</span></Fragment>) : x}</Fragment>));
 function Statement({ parts, sql, statement }: { parts: any[]; sql: any; statement?: string | null }) {
   const rows = parts?.length ? parts : (sql?.rows || []).map((r: any) => ({ part: r.dimension, label: r.label, expected: r.expected, found: r.found, outcome: r.match == null ? "cannot_tell" : r.match ? "same" : "different" }));
   const marks = rows.filter((r: any) => r.outcome === "different" && r.found).map((r: any) => String(r.found)), unread = rows.filter((r: any) => r.outcome === "cannot_tell").length;
@@ -70,6 +71,8 @@ function Reach({ reach }: { reach: any }) {
 }
 
 const TRIAL: Record<string, { tone: "critical" | "good" | "warning"; label: string; icon: string }> = { supports: { tone: "critical", label: "Points to a cause", icon: "target" }, refutes: { tone: "good", label: "Ruled out", icon: "check" }, inconclusive: { tone: "warning", label: "Not settled", icon: "info" } };
+/* Asking again points to no cause. It only says whether the failure can be seen a second time. */
+const AGAIN: Record<string, { label: string }> = { supports: { label: "It fails again" }, refutes: { label: "It does not fail again" }, inconclusive: { label: "It fails some of the time" } };
 const sound = (s: any) => s.healthy ? "Fresh and unchanged when the answer was given" : s.check === "freshness" ? `Out of date: loaded ${long(s.age_hours == null ? null : s.age_hours * 3600)} before the answer` : s.check === "changed_just_before" ? `Changed ${long(s.age_hours == null ? null : s.age_hours * 3600)} before the answer` : `Failed a check: ${s.check ? words(s.check) : "quality"}`;
 
 /* The parts of the SQL that one agent found to be the same make one line. The table above shows each of them. */
@@ -88,7 +91,7 @@ export function EvidenceDossier({ ev, statement }: { ev: any; statement?: string
       {(ev.recompute || ev.gap) && <Section title="Was the answer wrong?" aside={ev.recompute ? (ev.recompute.agrees ? "The figure is right" : "The figure is wrong") : undefined}><Figure r={ev.recompute} gap={ev.gap} /></Section>}
       {(ev.sql || ev.sql_parts?.length > 0) && <Section title="What did the SQL do?" aside={kinds.length ? `Departs in: ${kinds.join(", ")}` : "No difference was found"}><Statement parts={ev.sql_parts} sql={ev.sql} statement={statement} /></Section>}
       {ev.experiments?.length > 0 && <Section title="What was tried" aside={count(ev.experiments.length, "test")}>
-        <ol className="trials">{ev.experiments.map((e: any, i: number) => { const o = TRIAL[e.outcome] || TRIAL.inconclusive; return (
+        <ol className="trials">{ev.experiments.map((e: any, i: number) => { const o = { ...(TRIAL[e.outcome] || TRIAL.inconclusive), ...(e.name === "baseline" ? AGAIN[e.outcome] : null) }; return (
           <li key={i}><div><b className="strong">{e.label || say("experiment", e.name)}</b>{e.points_to && <span className="faint small"> tests for: {says("cause", e.points_to.replace("ai_wrong:", ""))}</span>}<p className="muted small">{e.asks}</p><p><Coded>{e.sentence}</Coded></p></div><div><Chip tone={o.tone} icon={o.icon}>{o.label}</Chip></div></li>); })}</ol></Section>}
       {ev.sources?.length > 0 && <Section title="Were the tables sound?"><ul className="ticks">{ev.sources.map((s: any, i: number) => <li key={i} className={s.healthy ? "yes" : "no"}><Icon name={s.healthy ? "check" : "x"} /><span><span className="mono">{s.asset}</span><small>{sound(s)}</small></span></li>)}</ul></Section>}
       {ev.reach && <Section title="How far does it reach?" aside={`${num(ev.reach.failed)} of ${num(ev.reach.tested)} related questions fail`}><Reach reach={ev.reach} /></Section>}

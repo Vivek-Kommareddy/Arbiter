@@ -218,6 +218,13 @@
   "segment_mismatch": "the certified figure is for another segment"
  },
  "skipped": {
+  "cannot_change_the_outcome": "nothing it could find would change the outcome",
+  "cause_already_settled": "the cause was settled already",
+  "nothing_to_map": "the answer was not found wrong, so there was no reach to map",
+  "agent_suspended": "the agent was suspended",
+  "case_budget_reached": "the budget of the case was spent",
+  "no_model_or_genie_code": "it had no model and no checker to work with",
+  "stop_switch_on": "the stop switch was on",
   "flag_off": "it is switched off",
   "budget": "it would not have been worth its cost",
   "quiet_hours": "it was outside the allowed hours",

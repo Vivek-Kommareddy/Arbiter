@@ -313,7 +313,7 @@ export function SlotLines({ slots, series, height = 190, label, unit, format }: 
   const x = (i: number) => L + (slots.length > 1 ? (i / (slots.length - 1)) * (W - L - R) : 0), y = (v: number) => T + (1 - v / max) * (H - T - B);
   const [hover, setHover] = useState<number | null>(null);
   const id = useId();
-  const every = Math.max(1, Math.ceil(slots.length / 8));
+  const every = Math.max(1, Math.ceil(slots.length / Math.min(8, Math.max(2, Math.floor((W - L - R) / 86)))));
   return (
     <div>
       <div className="legend" style={{ marginBottom: 6 }}>{series.map((s) => <span key={s.name}><i style={{ background: s.color }} />{s.name}</span>)}</div>
@@ -465,7 +465,7 @@ export function GainBars({ data }: { data: { agent: string; bits: number; runs: 
             </g>
           );
         })}
-        <text x={L} y={H - 4}>bits of uncertainty removed per run (average)</text>
+        <text x={L} y={H - 4}>doubt removed per run, in bits: one bit halves it</text>
       </svg>
       <Tip tip={tip} />
     </div>
