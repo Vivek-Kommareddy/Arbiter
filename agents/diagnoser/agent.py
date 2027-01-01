@@ -33,7 +33,6 @@ from core import controls, periods, privacy, sqldiff, stats, util
 
 BUDGET, MATCHES = 1.2, 8               # what the recomputed figures of one case may cost; how many other questions are looked through for one that fits
 SURE, REPEATED, HALF = 0.88, 0.9, 0.6  # shown by the statement; shown by asking again too; true, and not the whole story
-EXACT = 0.001                          # two figures that agree to the digits an answer is written with
 CHECKED = 3                            # batches between two looks at the stop switch and the day's money: nine reruns, where the Hunter has twelve
 CAUSE = {"agent": "wrong_agent", "source": "wrong_source", "measure": "wrong_metric_definition", "aggregate": "wrong_aggregation", "window": "wrong_time_window",
          "filter": "wrong_filter", "join": "wrong_join_grain", "unit": "presentation_error"}
@@ -95,7 +94,8 @@ class _Work:
     def findings(self) -> list[Finding]:
         ctx, extra = self.ctx, []
         asked_first = self._ambiguous()
-        figures.settle(self.bench, self.answer, self.tol)
+        if figures.settle(self.bench, self.answer, self.tol) and self.r.used["window"] == self.r.certified.get("window"):
+            self.trail.append(trial("clause_repair", "refutes", "wrong_time_window", "window", self.ev))
         figures.settle_share(self.bench, self.verified)
         self._statement(asked_first)
         self._context()
@@ -132,7 +132,7 @@ class _Work:
         if (r := figures.meant(ctx)):
             self.r, self.bench = r, figures.Bench(ctx, r, BUDGET)
             if (v := self.bench.value(self.bench.mix())) is not None:        # by its own certified route, whatever the checker said
-                self.trail.append(trial("metric_match", "supports" if figures.same(v, self.answer, EXACT) else "refutes", "should_have_asked", self.target, self.ev, value=v, compared_with=self.answer))
+                self.trail.append(trial("metric_match", "supports" if figures.same(v, self.answer, figures.EXACT) else "refutes", "should_have_asked", self.target, self.ev, value=v, compared_with=self.answer))
         elif context.variants:          # the statement works out neither of them: something else is going on, and nobody has said what
             self.causes[-1].basis, self.whole = "elimination", self._took()
         return True
@@ -147,7 +147,7 @@ class _Work:
         for v in near:
             self._ask(v.question)
         told = [(v, self._told[v.question].value) for v in near]
-        hits = [v for v, x in told if figures.same(x, self.answer, EXACT)]
+        hits = [v for v, x in told if figures.same(x, self.answer, figures.EXACT)]
         for v, x in told:
             if x is not None:
                 self.trail.append(trial("metric_match", "supports" if [v] == hits else "refutes", "should_have_asked", privacy.key(v.question), self.ev, value=x, compared_with=self.answer))
@@ -231,7 +231,7 @@ class _Work:
         mine, moved = (self.bench.value({**used, "window": w}) for w in (used["window"], want))
         if mine is None or moved is None:
             return
-        hit = figures.same(mine, self.answer, self.tol) and figures.same(moved, self.verified, EXACT) and not figures.same(mine, moved, self.tol)
+        hit = figures.same(mine, self.answer, self.tol) and figures.same(moved, self.verified, figures.EXACT) and not figures.same(mine, moved, self.tol)
         self.trail.append(trial("clause_repair", "supports" if hit else "inconclusive", "wrong_time_window", "window", self.ev, value=moved, compared_with=self.verified))
         if hit:
             self.causes.append(Cause("wrong_time_window", self.target))
@@ -362,7 +362,7 @@ class _Work:
         if v is None and sub == "wrong_metric_definition":      # the checker has none of it. The certified source has, and it is that metric by its own route
             v = self.bench.value(self.bench.mix(["measure", "aggregate"]))
         if v is not None:
-            self.trail.append(trial("metric_match", "supports" if figures.same(v, self.answer, self.tol) else "refutes", sub, self.target, self.ev, value=v, compared_with=self.answer))
+            self.trail.append(trial("metric_match", "supports" if figures.same(v, self.answer, figures.EXACT) else "refutes", sub, self.target, self.ev, value=v, compared_with=self.answer))
 
     def _scale(self, rebuilt: float | None, elsewhere: bool) -> None:
         """The right figure said in thousands, or as a fraction: exactly a power of ten off."""

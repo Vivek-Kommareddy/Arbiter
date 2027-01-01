@@ -15,7 +15,9 @@ JULY = Interval(date(2025, 7, 1), date(2025, 7, 31))
 
 def parts(sql, route, asked=None, fiscal=None):
     shape = sqlshape.read(sql, AT, "UTC", fiscal)
-    return {p.part: p for p in _told(sqldiff.compare(shape, route), shape, asked)}
+    found = sqldiff.compare(shape, route)
+    sqldiff.by_name(shape, found, asked)
+    return {p.part: p for p in _told(found)}
 
 
 def test_a_ratio_whose_totals_were_not_read_is_no_other_measure():
@@ -68,8 +70,20 @@ def test_a_period_asked_for_by_name_and_named_so_in_the_statement_is_the_same_pe
     named = periods.spell("last_fiscal_quarter")
     plain = sqldiff.compare(sqlshape.read(sql.format(named), AT, "UTC", 2), route)
     assert next(p for p in plain if p.part == "window").outcome == "different", "the dates alone would accuse it"
-    assert parts(sql.format(named), route, "last_fiscal_quarter", 2)["window"].outcome == "cannot_tell"
+    assert parts(sql.format(named), route, "last_fiscal_quarter", 2)["window"].outcome == "same"
     assert parts(sql.format("last_month"), route, "last_fiscal_quarter", 2)["window"].outcome == "different", "another name is another period"
+
+
+@pytest.mark.parametrize("where,same", [("period = 'last_30_days'", True), ("'last_30_days' = o.period AND state = 'settled'", True), ("period <> 'last_30_days'", False), ("NOT (period = 'last_30_days')", False),
+                                        ("period IN ('last_30_days', 'last_month')", False), ("(period = 'last_30_days' OR state = 'settled')", False), ("period = 'last_30_days' AND day >= '2025-07-09'", False),
+                                        ("period = 'last_30_days' AND worked_out(state) > 2", False), ("period = 'last_month'", False), ("state = 'settled'", False)])
+def test_a_label_is_the_period_only_when_it_alone_sets_it(where, same):
+    """Nobody can turn `last_30_days` into dates without the table. It is what was asked for by name, when nothing else is said of any time."""
+    route = CertifiedRoute(T, "amount", "sum", Interval(date(2025, 7, 2), date(2025, 8, 1)), {"state": "settled"}, time_column="day", unknown=["filters"])
+    shape = sqlshape.read(f"SELECT SUM(amount) FROM {T} AS o WHERE {where}", AT, "UTC", 2)
+    found = sqldiff.compare(shape, route)
+    quality = sqldiff.by_name(shape, found, "last_30_days")
+    assert (next(p for p in found if p.part == "window").outcome == "same") is same and (not same or quality == "exact")
 
 
 @pytest.mark.parametrize("faults,kind", [((), "none"), ((("window", "previous"),), "window"), ((("filter", "other_segment"),), "segment")])

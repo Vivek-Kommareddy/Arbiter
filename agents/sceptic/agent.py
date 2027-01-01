@@ -9,6 +9,9 @@ result could overturn that explanation, leaves out the ones that were already ru
 - `second_route`: ask the certified source itself for the figure. An answer said to be wrong that the source gives back is
   not wrong; an answer said to be right that it does not give is not right. Where Genie One should have asked which of two
   metrics was meant: two metrics with one and the same figure left nothing to ask.
+- `metric_match`: an explanation by elimination (nobody wrote the metric down, and the statement did something) fails unless the
+  statement did something known: it must be another metric's own certified query, and the answer that metric's figure to the
+  digit. Passing is more than survival. What was taken is then shown by a route the checker had no part in.
 - `value_as_of`: a table said to have moved the figure is read once more, one version earlier. A figure that moves as much
   from one ordinary day to the next was not moved by that change.
 - `repeat_baseline` (reruns only): does it still fail when it is asked again?
@@ -19,7 +22,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from agents.base import Agent, Ctx, rerun
+from agents.base import Agent, Ctx, rerun, trial
 from agents.repairer import figures
 from board.findings import Finding
 from core import controls, sqldiff, util
@@ -40,6 +43,8 @@ class Sceptic(Agent):
             return [Finding(self.name, "skipped", {"reason": "not_applicable"})]
         ev, r = [{"table": "turns", "id": ctx.turn["turn_id"]}], figures.read(ctx)
         bench, spent, outcome, test = figures.Bench(ctx, r, BUDGET), 0.0, "could_not_test", None
+        if (shown := self._metric_match(ctx, lead, ev)):
+            return [shown, *figures.gaps(ctx)]
         for name in self._tests(ctx, lead, r):
             got = getattr(self, "_" + name)(ctx, lead, r, bench)
             if isinstance(got, tuple):
@@ -97,6 +102,22 @@ class Sceptic(Agent):
             return False                 # it used another certified definition: that is not a wrong one
         return False if CLAUSE[sub] in same else None
 
+    @staticmethod
+    def _metric_match(ctx, lead, ev) -> Finding | None:
+        """Is the answer another metric's figure, by that metric's own certified query?"""
+        if lead[0] != "missing_knowledge" or any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in ctx.all("experiment")):
+            return None
+        said, near = (ctx.first("answer_incorrect") or {}).get("answer_value"), figures.taken(ctx)
+        if near is None or said is None:
+            return None
+        bench = figures.Bench(ctx, near, BUDGET)
+        v = bench.value(bench.mix())
+        if v is None or not figures.same(v, said, figures.EXACT):
+            return None
+        out = trial("metric_match", "supports", lead[0], near.route.source, ev, value=v, compared_with=said)
+        out.cost = bench.cost
+        return out
+
     def _clause_repair(self, ctx, lead, r, bench) -> bool | None:
         clause, changed = CLAUSE[lead[0]], r.changed()
         if clause not in changed:
@@ -111,26 +132,12 @@ class Sceptic(Agent):
         right = lead[0] == "belief_wrong"
         said = (ctx.first("answer_correct" if right else "answer_incorrect") or {}).get("answer_value")
         if lead[0] == "should_have_asked":
-            return self._readings(ctx, bench, said)
+            return None if said is None else figures.readings_differ(ctx, bench)
         v = bench.value(bench.mix()) if r.route else None
         if v is None or said is None:
             return None
         same = figures.same(v, said, ctx.cfg.threshold("judge_tolerance", 0.02))
         return same if right else not same
-
-    @staticmethod
-    def _readings(ctx, bench, said) -> bool | None:
-        """Was there anything to ask? Two readings of the question that give one and the same figure need no question back."""
-        tol, got = ctx.cfg.threshold("judge_tolerance", 0.02), []
-        for v in [v for v in ctx.context().variants if v.kind == "neighbor_metric"][:4]:
-            r = figures.read(ctx, v.question)
-            other = figures.Bench(ctx, r, bench.budget - bench.cost)
-            got.append(other.value(other.mix()) if r.route else None)
-            bench.cost = round(bench.cost + other.cost, 4)
-        known = [v for v in got if v is not None]
-        if said is None or len(known) < 2:
-            return None
-        return any(not figures.same(v, known[0], tol) for v in known[1:])
 
     def _value_as_of(self, ctx, lead, r, bench) -> bool | None:
         """Did the figure move more across the change than it does from one ordinary version to the next?"""

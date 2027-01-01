@@ -25,6 +25,7 @@ FIRST, LAST = date(1900, 1, 1), date(9999, 12, 31)      # an open side of a peri
 WHY = {"no_route": "not_configured", "not_cleared": "no_access"}      # any other reason: the query does not fit
 GAPS = {f: tuple(kind[5:].split("|")) for f, kind in CLAIMS["could_not_check"].items()}
 _NAME = re.compile(r"(agent:)?[A-Za-z0-9_$\-]+(\.[A-Za-z0-9_$\-]+){0,3}")
+EXACT = 0.001               # two figures that agree to the digits an answer is written with
 AGGREGATES = ("sum", "avg", "min", "max", "count", "count_distinct")
 
 
@@ -114,8 +115,8 @@ def read(ctx, question: str | None = None) -> Reading:
     if certified:
         out.certified = _certified(certified)
         out.parts = sqldiff.compare(shape, certified, turn.get("agent"), _repeats(ctx, shape, certified))
-        if out.certified["window"] and out.value and len({periods.spell(p) for p in shape.periods}) == 1 and sqldiff.names_period(shape, ctx.context().window or ctx.asked().window):
-            _by_name(out.parts)
+        if out.certified["window"] and out.value:
+            out.quality = sqldiff.by_name(shape, out.parts, ctx.context().window or ctx.asked().window)
         out.used = _used(out.value, certified, {p.part for p in out.parts} - {p.part for p in out.parts if p.outcome != "same"}) if out.value else {}
     elif out.value:         # nobody can say what the figure should be made of. What the statement made it of can still be asked for again
         out.used = _used(out.value, CertifiedRoute(out.value.tables[0] if len(out.value.tables) == 1 else None), set())
@@ -132,12 +133,11 @@ def meant(ctx) -> Reading | None:
     return min(fits, key=lambda r: len(r.differ()), default=None)
 
 
-def _by_name(parts: list) -> None:
-    """The statement asks for the period by the name it was asked for, and lets its table say which days those are. That is the
-    period of the question. Whether the table keeps the label right shows in the figure, which is worked out from the days."""
-    for p in parts:
-        if p.part == "window" and p.outcome != "same":
-            p.outcome, p.relation, p.why = "same", "none", None
+def taken(ctx) -> Reading | None:
+    """The statement as another metric's own query: the same as that metric's certified route in every part, and read whole.
+    Then its figure is that metric's, and not the one of what was asked. None: it is nobody's in full, or that is not known."""
+    r = meant(ctx)
+    return r if r and r.quality == "exact" and not r.differ() and not r.open() and all(p.part != "measure" or p.outcome == "same" for p in r.parts) else None
 
 
 class Board:
@@ -184,7 +184,7 @@ def columns(r: Reading, table: str) -> set[str]:
 
 def gaps(ctx) -> list[Finding]:
     """What the platform could not read since it was last asked, as findings."""
-    out = [(g.get("what"), g.get("reason")) for g in ctx.platform.gaps() or []]
+    out = [(g.get("what"), g.get("reason")) for g in [*(getattr(ctx, "gaps", None) or []), *(ctx.platform.gaps() or [])]]
     return [Finding("", "could_not_check", {"what": w, "reason": why}, [], 0.9) for w, why in dict.fromkeys(out) if w in GAPS["what"] and why in GAPS["reason"]]
 
 
@@ -350,12 +350,29 @@ class Bench:
         return max(float(self.ctx.cfg.get("budget.cost_per_recompute", 0.02)), self.cost / self.asked if self.asked else 0.0)
 
 
+def readings_differ(ctx, bench: Bench) -> bool | None:
+    """Was there anything to ask? Two readings of a question that give one and the same figure need no question back. Paid from `bench`."""
+    tol, got = ctx.cfg.threshold("judge_tolerance", 0.02), []
+    for v in [v for v in ctx.context().variants if v.kind == "neighbor_metric"][:4]:
+        r = read(ctx, v.question)
+        other = Bench(ctx, r, bench.budget - bench.cost)
+        got.append(other.value(other.mix()) if r.route else None)
+        bench.cost = round(bench.cost + other.cost, 4)
+    known = [v for v in got if v is not None]
+    return any(not same(v, known[0], tol) for v in known[1:]) if len(known) > 1 else None
+
+
 def settle(bench: Bench, answer: float | None, tol: float) -> bool:
-    """Where the dates can be read in more than one way, take the way that gives the answer, when only one does. True when it did."""
+    """Where the dates can be read in more than one way, take the way that gives the answer, when only one does, or the certified one
+    when it makes no difference to the figure. True when that settled them."""
     r, held = bench.r, windows(bench.r.value)
     if r.used.get("window") is not None or not 2 <= len(held) <= 3 or answer is None:
         return False
-    hits = [w for w in held if same(bench.value({**r.used, "source": r.certified.get("source"), "window": w}), answer, tol)]
+    got = [bench.value({**r.used, "source": r.certified.get("source"), "window": w}) for w in held]
+    if r.certified.get("window") in held and all(same(v, got[0], tol) for v in got):       # the day in doubt moves nothing, on whatever table it was read: then the period is the certified one
+        hits = [r.certified["window"]]
+    else:
+        hits = [w for w, v in zip(held, got) if same(v, answer, tol)]
     if len(hits) != 1:
         return False
     r.used["window"] = hits[0]

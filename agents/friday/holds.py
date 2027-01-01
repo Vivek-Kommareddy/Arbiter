@@ -58,7 +58,7 @@ def _compound(b, v: dict, approved) -> bool:
         return not (settled and engine.read_whole(b) and not doubts)
     if v["verdict"] != "ai_wrong" or v["basis"] != "experiment" or "answer_incorrect" not in b:
         return False
-    if v["sub_cause"] in engine.repaired(b) or v["sub_cause"] == "should_have_asked" or b["context_cause"].get("experiment") == "access_removed":
+    if v["sub_cause"] in engine.repaired(b) or v["sub_cause"] == "should_have_asked" or v["sub_cause"] == "missing_knowledge" and engine.metric_matched(b) or b["context_cause"].get("experiment") == "access_removed":
         return False                          # with this one thing put right the figure came right: nothing else is wrong
     if not engine.read_whole(b):              # what was not read may hold another
         return "sql_diff" in b
@@ -91,15 +91,6 @@ def _unexplained(b, v: dict) -> bool:
     return not whole and any(p.get("part") == "unexplained" and abs(p.get("share") or 0) >= SHARE for p in b.lists.get("gap_part", []))
 
 
-def _own_route(b, v: dict) -> dict | None:
-    """The repair that shows the cause by Arbiter's own query: with the one thing named put right, the answer is the certified
-    figure. It is wrong by the certified route, then, and the cause is shown there. A checker that gives a third figure is a matter of its own."""
-    mine = {v["sub_cause"], "wrong_source" if v["sub_cause"] == "wrong_agent" else None}
-    if v["verdict"] != "ai_wrong" or not engine.repaired(b) & mine:
-        return None
-    return next(r for r in b.lists["minimal_repair"] if r.get("matches"))
-
-
 def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict | None = None, metric: str | None = None, turns_used: int = 1) -> list[str]:
     """Why a person should look at this verdict, from the evidence alone. `v` is what the engine decided, `approved` the
     sub-causes an admin accepted, `metric` the name of what was asked for, `turns_used` how many turns of the conversation the question rests on."""
@@ -119,17 +110,17 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
         hold.append("cause_by_coincidence")
     # A question that fits two metrics: the statement follows one of them and the check may have taken the other.
     follows = b.get("sql_diff", {}).get("kind") == "none" and engine.read_whole(b) and v["sub_cause"] != "should_have_asked"
-    own = _own_route(b, v)
+    own = engine.own_route(b, v["sub_cause"]) if verdict == "ai_wrong" else None
     conflicts = [c for c in b.lists.get("check_conflict", []) if own is None or c.get("between") != "second_route"]
     if conflicts or wrong and follows or right and seen and engine.read_whole(b) or any(r.get("side") != "answer" for r in b.lists.get("does_not_reconcile", [])):
         hold.append("check_conflict")
     if b.get("answer_unverifiable", {}).get("reason") in ("ambiguous_number", "scale") or "unit_or_scale_mismatch" in b \
-            or _misread(turn or {}, metric, right or wrong) or wrong and "aggregate" not in seen and not (v["sub_cause"] == "should_have_asked" and engine.metric_matched(b)) and _scale_slip(wrong.get("answer_value"), wrong.get("verified_value") if own is None else own.get("target")):
+            or _misread(turn or {}, metric, right or wrong) or wrong and "aggregate" not in seen and not (v["sub_cause"] in ("should_have_asked", "missing_knowledge") and engine.metric_matched(b)) and _scale_slip(wrong.get("answer_value"), wrong.get("verified_value") if own is None else own.get("target")):
         hold.append("ambiguous_number")
     sick = b.lists.get("source_unhealthy", [])
     if any(s.get("material") not in ("yes", "no") and _touches(s, b) for s in sick) or verdict == "data_wrong" and "source_unhealthy.material" not in b:
         hold.append("source_material_unknown")
-    if "visibility_scoped.affects" in b:
+    if "visibility_scoped.open" in b:
         hold.append("visibility_scoped")
     if "intermittent" in b:
         hold.append("intermittent")

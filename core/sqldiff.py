@@ -71,8 +71,21 @@ def compare(shape: QueryShape, route: CertifiedRoute | None, agent: str | None =
 
 
 def names_period(shape: QueryShape, asked: str | None) -> bool:
-    """Does the statement name the very period that was asked for, as a label its table keeps (`period = 'last_fiscal_quarter'`)?"""
-    return bool(asked) and any(periods.named(lit) and periods.spell(lit) == periods.spell(asked) for lit in shape.periods)
+    """Does the statement ask for the very period that was asked for, by the label its table keeps (`period = 'last_fiscal_quarter'`), and by nothing else?"""
+    labels = [v.label for alts in shape.values for v in alts]
+    return bool(asked and labels) and all(lit and periods.named(lit) and periods.spell(lit) == periods.spell(asked) for lit in labels)
+
+
+def by_name(shape: QueryShape, parts: list[Part], asked: str | None) -> str:
+    """The statement asks for the period by the name it was asked for, and lets its table say which days those are. That is the
+    period of the question: `window` becomes the same, and a label nobody could turn into dates is no reason to call the reading
+    partial. Whether the table keeps the label right shows in the figure, which is worked out from the days. Returns the quality."""
+    if not names_period(shape, asked):
+        return shape.quality
+    for p in parts:
+        if p.part == "window" and p.outcome != "same":
+            p.outcome, p.relation, p.why = "same", "none", None
+    return "exact" if shape.quality == "partial" and set(shape.reasons) == {"unknown_period"} else shape.quality
 
 
 def headline(parts: list[Part]) -> str:

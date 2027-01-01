@@ -18,7 +18,7 @@ agents:
   reconciler: {claims: [reconciles, does_not_reconcile, definition_match, dual_definition, check_conflict, could_not_check, skipped], max_cost: 0.8, reruns: false, model: false, identity: verifier, role: "Does it agree with its own parts and definitions?"}
   diagnoser: {claims: [context_cause, no_context_cause, intermittent, identity_differs, experiment, could_not_check, skipped], max_cost: 3.0, reruns: true, model: false, identity: hunter, role: "What caused it?"}
   repairer:  {claims: [minimal_repair, no_single_repair, gap_part, experiment, could_not_check, skipped], max_cost: 1.0, reruns: false, model: false, identity: verifier, role: "Which one change puts it right?"}
-  sceptic:   {claims: [sceptic_test, could_not_check, skipped], max_cost: 0.5, reruns: true, model: false, identity: hunter, role: "What would prove the explanation wrong?"}
+  sceptic:   {claims: [sceptic_test, experiment, could_not_check, skipped], max_cost: 0.5, reruns: true, model: false, identity: hunter, role: "What would prove the explanation wrong?"}
   analyst:   {claims: [deep_dive, context_cause, could_not_check, skipped], max_cost: 2.0, reruns: false, model: true, identity: verifier, role: "What has everyone else missed?"}
   hunter:    {claims: [failure_region, identity_differs, could_not_check, skipped], max_cost: 6.0, reruns: true, model: false, identity: hunter, role: "How far does it reach?"}
   tracer:    {claims: [impact, rating_split, could_not_check, skipped], max_cost: 0.0, reruns: false, model: false, identity: app, role: "Who relied on it?"}
