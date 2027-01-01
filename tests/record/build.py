@@ -14,6 +14,7 @@ import gzip
 import itertools
 import json
 import logging
+import os
 import random
 import sys
 import types
@@ -303,6 +304,8 @@ def load() -> dict:
 
 
 if __name__ == "__main__":
+    if os.environ.get("PYTHONHASHSEED") != "0":         # the order inside a set is the process's own, and a few readings list one
+        os.execve(sys.executable, [sys.executable, "-m", "tests.record.build", *sys.argv[1:]], {**os.environ, "PYTHONHASHSEED": "0"})
     logging.disable(logging.CRITICAL)
     now = record()
     found = differences(load(), now)
