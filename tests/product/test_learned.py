@@ -94,6 +94,29 @@ def test_only_a_later_investigation_that_began_with_the_playbook_counts(taught):
     assert led().startswith("1 later investigation of this kind")
 
 
+def test_a_lesson_from_a_case_few_people_asked_about_is_withheld(taught):
+    """The lesson names the verdict, and with fewer than five people about the subject that says something of one of them."""
+    from control.people import Api             # as governance: who decides on a case is shown it
+    s, api = taught.store, Api(taught.store)
+    every = [r["case_id"] for r in learned.rows(s, 1000)["from"]]
+    case = s.get("cases", every[0])
+    ids = [case["turn_id"], *case["turn_ids"]]
+    try:
+        before = [x["case_id"] for x in api("GET", "/learning", "governance").json()["learned"]["from"]]
+        s.update("cases", {"case_id": case["case_id"]}, {"domain": "rare"})
+        for i in ids:
+            s.update("turns_redacted", {"turn_id": i}, {"domain": "rare"})
+        s._reached_floor = None
+        after = [x["case_id"] for x in api("GET", "/learning", "governance").json()["learned"]["from"]]
+    finally:
+        s.update("cases", {"case_id": case["case_id"]}, {"domain": case["domain"]})
+        for i in ids:
+            s.update("turns_redacted", {"turn_id": i}, {"domain": case["domain"]})
+        s._reached_floor = None
+        api.close()
+    assert case["case_id"] in before and after == [c for c in before if c != case["case_id"]]
+
+
 def test_the_newest_lessons_are_shown_when_there_are_many(taught):
     """Forty are enough for a page, and a page that showed the first four would look just as whole."""
     s, r = taught.store, next(r for r in learned.rows(taught.store, 1000)["from"])
