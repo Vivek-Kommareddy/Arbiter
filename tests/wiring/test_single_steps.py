@@ -559,3 +559,24 @@ def test_the_desk_says_how_many_questions_a_fix_made_worse(worse, unclear, said)
     from app.backend import desk
     shown = desk.proof({"status": "failed", "failing": {"runs": {"before": [1, 10], "after": [9, 10]}}, "benchmark": {"total": 12, "regressions": worse, "unclear": unclear}})
     assert shown["sentence"] == "The fix did not pass its test: 9 of 10 runs were right with it, 1 of 10 without it. " + said and shown["benchmark"]["regressions"] == worse and shown["benchmark"]["unclear"] == unclear
+
+
+def test_a_search_for_an_agent_names_it_as_people_do(api):
+    found = lambda text: {i["id"]: (i["title"], i["sub"]) for g in api("GET", f"/search?q={text}").json()["groups"] if g["type"] == "agent" for i in g["items"]}  # noqa: E731
+    assert found("friday") == {"friday": ("FRIDAY", "supervisor")}
+    assert found("analyst") == {"analyst": ("Analyst", "active · 0 strikes")}
+
+
+@pytest.mark.parametrize("text,left", [("Jordan Blackwell claims", "Jordan Blackwell claims"), ("Claims of Jordan Blackwell", "Claims of Jordan Blackwell"), ("Jordan Blackwell Maria Gonzalez claims", "Jordan Blackwell [NAME] claims"),
+                                       ("Jordan Blackwells claims", "[NAME] claims")])
+def test_a_listed_business_term_is_left_alone_wherever_it_stands(monkeypatch, text, left):
+    monkeypatch.setattr(privacy, "_known_terms", lambda: {"jordan blackwell"})
+    assert privacy.redact(text) == left
+
+
+@pytest.mark.parametrize("said,right", [([["answer_correct"]], True), ([["answer_correct", "source_unhealthy"]], False), ([["answer_incorrect"], ["answer_correct"]], True), ([], False)])
+def test_what_a_checker_found_is_read_from_its_last_report_once_the_findings_expired(store, said, right):
+    for n, claims in enumerate(said):
+        store.insert("messages", {"message_id": f"m{n}", "seq": n, "case_id": "c1", "sender": "verifier", "kind": "report", "time": f"2026-12-0{n + 1}T00:00:00.000Z", "payload": {"claims": claims}})
+    ruling = {"verdict_id": "v1", "reviewed_at": "2026-12-20T00:00:00.000Z"}
+    assert learning._checked_right(store, {"case_id": "c1", "turn_id": "t1"}, ruling) is right
