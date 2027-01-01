@@ -30,6 +30,7 @@ UNCHECKED = f("answer_unverifiable", reason="no_number")
     ("sceptic", [RIGHT, f("source_healthy"), f("stated_expectation", direction="higher")], [], False, False),      # telling somebody they are mistaken: a person looks anyway
     ("analyst", [WRONG], [], False, True), ("analyst", [WRONG, PROVEN], [], False, False), ("analyst", [UNCHECKED], [], False, True), ("analyst", [FAILED], [], True, False),      # with no check at all, its own queries may still show whose figure the answer is
     ("repairer", [WRONG, PROVEN], [], False, True), ("repairer", [WRONG, PROVEN], ["agent_crashed"], False, False),
+    ("repairer", [WRONG, f("no_context_cause", 0.7, observation="join", experiments=0)], [], False, True),      # nobody approved that cause: what the clause explains is what the person gets
     ("repairer", [WRONG, f("context_cause", 0.85, sub_cause="wrong_time_window", experiment="window_match")], [], False, True),
     ("diagnoser", [WRONG, SURE], ["agent_crashed"], False, True),      # a second cause changes no verdict, and is one more thing to fix
     ("diagnoser", [WRONG], ["agent_crashed"], False, True), ("diagnoser", [], [], True, True),
@@ -112,3 +113,15 @@ def test_a_skipped_agent_is_told_why_and_the_verdict_is_the_one_it_would_have_be
         runs[whole] = ended, skipped, spent
     assert runs[False][0] == runs[True][0] and runs[False][0] and runs[False][1] and not runs[True][1]
     assert runs[False][2] <= runs[True][2]
+
+
+@pytest.mark.parametrize("kind,how,clause", [("aggregate", "other", "aggregate"), ("join", "lines", "join"), ("context", "over", "filter"), ("context", "segment", "filter")])
+def test_a_cause_nobody_approved_reaches_the_person_with_the_clause_and_the_whole_gap(kind, how, clause):
+    """Held for a person, as it must be. What they get is the one clause that puts the figure right, and nothing left to explain."""
+    from fixtures.foundry import families
+    found = next(s for n in ("proposed_causes", "lost_context") for s in families.drawn(n, 60, 5) if [(x.kind, x.how) for x in s.faults] == [(kind, how)])
+    for rules in ("current", "v2"):
+        r = harness.run(found, False, rules, keep=True)
+        said = [x["value"] for x in r.detail["store"].select("findings", {"agent": "repairer"})]
+        assert r.said.reviewed and {"clause": clause, "matches": True, "alternatives": 1}.items() <= next(x for x in said if "clause" in x).items()
+        assert abs(next(x["share"] for x in said if x.get("part") == "unexplained")) < 0.05
