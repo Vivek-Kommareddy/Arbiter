@@ -612,7 +612,7 @@ def _records(store, bucket, by_action, alerts) -> None:
         b.event(a["time"], "activity", a["actor"], a["action"], _say(a), a["subject"], a["activity_id"])
     if not broken and (last := (setting(store, "reconcile.last", {}) or {}).get("at")):
         b.resolves.append(last)
-    for subject in {s for subjects in broken.values() for s in subjects if _is_case(s)}:
+    for subject in sorted({s for subjects in broken.values() for s in subjects if _is_case(s)}):      # the first 200 are shown: always the same ones
         b.cases[subject] = None
     b.title = f"Records do not agree: {_plural(len(broken), 'rule')} broken" if broken else "Records did not agree and have been put right"
     b.cause = ("The hourly check could not repair: " + "; ".join(f"{_words(k)} ({len(v)})" for k, v in sorted(broken.items())) + ". " if broken else "") + \

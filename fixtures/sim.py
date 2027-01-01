@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+from collections import Counter
 
 from core import periods, util
 from core.log import setting, set_setting
@@ -17,7 +18,7 @@ class SimPlatform(Platform):
 
     def __init__(self, cfg, store):
         super().__init__(cfg, store)
-        self._runs = 0
+        self._runs, self._asked = 0, Counter()
 
     def _fixed(self) -> set:
         return set(setting(self.store, "sim.fixed", []) or [])
@@ -40,7 +41,9 @@ class SimPlatform(Platform):
             did = self._defect_of(candidate_fix.get("question", ""), candidate_fix.get("sub_cause"))
             if did:
                 fixed = fixed | {did}
-        flip = W.stable(question, identity.get("name"), self._runs) < 0.08
+        who = identity.get("name")
+        self._asked[question, who] += 1       # the n-th time this person asks it, whatever was asked in between: cases are worked in an order of their own
+        flip = W.stable(question, who, self._asked[question, who]) < 0.08
         a = W.genie_answer(question, identity.get("team"), identity.get("lacks", ()), fixed, flip)
         return Answer(a["text"], a["value"], a["cited"], a["agent"], a["status"], a["error"], a["clarifying"],
                       self.cfg.get("budget.cost_per_rerun", 0.05))
