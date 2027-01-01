@@ -69,6 +69,8 @@ class Verifier(Agent):
         value |= {"unit": certified.token(theirs)} if stated and theirs and stated == theirs else {}      # named only when both name it and it is the same
         clash = bool(stated and theirs and stated != theirs and {stated, theirs} <= NAMED)
         if same(given, v.value):
+            if clash and answer.unit_name(ctx.unit()) == stated:
+                return cannot("scale")              # the figure is right in the unit an admin configured: the checker's own unit is what is in doubt
             if clash:
                 return [self._scale(1.0, theirs, True, ev, spent)]
             return [Finding(self.name, "answer_correct", {k: x for k, x in value.items() if x is not None}, ev, 0.9, spent)]

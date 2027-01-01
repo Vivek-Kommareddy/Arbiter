@@ -50,10 +50,10 @@ _SPACES = dict.fromkeys(map(ord, "\u00a0\u202f\u2009\u2007\u2008"), "\u00a0") | 
 _CURRENCY = {"us$": "usd", "$": "usd", "usd": "usd", "dollar": "usd", "dollars": "usd", "€": "eur", "eur": "eur", "euro": "eur", "euros": "eur", "£": "gbp", "gbp": "gbp", "pounds": "gbp",
              "¥": "jpy", "jpy": "jpy", "yen": "jpy", "₹": "inr", "inr": "inr", "rupees": "inr", "cad": "cad", "aud": "aud", "chf": "chf", "sek": "sek", "nok": "nok", "dkk": "dkk"}
 _SCALE = {"k": 1e3, "thousand": 1e3, "thousands": 1e3, "m": 1e6, "mn": 1e6, "mm": 1e6, "mio": 1e6, "mrd": 1e9, "million": 1e6, "millions": 1e6, "bn": 1e9, "b": 1e9, "billion": 1e9, "billions": 1e9,
-          "t": 1e12, "tn": 1e12, "trn": 1e12, "trillion": 1e12, "trillions": 1e12, "mil": 1e6, "mill": 1e6, "mln": 1e6, "millone": 1e6, "millionen": 1e6, "milliarden": 1e9, "milliard": 1e9, "tsd": 1e3, "tausend": 1e3, "thsd": 1e3, "thou": 1e3, "lakh": 1e5, "lakhs": 1e5, "lac": 1e5, "crore": 1e7, "crores": 1e7, "cr": 1e7, "mld": 1e9, "mds": 1e9, "md": 1e9, "l": 1e5, "万": 1e4, "萬": 1e4, "亿": 1e8, "億": 1e8}
+          "t": 1e12, "tn": 1e12, "trn": 1e12, "trillion": 1e12, "trillions": 1e12, "mil": 1e6, "mill": 1e6, "mln": 1e6, "millone": 1e6, "millionen": 1e6, "milliarden": 1e9, "milliard": 1e9, "tsd": 1e3, "bln": 1e9, "mlrd": 1e9, "tausend": 1e3, "thsd": 1e3, "thou": 1e3, "lakh": 1e5, "lakhs": 1e5, "lac": 1e5, "crore": 1e7, "crores": 1e7, "cr": 1e7, "mld": 1e9, "mds": 1e9, "md": 1e9, "l": 1e5, "万": 1e4, "萬": 1e4, "亿": 1e8, "億": 1e8}
 _CUR = r"us\$|[$€£¥₹]|\b(?:usd|eur|gbp|jpy|inr|cad|aud|chf|sek|nok|dkk)\b"
 _CUR_AFTER = r"us\$|[$€£¥₹]|(?:usd|eur|gbp|jpy|inr|cad|aud|chf|sek|nok|dkk|dollars?|euros?|pounds|yen|rupees)\b"
-_ABBREVIATED = r"mio|mrd|mill?|ml[nd]|mds?|lac|tsd|thsd|thou|tausend|mn|mm|bn|tn|trn|cr"
+_ABBREVIATED = r"mio|ml?rd|bln|mill?|ml[nd]|mds?|lac|tsd|thsd|thou|tausend|mn|mm|bn|tn|trn|cr"
 _CODE = r"(?:usd|eur|gbp|jpy|inr|cad|aud|chf|sek|nok|dkk)"
 _MEASURED = r"(?:x|h|hrs?|hours?|mins?|minutes?|s|secs?|ms|d|days?|km|kg|[gtm]b|[kmg]wh|st|nd|rd|th)"        # written right after the digits, and no scale
 _DIGITS = (r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,]*\d)|\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?(?!\d)|\d{1,3}(?:\.\d{3}){2,}(?:,\d+)?(?!\d)|\d{1,3}\.\d{3},\d+(?!\d)|\d{1,3}(?:'\d{3})+(?:[.,]\d+)?(?!\d)"
@@ -63,8 +63,17 @@ _NUMBER = re.compile(rf"(?P<open>\(\s?)?(?P<sign>[-+]\s?|(?:\b(?:minus|negative)
                      rf"(?P<unit>\s?(?:%|percent\b|per\scent\b|pct\b|bps\b|basis\spoints?\b|percentage\spoints?\b|pp\b|pts\b|{_CUR_AFTER}))?(?P<close>\s?\))?", re.I)
 _MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 # What stands behind a number, may be its scale, and is not read: letters joined to it, abbreviations of more than one meaning, a misspelt million.
-_OPEN = rf"(?:[mbt]r?il+i+a?r?[dao]?[oe]?n?[es]?n?|\w*[mbtdz]il+i+(?:on|ard|arde)e?[ns]?|\w*zillions?|bio|bi|tr|kk|arabs?|kharabs?|g|l|[mg]io|tri?l|bil|hundred|dozen|[ktm]{_CODE})"
+_OPEN = rf"(?:[mbt]r?il+i+a?r?[dao]?[oe]?n?[es]?n?|\w*[mbtdz]il+i+(?:on|ard|arde)e?[ns]?|\w*zillions?|bio|bi|tr|kk|arabs?|kharabs?|g|l|[mg]io|tri?ls?|trln|bil|mia|tys|tis|mill?s|thous|thsnd|mega|grand(?! total)|milliers?|milj\w*|hundred|dozen|[ktm]{_CODE})"
 _UNKNOWN_SCALE = re.compile(rf"(?!{_MEASURED}\b)[^\W\d_]|\s?{_OPEN}\b|\s?[十百千兆]", re.I)
+# The same scale set apart from its digits: in brackets, behind another dash, on the other side of the currency. Written back beside them before anything is read.
+_NAMED_SCALE = rf"(?:thousands?|millions?|billions?|trillions?|lakhs?|crores?|{_ABBREVIATED}|[kmb])"
+_APART = [(re.compile(p, re.I), to) for p, to in (
+    (rf"(?<=\d)\s?[\u2010\u2011–—](?={_NAMED_SCALE}\b)", " "),
+    (rf"(?<=\d)\s?[(\[]\s?(?:in\s)?((?:{_CUR_AFTER})\s?)?({_NAMED_SCALE})\s?[)\]]", r" \2 \1"),
+    (rf"(?<=\d)\s?({_CUR_AFTER})\s({_NAMED_SCALE})\b(?!\s?\d)", r" \2 \1"), (rf"(?<=\d)\sUS\s(?={_NAMED_SCALE}\b)", " "),
+    (rf"({_CUR}|\b{_CODE}(?={_NAMED_SCALE}\s))\s?({_NAMED_SCALE})\s(\d[\d,.]*)(?<=\d)(?![\d,.]*\s?{_NAMED_SCALE}\b)", r"\1 \3 \2"))]
+# A note that every figure is to be multiplied. What it was meant for nobody here can tell, so a figure without a scale of its own is open.
+_MULTIPLIED = re.compile(r"(?:(?:\b(?:in|by)\s(?:units?|multiples|steps)\sof|\bunits?(?:\sof)?:?|\bdivided\sby|[x×*])\s?(?:\w{3}\s|[$€£]\s?)?1(?:[, .]?000)+|\bin\s1(?:[, .]?000)+(?:'?s\b|(?=\s?[)\]]))|[x×*]\s?10(?:\^|\*\*)?\d|\b10(?:\^\d|[²³⁴-⁹]))(?!\d)", re.I)
 _IN_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40,
              "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "half": 0.5, "third": 1 / 3, "quarter": 0.25, "few": 3, "several": 5, "couple": 2, "dozen": 12, "hundred": 100}
 _WORDED = re.compile(rf"(?<!\d )(?<!and )\b({'|'.join(_IN_WORDS)})[ -](?:of[ -])?(?:an?[ -])?(hundred[ -])?(thousand|million|billion|trillion|lakh|crore)s?\b", re.I)
@@ -81,6 +90,7 @@ _NOT_FIGURES = [re.compile(p, re.I) for p in (
     r"\b\d+(?:\.\d+)?\s?%\s(?:confiden\w+|ci\b|sure|certain)", r"\bconfiden\w+(?:\s(?:level|score|interval))?(?:\s(?:is|of|was)|:)?\s\d+(?:\.\d+)?\s?%?", r"\b(?:error|status|http)(?:\s(?:code|status))?\s?:?\s?\d{3,5}\b",
     r"\b(?:returned|returns|found|matched|scanned|computed from|based on|read|used|searched|checked)\s(?:(?:only|all|about|the)\s)?[\d,]+\s(?:\w+\s){0,2}(?:rows?|records?|results?|tables?|datasets?|views?|columns?|dashboards?)\b",
     r"\b(?:after|again in|within|took|in)\s\d+(?:\.\d+)?\s?(?:s|ms|sec(?:ond)?s?|min(?:ute)?s?)\b", r"\b\d+\s(?:days?|weeks?|months?|quarters?|years?)\sof\s(?:data|history|records)\b", r"\bas of (?:19|20)\d\d\b")]
+_AN_ID = next(p for p in _NOT_FIGURES if "(?=\\w*[a-z_])" in p.pattern)
 _YEARISH = re.compile(r"(?:19|20)\d\d")
 _TEMPORAL = re.compile(r"(?:\b(?:in|of|for|since|during|by|year|calendar|fiscal|through|until|till|to|from|from the|and|end of|start of|early|late|mid|vs\.?|versus|than|before|after|ytd|whole|full|full-year)|[(,/–-])\s?$", re.I)
 _DIMENSION = (r"(?:\w+ )?(?:regions?|states?|countries|country|plans?|providers?|hospitals?|facilities|sites?|stores?|clinics?|months?|quarters?|weeks?|days?|years?|hours?|minutes?|rows?|records?|tables?|segments?|categories|"
@@ -163,12 +173,12 @@ def _blank(text: str) -> str:
 
 def _figures(text: str) -> list[_Figure]:
     clean, out = _blank(text), []
-    head = _HEADER.search(clean)
+    head, noted = _HEADER.search(clean), _MULTIPLIED.search(text)
     continental = re.search(r"\d\.\d{3},\d|\d,\d{1,2}(?!\d)|\d\.\d{3}\.\d{3}", clean) is not None
     for m in _NUMBER.finditer(clean):
         raw = m["digits"]
         value, doubt = _number(raw)
-        cur, scale, unit = (m["cur"] or "").strip().lower(), (m["scale"] or "").strip(" -.\u00a0").lower(), re.sub(r"\s+", " ", (m["unit"] or "").strip().lower())
+        cur, scale, unit = (m["cur"] or "").strip().lower(), (m["scale"] or "").strip(" -.\u00a0\t\r\n").lower(), re.sub(r"\s+", " ", (m["unit"] or "").strip().lower())
         after = clean[m.end():]
         money = _CURRENCY.get(cur) or _CURRENCY.get(unit)
         before = clean[:m.start()]
@@ -191,6 +201,8 @@ def _figures(text: str) -> list[_Figure]:
             doubt = True        # 12L is twelve lakh or twelve litres, and nobody here knows what 5.2kk, 2 arab or 5.2 zillion come to
         if re.search(r"\d\s(?:dozen|hundred)\s$", before, re.I):
             doubt = True
+        if scale and re.match(r"-[a-z]", after, re.I):
+            doubt = True        # 412 million-dollar accounts
         factor = _SCALE.get(scale.rstrip("s") if scale.rstrip("s") in _SCALE else scale) if scale else None
         kind = "percent" if unit in ("%", "percent", "per cent", "pct") else "basis_points" if unit in ("bps", "basis point", "basis points") else "points" if unit in ("pp", "pts", "percentage point", "percentage points") else money
         if factor is None and head and kind not in ("percent", "basis_points", "points"):
@@ -221,7 +233,7 @@ def _figures(text: str) -> list[_Figure]:
                 doubt = True
             else:
                 f.role = "restated"
-        if doubt or re.match(r"[.,']\d", clean[m.end("digits"):]) or re.search(r"\d[.,']$", before):
+        if doubt or noted and not factor and kind not in ("percent", "basis_points", "points") and not re.fullmatch(r".*[x×*].*", raw) or re.match(r"[.,']\d", clean[m.end("digits"):]) or re.search(r"\d[.,']$", before):
             f.role = "doubt"
         if kind is None and (word := _PLURAL.match(after)) and not re.match(r"\s?(?:in|for|on|at|and|or|of|to|from|with|was|is|as|by|than|which|this|last|the|during|per|total|over|across|versus|compared|after|before|when|out|active|not|but|between|until|through|since|including|excluding|incl|excl|if|because|while|though|so|due|each|every|against|above|below|short|ahead|behind|off|again|now|already|only|here|there|instead|actually|really|today|yesterday|please|though|right|not)\b", after, re.I):
             f.unit = word[1].lower() if re.fullmatch(r"[a-z]+", word[1], re.I) else None
@@ -236,8 +248,38 @@ def _figures(text: str) -> list[_Figure]:
 
 def scales_named(text: str | None) -> int:
     """How many times a text speaks of thousands, millions or the like, in any form this module knows of, read or not."""
-    return len(re.findall(rf"(?<![^\W\d_])(?:{_OPEN}|{_ABBREVIATED}|thousands?|millions?|billions?|trillions?|lakhs?|crores?|milliards?|milliarden|millionen|[kmbt])(?![^\W\d_])|(?<!\d)'?000'?s?\b|[×x*]\s?10\^?\d|\d\.?\d*e[+-]?\d|[十百千兆万萬亿億]",
+    return len(re.findall(rf"(?<![^\W\d_])(?:{_OPEN}|{_CODE}(?:k|[mb]n?)|{_ABBREVIATED}|thousands?|millions?|billions?|trillions?|lakhs?|crores?|milliards?|milliarden|millionen|[kmbt])(?![^\W\d_])|(?<!\d)'?000'?s?\b|{_MULTIPLIED.pattern}|[×x*]\s?10\^?\d|\d\.?\d*e[+-]?\d|[十百千兆万萬亿億]",
                           str(text or "").translate(_SPACES), re.I))
+
+
+_ORDINARY = {w.rstrip("s") for w in ("metric measure status complete completed looking low high lower higher up down increase decrease rise fall smaller larger on you part all per cent percent branch here this these there requested specified selected given today yesterday "
+             "north south east west region segment rounded").split()}
+_ON_UNITS = re.compile(r"\b(?:amounts?|values?|figures?|numbers?|units?|currency|money|scaled?|express\w*|stated?|shown|displayed|reported|denominat\w*|divid\w*|multipl\w*|times|rounded)\b|[()\[\]‰]|\b(?:in|as)\s\S+\s*$|^\s*\S+(?:\s\S+)?\s*$", re.I)
+
+
+def says_no_more(text: str | None, known: tuple = ()) -> bool:
+    """Is the answer one figure among words that are all accounted for, so that no scale hides in one this module has never heard of?
+
+    `known`: the metric and the segment, in words or as ids. A sentence beside the one with the figure may speak of other things, but not of
+    amounts, units or anything in brackets."""
+    text = re.sub(r"\*\*|__(?=\S)|(?<=\S)__|`", "", str(text or "")[:MAX_CHARS]).translate(_SPACES)
+    words = lambda t: {w.rstrip("s") for w in re.findall(r"[^\W_]+", t.lower())}  # noqa: E731
+    allowed = _FILLER | _SAYING | _GENERIC | _ORDINARY | set(_CURRENCY) | {w.rstrip("s") for w in _SCALE if len(w) > 1} | words(" ".join(str(k) for k in known if k))
+    gone = lambda m: " " * len(m[0])  # noqa: E731
+    figures = _figures(text)
+    of = {f.start: m.end() for f in figures if f.scale is None and "." not in f.raw and (m := re.match(rf"\s?{_DIMENSION}\b", text[f.end:], re.I))}        # 340 accounts
+    stated = [f for f in figures if f.role in ("value", "doubt", "restated", "compared") and f.start not in of]
+    if len(stated) != 1:
+        return False
+    rest = text
+    for f in figures:
+        end = f.end + of.get(f.start, 0)
+        rest = rest[:f.start] + ("\x01" if f in stated else " ") * (end - f.start) + rest[end:]
+    for p in _NOT_FIGURES:
+        if p is not _AN_ID:
+            rest = p.sub(gone, rest)
+    rest = re.sub(r"\b(?:19|20)\d\d\b", gone, rest)
+    return all(words(s.replace("\x01", " ")) <= allowed or "\x01" not in s and not _ON_UNITS.search(s) for s in re.split(r"[.!?;](?:\s|$)", rest))
 
 
 def _dimension(after: str) -> bool:
@@ -495,6 +537,8 @@ def read(text: str | None, metric: str | None = None, unit: str | None = None) -
     if not text or not re.search(r"\d", text) and not _WORDED.search(text):
         return AnswerFrame(ambiguous=False if text else None)
     text = re.sub(r"\*\*|__(?=\S)|(?<=\S)__|`", "", str(text)[:MAX_CHARS]).translate(_SPACES)
+    for apart, together in _APART:
+        text = apart.sub(together, text)
     text = _BESIDE.sub(r"in \1 \2", _IN_THOUSANDS.sub(lambda m: " (in " + (m["cur"] + " " if m["cur"] else "") + "thousands)", text))
     unit = unit_name(unit)
     if rows := _listed(text):

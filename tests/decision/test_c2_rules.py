@@ -103,3 +103,24 @@ def test_rule_set_two_asks_about_a_guess_however_the_guess_was_recorded():
     shown = [f("sql_diff", {"kind": "window", "quality": "exact"}), f("sql_part", {"part": "window", "outcome": "different"})]
     assert d(match)["review_reasons"] == ["context_cause.coincidence"] and d(match, *shown)["review_reasons"] == [] and not d(match, *shown)["needs_review"]
     assert d(f("context_cause", {"sub_cause": "missing_knowledge", "experiment": "ontology_lookup"}))["review_reasons"] == ["context_cause.elimination"]
+
+
+def _board(*claims):
+    return engine.board([{"agent": "x", "claim": c, "value": v, "confidence": 0.9} for c, v in claims])
+
+
+def test_a_measure_nobody_defined_is_the_certified_one_only_where_it_gives_the_figure_to_the_digit():
+    unread = [("sql_diff", {"kind": "none", "quality": "exact"}), ("sql_part", {"part": "measure", "outcome": "cannot_tell", "found": "net"})]
+    tried = lambda outcome, v: ("experiment", {"name": "clause_repair", "outcome": outcome, "points_to": "missing_knowledge", "subject": "measure", "value": v, "compared_with": 1000.0})  # noqa: E731
+    assert engine.undefined(_board(*unread)) and not engine.undefined(_board(*unread, tried("refutes", 1000.0)))
+    assert engine.undefined(_board(*unread, tried("refutes", 1015.0))), "near it, within what a check allows, is not it"
+    assert engine.undefined(_board(*unread, tried("supports", 1000.0)))
+
+
+def test_another_metric_brings_its_own_way_of_adding_up_only_where_it_is_shown_to_be_that_metric():
+    both = [("sql_diff", {"kind": "measure", "quality": "exact"}), *[("sql_part", {"part": p, "outcome": "different", "expected": "a", "found": "b"}) for p in ("measure", "aggregate")]]
+    named = lambda basis: ("context_cause", {"sub_cause": "wrong_metric_definition", "experiment": "sql_forensics", "basis": basis})  # noqa: E731
+    two = {"wrong_metric_definition", "wrong_aggregation"}
+    assert set(engine.shown_causes(_board(*both))) == two == set(engine.shown_causes(_board(*both, named("coincidence"))))
+    assert set(engine.shown_causes(_board(*both, named("experiment")))) == {"wrong_metric_definition"}
+    assert set(engine.shown_causes(_board(*both, named("experiment"), ("no_context_cause", {"observation": "aggregate"})))) == two, "the way of adding up is left unexplained"

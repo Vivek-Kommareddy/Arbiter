@@ -14,7 +14,6 @@ import re
 from datetime import date
 
 from agents.base import Agent, Ctx
-from agents.verifier.reading import names_a_period
 from board.findings import Finding
 from core import certified, periods, sqldiff, sqlshape
 from core.platform import Asked
@@ -125,13 +124,13 @@ class ContextKeeper(Agent):
     # -- the period --------------------------------------------------------------------------
     def _window(self, ctx: Ctx, asked: Asked, earlier: list[dict], value, ev: list) -> list[Finding] | None:
         """The period of a follow-up: the one the turn before had, or none at all where the conversation had set one. Any other wrong period
-        was not carried over from anywhere, and is Forensic's to report. So is a missing one that this very turn had named. None: a period that
-        tools fall back on, where a year was spoken of: it may have been lost or misread."""
+        was not carried over from anywhere, and is Forensic's to report. So is a missing one that this very turn had named. None: it may have been
+        lost or misread. The turn speaks of a time and does not clearly ask about it, or tools fall back on this period and a year was spoken of."""
         if not (asked.window_start and asked.window_end) or not value.period or "window" in value.unknown:
             return []
         want = (asked.window_start, asked.window_end)
         if value.period == (periods.ALL,):
-            return [] if names_a_period(ctx.turn.get("question")) else [Finding(self.name, "context_lost", {"slot": "window"}, ev, 0.8)]
+            return {True: [], None: None, False: [Finding(self.name, "context_lost", {"slot": "window"}, ev, 0.8)]}[ctx.names_its_period()]
         read = [periods.as_interval(got if got[-1][1] % periods.DAY != 1 else ((*got[:-1], (got[-1][0], got[-1][1] - 1)))) for got in value.period]      # up to midnight of a day: with that day, or without it
         if None in read or any(ctx.one_period((w.start.isoformat(), w.end.isoformat()), want) for w in read):
             return []

@@ -411,8 +411,8 @@ def _doubted(cfg, belief, v: dict, broken: bool) -> bool:
 
 
 def _about(ctx) -> dict:
-    """What the holds need to know that is no finding: the answer's text, the metric's name, and how much conversation came before."""
-    return {"turn": ctx.turn, "metric": ctx.context().metric, "turns_used": ctx.asked().turns_used or 1}
+    """What the holds need to know that is no finding: the answer's text, the metric's name, the segment, and how much conversation came before."""
+    return {"turn": ctx.turn, "metric": ctx.context().metric, "segment": ctx.asked().segment or ctx.context().segment, "turns_used": ctx.asked().turns_used or 1, "own_period": ctx.names_its_period() is True}
 
 
 def _compare(store, cfg, case, belief, findings, settled, decided: dict | None = None) -> list[str]:

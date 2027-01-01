@@ -89,6 +89,25 @@ def test_a_period_set_earlier_and_missing_from_the_sql_was_lost():
     assert slips(follow(bare, "And for East between 1 and 28 February?", said, route(filters={"region": "East"}))) == set()
 
 
+NAMED = [  # what the turn says after a turn about West, what it asks for by its name, and whether it names the period itself: yes, no, or nobody can tell
+    *[(q, "2026_03", True) for q in ("And in March?", "And for East in March?", "What about March 2026?", "In March, please", "what was net revenue for East during March?")],
+    *[(q, "last_month", True) for q in ("And last month?", "And for East last month?", "How about last month for the East?", "and the previous month?")],
+    ("And over the last 30 days?", "last_30_days", True),
+    *[(q, "last_month", False) for q in ("And for East?", "And the month before that?", "And the previous period?", "And for East in the period you asked about?", "And for the specified period?", "And the same month last year?", "It may be East", "")],
+    *[(q, "last_month", None) for q in ("And for East? I need it today", "And for East? The board meets on 3 March", "And East? you told me 5M last month", "And for East, more than last month?", "And for East? Last month was higher", "And last quarter?", "And for East in 2026?",
+                                         "And for East between 1 and 31 March?", "And last month, or this month?", "And last month against the month before?", "And for the March team?", "And by 2026-03?", "East, before 31.3.")]]
+
+
+@pytest.mark.parametrize("question, window, own", NAMED)
+def test_a_word_of_time_is_the_period_asked_about_only_where_the_turn_asks_for_it(question, window, own):
+    """The SQL has lost the period. If the turn named it, that is a slip of the query; if an earlier one did, it was lost; if nobody can tell, a person looks."""
+    said = Asked("What was net revenue in March for East?", "net_revenue", window, "2026-03-01", "2026-04-01", "East", "total", 2, True)
+    bare = f"SELECT SUM(o.net_amount) AS v FROM {TABLE} o WHERE o.region = 'east'"
+    found = follow(bare, question, said, route(filters={"region": "East"}))
+    assert slips(found) == ({("context_lost", "window")} if own is False else set())
+    assert ("resolved_request" in found) is (own is not None)
+
+
 @pytest.mark.parametrize("before, slip, told", [
     (FEB, set(), True), (FEB + " AND o.region = 'east'", set(), True),                # left out, or wrong, in the turn before as well: a filter that is missing each time
     (FEB + " AND my_udf(o.region)", set(), False), (None, set(), False),                 # nobody can read whether it was there

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import math
 
-from agents.verifier.reading import names_a_period
 from board.schema import CORE_SUB_CAUSES
 from core import answer, util
 from rules import engine
@@ -102,26 +101,21 @@ def _unexplained(b, v: dict) -> bool:
     return not whole and any(p.get("part") == "unexplained" and abs(p.get("share") or 0) >= SHARE for p in b.lists.get("gap_part", []))
 
 
-def _by_unit(b, v: dict, text: str | None, metric: str | None) -> bool:
+def _by_unit(b, v: dict, text: str | None, metric: str | None, segment: str | None) -> bool:
     """Is the unit all that is wrong? The statement does what the certified route does, two routes agree on the figure, and the answer gives
-    it exactly so many times too small or too large. An answer that speaks of thousands somewhere, and was read without them, may have said it right."""
-    if v["sub_cause"] != "presentation_error" or not engine.as_certified(b) or not text:
+    it exactly so many times too small or too large. An answer that may have said so, in a word nobody here knows, may have said it right.
+    A currency is another matter: the figures agree, and that the checker names another one is its word alone."""
+    off = b["unit_or_scale_mismatch"]
+    if v["sub_cause"] != "presentation_error" or off.get("factor") in (None, 1) or not engine.as_certified(b) or not text:
         return False
-    return answer.scales_named(text) == bool(answer.read(text, metric, b["unit_or_scale_mismatch"].get("unit")).scale)
+    return answer.scales_named(text) == bool(answer.read(text, metric, off.get("unit")).scale) and answer.says_no_more(text, (metric, segment))
 
 
-def _by_definition(b, v: dict) -> bool:
-    """Is it shown that the answer follows the other certified definition, and nothing else? The statement departs in what is added up alone,
-    the answer is that definition's figure to the digit, and no other metric is known to be made the same way."""
-    hits, wrong = [d for d in b.lists.get("definition_match", []) if d.get("matches")], b.get("answer_incorrect") or {}
-    return v["verdict"] == "org_disagrees" and len(hits) == 1 and not hits[0].get("is_default") and util.same_number(hits[0].get("value"), wrong.get("answer_value"), 0.001) is True \
-        and engine.read_whole(b) and set(engine.departures(b)) <= {"measure", "aggregate"} and not set(engine.doubts(b)) - {"measure", "aggregate"} \
-        and not any(c.get("sub_cause") for c in b.lists.get("context_cause", []))
-
-
-def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict | None = None, metric: str | None = None, turns_used: int = 1) -> list[str]:
+def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict | None = None, metric: str | None = None, turns_used: int = 1,
+            segment: str | None = None, own_period: bool = False) -> list[str]:
     """Why a person should look at this verdict, from the evidence alone. `v` is what the engine decided, `approved` the
-    sub-causes an admin accepted, `metric` the name of what was asked for, `turns_used` how many turns of the conversation the question rests on."""
+    sub-causes an admin accepted, `metric` the name of what was asked for, `segment` the part of it, `turns_used` how many turns of the conversation the
+    question rests on, `own_period` whether this turn is known to have named the period itself."""
     b = engine.board(findings)
     seen, verdict = engine.departures(b), v["verdict"]
     right, wrong = b.get("answer_correct"), b.get("answer_incorrect")
@@ -131,7 +125,8 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
     split = b.get("rating_split.team_lines")
     clear = split and right and (split.get("strength") or ("clear" if (split.get("ratings") or 0) >= CLEAR_RATINGS else "unclear")) == "clear"
     follows_other = "definition_match.other" in b
-    # That a second definition exists does not show that this answer follows it, or that anybody disagrees.
+    # That a second definition exists does not show that this answer follows it, or that anybody disagrees. One that took the other column by
+    # mistake gives that definition's very figure: in the SQL and in every figure the two look the same, and only ratings by team tell them apart.
     if verdict == "ai_wrong" and v["basis"] == "elimination" or verdict == "org_disagrees" and not split and not follows_other:
         hold.append("cause_by_elimination")
     if verdict == "ai_wrong" and v["basis"] == "coincidence":
@@ -139,9 +134,10 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
     # A question that fits two metrics: the statement follows one of them and the check may have taken the other.
     follows = b.get("sql_diff", {}).get("kind") == "none" and engine.read_whole(b) and v["sub_cause"] != "should_have_asked"
     # A checker and a certified route that differ: whatever the cause, nobody can say yet which of the two figures is the certified one, and a reply states it.
-    if "check_conflict" in b or verdict == "ai_wrong" and wrong and _unsound(b) or wrong and follows or right and seen and engine.read_whole(b) or any(r.get("side") != "answer" for r in b.lists.get("does_not_reconcile", [])):
+    # A brief on two definitions states a figure for each, and a table that moved the figure makes them no basis for a ruling.
+    if "check_conflict" in b or verdict == "ai_wrong" and wrong and _unsound(b) or verdict == "org_disagrees" and "source_unhealthy.material" in b or wrong and follows or right and seen and engine.read_whole(b) or any(r.get("side") != "answer" for r in b.lists.get("does_not_reconcile", [])):
         hold.append("check_conflict")
-    if b.get("answer_unverifiable", {}).get("reason") in ("ambiguous_number", "scale") or "unit_or_scale_mismatch" in b and not _by_unit(b, v, (turn or {}).get("answer"), metric) \
+    if b.get("answer_unverifiable", {}).get("reason") in ("ambiguous_number", "scale") or "unit_or_scale_mismatch" in b and not _by_unit(b, v, (turn or {}).get("answer"), metric, segment) \
             or _misread(turn or {}, metric, right or wrong) or wrong and "aggregate" not in seen and not (v["sub_cause"] in ("should_have_asked", "missing_knowledge") and engine.metric_matched(b)) and _scale_slip(wrong.get("answer_value"), wrong.get("verified_value")):
         hold.append("ambiguous_number")
     sick = b.lists.get("source_unhealthy", [])
@@ -155,11 +151,11 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
     # and the Context Keeper says which only when it can: `changed` alone leaves both open. One that this turn named itself was not lost.
     said = {"context_lost", "context_overcarried"} & set(b)
     dropped = wrong and not said and (turns_used > 1 and set(seen) & {"measure", "window", "filter"} and "resolved_request" not in b
-                                      or b.get("resolved_request", {}).get("changed") and "window" in seen and not names_a_period((turn or {}).get("question")))
+                                      or b.get("resolved_request", {}).get("changed") and "window" in seen and not own_period)
     if set(seen) & {"grain", "rows"} or dropped or verdict == "ai_wrong" and (
             "no_single_repair" in b or _unexplained(b, v) or any(c.get("observation") not in (None, "none") for c in b.lists.get("no_context_cause", []))):
         hold.append("unmodelled_evidence")
-    if follows_other and (verdict != "org_disagrees" or wrong and "measure" in seen and not split and not _by_definition(b, v)) or "dual_definition" in b and "measure" in seen and not b.lists.get("definition_match"):
+    if follows_other and (verdict != "org_disagrees" or wrong and "measure" in seen and not split) or "dual_definition" in b and "measure" in seen and not b.lists.get("definition_match"):
         hold.append("answer_matches_other_definition")
     if any(t.get("outcome") == "broke" for t in b.lists.get("sceptic_test", [])):
         hold.append("sceptic_broke_it")

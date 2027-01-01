@@ -371,6 +371,13 @@ def test_what_the_conversation_lost_is_not_called_a_wrong_period(store, cfg):
     store.delete("turns", {"turn_id": "t0"})
 
 
+def test_something_lost_that_the_statement_does_not_miss_is_a_guess(store, cfg):
+    """The conversation shows a slip and the SQL does all the certified route does: that the wrong figure comes from the slip is not shown."""
+    approve(store, *ALL)
+    found = ran(Diagnoser(), scene(store, cfg, None, 5.0, [wrong(5.0), ("context_keeper", "context_lost", {"slot": "segment"}, 0.9)]))
+    assert causes(found) == {("lost_context", "elimination")} and confidence(found)["lost_context"] < 0.7
+
+
 @pytest.mark.parametrize("error,cause", [("PERMISSION_DENIED: no SELECT on main.sales.orders", "access_gap"), ("TIMEOUT: tool took too long", "tool_error")])
 def test_a_failed_turn_is_explained_by_its_status(store, cfg, error, cause):
     found = ran(Diagnoser(), scene(store, cfg, None, None, turn={"status": "error", "error": error, "sql": None}))

@@ -116,6 +116,11 @@ class Ctx:
         w = self.dates(asked.window or self.context().window) or (r.window if (r := self.route()) else None)
         return (w.start.isoformat(), w.end.isoformat()) if isinstance(w, Interval) and w.start and w.end else None
 
+    def names_its_period(self) -> bool | None:
+        """Did this very turn name the period asked about? False: the turns before did. None: nobody here can tell."""
+        want, asked = self.asked_period(), self.asked()
+        return reading.names_its_period(self.turn.get("question"), (self.metric(), asked.segment, self.context().segment), asked.window, self.dates, Interval(*map(date.fromisoformat, want)) if want else None)
+
     def one_period(self, a: tuple[str, str], b: tuple[str, str]) -> bool:
         """Do two periods, each a first day and the day after the last, cover the same rows? Beyond the day the question was
         asked there are none yet, so "this month" to its end and "this month" up to today are one period."""

@@ -248,8 +248,8 @@ def test_a_follow_up_is_held_until_somebody_has_read_the_earlier_turns():
     assert look(*WINDOW, ("resolved_request", {"turns_used": 2}, 0.9), turns_used=2)[1] == set()
     changed = ("resolved_request", {"turns_used": 2, "changed": True}, 0.9)
     assert look(*WINDOW, changed, turns_used=2)[1] == {"unmodelled_evidence"}, "the period may have come from the conversation, and nobody says that it did or did not"
-    assert look(*WINDOW, changed, turns_used=2, turn={"question": "And for the west?"})[1] == {"unmodelled_evidence"}
-    assert look(*WINDOW, changed, turns_used=2, turn={"question": "And in March?"})[1] == set(), "this turn named the period itself, so it was not lost on the way"
+    assert look(*WINDOW, changed, turns_used=2, turn={"question": "And for the west? I need it in March"})[1] == {"unmodelled_evidence"}, "a word of time alone settles nothing"
+    assert look(*WINDOW, changed, turns_used=2, own_period=True)[1] == set(), "this turn is known to have named the period itself, so it was not lost on the way"
     assert look(*SOURCE, changed, turns_used=2)[1] == set(), "a table is not something the conversation sets"
     v, why = look(*WINDOW, ("context_lost", {"slot": "window"}, 0.9), turns_used=2)
     assert why == {"compound_cause"} and [c["cause"] for c in v["contributing"]] == ["ai_wrong:lost_context"], "the period is missing because it was dropped"
@@ -418,21 +418,20 @@ def test_an_answer_on_the_other_definition_may_be_the_wrong_column_or_a_team_tha
     assert "answer_matches_other_definition" not in look(WRONG, diff("none"), TABLE, DUAL, *OTHER, rules=v2)[1], "no other column in the statement"
 
 
-@pytest.mark.parametrize("figure, more, held", [
-    (80.0, [], False),
-    (80.5, [], True),                                                                       # near it, not it
-    (80.0, [part("window")], True),                                                         # and another period as well
-    (80.0, [unread("filter", expected="region", found="region")], True),
-    (80.0, [cause("wrong_metric_definition", "metric_match")], True),                       # another metric gives the figure too
-], ids=["to the digit", "near", "another period", "a filter nobody could read", "another metric"])
-def test_an_answer_that_is_the_other_definitions_figure_and_differs_in_nothing_else_is_settled(figure, more, held):
-    other = [(c, {**v, "value": figure if v["matches"] else 100.0}, k) for c, v, k in OTHER]
-    v, why = look(WRONG, diff("measure"), TABLE, part("measure", expected="net", found="gross"), DUAL, *other, *more, rules=V2)
-    assert v["verdict"] != "org_disagrees" or bool(why) == held
-    assert held or v["verdict"] == "org_disagrees"
+GROSS = [WRONG, diff("measure"), TABLE, part("measure", expected="net", found="gross"), DUAL, *[(c, {**v, "value": 80.0 if v["matches"] else 100.0}, k) for c, v, k in OTHER]]
 
 
-THOUSANDS = ("unit_or_scale_mismatch", {"factor": 1000, "stated": "missing"}, 0.9)
+@pytest.mark.parametrize("more, settled", [
+    ([], False),                                                                            # a column taken by mistake looks the same to the digit
+    ([("rating_split", {"follows_team_lines": False, "ratings": 6, "strength": "unclear"}, 0.5)], False),
+    ([SPLIT], True),
+    ([SPLIT, sick("yes")], False),                                                          # the figure of each definition comes from a table that is itself wrong
+], ids=["one person", "too few ratings to tell", "teams apart", "a broken table"])
+def test_the_other_definitions_very_figure_is_a_disagreement_only_where_teams_rate_apart(more, settled):
+    v, why = look(*GROSS, *more, rules=V2, approved=SUB_CAUSES)
+    assert (v["verdict"] == "org_disagrees" and not why) == settled
+
+
 SAME = [diff(), TABLE, part("measure", "same", "net", "net"), part("filter", "same", "region", "region")]
 
 
@@ -442,11 +441,23 @@ SAME = [diff(), TABLE, part("measure", "same", "net", "net"), part("filter", "sa
     ("Net sales were 4,812.", [diff("window"), TABLE, part("window")], False),
     ("Net sales were 4,812.", [*SAME, unread("window", expected_start="2025-07-01")], False),
     ("Net sales were 4,812.", [diff("none", "partial"), *SAME[1:]], False),
-], ids=["the statement is as certified", "the text speaks of thousands", "another period", "a period nobody could place", "read in part"])
+    ("Net sales for the West in March 2025 were $4,812, up 3% on the month before. This comes from main.sales.orders.", SAME, True),
+    ("Across 12 branches, net sales were 4,812.", SAME, True),
+    *[(f"Net sales were {x}.", SAME, False) for x in ("4,812 (in 1000s)", "$4,812 grand", "$4,812 zorkmids", "4,812 milliers de dollars", "USDm 4,812", "4,812 (x 10³)", "4,812 in units of 1,000 dollars", "4,812 ktusd")],
+    *[(f"Net sales were 4,812. {x}", SAME, False) for x in ("All amounts are in zorks.", "Unit: 1,000 USD.", "Figures were divided by 1,000.", "(kilo)", "Everything here is in kilodollars.")],
+])
 def test_a_figure_without_its_thousands_is_settled_where_the_statement_gives_the_right_one(text, board, settled):
-    v, why = look(THOUSANDS, *board, rules=V2, approved=SUB_CAUSES, turn={"answer": text}, metric="net sales")
-    assert (v["sub_cause"] == "presentation_error" and not why) == settled
-    assert settled or why or v["verdict"] == "unresolved"
+    """And where no word of the answer could be a scale that nobody here knows. Whether a unit is called wrong or missing makes no difference."""
+    for stated in ("missing", "wrong"):
+        v, why = look(("unit_or_scale_mismatch", {"factor": 1000, "stated": stated}, 0.9), *board, rules=V2, approved=SUB_CAUSES, turn={"answer": text}, metric="net sales", segment="West")
+        assert (v["sub_cause"] == "presentation_error" and not why) == settled
+        assert settled or why or v["verdict"] == "unresolved"
+
+
+def test_a_currency_that_only_the_checker_gives_the_figure_accuses_nobody_alone():
+    for stated in ("wrong", "missing"):
+        _, why = look(("unit_or_scale_mismatch", {"factor": 1.0, "unit": "usd", "stated": stated}, 0.9), *SAME, rules=V2, approved=SUB_CAUSES, turn={"answer": "Net sales were €4,812."}, metric="net sales")
+        assert "ambiguous_number" in why
 
 
 def test_the_belief_asks_for_a_person_over_another_cause_it_holds_likely_or_an_open_alternative():

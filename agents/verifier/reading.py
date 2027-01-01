@@ -157,9 +157,27 @@ def _periods(text: str) -> list[tuple[int, int, str]]:
     return sorted(out)
 
 
-def names_a_period(text: str | None) -> bool:
-    """Does the text say itself which days are meant, or does it leave that to what was said before?"""
-    return bool(_periods(str(text or ""))) or bool(re.search(rf"\b\d{{1,2}}(?:st|nd|rd|th)? (?:of )?{answer._MONTH}\b|\b(?:19|20)\d\d[-/]\d\d?\b|\b\d{{1,2}}[./]\d{{1,2}}[./]\d{{2,4}}\b", str(text or ""), re.I))
+_DATED = re.compile(rf"\b\d{{1,2}}(?:st|nd|rd|th)? (?:of )?{answer._MONTH}\b|\b{answer._MONTH} \d{{1,2}}\b|\b(?:19|20)\d\d\b|\b\d{{1,2}}[./]\d{{1,2}}\b", re.I)
+_ASKING = set("and but or so then now ok okay also just only again same what how about was were is are did it that this for in on at over during of from the a an figure number value show give me tell please thanks".split())
+
+
+def names_its_period(text: str | None, known: tuple = (), window: str | None = None, dates=None, asked: Interval | None = None) -> bool | None:
+    """Does this turn say itself which days it asks about? False: it leaves that to the turns before. None: nobody here can tell.
+
+    A word of time is not yet the period of the figure: "I need it today", "you told me 5M last month", "the month before that". So
+    it counts only where the turn names one period, that is the one asked about, and every other word is one that asks or is `known`:
+    the metric, the segment."""
+    text = str(text or "")
+    found = [p for p in _periods(text) if p[2] not in (ASKED, BEFORE, "a_year_ago")]
+    rest = text
+    for a, b, _ in _periods(text):
+        rest = rest[:a] + " " * (b - a) + rest[b:]
+    if not found and not _DATED.search(rest):
+        return False
+    said = {w for k in known for w in re.findall(r"\w+", str(k or "").lower().replace("_", " "))} | _ASKING
+    if len(found) != 1 or len(found) != len(_periods(text)) or not set(re.findall(r"\w+", rest.lower())) <= said:
+        return None
+    return True if found[0][2] == window or _Told("", None, None, None, dates, asked).of(found[0][2]) == "asked" else None
 
 
 # ---- the figure that belongs to the period asked about --------------------------------------------------

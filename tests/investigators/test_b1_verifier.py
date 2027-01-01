@@ -338,3 +338,10 @@ def test_a_check_that_is_no_number_is_no_check(bad):
     assert only(run(V, desk(check=Verified(bad, "sim", None, 0.1)))) == ("answer_unverifiable", {"reason": "route_failed"})
     assert only(run(V, desk(check=Verified(bad, "sim", None, 0.1), path=route(), figures={"net_amount": 1000.0})))[0] == "answer_correct"
     assert only(run(V, desk(check=Verified(bad, "sim", None, 0.1), path=route(), figures={"net_amount": bad})))[1] == {"reason": "route_failed"}
+
+
+def test_a_checker_that_names_another_currency_than_the_admin_did_is_itself_in_doubt():
+    euros = {"endpoints": {"verifier_metric_views": {"net_revenue": {"view": TABLE, "unit": "eur"}}}}
+    off = lambda config: only(run(V, desk("Net revenue last month was €1,000.", check=Verified(1000.0, "sim", None, 0.1, unit="usd"), config=config)))  # noqa: E731
+    assert off(euros) == ("answer_unverifiable", {"reason": "scale"})
+    assert off(None) == ("unit_or_scale_mismatch", {"factor": 1.0, "unit": "usd", "stated": "wrong"})
