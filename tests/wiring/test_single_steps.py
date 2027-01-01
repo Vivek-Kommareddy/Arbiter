@@ -317,3 +317,80 @@ def test_a_period_and_an_ordinary_word_are_not_taken_for_a_person(text):
 @pytest.mark.parametrize("text,gone", [("customer named ann lee", "ann lee"), ("a patient called oksana", "oksana"), ("patient 2026-1101-77 readmissions", "1101"), ("member Q3X2026Z", "Q3X2026Z"), ("account 20261101", "20261101"), ("a member called Will", "Will")])
 def test_what_looks_nearly_like_one_is_still_removed(text, gone):
     assert gone not in privacy.redact(text)
+
+
+def test_a_statement_with_too_many_parts_is_refused_and_one_at_the_limit_is_read():
+    def parts(n):
+        return sqlshape.read(" UNION ALL ".join(f"SELECT SUM(net) AS v FROM main.finance.t{k}" for k in range(n)), util.iso(), "UTC", 1)
+    most = sqlshape.MAX_SELECTS // 2                          # each UNION is a statement as well
+    assert parts(most).reasons == [] and parts(most + 1).reasons == ["too_large"]
+
+
+def test_a_rate_is_held_to_the_condition_both_of_its_totals_have():
+    shape = sqlshape.read("SELECT SUM(CASE WHEN region = 'north' AND status = 'late' THEN 1 ELSE 0 END) * 1.0 / SUM(CASE WHEN region = 'north' THEN 1 ELSE 0 END) AS v FROM main.ops.trips", util.iso(), "UTC", 1)
+    (value,) = [v for group in shape.values for v in group]
+    assert [(f.column, list(f.values)) for f in value.filters] == [("region", ["north"])] and {"filter", "window"} & set(value.unknown)
+
+
+def test_a_sum_over_two_branches_of_another_kind_is_no_one_figure():
+    def of(a, b):
+        shape = sqlshape.read(f"SELECT SUM(v) AS v FROM (SELECT {a}(net) AS v FROM main.finance.a UNION ALL SELECT {b}(net) AS v FROM main.finance.b)", util.iso(), "UTC", 1)
+        return [v.unknown.get("aggregate") or v.aggregate for group in shape.values for v in group]
+    assert [of("SUM", "SUM"), of("SUM", "MAX"), of("AVG", "AVG")] == [["sum"], ["union_branches"], ["sum_of_avg"]]
+
+
+def test_the_week_and_the_day_of_the_year_of_a_date():
+    from core import periods
+    ck = periods.clock("2026-12-15T10:00:00Z", "UTC", 1)
+    weeks = lambda sql: [(periods.day_of(a).isoformat(), periods.day_of(b).isoformat()) for a, b in sqlshape.moments([sql], ck)[0]]  # noqa: E731
+    assert weeks("year(d) = 2026 AND weekofyear(d) = 7") == [("2026-02-09", "2026-02-16")] and weeks("year(d) = 2026 AND dayofyear(d) = 33") == [("2026-02-02", "2026-02-03")]
+
+
+def test_three_lines_with_a_bar_are_a_table_only_with_its_rule():
+    table = "region | net\n--- | ---\nnorth | 40\nsouth | 60"
+    kind, items, at = answer._listed(table)
+    assert (kind, at, [(i["label"], i["value"]) for i in items]) == ("table", 0, [("north", 40.0), ("south", 60.0)])
+    assert answer._listed(table.replace("--- | ---\n", "")) is None and answer._listed("a | b\n--- | ---") is None
+
+
+def test_a_source_is_read_since_a_moment_only_by_a_plain_column(store):
+    from core.store import StoreError
+    store.create_source("given", [{"id": "1", "at": "2026-12-01"}, {"id": "2", "at": "2026-12-03"}])
+    assert [r["id"] for r in store.read_source("given", "at", "2026-12-02T00:00:00Z")] == ["2"] and len(store.read_source("given")) == 2
+    with pytest.raises(StoreError, match="top-level"):
+        store.read_source("given", "at; DROP TABLE given", "2026-12-02T00:00:00Z")
+
+
+def test_a_stop_that_was_lifted_is_an_incident_with_both_moments(store, cfg):
+    controls.set_stop(store, True, ADMIN, "A look at what goes out")
+    controls.set_stop(store, False, "admin.two@example.invalid", "Nothing was wrong")
+    (i,) = [i for i in incidents.derive(store, cfg) if i["kind"] == "stop_switch"]
+    assert i["status"] != "open" and [e["action"] for e in i["timeline"]][-2:] == ["stop_switch.on", "stop_switch.off"]
+
+
+def test_only_a_case_that_came_back_by_itself_says_that_its_fix_did_not_hold(store):
+    for case, by_a_person in (("c1", False), ("c2", True)):
+        store.insert("fixes", {"fix_id": f"f_{case}", "case_id": case, "type": "ontology_note", "state": "handed_off", "handed_off_at": "2026-12-01T00:00:00.000Z"})
+        store.insert("activity_log", {"activity_id": f"a_{case}", "time": "2026-12-05T00:00:00.000Z", "actor": "intake", "action": "case.reopened", "subject": case, "detail": {"by_a_person": by_a_person}})
+    assert [f["fix_id"] for f in approvals.did_not_hold(store, "c1")] == ["f_c1"] and approvals.did_not_hold(store, "c2") == []
+
+
+def test_a_missed_target_is_told_once_a_day(store, cfg, monkeypatch):
+    from core import health
+    missed = {**health.snapshot(store, cfg), "targets": [{"name": "Longest wait", "unit": "hours", "target": 1, "actual": 3, "ok": False}, {"name": "Cost", "unit": "", "target": 1, "actual": 0, "ok": True}]}
+    monkeypatch.setattr(health, "snapshot", lambda *a: missed)
+    told = lambda: store.count("alerts", {"kind": "service_target"})  # noqa: E731
+    for day, n in (("2026-12-10T08:00:00Z", 1), ("2026-12-10T20:00:00Z", 1), ("2026-12-11T08:00:00Z", 2)):
+        util.set_now(util.parse_ts(day))
+        assert health.check(store, cfg)["breached"] == ["Longest wait"]
+    util.set_now(None)
+    assert setting(store, "health.alerted") == {"Longest wait": "2026-12-11"} and told() >= 1
+
+
+def test_a_case_page_has_its_turns_with_their_scores(api):
+    from app.backend import views
+    store = api.store
+    case = next(c for c in store.select("cases") if len(c["turn_ids"] or []) > 1)
+    page = views.case_detail(store, api.main.BASE, case["case_id"])
+    assert [t["turn_id"] for t in page["turns"]] == case["turn_ids"] and all(t["score"]["turn_id"] == t["signals"]["turn_id"] == t["turn_id"] for t in page["turns"])
+    assert not any("person_hash" in t for t in page["turns"])
