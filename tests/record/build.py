@@ -211,9 +211,9 @@ def read_out() -> dict:
         route.time_column = "order_date"
         shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
         out["statements"][f"{facts} {sql}"] = [plain(shape), [plain(p) for p in sqldiff.compare(shape, route)]]
-    for sql in words.STATEMENTS:
+    for sql in words.STATEMENTS + words.BOUNDS:
         shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
-        out["spelt"][sql] = [plain(shape), [plain(p) for p in sqldiff.compare(shape, test_golden.route("hmo" if "'hmo'" in sql else None))]]
+        out["spelt"][sql] = [plain(shape), *([plain(p) for p in sqldiff.compare(shape, test_golden.route(s))] for s in (None, "hmo")), str(sqlshape.moments([sql], periods.clock(test_golden.AT, "UTC", 2)))]
     rng = random.Random(41)
     for n in range(160):
         plan = generator.base(rng)
@@ -228,7 +228,7 @@ def read_out() -> dict:
         sql, _ = test_periods.predicate(rng, today, "order_date" if n % 3 else "order_ts")
         out["dates"][f"{today} {sql}"] = str([[(lo, hi) for lo, hi in s] for s in sqlshape.moments([sql], periods.clock(f"{today}T10:00:00Z", "UTC", 1 + n % 4))])
     told = [row for rows in (test_answer.REVIEW, test_answer.HARD, test_answer.SECOND, test_answer.ORDINARY) for row in rows]
-    for text, metric, unit, *_ in told:
+    for text, metric, unit, *_ in told + [(t, m, u) for t in words.FIGURES for m, u in (("net_revenue", "usd"), ("margin", "percent"), (None, None))]:
         frame, figure = answer.read(text, metric, unit), reading.read(text, f"What was {str(metric or 'it').replace('_', ' ')} last month?", metric, unit)
         out["sentences"][f"{text} | {metric} | {unit}"] = [plain(frame), plain(figure), reading.read(text, "", metric, unit).value]
     return out
