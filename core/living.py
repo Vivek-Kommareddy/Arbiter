@@ -65,21 +65,23 @@ def forecast(store, cfg, platform) -> list[dict]:
 
 # ---- value accounting ------------------------------------------------------------
 def value(store, cfg, days: int = 30) -> dict:
+    """What Arbiter did for the people who ask, all of it over the same `days`. What is counted is what was really sent or
+    settled: a notice that waits, a verdict a person still has to read and a planted case count for nothing."""
     since = util.ago(days=days)
-    scores = store.select("scores", columns=["turn_id", "satisfaction"])
-    times = {t["turn_id"]: t["time"] for t in store.select("turns_redacted", {"time": (">=", since)}, columns=["turn_id", "time"])}
-    trusted = sum(1 for s in scores if s["turn_id"] in times and s["satisfaction"] >= 0.7)
-    spend = sum(a["cost"] or 0 for a in store.select("activity_log", {"time": (">=", since)}, columns=["cost"]))
-    recalls = store.select("recalls")
-    verdicts = [v for v in store.select("verdicts") if not v["superseded"]]
-    signals = {s["turn_id"]: s for s in store.select("signals", columns=["turn_id", "thumb", "impact_tier"])}
-    valued = sum(1 for t in times if (signals.get(t) or {}).get("thumb") == "up" and ((signals.get(t) or {}).get("impact_tier") or 0) >= 2)
+    times = {t["turn_id"] for t in store.select("turns_redacted", {"time": (">=", since)}, columns=["turn_id"])}
+    trusted = sum(1 for s in store.select("scores", {"satisfaction": (">=", 0.7)}, columns=["turn_id"]) if s["turn_id"] in times)
+    spend = sum(a["cost"] for a in store.select("activity_log", {"time": (">=", since), "cost": (">", 0)}, columns=["cost"]))
+    notices = store.select("recalls", {"notified_at": (">=", since), "state": ("in", ["notified", "acknowledged"])}, columns=["state"])
+    settled = {c["case_id"] for c in store.select("cases", {"state": ("in", ["close", "learn"]), "planted": False}, columns=["case_id"])}
+    verdicts = store.select("verdicts", {"superseded": False, "created_at": (">=", since), "reviewer": None, "verdict": ("!=", "unresolved")}, columns=["case_id"])
+    valued = sum(1 for s in store.select("signals", {"thumb": "up", "impact_tier": (">=", 2)}, columns=["turn_id"]) if s["turn_id"] in times)
+    read = sum(1 for r in notices if r["state"] == "acknowledged")
     return {"days": days, "turns": len(times), "trusted_answers": trusted, "spend": round(spend, 2),
             "cost_per_trusted_answer": round(spend / trusted, 4) if trusted else None,
-            "decisions_protected": sum(1 for r in recalls if r["state"] in ("notified", "acknowledged")),
-            "recalls_pending": sum(1 for r in recalls if r["state"] == "awaiting_signoff"),
-            "settled_without_analyst": sum(1 for v in verdicts if not v["reviewer"] and v["verdict"] != "unresolved"),
-            "valued_answers": valued}
+            "recall_notices_sent": len(notices), "recall_notices_read": read,
+            "decisions_protected": len(notices),        # the old name of the same figure
+            "recalls_pending": store.count("recalls", {"state": "awaiting_signoff"}),
+            "settled_without_analyst": len({v["case_id"] for v in verdicts} & settled), "valued_answers": valued}
 
 
 # ---- pulse and safe mode ---------------------------------------------------------
@@ -117,21 +119,36 @@ def pulse(store, cfg, platform) -> dict:
 
 # ---- known-issue lookup ----------------------------------------------------------
 def known_issue(store, cfg, question: str) -> dict:
-    """Does a question match an open problem? A small tool Genie One may call; its use is measured in traces."""
+    """Does a question match an open problem? A small tool Genie One may call; its use is measured in traces. It says what
+    is on record and no more: that an owner was told only when an incident was sent."""
     from core import privacy
     key = privacy.key(question)
     best, score = None, 0.0
-    for c in store.select("cases"):
-        if c["planted"] or c["cause"] not in ("ai_wrong", "data_wrong", "org_disagrees"):
-            continue
-        fixed = c["state"] == "learn" and c["cause"] == "ai_wrong"
-        s = 1.0 if c["pattern_key"] == key else util.similarity(c["pattern_key"], key)
-        if not fixed and s > score:
-            best, score = c, s
-    activity(store, "known_issue", "known_issue.lookup", "", {"matched": bool(best and score >= 0.75)})
-    if not best or score < cfg.threshold("region_similarity", 0.6) + 0.15:
+    # The exact question first: it is found without reading every case.
+    exact = [c for c in store.select("cases", {"pattern_key": key, "planted": False}) if _is_issue(c)] if key else []
+    if exact:
+        best, score = max(exact, key=lambda c: c["updated_at"] or ""), 1.0
+    else:
+        for c in store.select("cases", {"planted": False, "cause": ("in", list(ISSUE))}, columns=["case_id", "pattern_key", "cause", "state"]):
+            if _is_issue(c) and c["pattern_key"]:
+                s = util.similarity(c["pattern_key"], key)
+                if s > score:
+                    best, score = c, s
+    found = bool(best) and score >= cfg.threshold("region_similarity", 0.6) + 0.15
+    activity(store, "known_issue", "known_issue.lookup", "", {"matched": found})
+    if not found:
         return {"known_issue": False}
-    text = {"ai_wrong": "Answers to questions like this are known to be unreliable. A fix is in progress.",
-            "data_wrong": "The data behind this question has a known problem. Its owner has been told.",
-            "org_disagrees": "Teams define this metric differently. Say which definition you are using."}[best["cause"]]
-    return {"known_issue": True, "kind": best["cause"], "case_id": best["case_id"], "match": round(score, 2), "advice": text}
+    kind, told = ISSUE[best["cause"]]
+    sent = kind and store.count("fixes", {"case_id": best["case_id"], "type": ("in", list(kind)), "state": ("in", ["handed_off", "watching", "confirmed"])})
+    return {"known_issue": True, "kind": best["cause"], "case_id": best["case_id"], "match": round(score, 2), "advice": ADVICE[best["cause"]] + (told if sent else "")}
+
+
+# cause -> (the types of fix that make the second sentence true, that sentence)
+ISSUE = {"ai_wrong": (("ontology_page", "agent_instruction", "clarification_rule"), " A correction has been sent."), "data_wrong": (("data_incident",), " Its owner has been told."), "org_disagrees": ((), "")}
+ADVICE = {"ai_wrong": "Something went wrong with the answer to a question like this. Check the figure before you use it.",
+          "data_wrong": "The data behind this question was found not to be right.",
+          "org_disagrees": "Teams define this metric differently. Say which definition you are using."}
+
+
+def _is_issue(c: dict) -> bool:
+    return c["cause"] in ISSUE and not (c["state"] == "learn" and c["cause"] == "ai_wrong")

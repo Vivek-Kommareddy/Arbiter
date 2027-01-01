@@ -6,8 +6,8 @@
       "query": "SELECT state, COUNT(*) AS cases FROM `main`.`arbiter_analytics`.cases WHERE planted = false GROUP BY state"
     },
     {
-      "name": "verdicts_by_week",
-      "displayName": "Verdicts issued per week",
+      "name": "verdicts_by_day",
+      "displayName": "Verdicts issued per day",
       "query": "SELECT CAST(created_at AS DATE) AS day, verdict, COUNT(*) AS verdicts FROM `main`.`arbiter_analytics`.verdicts WHERE superseded = false GROUP BY CAST(created_at AS DATE), verdict"
     },
     {
@@ -23,7 +23,7 @@
     {
       "name": "least_trusted_assets",
       "displayName": "Least trusted assets",
-      "query": "SELECT asset, asset_type, domain, trust, low, high, volume FROM `main`.`arbiter_analytics`.asset_trust ORDER BY trust ASC LIMIT 25"
+      "query": "SELECT asset, asset_type, domain, trust, low, high, volume FROM `main`.`arbiter_analytics`.asset_trust WHERE computed_at = (SELECT MAX(n.computed_at) FROM `main`.`arbiter_analytics`.asset_trust n WHERE n.asset = asset_trust.asset) ORDER BY trust ASC LIMIT 25"
     },
     {
       "name": "approvals_by_mode",
@@ -102,12 +102,12 @@
         },
         {
           "widget": {
-            "name": "w_verdicts_by_week",
+            "name": "w_verdicts_by_day",
             "queries": [
               {
                 "name": "main_query",
                 "query": {
-                  "datasetName": "verdicts_by_week",
+                  "datasetName": "verdicts_by_day",
                   "fields": [
                     {
                       "name": "day",
@@ -154,7 +154,7 @@
               },
               "frame": {
                 "showTitle": true,
-                "title": "Verdicts issued per week"
+                "title": "Verdicts issued per day"
               }
             }
           },

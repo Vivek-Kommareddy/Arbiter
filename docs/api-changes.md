@@ -1,6 +1,263 @@
-# What changed in the API: decisions, changes that take two people, privacy
+# What changed in the API
 
-For whoever works on the interface. Everything else is as it was.
+For whoever works on the interface. The second wave comes first; what the first wave changed (errors, deciding,
+changes that take two people, privacy) follows it and still holds. A later change to a shape is added under
+**Changes to this page** with its date.
+
+## Changes to this page
+
+- 2026-12-31: first version of the second wave.
+- 2026-12-31, later the same day, once the code was there:
+  - `my-feedback`: two more statuses. `question_for_you`: one question was sent to this person and `may_say_still_wrong` is true
+    while the case is still open: the form is how they answer. `fix_sent`: something was sent and whether it helped is not known.
+    `watching`, `fix_sent` and `fixed` are three different things: do not show the first two as fixed.
+  - After `still-wrong`, read `GET /api/my-feedback` again rather than showing the reply: for staff the reply passes the privacy gate.
+  - Desk rows have `waiting_since`: when the fix came to the desk. `due_at` is counted from it. `assignee=me` includes the work of
+    people who delegated to this person. `halted` is a sentence or null.
+  - `item.proof.runs` is the number of runs with the fix. `low` and `high` belong to `after`; `gain_low` and `gain_high` to `gain`.
+  - `POST /api/quality/rule-set` takes the `version` as `rule_sets` gives it (for example `2027.01-2`) and answers 202, as does `/back`.
+    Offer the way back only when `may_go_back`. `accept-evidence` is 409 in a workspace: the job does it there.
+  - Governance items have `domains` (every subject area). `metric` is null where it is not known; `label` is then the question.
+    A ruling on a metric nobody disputes is 404.
+  - `evidence.would_change.others`: up to three more sentences, each a single other change that would alter the verdict too.
+  - `GET /api/contested` and `GET /api/inbox` stop at 200 rows a list, the open and weightiest first. `contested` has `total`; each
+    owner of the inbox has `case_count` and `incident_count`: show these, not the length of the list. The governance page itself
+    reads `GET /api/governance/metrics`.
+  - Search: a fix leads to `/desk/{fix_id}`, and the second line of a hit is in words, not codes.
+  - A bulk decision writes one approval row for each fix. `results[].detail` is a full sentence when `ok` is false.
+  - The body of a delegation takes `role`: `reviewer` or `approver`.
+- 2026-12-31, after the review:
+  - `still-wrong`: `expected_value` that is not a plain number up to 1,000,000,000,000,000 either way is 400, and nothing is recorded.
+  - A recall under `my-feedback` and on the register says "This answer was wrong" only where a check gave another figure. Otherwise:
+    "This answer was read from data that was not right. Whether the figure itself was wrong is not known."
+  - Desk rows form a group only when their case names a table and the target is the same as well.
+  - Figures below a thousand are shown with four digits that count (`0.042`, not `0.0`). A client that rounds should do the same.
+  - A case can have more than one data incident: one for each table that was wrong.
+
+# Second wave: the screens
+
+Conventions. Every time is ISO text in UTC or null. Every list that can grow is paged:
+`page`, `page_size` (at most 200), `total`, `pages`. A `sentence` is ready to show as it stands.
+A code (`status`, `state`, `cause`) has its display text in `GET /api/meta`; do not write one into the interface.
+**A figure that is not known is null and has a sentence beside it that says why. Never print an empty figure.**
+
+## `GET /api/meta` (everyone)
+
+As before, and `labels`: for every code the API can send, what to print.
+
+```json
+{"labels": {
+  "verdict":  {"ai_wrong": "The answer was wrong", "...": "..."},
+  "cause":    {"wrong_source": "It read the wrong table", "ai_wrong:wrong_source": "...", "data_wrong": "..."},
+  "claim":    {"answer_incorrect": "The answer does not match the certified figure", "...": "..."},
+  "case_state": {"open": "Waiting to be looked at", "settled": "...", "...": "..."},
+  "fix_state":  {"awaiting_approval": "Waiting for a decision", "...": "..."},
+  "fix_type":   {"ontology_page": "Definition page", "...": "..."},
+  "proof":    {"passed": "Passed", "failed": "Failed", "inconclusive": "Not settled", "skipped": "Not run", "none": "No proof"},
+  "watch":    {"helped": "...", "harmed": "...", "inconclusive": "..."},
+  "sent_back": {"wrong_target": "...", "...": "..."},
+  "recall_state": {"withdrawn": "...", "...": "..."}, "recall_reason": {"corrected": "...", "source_was_stale": "...", "unknown": "..."},
+  "sql_part": {"source": "Table", "...": "..."}, "sql_outcome": {"same": "Same", "different": "Different", "cannot_tell": "Not read"},
+  "gap_part": {"window": "Period", "...": "..."},
+  "feedback": {"looking": "...", "...": "..."},
+  "still_wrong": {"period": "It covers the wrong period", "...": "..."},
+  "proposal": {"rule_set": "...", "metric_ruling": "...", "threshold": "...", "rule_review": "..."},
+  "run_kind": {"current": "...", "what_if": "...", "proposal": "...", "evidence": "..."},
+  "action":   {"verdict.ruling_unclear": "...", "...": "..."}}}
+```
+
+A code with no entry is a fault: show it with `_` replaced by a space and nothing else.
+
+## Approval desk
+
+`GET /api/desk` stays as it is (the old page uses it). It holds at most 500 rows. The new page uses these.
+
+### `GET /api/desk/items` (staff)
+
+Query: `list` = `waiting` (default) | `held` | `decided` | `check_at_target`; `type`, `verdict`, `cause`, `proof`, `asset`;
+`assignee` = `me` | `nobody` | an address; `overdue=true`; `order` = `priority` (default) | `due`; `page`, `page_size` (25).
+
+```json
+{"items": [{"fix_id": "fix_1", "case_id": "case_1", "type": "ontology_page", "title": "...", "target": "...", "state": "awaiting_approval",
+            "cause": "wrong_source", "verdict": "ai_wrong", "sub_cause": "wrong_source", "confidence": 0.95, "priority": 4.2,
+            "question": "...", "assets": ["main.x.y"], "proof": "passed", "created_at": "...", "due_at": "...", "overdue": false,
+            "assignee": null, "assigned_for": null, "decided_at": null, "decided_by": null, "decision": null,
+            "digest": "...", "group": "a1b2c3d4", "group_size": 3}],
+ "total": 812, "page": 1, "page_size": 25, "pages": 33,
+ "counts": {"waiting": 812, "held": 0, "decided": 40, "check_at_target": 0, "overdue": 12, "mine": 3, "approved_by_person": 9, "approved_auto": 0, "rejected": 2, "sent_back": 1},
+ "choices": {"type": ["ontology_page"], "verdict": ["ai_wrong"], "cause": ["wrong_source"], "proof": ["passed", "none"]},
+ "outbound": false, "auto_mode": false, "halted": null, "decide_hours": 48,
+ "sent_back_reasons": ["wrong_target", "..."], "some_withheld": false}
+```
+
+- `total` counts what matches the filters, `counts` everything. Every waiting fix is on exactly one page.
+- `group` is null where a fix may only be decided by itself (a recall notice, an explanation, nobody else like it).
+  Fixes with the same `group` may be decided together.
+- `assigned_for`: the person who handed their work to `assignee` (a delegation).
+
+### `GET /api/desk/items/{fix_id}` (staff). The address `/desk/:fix_id`
+
+404 when there is no such fix, or it belongs to a case this person may not see.
+
+```json
+{"item": {"...every field of a row above": "", "draft": "the full text", "patch": {"part": "source", "to": "main.x.y", "metric": "revenue"}, "patch_sentence": "Answers about revenue read main.x.y",
+          "approver": null, "reason": null, "handed_off_at": null, "watch_until": null},
+ "case": {"...a row of /api/cases": ""},
+ "proof": {"status": "passed", "sentence": "4 of 5 repeats were right with the fix, 0 of 5 without it.", "before": 0.0, "after": 0.8, "runs": 5,
+           "low": 0.38, "high": 0.96, "gain": 0.8, "gain_low": 0.2, "gain_high": 0.99, "p_value": 0.02,
+           "benchmark": {"total": 20, "before": 18, "after": 18, "regressions": 0, "unclear": 1}, "reason": null, "caution": null, "questions": 3, "cost": 1.4},
+ "watch": {"verdict": "inconclusive", "sentence": "...", "note": "...", "before": 0.4, "after": 0.7, "control_before": 0.9, "control_after": 0.9, "other_fixes": 0, "final": false},
+ "claims": [{"sentence": "The data owner has been told.", "true": false, "why": "The incident for the data owner has not been sent."}],
+ "unmet": ["The data owner has been told."],
+ "conflicts": [{"asset": "main.x.y", "with_definition": "def_2", "sentence": "..."}],
+ "blast_radius": {"questions": 14, "at_risk": 2, "covered": 9, "sentence": "..."},
+ "siblings": [{"fix_id": "fix_2", "type": "reply", "title": "...", "state": "drafted", "cause": null}],
+ "after": "If you approve, ...", "may_decide": true, "why_not": null, "before_id": "fix_0", "next_id": "fix_3"}
+```
+
+- `proof`, `watch` and `blast_radius` are null when there is none. Any number in them may be null; `sentence` never is.
+- `claims` is filled for texts that tell a person something (reply, explanation, recall notice). `true` is null when a
+  sentence states nothing that can be checked. **`unmet` is what stops the text from leaving**: show it beside the buttons.
+- `may_decide` is false when this person may not decide on this fix (their role, their own complaint, a verdict they
+  overturned) or when it is not waiting. `why_not` says which.
+- `before_id` and `next_id` follow the default order of the waiting list. Null at the ends.
+
+### `POST /api/desk/decide-group` (approver, admin)
+
+```json
+{"items": [{"fix_id": "fix_1", "digest": "..."}, {"fix_id": "fix_4", "digest": "..."}], "decision": "approved", "reason": "..."}
+```
+
+`decision` is `approved` or `rejected`. 2 to 50 items. 400, with nothing decided, unless they are all of one `group`:
+identical type, verdict, cause, asset and proof status, and neither recall notices nor explanations. Each fix gets its own approval
+row and its own checks, so one can be refused while the others pass:
+
+```json
+{"results": [{"fix_id": "fix_1", "ok": true, "state": "approved", "detail": null}, {"fix_id": "fix_4", "ok": false, "state": "awaiting_approval", "detail": "This draft has changed since you opened it."}],
+ "decided": 1, "refused": 1}
+```
+
+One fix is decided with `POST /api/fixes/{id}/decide`, unchanged. Send `opened` with what the person really opened.
+
+### Assignment and delegation
+
+`POST /api/assignments` (reviewer, approver, admin): `{"item_type": "fix", "item_id": "fix_1", "assignee": "someone@...", "due_at": null}`.
+`item_type` is `fix` or `case`. `assignee: null` takes the assignment away. Without `due_at` it is due when the desk says.
+Reply `{"assignment": {"item_type", "item_id", "assignee", "assigned_by", "due_at", "state", "updated_at"}}` (`state`: `open` or `released`).
+
+`GET /api/delegations` (reviewer, approver, admin):
+`{"delegations": [{"delegation_id", "person", "delegate", "role", "starts_at", "ends_at", "granted_by", "state", "now": true, "yours": true}]}`.
+`POST /api/delegations`: `{"delegate": "someone@...", "role": "approver", "starts_at": null, "ends_at": "2027-01-10T00:00:00Z"}`. A person hands over
+their own work; an admin may name another `person`. At most 60 days.
+`POST /api/delegations/{delegation_id}/end`: no body. Reply of both: `{"delegation": {...}}`.
+
+A delegation moves work between lists. **It gives nobody a right**: a delegate who is not an approver still cannot approve,
+and an approval is always in the name of who gave it. Say so beside the form.
+
+## Case page
+
+`GET /api/cases/{case_id}` is as before, with these added.
+
+- `fixes[]`: `cause`, `patch`, `claims` and `unmet` (as on the desk).
+- `evidence.causes`: every cause the verdict carries, the headline first.
+  `[{"cause": "ai_wrong:wrong_source", "headline": true, "asset": "main.x.y", "confidence": 0.95, "basis": "sql_diff", "fix_id": "fix_1", "fix_state": "handed_off", "sentence": "..."}]`.
+  `fix_id` null means no fix is drafted for it, and `sentence` says so.
+- `evidence.sql_parts`: every part of the SQL that was compared.
+  `[{"part": "window", "outcome": "cannot_tell", "expected": null, "found": null, "relation": null, "sentence": "Not read: ..."}]`.
+  Mark `cannot_tell` as not read. It is neither a match nor a difference. Empty when no part was reported: `evidence.sql` still holds the older comparison.
+- `evidence.gap`: `{"answer": 120.0, "verified": 100.0, "difference": 20.0, "parts": [{"part": "window", "share": 0.75, "value": 15.0, "sentence": "..."}], "unexplained": 5.0}` or null.
+- `evidence.visibility`: `{"state": "full" | "scoped" | "unknown", "sentence": "..."}`. Figures are shown to staff either way; the sentence says what a reply may state.
+- `evidence.next`: what happens now. `{"sentence": "...", "who": "approver" | "reviewer" | "governance" | "owner" | "arbiter" | null, "to": "/desk/fix_1" | null, "steps": [{"sentence": "...", "done": true}]}`.
+- `evidence.would_change`: the shortest change that would alter the verdict, found by running the fixed rules again.
+  `{"changes": [{"finding_id": "f1", "claim": "answer_incorrect", "how": "gone", "sentence": "If the figure had not been found wrong"}], "verdict": "unresolved", "sub_cause": null, "review": true, "sentence": "..."}`.
+  Null when the case has no verdict, or a person gave it (`sentence` is then in `evidence.would_change_note`).
+
+## What people told us: `GET /api/my-feedback` (everyone, own data)
+
+```json
+{"feedback": [{"turn_id": "t1", "time": "...", "question": "...", "thumb": "down",
+               "status": "with_person", "sentence": "A person is reading your case.", "next": "You will find the outcome here.",
+               "reply": null, "reply_at": null, "case_id": "case_1", "state": "review", "verdict": null,
+               "may_say_still_wrong": false, "still_wrong": null}],
+ "recalls": [{"recall_id": "r1", "turn_id": "t2", "question": "...", "state": "notified", "reason": "source_was_stale", "wrong_value": 12.0, "corrected_value": null,
+              "sentence": "The table behind this answer was out of date. Whether the figure itself was wrong is not known. Ask the question again before you use the figure.", "notified_at": "..."}],
+ "about": ["period", "filter", "source", "definition", "figure", "unanswered"]}
+```
+
+- `status` is one of `thanks`, `received`, `looking`, `with_person`, `fixing`, `watching`, `fixed`, `answer_was_right`, `table_was_wrong`,
+  `definitions_differ`, `not_settled`, `no_action`, `looking_again`. Print `sentence`, then `next` when there is one.
+- **Do not link to `/cases/{case_id}` unless the person has a role**: it would be refused. Do not say "reply here": nobody reads a reply. Offer the form below.
+- `reply` is the text that was sent about this very question, or null. For somebody whose question was grouped with
+  another, `sentence` gives the outcome and there is no `reply`.
+- A recall always has a sentence. Show `corrected_value` only when it is not null.
+
+`POST /api/my-feedback/{turn_id}/still-wrong` (everyone; 404 for a turn that is not theirs)
+
+```json
+{"about": "period", "direction": "higher", "expected_value": 1200.0}
+```
+
+`about` is required, one of the list. `direction` (`higher` | `lower` | null) is what the right figure should be. There is no free text.
+409 when the case is still open or this was said already. 400 when `expected_value` is no figure anybody could mean. Reply: the entry of `feedback` as it now stands. The case opens again.
+
+## Governance: `GET /api/governance/metrics` (staff)
+
+One item per metric, whatever the number of cases. `GET /api/contested` stays as it is for the old page.
+
+```json
+{"metrics": [{"metric": "net_revenue", "label": "net revenue", "domain": "finance", "cases": ["case_1"], "case_count": 13, "open_cases": 4,
+              "definitions": [{"id": "def_1", "source": "main.x.y", "measure": "net_revenue", "aggregate": "sum", "owner": "...", "is_default": true, "value": 100.0}],
+              "definitions_sentence": "2 certified definitions exist.",
+              "teams": [{"team": "finance", "accepts": true, "rejects": false}], "teams_sentence": "Fewer than 5 raters: not named.",
+              "last_seen": "...", "ruling": null, "waiting": null,
+              "ruling_scope": {"kind": "metric", "cases_now": 4, "sentence": "A ruling applies to ..."}}],
+ "floor": 5, "some_withheld": false}
+```
+
+- `cases` holds the first 20. A team that rated both ways is one row with both true, not in two lists.
+- `ruling`: `{"precedent_id", "decision", "domain", "effective_from", "expires_at", "decided_at"}`; `waiting`: `{"proposal_id", "decision", "proposed_by", "created_at"}`.
+- `ruling_scope.kind` is `metric`, or `pattern` where the metric of the cases is not known: then only the exact question is
+  settled, and the form must say so. Print the sentence above the form.
+
+`POST /api/governance/rulings` (governance, admin)
+
+```json
+{"metric": "net_revenue", "domain": "finance", "decision": "Net revenue is after refunds.", "reason": "...", "effective_from": null, "expires_at": null}
+```
+
+`domain: null` covers every subject area. Reply 202: `{"state": "waiting", "precedent_id": "prec_1", "proposal_id": "prop_1", "sentence": "An admin has to approve it before it decides anything."}`.
+400 when one is waiting already. An admin decides it on the learning page (`metric_ruling`).
+For `kind: "pattern"` use `POST /api/contested/{case_id}/decide` as before.
+
+## Overview: `GET /api/overview` (staff)
+
+As before, with these changes. Print `windows[key]` beside each figure; do not write a period into the interface.
+
+```json
+{"windows": {"turns": "last 30 days", "open_cases": "now", "closed": "last 30 days", "...": "..."},
+ "first": ["six rows of /api/cases, open, highest priority first"],
+ "recent": ["six rows, most recently changed first"],
+ "kpis": {"closed": 12, "closed_ever": 340, "approved_by_person": 9, "approved_auto": 0, "...as before": 0},
+ "value": {"days": 30, "recall_notices_sent": 4, "recall_notices_read": 1, "...": 0}}
+```
+
+`first` is what the old page called "highest priority" while it showed `recent`.
+
+## Learning, quality and operations
+
+- `GET /api/quality`: `history[].kind` is `current`, `what_if`, `proposal` or `evidence`. An `evidence` run says whether the
+  agents still read stored turns the same way; it is no candidate, and its `accuracy` may be null. `rule_sets`: `[{"version": "2", "file": "rules_v2", "in_use": false}]`, `may_go_back: true`.
+- `POST /api/quality/rule-set` (admin) `{"version": "2"}`, `POST /api/quality/rule-set/back` (admin, no body): scored and put before
+  an admin. Reply `{"proposed": true, "sentence": "..."}`; false when it is waiting already.
+- `POST /api/quality/accept-evidence` (admin) `{"reason": "..."}`: reply `{"cases": 3, "sentence": "..."}`. 400 with the reason when it is refused: show it.
+- `GET /api/learning`: `proposals[].sentence` says what would change, for every kind.
+- `GET /api/ops`: `audit.escapes`: `{"sampled", "decided", "wrong", "rate", "low", "high", "target", "needs", "sentence"}`: how many verdicts nobody read are wrong,
+  from random second looks. `rate` is null until one is decided. `overturn_rate` is about verdicts a person did read: do not show one as the other.
+- `GET /api/recalls`: `recalls[].reason`, and `sentence` for the corrected figure.
+
+# First wave: decisions, changes that take two people, privacy
+
+Everything else is as it was.
 
 ## Errors
 

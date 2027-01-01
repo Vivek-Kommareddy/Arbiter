@@ -628,7 +628,7 @@ def test_search_finds_cases_fixes_incidents_agents_and_audit_actions(api):
     assert groups(client, case["pattern_key"].split()[0])["case"]                                                   # by pattern
     fix = w.store.select("fixes", limit=1)[0]
     by_title = groups(client, fix["title"][:14])["fix"]
-    assert fix["title"] in [i["title"] for i in by_title] and by_title[0]["to"].startswith("/cases/")
+    assert fix["title"] in [i["title"] for i in by_title] and by_title[0]["to"] == f"/desk/{by_title[0]['id']}"
     assert [i["id"] for i in groups(client, fix["fix_id"])["fix"]] == [fix["fix_id"]]
     set_aside(w, case["case_id"], "SearchableError")
     from app.backend import enterprise

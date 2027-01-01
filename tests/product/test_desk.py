@@ -1,0 +1,242 @@
+"""The desk: every waiting fix can be reached, the counts are the store's, and one decision covers several fixes only when they are alike."""
+import os
+import random
+from collections import Counter
+from datetime import timedelta
+
+import pytest
+
+from app.backend import desk
+from control.people import APP, REV, WHY, Api
+from core import approvals, util
+from core.config import Config
+from product import stores
+
+DEEP = os.environ.get("ARBITER_DEEP") == "1"
+CFG = Config.load()
+USER = {"email": APP, "roles": ["approver"], "name": "x"}
+
+
+def _queue(s, rng, n):
+    """A desk of n waiting fixes, written straight: many share a priority and a time, so the order has ties to settle."""
+    now = util.now()
+    cases = [{"case_id": f"c{i}", "state": rng.choice(["prove", "prove", "learn"]), "turn_id": f"t{i}", "turn_ids": [f"t{i}"], "cause": rng.choice(["ai_wrong", "data_wrong"]), "sub_cause": rng.choice([None, "wrong_source"]),
+              "priority": rng.choice([None, 1.0, 2.0, 2.0, 5.5]), "assets": rng.choice([["a"], ["b"], ["a", "b"], []]), "confidence": 0.9, "planted": False, "opened_at": util.iso(now)} for i in range(max(1, n // 2))]
+    times = [util.iso(now - timedelta(hours=h)) for h in (1, 30, 49, 100)]
+    fixes = [{"fix_id": f"f{i:05d}", "case_id": rng.choice(cases)["case_id"], "type": rng.choice(["ontology_page", "data_incident", "reply", "recall_notice", "explanation"]), "state": "awaiting_approval", "draft": f"d{i}",
+              "title": "t", "target": rng.choice(["x", "x", "y"]), "created_at": rng.choice(times), "cause": None, "proof": rng.choice([None, {"status": "passed"}, {"status": "failed"}])} for i in range(n)]
+    s.insert("cases", cases)
+    if fixes:
+        s.insert("fixes", rng.sample(fixes, len(fixes)))        # the store hands ties back in no order one may lean on
+    return {c["case_id"]: c for c in cases}, fixes
+
+
+def _alike(a, b, cases):
+    """Written from the plan: the same type, verdict (with its cause), assets, target and proof. Proof is only made for changes. Assets nobody knows are not the same."""
+    x, y, proof = cases[a["case_id"]], cases[b["case_id"]], lambda f: (f["proof"] or {}).get("status") if f["type"] == "ontology_page" else None
+    return a["type"] == b["type"] and a["type"] not in ("recall_notice", "explanation") and all(x[k] == y[k] for k in ("cause",)) and (x["sub_cause"] or x["cause"]) == (y["sub_cause"] or y["cause"]) \
+        and sorted(x["assets"]) == sorted(y["assets"]) != [] and a["target"] == b["target"] and proof(a) == proof(b)
+
+
+def test_nothing_on_a_desk_is_out_of_reach():
+    """Generated desks of 0 to 60 fixes, now and then hundreds. Paging shows each waiting fix once, and stepping through one by one does too."""
+    n, longest, sizes = 10_000 if DEEP else 150, 0, set()
+    s = stores.empty()
+    for seed in range(n):
+        rng = random.Random(seed)
+        for t in ("cases", "fixes"):
+            s._run(f"DELETE FROM {t}", [])
+        cases, fixes = _queue(s, rng, 600 if seed % 500 == 7 else rng.randrange(61))
+        size, order = rng.choice([1, 3, 10, 25, 200]) if len(fixes) < 100 else 50, rng.choice(["priority", "due"])
+        seen, page = [], 1
+        while True:
+            got = desk.items(s, s, CFG, USER, "waiting", page, size, order)
+            seen += [r["fix_id"] for r in got["items"]]
+            assert got["total"] == len(fixes) == got["counts"]["waiting"] and len(got["items"]) <= size
+            if page >= got["pages"]:
+                break
+            page += 1
+        assert sorted(seen) == [f["fix_id"] for f in fixes], seed
+        rows = desk.short(s, CFG, "waiting")
+        key = lambda f: (-(cases[f["case_id"]]["priority"] or 0), f["created_at"], f["fix_id"])     # noqa: E731
+        assert [r["fix_id"] for r in rows] == [f["fix_id"] for f in sorted(fixes, key=key)]
+        if len(fixes) <= 60:
+            by_id = {f["fix_id"]: f for f in fixes}
+            for r in rows:
+                same = [f for f in fixes if _alike(by_id[r["fix_id"]], f, cases)]
+                assert r["group_size"] == max(1, len(same)) and (r["group"] is None) == (len(same) < 2)
+        longest, sizes = max(longest, len(fixes)), sizes | {len(fixes)}
+    print(f"\n{n} desks, {len(sizes)} different lengths, longest {longest}")
+
+
+def test_the_next_fix_leads_through_the_whole_desk():
+    s = stores.empty()
+    _, fixes = _queue(s, random.Random(3), 40)
+    at, seen = desk.short(s, CFG, "waiting")[0]["fix_id"], []
+    while at:
+        one = desk.item(s, s, CFG, USER, at)
+        assert one["before_id"] == (seen[-1] if seen else None)
+        seen.append(at)
+        at = one["next_id"]
+    assert sorted(seen) == [f["fix_id"] for f in fixes]
+
+
+@pytest.mark.parametrize("seed", range(30 if DEEP else 4))
+def test_lists_filters_and_counts_are_the_stores(seed):
+    s, rng = stores.empty(), random.Random(seed)
+    rows = stores.fill(s, 120, rng)
+    cases, fixes = {c["case_id"]: c for c in rows["cases"]}, rows["fixes"]
+    want = {"waiting": [f for f in fixes if f["state"] == "awaiting_approval"], "held": [f for f in fixes if f["state"] == "approved"], "check_at_target": [f for f in fixes if f["state"] == "check_at_target"],
+            "decided": [f for f in fixes if f["decided_at"] and f["state"] != "approved"]}
+    said = Counter((a["decision"], a["mode"]) for a in rows["approvals"])
+    for name, there in want.items():
+        got = desk.items(s, s, CFG, USER, name, 1, 1000)
+        assert {r["fix_id"] for r in got["items"]} == {f["fix_id"] for f in there} and {k: got["counts"][k] for k in want} == {k: len(v) for k, v in want.items()}
+        assert (got["counts"]["approved_by_person"], got["counts"]["approved_auto"]) == (said["approved", "manual"], said["approved", "auto"])
+        assert got["counts"]["rejected"] == said["rejected", "manual"] + said["rejected", "auto"] and got["counts"]["sent_back"] == said["sent_back", "manual"] + said["sent_back", "auto"]
+        for key, real in {"type": lambda f: f["type"], "verdict": lambda f: cases[f["case_id"]]["cause"], "cause": lambda f: f["cause"] or cases[f["case_id"]]["sub_cause"] or cases[f["case_id"]]["cause"],
+                          "proof": lambda f: (f["proof"] or {}).get("status", "none") if f["type"] in approvals.PROVABLE else "none"}.items():
+            assert got["choices"][key] == sorted({real(f) for f in there if real(f)})
+            for value in got["choices"][key]:
+                some = desk.items(s, s, CFG, USER, name, 1, 1000, **{key: value})
+                assert some["total"] == sum(real(f) == value for f in there) and some["choices"] == got["choices"]
+        asset = "main.claims.t1"
+        assert desk.items(s, s, CFG, USER, name, asset=asset)["total"] == sum(asset in cases[f["case_id"]]["assets"] for f in there)
+
+
+def test_due_times_assignment_and_delegation():
+    s = stores.empty()
+    _, fixes = _queue(s, random.Random(5), 30)
+    old = {f["fix_id"] for f in fixes if f["created_at"] < util.ago(hours=48)}
+    got = desk.items(s, s, CFG, USER, overdue=True, page_size=100)
+    assert {r["fix_id"] for r in got["items"]} == old and got["counts"]["overdue"] == len(old)
+    late = sorted(old)[0]
+    s.insert("activity_log", {"activity_id": "x", "time": util.iso(), "actor": "prover", "action": "fix.submitted", "subject": late})       # it came to the desk only now: the time runs from here
+    assert desk.items(s, s, CFG, USER)["counts"]["overdue"] == len(old) - 1
+    s.insert("assignments", [{"assignment_id": "1", "item_type": "fix", "item_id": "f00001", "assignee": APP.upper(), "state": "open", "due_at": util.ago(hours=1)},
+                             {"assignment_id": "2", "item_type": "fix", "item_id": "f00002", "assignee": "away@example.invalid", "state": "open", "due_at": None},
+                             {"assignment_id": "3", "item_type": "fix", "item_id": "f00003", "assignee": APP, "state": "released", "due_at": None}])
+    ids = lambda **k: {r["fix_id"]: r["assigned_for"] for r in desk.items(s, s, CFG, USER, page_size=100, **k)["items"]}      # noqa: E731
+    assert ids(assignee="me") == {"f00001": None} and len(ids(assignee="nobody")) == 28
+    dates = {"starts_at": util.ago(days=1), "ends_at": util.iso(util.now() + timedelta(days=1))}
+    for i, more in enumerate(({"role": "approver", "delegate": APP}, {"role": "reviewer", "delegate": APP}, {"role": "approver", "delegate": REV}, {"role": "approver", "delegate": APP, "ends_at": util.ago(minutes=1)},
+                              {"role": "approver", "delegate": APP, "state": "ended"})):
+        s.insert("delegations", {"delegation_id": str(i), "person": "away@example.invalid" if i == 0 else f"other{i}@example.invalid", "state": "open", **dates, **more})
+    assert ids(assignee="me") == {"f00001": None, "f00002": "away@example.invalid"} and list(desk.standing_in(s, APP)) == ["away@example.invalid"]
+
+
+# ---- through the app ------------------------------------------------------------------------------------------------------
+@pytest.fixture()
+def api():
+    s = stores.empty()
+    s.insert("cases", [{"case_id": f"c{i}", "state": "prove", "turn_id": f"t{i}_0", "turn_ids": [f"t{i}_{k}" for k in range(6)], "cause": "data_wrong", "priority": 1.0, "assets": ["a"], "opened_at": util.iso(), "planted": False} for i in range(6)])
+    s.insert("turns_redacted", [{"turn_id": f"t{i}_{k}", "time": util.iso(), "person_hash": f"p_{k}", "team": "a", "question": "What was it?", "answer": "5."} for i in range(6) for k in range(6)])      # enough people that nothing is withheld
+    s.insert("verdicts", [{"verdict_id": f"v{i}", "case_id": f"c{i}", "verdict": "data_wrong", "confidence": 0.9, "superseded": False, "created_at": util.iso()} for i in range(6)])
+    s.insert("fixes", [{"fix_id": f"f{i}", "case_id": f"c{i}", "type": "data_incident" if i < 5 else "recall_notice", "state": "awaiting_approval", "draft": f"Table {i}.", "title": "t", "target": "owner", "created_at": util.iso()} for i in range(6)])
+    s.insert("fixes", {"fix_id": "f6", "case_id": "c5", "type": "recall_notice", "state": "awaiting_approval", "draft": "Table 6.", "title": "t", "target": "owner", "created_at": util.iso()})
+    a = Api(s)
+    from app.backend import guard
+    guard.RATES.buckets.clear()
+    yield a
+    a.close()
+
+
+def _pick(api, *ids, **more):
+    rows = {r["fix_id"]: r["digest"] for r in api("GET", "/desk/items", "approver", APP).json()["items"]}
+    return {"items": [{"fix_id": i, "digest": rows.get(i, "0")} for i in ids], "decision": "approved", "reason": WHY, **more}
+
+
+def test_a_group_is_decided_with_one_row_each(api):
+    out = api("POST", "/desk/decide-group", "approver", APP, _pick(api, "f0", "f1", "f2")).json()
+    assert (out["decided"], out["refused"]) == (3, 0) and all(r["ok"] for r in out["results"])
+    rows = api.store.select("approvals")
+    assert Counter(r["fix_id"] for r in rows) == {"f0": 1, "f1": 1, "f2": 1} and {r["approver"] for r in rows} == {APP}
+    assert all(r["digest"] == approvals.digest(api.store.get("fixes", r["fix_id"])) and r["opened"][0].startswith("group:") for r in rows)
+    assert {f["fix_id"] for f in api.store.select("fixes", {"state": "awaiting_approval"})} == {"f3", "f4", "f5", "f6"}
+
+
+@pytest.mark.parametrize("ids", [("f0", "f5"), ("f0",), ("f0", "f0"), ("f0", "missing"), ("f5", "f6")])
+def test_what_is_not_alike_is_never_decided_together(api, ids):
+    assert api("POST", "/desk/decide-group", "approver", APP, _pick(api, *ids)).status_code == 400
+    assert api.store.select("approvals") == [] and api.store.count("fixes", {"state": "awaiting_approval"}) == 7
+
+
+def test_a_draft_that_changed_is_refused_and_the_rest_goes_on(api):
+    body = _pick(api, "f0", "f1")
+    api.store.update("fixes", {"fix_id": "f1"}, {"draft": "Another table."})
+    out = api("POST", "/desk/decide-group", "approver", APP, body).json()
+    assert [(r["fix_id"], r["ok"]) for r in out["results"]] == [("f0", True), ("f1", False)] and "changed" in out["results"][1]["detail"]
+    assert api("POST", "/desk/decide-group", "approver", APP, {**_pick(api, "f1", "f2"), "reason": "ok"}).status_code == 400
+
+
+def test_who_is_looking_changes_what_may_be_done_and_nothing_else(api):
+    one = api("GET", "/desk/items/f0", "approver", APP).json()
+    assert one["may_decide"] and one["why_not"] is None and one["item"]["draft"] == "Table 0." and one["next_id"] == "f1"
+    two = api("GET", "/desk/items/f0", "reviewer", REV).json()
+    assert not two["may_decide"] and two["why_not"].endswith(".") and {k: v for k, v in one.items() if k not in ("may_decide", "why_not")} == {k: v for k, v in two.items() if k not in ("may_decide", "why_not")}
+    log = api.store.count("activity_log")
+    api("GET", "/desk/items/f0", "approver", APP)
+    assert api.store.count("activity_log") == log           # looking leaves no exception in the record
+    assert api("GET", "/desk/items/none", "approver", APP).status_code == 404
+    assert api("GET", "/desk/items?list=all", "approver", APP).status_code == 400
+
+
+@pytest.mark.parametrize("two", [True, False])
+def test_looking_at_ones_own_complaint_writes_no_exception(two, monkeypatch):
+    """With two people needed it says why not. With that switched off it may be decided, and only deciding is recorded as an exception."""
+    from core import duties, privacy
+    s = stores.empty()
+    _queue(s, random.Random(1), 4)
+    f = s.get("fixes", "f00001")
+    s.insert("turns_redacted", {"turn_id": s.get("cases", f["case_id"])["turn_id"], "person_hash": privacy.hash_person(APP, CFG), "time": util.iso()})
+    monkeypatch.setattr(duties, "two_person", lambda cfg: two)
+    one = desk.item(s, s, CFG, USER, "f00001")
+    assert one["may_decide"] is (not two) and (one["why_not"] is None) is (not two) and s.count("activity_log") == 0
+
+
+def test_assigning_and_delegating_move_work_and_no_right(api):
+    said = api("POST", "/assignments", "reviewer", REV, {"item_type": "fix", "item_id": "f0", "assignee": REV, "due_at": "2027-01-05"})
+    assert said.status_code == 200 and said.json()["assignment"]["due_at"].startswith("2027-01-05")
+    assert api("GET", "/desk/items/f0", "reviewer", REV).json()["may_decide"] is False
+    assert api("POST", "/assignments", "reviewer", REV, {"item_type": "fix", "item_id": "f0", "assignee": APP}).json()["assignment"]["assignee"] == APP
+    assert len(api.store.select("assignments")) == 1 and api("GET", "/desk/items?assignee=me", "approver", APP).json()["total"] == 1
+    assert api("POST", "/assignments", "reviewer", REV, {"item_type": "fix", "item_id": "f0", "assignee": None}).json()["assignment"]["state"] == "released"
+    assert api("GET", "/desk/items?assignee=me", "approver", APP).json()["total"] == 0
+    for bad, code in (({"item_id": "none"}, 404), ({"assignee": "nobody"}, 400), ({"due_at": "soon"}, 400), ({"item_type": "table"}, 422)):
+        assert api("POST", "/assignments", "reviewer", REV, {"item_type": "fix", "item_id": "f0", "assignee": APP, **bad}).status_code == code, bad
+    end = util.iso(util.now() + timedelta(days=5))
+    give = lambda role, email, **k: api("POST", "/delegations", role, email, {"delegate": REV, "role": "approver", "ends_at": end, **k})      # noqa: E731
+    made = give("approver", APP).json()["delegation"]
+    assert made["now"] and made["yours"] and made["person"] == APP
+    assert give("reviewer", "third@example.invalid").status_code == 400 and give("reviewer", "third@example.invalid", person=APP).status_code == 403
+    assert give("approver", APP, delegate=APP.upper()).status_code == 400 and give("approver", APP, ends_at=util.iso(util.now() + timedelta(days=90))).status_code == 400
+    assert give("admin", "admin@example.invalid", person="someone.else@example.invalid").status_code == 200
+    api("POST", "/assignments", "approver", APP, {"item_type": "fix", "item_id": "f1", "assignee": APP})
+    row = api("GET", "/desk/items?assignee=me", "reviewer", REV).json()["items"]
+    assert [(r["fix_id"], r["assigned_for"]) for r in row] == [("f1", APP)]
+    assert api("POST", "/fixes/f1/decide", "reviewer", REV, {"decision": "approved", "digest": row[0]["digest"], "reason": WHY}).status_code == 403
+    assert api("POST", f"/delegations/{made['delegation_id']}/end", "reviewer", REV).status_code == 403
+    assert api("POST", f"/delegations/{made['delegation_id']}/end", "approver", APP).json()["delegation"]["state"] == "ended"
+    assert api("GET", "/desk/items?assignee=me", "reviewer", REV).json()["total"] == 0
+    assert [a["action"] for a in api.store.select("activity_log", {"action": ("like", "delegation.%")}, order="time asc")] == ["delegation.made", "delegation.made", "delegation.ended"]
+
+
+def test_requests_about_different_tables_are_never_decided_together(make_world):
+    """Refused questions name no table on their case. Two requests for two tables stay two decisions, and so does a second
+    fix of a case that is about another table than the case itself."""
+    w = make_world(investigate=True)
+    s = w.store
+    asked = s.select("fixes", {"type": "access_request", "state": "awaiting_approval"}, order="fix_id asc")
+    assert len(asked) >= 2
+    s.update("fixes", {"fix_id": asked[1]["fix_id"]}, {"target": "Owner of main.hr.salaries (hr)", "title": "Request access to the asset: salaries"})
+    api = Api(s)
+    try:
+        for assets in ([], ["main.pharmacy.rx_fills"]):
+            for f in asked[:2]:
+                s.update("cases", {"case_id": f["case_id"]}, {"assets": assets})
+            rows = [r for r in api("GET", "/desk/items?page_size=200", "approver").json()["items"] if r["fix_id"] in {f["fix_id"] for f in asked[:2]}]
+            assert len(rows) == 2 and (rows[0]["group"] is None or rows[0]["group"] != rows[1]["group"])
+            got = api("POST", "/desk/decide-group", "approver", None, {"items": [{"fix_id": r["fix_id"], "digest": r["digest"]} for r in rows], "decision": "approved", "reason": WHY})
+            assert got.status_code == 400 and all(s.get("fixes", f["fix_id"])["state"] == "awaiting_approval" for f in asked[:2])
+    finally:
+        api.close()

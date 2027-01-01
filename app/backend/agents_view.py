@@ -147,7 +147,7 @@ def learning(store, cfg) -> dict:
             "calibration": [{"agent": m["scope"], "n": m["value"]["n"], "hit_rate": round(m["value"]["hits"] / m["value"]["n"], 3) if m["value"]["n"] else None,
                              "brier": round(m["value"]["brier"] / m["value"]["n"], 3) if m["value"]["n"] else None,
                              "bins": [{"confidence": float(k), "n": v[1], "hit_rate": round(v[0] / v[1], 3)} for k, v in sorted(m["value"]["bins"].items()) if v[1]]} for m in mem["calibration"]],
-            "proposals": store.select("proposals", order="created_at desc"),
+            "proposals": [{**p, "sentence": proposal_sentence(p)} for p in store.select("proposals", order="created_at desc")],
             "recent": [_msg(m) for m in store.select("messages", {"kind": "learn"}, order="time desc", limit=20)],
             # What the nightly evaluation measured over time, and every event that changed what the system knows or how it decides.
             "trend": [{"time": r["time"], "n": r["metrics"].get("n"), "accuracy": r["metrics"].get("accuracy"), "review_rate": r["metrics"].get("review_rate"),
@@ -160,8 +160,31 @@ def learning(store, cfg) -> dict:
             "thresholds": {"review_confidence": cfg.threshold("review_confidence", 0.7)}}
 
 
+def proposal_sentence(p: dict) -> str:
+    """What would change if an admin approved, for every kind of proposal."""
+    c, r = p["change"] or {}, p["replay"] or {}
+    if p["kind"] == "rule_set":
+        cases = f" On {r['cases']} labelled cases" if r.get("cases") else ""
+        extra = r.get("extra_reviews") or 0
+        seen = f"{cases} it would send {abs(extra)} {'more' if extra > 0 else 'fewer'} to a person." if cases and extra else f"{cases} it would send as many to a person." if cases else ""
+        return f"{'Go back to' if c.get('back') else 'Decide with'} rule set {c.get('to')} instead of {c.get('from')}.{seen}"
+    if p["kind"] == "metric_ruling":
+        when = (f" from {c['effective_from'][:10]}" if c.get("effective_from") else "") + (f" until {c['expires_at'][:10]}" if c.get("expires_at") else "")
+        return f"Settle what {dossier.W(c.get('metric'))} means{' in ' + dossier.W(c['domain']) if c.get('domain') else ' in every subject area'}{when}."
+    if p["kind"] == "threshold":
+        return f"Send a verdict to a person when its confidence is below {c.get('to')}, instead of {c.get('from')}."
+    if p["kind"] == "rule_review":
+        return f"Send every verdict of the rule {dossier.W(p['target'])} to a person."
+    return f"Change {dossier.W(p['target'])}."
+
+
+def _run_kind(run: dict) -> str:
+    return {"current": "current", "what_if": "what_if", "evidence": "evidence"}.get(run["subject"], "proposal")
+
+
 def quality(store, cfg) -> dict:
     """The labelled set, the latest scorecard, the history of runs, and what a different threshold would do."""
+    from app.backend.product import rule_sets
     from core import evals
     from rules import engine
     items = store.select("eval_set")
@@ -181,8 +204,8 @@ def quality(store, cfg) -> dict:
         "set": {"size": len(items), "min_items": evals.MIN_ITEMS, "labels": [{"label": k, "n": v} for k, v in labels.most_common()],
                 "sources": [{"source": k, "n": v} for k, v in sources.most_common()], "newest": max((i["frozen_at"] for i in items), default=None)},
         "current": current and {"time": current["time"], "passed": current["passed"], "reasons": current["reasons"], "metrics": current["metrics"], "candidate": current["candidate"]},
-        "history": [{"run_id": r["run_id"], "time": r["time"], "label": r["label"], "kind": "current" if r["subject"] == "current" else "candidate", "passed": r["passed"], "reasons": r["reasons"],
-                     "n": r["metrics"]["n"], "accuracy": r["metrics"]["accuracy"], "cause_accuracy": r["metrics"]["cause_accuracy"], "escaped": r["metrics"]["escaped"],
-                     "review_rate": r["metrics"]["review_rate"], "calibration_error": r["metrics"]["calibration_error"], "by": r["by"]} for r in runs],
+        "history": [{"run_id": r["run_id"], "time": r["time"], "label": r["label"], "kind": _run_kind(r), "passed": r["passed"], "reasons": r["reasons"], "by": r["by"],
+                     **{k: r["metrics"].get(k) for k in ("n", "accuracy", "cause_accuracy", "escaped", "review_rate", "calibration_error")}} for r in runs],
+        "rule_sets": rule_sets(store), "may_go_back": bool((setting(store, "rules.active", None) or {}).get("previous")),
         "sweep": sweep, "threshold": threshold, "tolerance": evals.TOLERANCE,
     }
