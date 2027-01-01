@@ -416,3 +416,23 @@ def test_the_page_of_a_fix_lists_the_other_fixes_of_its_case(api):
     for fix_id in ids:
         page = desk.item(store, store, api.main.BASE, {"email": ADMIN, "roles": ["admin"]}, fix_id)
         assert [s["fix_id"] for s in page["siblings"]] == [i for i in ids if i != fix_id] and page["item"]["fix_id"] == fix_id
+
+
+def test_a_worker_that_lost_its_case_gives_the_send_back(api, monkeypatch):
+    from core.platform import LostLease
+    store, main = api.store, api.main
+    controls.set_stop(store, True, ADMIN, "A look at what goes out")
+    fix = next(f for f in store.select("fixes", {"state": "awaiting_approval"}, order="fix_id asc") if f["type"] not in approvals.TELLING)
+    said = api("POST", f"/fixes/{fix['fix_id']}/decide", "approver", "app@example.invalid", {"decision": "approved", "reason": "Checked against the source.", "digest": approvals.digest(fix)})
+    assert said.status_code == 200 and store.get("fixes", fix["fix_id"])["state"] == "approved", said.text
+    controls.set_stop(store, False, ADMIN, "Nothing was wrong")
+
+    set_setting(store, "features", {"outbound": True}, ADMIN)
+    monkeypatch.setattr(approvals, "LEAVE_SENDING_TO_WORKERS", False)
+
+    def lost(*a):
+        raise LostLease("the lease is over")
+    with pytest.raises(LostLease):
+        approvals.handoff(store, main.BASE, types.SimpleNamespace(send=lost), fix["fix_id"])
+    after = store.get("fixes", fix["fix_id"])
+    assert (after["state"], after["handoff_ref"]) == ("approved", None) and not store.count("activity_log", {"action": ("in", ["fix.sent", "fix.handoff_failed"]), "subject": fix["fix_id"]})
