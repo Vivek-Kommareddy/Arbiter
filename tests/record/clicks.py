@@ -101,7 +101,7 @@ def clicks(store, cfg):
         yield GOV, "governance", "POST", "/quality/what-if", {"review_confidence": value}
     for path, body in (("quality/run", None), ("quality/rule-set", {"version": "0"}), ("quality/rule-set/back", None), ("quality/accept-evidence", {"reason": WHY}), ("learning/sweep", None), ("ops/challenger", None), ("ops/alerts/seen", None), ("ops/alerts/seen", None), ("health/work/missing/retry", None), ("ops/jobs/nothing", None), ("ops/jobs/health", None), ("ops/jobs/ledger", None)):
         yield A1, "admin", "POST", f"/{path}", body
-    yield A1, "admin", "POST", "/quality/rule-set", {"version": "2027.01-2"}
+    yield A1, "admin", "POST", "/quality/rule-set", {"version": "2027.01-3"}
     for p in store.select("proposals", order="proposal_id asc")[:4]:
         for decision in ("maybe", "rejected", "approved"):
             yield A2, "admin", "POST", f"/learning/proposals/{p['proposal_id']}/decide", {"decision": decision, "reason": WHY}

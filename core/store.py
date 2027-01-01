@@ -405,20 +405,6 @@ class Store:
                 out[key][k] = len(values)
         return list(out.values())
 
-    def turn_figures(self, since: str) -> list[dict]:
-        """What the overview says about the questions since a moment, per day and subject: how many, how satisfied, thumbs,
-        how many answers could be trusted (0.7 and up), how many of weight were liked, how many nothing answered."""
-        for t in ("turns_redacted", "scores", "signals"):
-            self._read(t)
-        params: list = [self._enc("ts", since)]
-        day, one = f"SUBSTR({self._text('t.time')}, 1, 10)", "SUM(CASE WHEN {} THEN 1 ELSE 0 END)".format
-        unanswered = "t.status IS NULL OR t.status <> 'ok' OR t.cited_assets IS NULL OR t.cited_assets = '[]'"
-        said = {"day": day, "domain": "t.domain", "n": "COUNT(*)", "satisfaction": "SUM(s.satisfaction)", "scored": "COUNT(s.satisfaction)", "trusted": one("s.satisfaction >= 0.7"), "up": one("g.thumb = 'up'"),
-                "down": one("g.thumb = 'down'"), "valued": one("g.thumb = 'up' AND g.impact_tier >= 2"), "unanswered": one(unanswered)}
-        sql = (f"SELECT {', '.join(f'{e} AS {k}' for k, e in said.items())} FROM {self._table('turns_redacted')} t LEFT JOIN {self._table('scores')} s ON s.turn_id = t.turn_id "
-               f"LEFT JOIN {self._table('signals')} g ON g.turn_id = t.turn_id WHERE t.time >= {self._ph(0)} GROUP BY {day}, t.domain")
-        return [{**r, "satisfaction": float(r["satisfaction"] or 0)} for r in self._ask(sql, params)]
-
     def _text(self, column: str) -> str:
         """A time as the text it is shown as, so that a day can be cut from it."""
         return column

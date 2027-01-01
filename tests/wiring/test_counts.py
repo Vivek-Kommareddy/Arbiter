@@ -75,20 +75,9 @@ def test_figures_from_the_database_are_the_figures_of_the_rows():
     assert hidden > boards / 4, "the boards must hold cases that are withheld, or this proves nothing"
 
 
-def test_the_figures_about_questions_are_those_of_the_rows():
+def test_the_people_and_the_first_day_of_a_subject_are_those_of_the_rows():
     for seed in range(200 if DEEP else 25):
-        s, since = board(seed), util.ago(days=30)
-        turns = s.select("turns_redacted", {"time": (">=", since)})
-        scores, signals = ({r["turn_id"]: r for r in s.select(t)} for t in ("scores", "signals"))
-        got = {(r["day"], r["domain"]): r for r in s.turn_figures(since)}
-        assert set(got) == {(t["time"][:10], t["domain"]) for t in turns}
-        for key, r in got.items():
-            mine = [t for t in turns if (t["time"][:10], t["domain"]) == key]
-            sat = [scores[t["turn_id"]]["satisfaction"] for t in mine if t["turn_id"] in scores]
-            sig = [signals[t["turn_id"]] for t in mine if t["turn_id"] in signals]
-            assert (r["n"], r["scored"], r["trusted"]) == (len(mine), len(sat), sum(x >= 0.7 for x in sat)) and r["satisfaction"] == pytest.approx(sum(sat))
-            assert (r["up"], r["down"]) == tuple(sum(g["thumb"] == k for g in sig) for k in ("up", "down")) and r["valued"] == sum(g["thumb"] == "up" and (g["impact_tier"] or 0) >= 2 for g in sig)
-            assert r["unanswered"] == sum(t["status"] != "ok" or not t["cited_assets"] for t in mine)
+        s = board(seed)
         people = {r["domain"]: r for r in s.group("turns_redacted", ["domain"], {"people": ("distinct", "person_hash"), "first": ("min", "time")})}
         for d, r in people.items():
             mine = s.select("turns_redacted", {"domain": d})
@@ -158,7 +147,6 @@ def test_the_statements_a_warehouse_gets_are_ones_it_can_read():
     s, sent = DatabricksStore.__new__(DatabricksStore), []
     s.catalog, s.schemas = "main", {"restricted": "arbiter_restricted", "analytics": "arbiter"}
     s._ask = lambda sql, params: sent.append(sql) or []
-    s.turn_figures(util.ago(days=30))
     s.group("cases", ["day", "state"], {"last": ("max", "opened_at"), "areas": ("distinct", "domain")}, {"planted": False})
     for sql in sent:
         tree = sqlglot.parse_one(sql, dialect="databricks")

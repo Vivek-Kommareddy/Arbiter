@@ -60,6 +60,14 @@ def test_an_admin_attaches_a_table_and_bad_columns_are_refused(client):
     assert client.put("/api/admin/sources", headers=as_("approver"), json={"kind": "traces", "location": "src_genie_one_traces"}).status_code == 403
 
 
+@pytest.mark.parametrize("mapping", [None, {"trace_id": "trace_id"}])
+def test_a_table_that_cannot_be_read_is_an_answer_and_not_a_fault(client, mapping):
+    """Somebody typed a name that is not there. The screen shows the sentence, whichever of the two buttons was pressed."""
+    body = {"kind": "traces", "location": "nowhere", "mapping": mapping}
+    for got in (client.put("/api/admin/sources", headers=as_("admin"), json=body), client.post("/api/admin/sources/inspect", headers=as_("admin"), json=body)):
+        assert got.status_code == 400 and "not found" in got.json()["detail"] or "Could not read that table" in got.json()["detail"], got.text
+
+
 def test_only_an_admin_enables_auto_mode_and_unsendable_types_stay_locked(client):
     assert client.put("/api/approval-modes/ontology_page", headers=as_("approver"), json={"mode": "auto"}).status_code == 403
     assert client.put("/api/approval-modes/recall_notice", headers=as_("admin"), json={"mode": "auto"}).status_code == 400
