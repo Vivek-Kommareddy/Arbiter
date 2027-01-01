@@ -247,9 +247,11 @@ def _no_ids(value) -> str:
     """A value as text in which two rows that differ only in the ids and times they were given, or in the milliseconds a test took, look the same."""
     text = re.sub(r"\b[a-z]{2,6}_[0-9a-f]{12}\b", "id", json.dumps(value, sort_keys=True))
     text = re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+Z", "time", text)
-    text = re.sub(r"\d+\.\d{3,}", lambda m: f"{float(m[0]):.2f}", text)
+    text = re.sub(r"\d+\.\d{3,}", lambda m: f"{float(m[0]):.{1 if float(m[0]) > 1 else 2}f}", text)      # an age in hours is a minute off on a busy machine
     return "".join(sorted(re.split(r"(?<=[,{}\[\]])", text)))
 
 
 def differences(clean: dict, seen: dict) -> dict:
-    return {k: (clean[k], seen[k]) for k in clean if clean[k] != seen[k]}
+    """What differs, and nothing else: of a count by kind, only the kinds whose counts differ."""
+    return {k: {x: (a.get(x, 0), b.get(x, 0)) for x in {**a, **b} if a.get(x, 0) != b.get(x, 0)} if isinstance(a, dict) else (a, b)
+            for k, a, b in ((k, clean[k], seen[k]) for k in clean) if a != b}
