@@ -44,7 +44,9 @@ def test_exit_one_recall_traced_end_to_end(make_world):
 
 def test_recall_for_wrong_data_covers_answers_built_on_the_stale_table(make_world):
     w = make_world(reruns=True, outbound=True, investigate=True)
-    case = w.approve_all(w.case_for("S1")["case_id"])
+    case = w.case_for("S1")
+    pipeline.review(w.store, w.base, w.platform, case["case_id"], "rev@example.invalid", "confirmed", "The table had stopped loading.")
+    case = w.approve_all(case["case_id"])
     assert case["cause"] == "data_wrong" and case["state"] == "learn"
     found = w.store.select("recalls", {"case_id": case["case_id"]})
     assert found

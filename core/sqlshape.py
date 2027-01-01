@@ -1193,8 +1193,11 @@ def _values(rel: Rel, e: tuple, ck: periods.Clock) -> list[Value]:
     elif aggs:
         func, arg, only = None, ("fn", "several", *(a[2] for a in aggs)), aggs[0][3]
         lost.setdefault("aggregate", "several_aggregates")
-        if len({a[3] for a in aggs}) > 1:
-            lost |= dict.fromkeys(("window", "filter"), "several_aggregates")
+        if len({a[3] for a in aggs}) > 1:      # a rate: what every total is held to is the figure's own condition, when only the others tell them apart
+            held = [Reader.conjuncts(a[3]) for a in aggs]
+            only = ("and", *(c for c in held[0] if all(c in h for h in held)))
+            apart = [c for h in held for c in h if c not in only]
+            lost |= dict.fromkeys(("filter", "window") if any(unknown(c) or not columns(c) or any(periods.role(x[2]) or periods.timely(x[2], [y[1] for y in _walk(c) if y and y[0] == "lit"]) for x in columns(c)) for c in apart) else ("filter",), "several_aggregates")
         if len(aggs) == 1:      # one total with more arithmetic around it
             lost["measure"] = "arithmetic_on_total"
             lost.pop("aggregate")

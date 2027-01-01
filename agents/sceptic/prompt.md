@@ -2,11 +2,9 @@
 
 **Question it answers:** What would prove the leading explanation wrong?
 
-**What it does:** Runs the cheapest test that could overturn the leading explanation.
+**What it does:** Takes the name of the leading explanation from the board, lists the tests that could overturn it, leaves out those already run, and runs the cheapest of the rest. One failed attempt is no evidence for the explanation.
 
-**Status:** not built yet. It posts `skipped: not_built` on every case and settles nothing.
-
-**Reads:** The leading cause and the evidence on the board.
+**Reads:** The name of the leading cause, the names of the tests already run, the turn's SQL and the certified route. Not the evidence for the cause.
 
 **Tools:** Reruns under a test identity (only when the `reruns` switch is on) and the platform's read-only recomputes.
 

@@ -71,9 +71,12 @@ def test_a_reviewer_can_overturn_and_the_overturn_is_counted(make_world):
     assert {f["type"] for f in w.store.select("fixes", {"case_id": case["case_id"]})} >= {"data_incident", "reply"}
 
 
-def test_reply_waits_until_the_fix_has_shipped(stage2):
-    case = stage2.case_for("S1")
-    states = {f["type"]: f["state"] for f in stage2.store.select("fixes", {"case_id": case["case_id"]})}
+def test_reply_waits_until_the_fix_has_shipped(make_world):
+    w = make_world(investigate=True)
+    case = w.case_for("S1")
+    assert case["state"] == "review"          # this platform cannot work out a figure on two versions: a late table is a suspicion, and a person confirms it
+    pipeline.review(w.store, w.base, w.platform, case["case_id"], "rev@example.invalid", "confirmed", "The table had stopped loading.")
+    states = {f["type"]: f["state"] for f in w.store.select("fixes", {"case_id": case["case_id"]})}
     assert states["data_incident"] == "awaiting_approval" and states["reply"] == "drafted"
 
 

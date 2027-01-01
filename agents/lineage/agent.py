@@ -1,39 +1,295 @@
 """Lineage: were the tables behind the answer sound when it was given?
 
-Checks every cited table for freshness, quality and a change just before the
-turn. It looks at the cited tables only: what feeds them, what kind of change it
-was and whether it moved the figure are not checked yet, so `material` stays unset.
+It looks at the tables the figure was read from, and up to three levels at what feeds the columns that figure uses, all as
+they were at the time of the answer. A table that was cited and fed nothing is not a source, however old it is.
+
+Three things can make a table suspect: it was not loaded in time, it failed a quality check, or it changed just before the
+answer. Each is only a suspicion. A nightly reload, an OPTIMIZE and a new column all change a table and leave the figure
+alone. So before a table is blamed the figure itself is asked for again, on the certified source only:
+
+- after a change or a failed check, now and on the version from before all the changes of the last day, over the days both
+  versions had whole. Not around the latest change alone: the bad load may have been followed by a good one or an OPTIMIZE.
+  An older version still tells which of two versions is the odd one: a table that was put right is not blamed for it.
+- after loads that stopped, for the days since then and for the same weekdays before: none now and some then.
+
+`material: yes` means that two such figures were compared and differ, `no` that they agree over every day asked for. All else
+is `unknown`, posted below the review threshold: a person looks.
+
+When a table stopped because the one that feeds it stopped, the one furthest up is named.
 """
 from __future__ import annotations
 
+import statistics
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
 from agents.base import Agent, Ctx, trial
+from agents.repairer import figures
 from board.findings import Finding
+from core import sqldiff, util
+from core.platform import Interval
+
+BUDGET, MOST = 0.3, 12                 # what the second look may cost on one case, and how many tables are looked at
+UNTESTED = 0.6                         # a suspicion nobody could test: below the review threshold
+WEIGHT = {"yes": 2, "unknown": 1, "no": 0}
+
+
+@dataclass
+class Suspect:
+    asset: str
+    check: str                         # freshness | quality | changed_just_before, or what the history shows it was
+    hours: float | None
+    depth: int = 0
+    cited: str | None = None           # the table of the answer that this one feeds
+    operation: str | None = None
+    since: datetime | None = None      # the first change of its rows that may have done it
+    material: str = "unknown"
 
 
 class Lineage(Agent):
-    name, version = "lineage", "1"
+    name, version = "lineage", "2"
     question = "Were the tables behind the answer sound?"
 
     def run(self, ctx: Ctx) -> list[Finding]:
-        turn, out, healthy = ctx.turn, [], []
+        turn, out = ctx.turn, []
         ev = [{"table": "turns", "id": turn["turn_id"]}]
-        for asset in turn.get("cited_assets") or []:
-            h = ctx.platform.asset_health(asset, turn["time"])
-            if not h.known or h.asset_type == "agent":
-                continue
-            if h.fresh is False:
-                out.append(Finding(self.name, "source_unhealthy", {"asset": asset, "check": "freshness", "age_hours": h.age_hours}, ev, 0.9))
-            elif h.quality_ok is False:
-                out.append(Finding(self.name, "source_unhealthy", {"asset": asset, "check": "quality", "age_hours": h.age_hours}, ev, 0.85))
-            elif h.changed_hours_before is not None and h.changed_hours_before <= ctx.cfg.threshold("changed_just_before_hours", 24):
-                out.append(Finding(self.name, "source_unhealthy", {"asset": asset, "check": "changed_just_before", "age_hours": h.changed_hours_before}, ev, 0.8))
-            else:
-                healthy.append(asset)
-        if not out and not healthy:
-            return [Finding(self.name, "skipped", {"reason": "not_applicable"})]       # no cited table whose state is known
-        bad = out[0] if out else None
-        if not bad:
-            out.append(Finding(self.name, "source_healthy", {"assets": healthy}, ev, 0.85))
-        out.append(trial("source_health", "supports" if bad else "refutes", "data_wrong", bad.value["asset"] if bad else healthy[0], ev,
-                         value=bad.value.get("age_hours") if bad else None))
+        look = _Look(ctx)
+        reads, spare = look.reads()
+        healthy, suspects, dark, deepest, whole = [], [], [], 0, bool(reads)
+        for table in reads:
+            feeds, known = look.upstream(table)
+            whole = whole and known and len(feeds) < MOST          # a feed nobody looked at may be the one that stopped
+            for asset, depth in [(table, 0), *feeds][:MOST]:
+                h = ctx.platform.asset_health(asset, turn["time"])
+                if h.asset_type == "agent":
+                    continue
+                if not h.known:
+                    whole = False
+                    if depth == 0:
+                        dark.append(asset)
+                    continue
+                deepest = max(deepest, depth)
+                s = look.suspect(asset, h, depth, table)
+                if s is None:
+                    healthy.append(asset)
+                else:
+                    suspects.append(s)
+        guilty = [s for s in suspects if s.material != "no"]
+        named = self._origins(guilty)
+        for s in named:
+            value = {"asset": s.asset, "check": s.check, "age_hours": s.hours, "depth": s.depth, "cited": s.cited, "material": s.material, "at_turn": True}
+            sure = {"freshness": 0.9, "changed_just_before": 0.8}.get(s.check, 0.85) if s.material == "yes" else UNTESTED
+            out.append(Finding(self.name, "source_unhealthy", {k: v for k, v in value.items() if v is not None}, ev, sure))
+        for s in suspects:
+            if s.material == "no" and s.operation:      # it happened, and the figure is the same without it
+                out.append(Finding(self.name, "source_changed", {"asset": s.asset, "operation": s.operation, "hours_before": s.hours}, ev, 0.8))
+        if not guilty and healthy + [s for s in suspects if s.depth == 0]:
+            out.append(Finding(self.name, "source_healthy", {"assets": list(dict.fromkeys(healthy + [s.asset for s in suspects])), "depth": deepest, "complete": whole}, ev, 0.85))
+        elif not guilty:
+            out += [Finding(self.name, "source_unknown", {"asset": a, "reason": "no_history"}, ev, 0.9) for a in dark if figures.is_name(a)]
+        out += [trial("source_health", {"yes": "supports", "no": "refutes"}.get(s.material, "inconclusive"), "data_wrong", s.asset, ev, value=s.hours) for s in suspects if s.material == "no" or s in named]
+        out += [trial("source_health", "refutes", "data_wrong", a, ev, value=h.age_hours) for a in spare[:4] if (h := ctx.platform.asset_health(a, turn["time"])).known and (h.fresh is False or h.quality_ok is False)]
+        if healthy and not suspects:
+            out.append(trial("source_health", "refutes", "data_wrong", healthy[0], ev))
+        out += figures.gaps(ctx)
+        if out:
+            out[0].cost = look.bench.cost
+        return out or [Finding(self.name, "skipped", {"reason": "not_applicable"})]       # no table whose state is known
+
+    @staticmethod
+    def _origins(guilty: list[Suspect]) -> list[Suspect]:
+        """One table for each way down to the answer: a table that is stale because the one above it stopped is not the origin.
+        One above that stopped later did not stop it, and one whose part nobody could test does not clear one that was shown."""
+        out = []
+        for s in guilty:
+            above = [o for o in guilty if o.cited == s.cited and o.depth > s.depth and WEIGHT[o.material] >= WEIGHT[s.material]
+                     and (o.material == "yes" or o.check == s.check) and not (o.check == s.check == "freshness" and None not in (o.hours, s.hours) and o.hours < s.hours)]
+            if not above and s.asset not in [o.asset for o in out]:
+                out.append(s)
         return out
+
+
+class _Look:
+    """One case. The agent itself is shared between threads and keeps nothing."""
+
+    def __init__(self, ctx: Ctx):
+        self.ctx, self.r = ctx, figures.read(ctx)
+        self.bench = figures.Bench(ctx, self.r, BUDGET)
+        self.at, self.tol = util.parse_ts(ctx.turn["time"]), ctx.cfg.threshold("judge_tolerance", 0.02)
+        self.near = ctx.cfg.threshold("changed_just_before_hours", 24)
+        r, held = self.r, figures.windows(self.r.value)
+        ours = r.certified.get("window")
+        self.window = (ours if ours in held else held[0]) if held else None if r.value else ours       # where the dates have two readings, either will do here
+        self._events: dict[str, list] = {}
+
+    # -- which tables ------------------------------------------------------------------------------
+    def reads(self) -> tuple[list[str], list[str]]:
+        """(the tables the figure was read from, cited tables that had no part in it). When the statement cannot be read, every cited table counts."""
+        cited = [a for a in self.ctx.turn.get("cited_assets") or [] if a and not a.startswith("agent:")]
+        used = [figures.full_name(self.ctx, t) for t in self.r.tables]
+        if not used:
+            return cited, []
+        return used, [a for a in cited if not any(sqldiff._table(a, t) for t in used)]
+
+    def upstream(self, table: str) -> tuple[list[tuple[str, int]], bool]:
+        """(what feeds the figure through this table with its distance, whether lineage was known). An edge that names the columns it fills, none of them used here, feeds something else."""
+        most = int(self.ctx.cfg.get("lineage.max_depth", 3))
+        edges = self.ctx.platform.lineage(table, most)
+        if edges is None:
+            return [], False
+        used, level, seen, out = figures.columns(self.r, table), [table], {table.lower()}, []
+        for depth in range(1, most + 1):
+            above = []
+            for e in edges:
+                if not any(sqldiff._table(e.downstream, t) for t in level) or e.upstream.lower() in seen:
+                    continue
+                if depth == 1 and e.columns is not None and used and not used & {str(c).lower() for c in e.columns}:
+                    continue
+                seen.add(e.upstream.lower())
+                above.append(e.upstream)
+                out.append((e.upstream, depth))
+            level = above
+        return out, True
+
+    # -- what may be wrong with one ------------------------------------------------------------------
+    def suspect(self, asset: str, h, depth: int, table: str) -> Suspect | None:
+        """What speaks against this table, and whether it moved the figure. Of several things, the one that did."""
+        found = []
+        if h.fresh is False:
+            s = Suspect(asset, "freshness", h.age_hours, depth, table)
+            s.material = self._missing(table, s.hours)
+            if s.material == "yes" or not depth or not self._on_time(asset, s.hours):
+                found.append(s)
+        if h.quality_ok is False:
+            found.append(self._failed(Suspect(asset, "quality", h.age_hours, depth, table)))
+        elif h.changed_hours_before is not None and 0 <= h.changed_hours_before <= self.near:
+            found.append(self._changed(Suspect(asset, "changed_just_before", h.changed_hours_before, depth, table)))
+        return max(found, key=lambda s: WEIGHT[s.material], default=None)
+
+    def events(self, asset: str) -> list:
+        """(when, operation, rows) of everything that happened to a table up to the answer, oldest first. Empty: not known."""
+        if asset not in self._events:
+            found = [(util.parse_ts(e.at), e.operation, e.rows) for e in self.ctx.platform.history(asset, self.ctx.turn["time"]) or []]
+            self._events[asset] = sorted((e for e in found if e[0] <= self.at), key=lambda e: e[0])
+        return self._events[asset]
+
+    def _ago(self, t: datetime) -> float:
+        return (self.at - t).total_seconds() / 3600
+
+    def _on_time(self, asset: str, hours: float | None) -> bool:
+        """A table that is loaded once a week is not late after four days. Its own loads say how often it comes, where there are three of them."""
+        loads = [t for t, op, _ in self.events(asset) if op == "data_load"]
+        usual = statistics.median((b - a).total_seconds() / 3600 for a, b in zip(loads, loads[1:])) if len(loads) >= 3 else None
+        return usual is not None and hours is not None and hours <= usual * self.ctx.cfg.threshold("freshness_grace", 1.5)
+
+    def _failed(self, s: Suspect) -> Suspect:
+        """A check that failed names no moment: any load of the last day may have done it, and an older one as well."""
+        rows = [e for e in self.events(s.asset) if e[1] != "metadata"]
+        near = [e for e in rows if self._ago(e[0]) <= self.near] or rows[-1:]
+        if near:
+            s.since, s.operation = near[0][0], near[-1][1]
+        loads = [e for e in rows if e[1] == "data_load" and e[2] is not None]
+        if len(loads) >= 4 and any(n >= 3 and e in near and e[2] < 0.5 * statistics.median(x[2] for x in loads[:n]) for n, e in enumerate(loads)):
+            s.check = "partial_load"       # one of them brought far fewer rows than the ones before it
+        s.material = self._moved(s, failed=True)
+        return s
+
+    def _changed(self, s: Suspect) -> Suspect:
+        events = [e for e in self.events(s.asset) if self._ago(e[0]) <= self.near]
+        flagged = min(events, key=lambda e: abs(self._ago(e[0]) - s.hours), default=None)
+        rows = [e for e in events if e[1] != "metadata"]
+        if flagged is not None and abs(self._ago(flagged[0]) - s.hours) <= 1:
+            s.operation = flagged[1]
+        s.since = rows[0][0] if rows else None
+        if s.operation == "metadata":      # nothing that OPTIMIZE or a comment does can reach a row. What came with it may have
+            if rows and self._moved(s) == "yes":
+                s.material, s.operation, s.hours = "yes", rows[-1][1], round(self._ago(rows[-1][0]), 2)
+            else:
+                s.material = "no"
+        else:
+            s.material = self._moved(s)
+        if s.operation == "schema_change":
+            s.check = "schema_change"
+        return s
+
+    # -- did it move the figure ------------------------------------------------------------------------
+    def _certified(self, table: str) -> bool:
+        return bool(sqldiff._table(table, self.r.certified.get("source")))
+
+    def _moved(self, s: Suspect, failed: bool = False) -> str:
+        """The figure now, and on the version of the answer's table from before any of the changes that may have done it."""
+        written = [t for t, op, _ in self.events(s.cited) if op != "metadata"]
+        if s.since is None or not self._certified(s.cited) or self.window is None or not written:
+            return "unknown"
+        if s.depth and not failed and written[-1] <= s.since:
+            return "no"                    # the answer's table has not been written since: nothing of it has arrived there
+        older = [n for n, t in enumerate(written) if t < s.since]
+        older = older or ([0] if len(written) > 1 else [])      # all that is on record is from the last day: the oldest of it will have to do
+        if not older:
+            return "unknown"
+        end = min(self.window.end, self.at.date())             # today is never whole
+        first = older[-1]
+        if self._closed(written[first]) is None:               # a period of a day or two: only the latest versions had it whole
+            first = len(written) - 2
+        now, then = self._pair(written, first)
+        if now is None or then is None:
+            return "unknown"
+        same = figures.same(now, then, self.tol)
+        if same and not failed:
+            return "no"
+        full = [n for n in older if n < first and written[n].date() >= end]
+        far = full[0] if full else first - 1       # the oldest version that had the whole period, or else the one before
+        held, early = self._pair(written, far) if far >= 0 else (None, None)
+        if same:                                   # the check failed, and may have been failing for longer than a day
+            return "unknown" if held is None else "yes" if not figures.same(held, early, self.tol) else "no" if full else "unknown"
+        between = self._figure(self._closed(written[far]), self._just(written, first)) if held is not None else None
+        if between is not None and figures.same(held, early, self.tol) and not figures.same(held, between, self.tol):
+            return "no" if full or not failed else "unknown"       # as it was before: the version in between was the odd one, and it has been put right
+        if s.operation == "restore" and not failed:
+            return "unknown"                       # somebody went back to an older version: nothing on record says which of the two was the bad one
+        if failed or between is None or figures.same(held, between, self.tol):
+            return "yes"
+        return "yes" if abs(held - between) > 2 * abs(between - early) else "unknown"      # a figure that moves as much every day was not moved by this
+
+    def _pair(self, written: list, n: int) -> tuple[float | None, float | None]:
+        """(the figure now, the figure on version n), over the days that version had whole."""
+        window = self._closed(written[n]) if n >= 0 else None
+        then = self._figure(window, self._just(written, n)) if window else None
+        return (self._figure(window, util.iso(self.at)), then) if then is not None else (None, None)
+
+    @staticmethod
+    def _just(written: list, n: int) -> str:
+        """A moment at which version n was the current one. Times are kept to the second, so not the moment it was written."""
+        return util.iso(max(written[n] + timedelta(seconds=1), written[n + 1] - timedelta(minutes=1)) if n + 1 < len(written) else written[n] + timedelta(seconds=1))
+
+    def _closed(self, version: datetime) -> Interval | None:
+        """The part of the period that was over when this version was written: it cannot hold the days after that, and that is no fault."""
+        end = min(self.window.end, version.date())
+        return Interval(self.window.start, end) if self.window.start < end else None
+
+    def _mine(self, window: Interval) -> dict:
+        """The answer's own figure where it can be asked for again, the certified one otherwise."""
+        return self.bench.mix([c for c in ("measure", "aggregate", "filter", "join") if self.r.used.get(c) is not None], window=window)
+
+    def _figure(self, window: Interval | None, at: str) -> float | None:
+        return self.bench.value(self._mine(window), at) if window else None
+
+    def _missing(self, table: str, hours: float | None) -> str:
+        """A table that stopped loading holds nothing after its last load. The figure asks for those days, or it does not."""
+        window, now = self.window, util.iso(self.at)
+        if window is None or hours is None or not self._certified(table):
+            return "unknown"
+        last = self.at - timedelta(hours=hours)
+        after, end = last.date() + timedelta(days=1), min(window.end, self.at.date())
+        if end > after:
+            days = Interval(max(window.start, after), end)
+            back = timedelta(days=7 * -(-(end - after).days // 7))          # the same weekdays, from before the last load: a shop that is shut on Sundays misses nothing
+            if self.bench.empty(self._mine(days), now) is not True:
+                return "unknown"           # rows for days after the last load: they came some other way, and the age is not the whole story
+            return "yes" if self.bench.empty(self._mine(Interval(days.start - back, days.end - back)), now) is False else "unknown"
+        early = max(last - timedelta(hours=48), datetime.combine(window.end, last.timetz()).replace(hour=12, minute=0, second=0))
+        if window.end > last.date() or early >= last:
+            return "unknown"
+        # Every day asked for was over before the last load. Only a late correction could still be missing: look at whether the last loads still moved it.
+        then, held = self._figure(window, util.iso(early)), self._figure(window, now)
+        return "no" if None not in (then, held) and figures.same(then, held, self.tol) else "unknown"

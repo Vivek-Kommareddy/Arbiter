@@ -124,9 +124,9 @@ def test_every_table_the_answer_cites_is_looked_at():
     """The first one is sound. The second stopped loading: whether that matters is for the rules, but it has to be on the board."""
     r = harness.run(Scenario(decoy="stale_unrelated"), keep=True)
     st = r.detail["store"]
-    cited, seen = st.get("turns", "t1")["cited_assets"], [f["value"] for f in st.select("findings") if f["claim"] in ("source_unhealthy", "source_healthy", "source_unknown")]
+    cited, seen = st.get("turns", "t1")["cited_assets"], [f["value"] for f in st.select("findings") if f["claim"] in ("source_unhealthy", "source_healthy", "source_unknown") or f["claim"] == "experiment" and f["value"]["name"] == "source_health"]
     st._db.close()
-    assert len(cited) == 2 and cited[1] in {v.get("asset") for v in seen} | {a for v in seen for a in v.get("assets") or []}
+    assert len(cited) == 2 and cited[1] in {v.get("asset") for v in seen} | {a for v in seen for a in v.get("assets") or []} | {v.get("subject") for v in seen}
 
 
 @pytest.mark.parametrize("kind", ["stale:half", "duplicates:half", "measure:neighbour"])
