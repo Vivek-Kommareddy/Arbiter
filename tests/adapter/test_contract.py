@@ -125,8 +125,8 @@ def test_no_agent_reads_a_field_the_adapter_never_sets(reads):
 
 def test_what_agents_read_the_simulator_sets_too(reads):
     seen, given = reads
-    # Fields that say "this went wrong" or "not known" stay empty when nothing did, and `already` when a view adds no condition; the default route is the simulator's own.
-    quiet = {("CertifiedRoute", "unknown"), ("CertifiedRoute", "already"), ("Verified", "reason"), ("Verified", "route")}
+    # Fields that say "this went wrong" or "not known" stay empty when nothing did, `already` when a view adds no condition, and `mechanism` where no table has a policy; the default route is the simulator's own.
+    quiet = {("CertifiedRoute", "unknown"), ("CertifiedRoute", "already"), ("Verified", "reason"), ("Verified", "route"), ("Visibility", "mechanism")}
     # The checker's own words about its period, unit and segment are optional: silence is a normal reply.
     optional = {("Verified", f) for f in ("unit", "period_start", "period_end", "segment", "source", "definition")}
     # The simulated platform does not read conversations yet (docs/enterprise-plan.md, stream G).
