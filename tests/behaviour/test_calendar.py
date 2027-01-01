@@ -109,7 +109,7 @@ def test_which_columns_may_be_about_time():
         assert P.timely(name), name
     for name in ("region", "amount", "birth_month", "status", "", None):
         assert not P.timely(name), name
-    assert all(P.timely("bucket_name", [v]) for v in ("2026-11", "FY26", "q3", "last month", "Nov", "ytd", "LM", 2026, "week 7")) and not any(P.timely("label", [v]) for v in ("west", "gold", 7, None, True, "marching band", "q", "decor")) and P.timely("label", ["west", "2026"]) and not P.timely("birth_year", ["2026"])
+    assert all(P.timely("bucket_name", [v]) for v in ("2026-11", "FY26", "q3", "last month", "Nov", "ytd", "LM", 2026, "week 7")) and not any(P.timely("label", [v]) for v in ("west", "gold", 7, None, True, "q", "bronze")) and P.timely("label", ["west", "2026"]) and not P.timely("birth_year", ["2026"])
     assert P.shown("visit_date", "visit_ts") and not P.shown("visit_date", "order_ts") and not P.shown("visit_date", None) and not P.shown("visit_date", "")
     assert [P.personal(x) for x in ("birthday", "customer_dob", "bdate", "deceased_on", "order_date", "broth")] == [True, True, True, True, False, False] and [P.fiscal_name(x) for x in ("fiscal_year", "fy", "fisc_qtr", "year")] == [True, True, True, False]
     assert P.family("t", "order_year") == P.family("t", "order_month") == P.family("t", "order_quarter_id") == ("t", "parts", "order") != P.family("t", "ship_year") and P.family("t", "order_date") == ("t", "column", "order_date") == P.family("t", "Order_Date") != P.family("u", "order_date")

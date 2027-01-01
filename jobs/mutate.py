@@ -188,7 +188,7 @@ def meets(m: dict, rec: suite.Record, each: float) -> tuple[list[list[str]], int
             f = rec.data["files"][m["file"]]["functions"].get(name)
             if a <= first <= b and f and first - a < min(map(int, f[3]), default=0):
                 could, how = rec.of_function(m["file"], name), "function"
-    steps, spent, size, broad, nth = [[]], 0.0, 10.0, rec.breadth(), Counter()
+    steps, spent, size, broad, nth = [[]], 0.0, 4.0, rec.breadth(), Counter()
     cost, ranked = {t: 0.05 + rec.seconds([t]) + broad[t] / 200 for t in could - rec.failed if not t.startswith(LAST)}, []
     for t in sorted(cost, key=lambda t: (cost[t], t)):              # the quick and the pointed first, and not all from one file
         nth[t.split("::")[0]] += 1
