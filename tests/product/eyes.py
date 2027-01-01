@@ -421,8 +421,8 @@ def _cause_and_fix(r: Rows, m):
 
 
 STEP = {"Looked into": lambda r: r.case["state"] not in ("open", "enrich", "investigate"), "Verdict": lambda r: bool(r.v), "Read by a person": lambda r: bool(r.v.get("reviewer")) and r.case["state"] != "review",
-        "Fix approved": lambda r: all(f["state"] in (*OUT, "approved", "failed", "check_at_target") for f in current(r) if f["type"] not in TO_PEOPLE and f["state"] != "rejected"),
-        "Fix sent": lambda r: all(f["state"] in OUT for f in current(r) if f["type"] not in TO_PEOPLE and f["state"] != "rejected"),
+        "Fix approved": lambda r: all(f["state"] in (*OUT, "reverted", "approved", "failed", "check_at_target") for f in current(r) if f["type"] not in TO_PEOPLE and f["state"] != "rejected"),
+        "Fix sent": lambda r: all(f["state"] in (*OUT, "reverted") for f in current(r) if f["type"] not in TO_PEOPLE and f["state"] != "rejected"),
         "Person told": lambda r: any(f["state"] in OUT for f in current(r) if f["type"] in ("reply", "explanation")), "Closed": lambda r: r.case["state"] in ("close", "learn")}
 
 

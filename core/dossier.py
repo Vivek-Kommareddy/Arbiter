@@ -417,7 +417,7 @@ def what_next(cfg, case: dict, verdict: dict | None, fixes: list[dict], stopped:
     now = [f for f in fixes if f["type"] == "recall_notice" or (f["created_at"] or "") >= since]
     of = lambda *states: [f for f in now if f["state"] in states]      # noqa: E731
     name = lambda f: FIX_TYPE.get(f["type"], W(f["type"])).lower()      # noqa: E731
-    causes = [f for f in now if f["type"] not in truth.TELLING and f["state"] not in ("rejected", "reverted")]      # one that was taken back is neither waiting nor at its target
+    causes = [f for f in now if f["type"] not in truth.TELLING and f["state"] != "rejected"]
     state, waiting = case["state"], of("awaiting_approval")
     live = [f for f in fixes if f["state"] == "reverted" and approvals.taken_back(f)["live"] is not False]        # however old: taken back here, and nobody has said that it is gone at its target
 
@@ -450,7 +450,7 @@ def what_next(cfg, case: dict, verdict: dict | None, fixes: list[dict], stopped:
     if verdict and (verdict.get("reviewer") or state == "review"):
         done.append(("Read by a person", bool(verdict.get("reviewer")) and state != "review"))
     if causes:
-        done += [("Fix approved", all(f["state"] in ("approved", "handed_off", "watching", "confirmed", "check_at_target", "failed") for f in causes)), ("Fix sent", all(f["state"] in truth.SENT for f in causes))]
+        done += [("Fix approved", all(f["state"] in ("reverted", "approved", "handed_off", "watching", "confirmed", "check_at_target", "failed") for f in causes)), ("Fix sent", all(f["state"] in (*truth.SENT, "reverted") for f in causes))]      # only what was sent can be taken back
     told = [f for f in now if f["type"] in ("reply", "explanation") and f["state"] != "rejected"]
     if told:
         done.append(("Person told", any(f["state"] in truth.SENT for f in told)))
