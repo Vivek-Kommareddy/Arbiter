@@ -73,8 +73,8 @@ def test_a_draft_reaches_the_desk_with_its_entry(bare, cfg, monkeypatch):
     step = lambda s: approvals.submit(s, cfg, None, "f1")  # noqa: E731
     for n, s in cut_short(bare, monkeypatch, step, lambda s: (intents.replay(s, "case_1"), s.get("fixes", "f1")["state"] == "drafted" and step(s))):
         f = s.get("fixes", "f1")
-        assert f["state"] == "awaiting_approval" and f["digest"] == approvals.digest(f) and "555" not in f["title"] and logged(s, "fix.submitted") == 1, n
-        assert "555" not in str(s.select("intents")), "a step that is written down never holds a text"
+        assert f["state"] == "awaiting_approval" and f["digest"] == approvals.digest(f) and "123-4567" not in f["title"] and logged(s, "fix.submitted") == 1, n
+        assert "123-4567" not in str(s.select("intents")), "a step that is written down never holds a text"
 
 
 def test_a_ruling_cut_short_and_given_again_is_one_ruling(bare, cfg, monkeypatch):
