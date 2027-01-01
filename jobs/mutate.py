@@ -193,14 +193,20 @@ def meets(m: dict, rec: suite.Record, each: float) -> tuple[list[list[str]], int
     for t in sorted(cost, key=lambda t: (cost[t], t)):              # the quick and the pointed first, and not all from one file
         nth[t.split("::")[0]] += 1
         ranked.append((cost[t] * nth[t.split("::")[0]], t))
+    begun, ready = 0.0, set()                                       # of the step that is being filled: its seconds, and what its tests share
     for _, t in sorted(ranked):
-        if spent + rec.cpu[t] > each:
+        takes = rec.seconds([t], ready)                             # what several tests share is set up once in a step, and counts
+        new = steps[-1] and begun + takes > size
+        if new:
+            takes = rec.seconds([t])
+        if spent + takes > each:
             continue
-        if steps[-1] and sum(rec.cpu[x] for x in steps[-1]) + rec.cpu[t] > size:
+        if new:
             steps.append([])
-            size *= 2
+            size, begun, ready = size * 2, 0.0, set()
         steps[-1].append(t)
-        spent += rec.cpu[t]
+        ready |= set(rec.shares[t])
+        spent, begun = spent + takes, begun + takes
     return [s for s in steps if s], len(could), how
 
 
