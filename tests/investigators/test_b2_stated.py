@@ -68,6 +68,13 @@ def test_a_right_answer_to_a_word_nobody_wrote_down_is_not_called_wrong_without_
     assert r.said.reviewed and (checker != "none" or r.said.verdict == "unresolved")
 
 
+@pytest.mark.parametrize("damage", [["stale", "most"], ["upstream_stale", "depth_2"], ["duplicates", "half"]], ids=lambda d: d[0])
+def test_a_checker_that_took_the_same_wrong_metric_hides_no_cause_behind_a_bad_table(damage):
+    """Nobody wrote the metric down, Genie One and the checker both took its neighbour, and the table is damaged: the table is not all of it."""
+    r, _, _ = work(Scenario.from_json({"faults": [["knowledge", "neighbour"], damage], "page": "absent", "checker": "other_definition"}))
+    assert r.said.primary == "data_wrong" and r.said.reviewed
+
+
 LABELLED = {      # a period asked for by its label, and a second fault the label can hide
     "a damaged table, tested over the wrong months": {"company": 52, "dates": "token", "faults": [["duplicates", "quarter"], ["knowledge", "neighbour"]], "fiscal": 2, "metric": "row_count", "page": "absent", "segment": "tier",
                                                       "window": "last_fiscal_quarter"},

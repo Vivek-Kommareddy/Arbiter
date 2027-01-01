@@ -43,6 +43,7 @@ WINDOW = [WRONG, diff("window"), TABLE, part("window"), cause("wrong_time_window
 SOURCE = [WRONG, diff("source", tables=[RAW]), part("source", expected=T, found=RAW), part("measure", "cannot_tell", "amount", "amount"), cause("wrong_source", asset=RAW)]
 KNOWN = [WRONG, (WINDOW[1][0], {**WINDOW[1][1], "expected_source": T}, 0.88), *WINDOW[2:]]
 UNDEFINED = [WRONG, diff("unclear"), TABLE, part("measure", "cannot_tell", found="gross"), part("aggregate", "cannot_tell", found="sum")]
+BY_LABEL = ("sql_part", {"part": "window", "outcome": "cannot_tell", "relation": "other", "expected_start": "2025-07-01", "expected_end": "2025-08-01"}, 0.5)
 NO_PAGE = cause("missing_knowledge", "ontology_lookup", 0.75)
 SPLIT = ("rating_split", {"follows_team_lines": True, "ratings": 8}, 0.85)
 OTHER = [("definition_match", {"definition": "b", "matches": True, "is_default": False}, 0.9), ("definition_match", {"definition": "a", "matches": False, "is_default": True}, 0.9)]
@@ -91,6 +92,9 @@ BOARDS = {
     "rows counted on another table, and nobody says what is to be counted": (SOURCE[:3] + [part("measure", "cannot_tell", "amount", "all_rows"), unread("aggregate", found="count"), SOURCE[-1]], {"compound_cause"}),
     "two wrong tables, nothing read": ([WRONG, cause("wrong_source", "access_removed", asset=RAW), cause("wrong_source", "access_removed", asset="main.x.z")], {"compound_cause"}),
     "a statement read only in part": ([WRONG, diff("unclear", "partial"), part("window"), cause("wrong_agent", asset="agent:b")], {"compound_cause"}),
+    "another table, asked for the period by its label": (SOURCE + [BY_LABEL], {"compound_cause"}),      # nobody knows which days that label stands for there
+    "the same, and the period is a cause of its own, proven": (SOURCE + [BY_LABEL, cause("wrong_time_window", "window_match", basis="experiment")], set()),
+    "the same, and the period only fits by chance": (SOURCE + [BY_LABEL, cause("wrong_time_window", "window_match")], {"compound_cause", "cause_by_coincidence"}),
     "a wrong period on a bad table, both proven": (WINDOW + [sick("yes")], {"check_conflict"}),      # the causes are clear, and the checked figure came from that table
     "the same, and the table that feeds it is the bad one": (KNOWN + [sick("yes", asset="main.land.feed", cited=T, depth=1)], {"check_conflict"}),
     "the same, and the bad table is a copy the check never read": (KNOWN + [sick("yes", asset=RAW)], set()),
@@ -152,6 +156,7 @@ BOARDS = {
     "a figure ten times too small": ([("answer_incorrect", {"answer_value": 10.0, "verified_value": 100.0}, 0.9), *WINDOW[1:]], set()),
     "a wrong unit": ([RIGHT, ("source_healthy", {}, 0.85), ("unit_or_scale_mismatch", {"factor": 1000, "stated": "missing"}, 0.9)], {"ambiguous_number"}),
     "a bad table that moved the figure": ([RIGHT, sick("yes")], set()),
+    "the same, and nobody wrote the metric down": ([RIGHT, *UNDEFINED[1:], sick("yes")], {"compound_cause"}),      # the checker may have taken the same wrong one
     "a bad table nobody tied to the figure": ([RIGHT, sick()], {"source_material_unknown"}),
     "a table that changed and did not matter": ([RIGHT, sick("no")], {"source_material_unknown"}),
     "a bad table the statement never read, and the data is blamed": ([RIGHT, diff(), sick(asset="main.hr.staff")], {"source_material_unknown"}),

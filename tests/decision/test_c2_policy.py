@@ -111,7 +111,7 @@ def reasons(b: dict, said: dict, v2: bool) -> set[str]:
     tested = b["cause"] in ("tested", "two", "unapproved")      # taking that one thing away put the figure right
     if verdict == "unresolved":
         out |= {"compound_cause"} if len(said["beside"]) > 1 else set()
-    elif verdict == "data_wrong" and shown:
+    elif verdict == "data_wrong" and (shown or b["sql"] == "undefined"):      # nobody wrote the metric down: the checker may have taken the same wrong one
         out.add("compound_cause")
     elif said["beside"]:         # two causes may go on together only when each is proven, each is approved and the statement was read
         guess = "wrong_time_window" in said["beside"] and "wrong_time_window" not in shown or b["cause"] == "left_over" and verdict != "ai_wrong"
@@ -123,7 +123,8 @@ def reasons(b: dict, said: dict, v2: bool) -> set[str]:
         out.add("cause_by_elimination")
     if verdict == "ai_wrong":
         out |= {"elimination": {"cause_by_elimination"}, "coincidence": {"cause_by_coincidence"}}.get(said["basis"], set())
-    if wrong and b["sql"] == "clean" or b["check"] == "correct" and shown:
+    bad_check = verdict == "ai_wrong" and wrong and b["table"] == "bad"      # the figure a reply would state was read from that table
+    if wrong and b["sql"] == "clean" or b["check"] == "correct" and shown or bad_check:
         out.add("check_conflict")
     if b["table"] == "bad_unproven" or verdict == "data_wrong" and b["table"] != "bad":
         out.add("source_material_unknown")

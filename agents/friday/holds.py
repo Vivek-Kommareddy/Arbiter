@@ -44,7 +44,7 @@ def _compound(b, v: dict, approved) -> bool:
     beside, seen, doubts = v["contributing"], engine.departures(b), engine.doubts(b)
     if v["verdict"] == "unresolved":
         return len(beside) > 1
-    if v["verdict"] == "data_wrong" and seen:
+    if v["verdict"] == "data_wrong" and (seen or engine.undefined(b)):      # a metric nobody wrote down: the checker may have taken the same wrong one
         return True
     if engine.undefined(b) and v["sub_cause"] != "missing_knowledge":      # the wrong figure may come from there
         doubts.setdefault("measure", {})
@@ -55,7 +55,7 @@ def _compound(b, v: dict, approved) -> bool:
             doubts = {p: d for p, d in doubts.items() if p != "measure"}
     if beside:
         settled = v["basis"] == "experiment" and all(c.get("basis") == "experiment" and _names(c["cause"]) in (*approved, "data_wrong") for c in beside)
-        return not (settled and engine.read_whole(b) and not doubts)
+        return not (settled and engine.read_whole(b) and all(engine.PART_CAUSES.get(p) in named for p in doubts))      # what is in doubt there has been named and proven
     if v["verdict"] != "ai_wrong" or v["basis"] != "experiment" or "answer_incorrect" not in b:
         return False
     if v["sub_cause"] in engine.repaired(b) or v["sub_cause"] == "should_have_asked" or v["sub_cause"] == "missing_knowledge" and engine.metric_matched(b) or b["context_cause"].get("experiment") == "access_removed":
