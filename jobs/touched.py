@@ -29,6 +29,7 @@ _hits: dict[str, set] = defaultdict(set)        # owner -> {(file, line)}. An ow
 _owner: list[str] = ["import"]
 _tests: dict[str, dict] = {}
 _failed: set[str] = set()
+_setup: dict[str, float] = {}                   # processor time of each shared fixture, which is not counted for the test that came first
 
 
 def product(path: str) -> str | None:
@@ -89,12 +90,12 @@ def pytest_runtest_protocol(item, nextitem):
     if not OUT:
         return (yield)
     _hand_over(item.nodeid)
-    cpu, wall = time.process_time(), time.perf_counter()
+    cpu, wall, shared = time.process_time(), time.perf_counter(), sum(_setup.values())
     try:
         return (yield)
     finally:
         fixtures = {_key(d[-1]) for d in getattr(item, "_fixtureinfo").name2fixturedefs.values() if _shared(d[-1])}
-        _tests[item.nodeid] = {"cpu": round(time.process_time() - cpu, 3), "wall": round(time.perf_counter() - wall, 3), "fixtures": sorted(fixtures), "failed": item.nodeid in _failed}
+        _tests[item.nodeid] = {"cpu": round(max(0.0, time.process_time() - cpu - (sum(_setup.values()) - shared)), 3), "wall": round(time.perf_counter() - wall, 3), "fixtures": sorted(fixtures), "failed": item.nodeid in _failed}
         _hand_over(None)
 
 
@@ -107,11 +108,13 @@ def pytest_runtest_logreport(report):
 def pytest_fixture_setup(fixturedef, request):
     if not OUT or not _shared(fixturedef):
         return (yield)
-    _hand_over(_key(fixturedef))
+    key, cpu, inner = _key(fixturedef), time.process_time(), sum(_setup.values())
+    _hand_over(key)
     try:
         return (yield)
     finally:
         _hand_over(None)
+        _setup[key] = _setup.get(key, 0.0) + time.process_time() - cpu - (sum(_setup.values()) - inner)        # less those it asked for itself
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -119,4 +122,4 @@ def pytest_sessionfinish(session, exitstatus):
         sys.monitoring.set_events(TOOL, 0)
         files = lambda owner: {f: sorted(line for g, line in _hits[owner] if g == f) for f in {g for g, _ in _hits[owner]}}  # noqa: E731
         Path(OUT).write_text(json.dumps({"exit": int(exitstatus), "tests": {t: {**v, "lines": files(t)} for t, v in _tests.items()},
-                                         "fixtures": {k: files(k) for k in list(_hits) if k.startswith("fixture ")}, "import": files("import")}))
+                                         "fixtures": {k: files(k) for k in list(_hits) if k.startswith("fixture ")}, "setup": {k: round(v, 3) for k, v in _setup.items()}, "import": files("import")}))

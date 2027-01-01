@@ -12,6 +12,7 @@ How many genuinely different inputs: 20 of each family in the normal suite, 600 
 signature (company names and amounts never count). The deep ones are other inputs than those the rates were measured on, so
 there a family is worse when the difference is more than luck allows.
 """
+import functools
 import os
 
 import pytest
@@ -51,15 +52,16 @@ def hold_to(name, k, n, known, allowed, not_met, criterion, then=None, now=None)
     pytest.xfail("not met: " + line)
 
 
-@pytest.fixture(scope="session")
-def measured():
-    rows, _ = run.measure(list(families.FAMILIES), EACH, JOBS, seed=SEED, modes=MODES)
+@functools.cache
+def measured(name):
+    """One family in all its modes, so that families can be run apart from each other and side by side."""
+    rows, _ = run.measure([name], EACH, JOBS, seed=SEED, modes=MODES)
     return {(f["family"], f["reruns"], f["rules"]): f for f in run.by_family(rows)}, None if DEEP else run._ended(rows)
 
 
 @pytest.mark.parametrize("name, reruns, rules", run.lines_of(list(families.FAMILIES), MODES))
-def test_no_wrong_verdict_leaves_unseen(name, reruns, rules, measured, not_met):
-    lines, ended = measured
+def test_no_wrong_verdict_leaves_unseen(name, reruns, rules, not_met):
+    lines, ended = measured(name)
     f, letters = lines[(name, reruns, rules)], {}
     assert f["distinct"] == EACH and not f["idle"]
     if not DEEP:

@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MAP = ROOT / "tests" / "map.json.gz"
 FOLDERS = ("tests", "agents")          # every folder that holds tests
 KEEP = 40                              # tests remembered for one line: the quickest of each test file first
+UNKNOWN = 2.0                          # seconds, for a test the record does not know
 START, FULL = 3.0, 0.7                 # seconds one process needs before its first test, and how much of four processors a run really gets
 
 
@@ -96,15 +97,25 @@ def joined(parts: list[dict], root: Path = ROOT, keep: int = KEEP) -> dict:
     for f in product_files(root):
         own = functions((root / f).read_text())
         out[f] = {"any": put(loose[f]), "functions": {n: [a, b, crc, {str(line - a): put(lines[f, line]) for line in range(a, b + 1) if (f, line) in lines}] for n, (a, b, crc) in own.items()}}
-    return {"made": date.today().isoformat(), "tests": [[t, tests[t]["cpu"], int(tests[t]["failed"])] for t in sorted(tests)], "files": out, "sets": [list(s) for s in sets]}
+    shared: dict[str, float] = {}
+    for p in parts:
+        for k, v in p["setup"].items():
+            shared[k] = max(v, shared.get(k, 0.0))
+    dear = [k for k, v in sorted(shared.items()) if v >= 1]
+    return {"made": date.today().isoformat(), "shared": [[k, shared[k]] for k in dear], "tests": [[t, tests[t]["cpu"], int(tests[t]["failed"]), [dear.index(k) for k in tests[t]["fixtures"] if k in dear]] for t in sorted(tests)],
+            "files": out, "sets": [list(s) for s in sets]}
 
 
 class Record:
     """Which tests run a line or a function. A function that changed since is looked up as a whole."""
 
     def __init__(self, data: dict):
-        self.data, self.ids = data, [t for t, *_ in data["tests"]]
-        self.cpu, self.failed = {t: c for t, c, _ in data["tests"]}, {t for t, _, f in data["tests"] if f}
+        self.data, self.ids = data, [t[0] for t in data["tests"]]
+        self.cpu, self.failed, self.shares = {t: c for t, c, *_ in data["tests"]}, {t for t, _, f, _ in data["tests"] if f}, {t: s for t, _, _, s in data["tests"]}
+
+    def seconds(self, tests, ready=()) -> float:
+        """Processor time of these tests in one process, with what they share set up once. `ready`: what is set up already."""
+        return sum(self.cpu.get(t, UNKNOWN) for t in tests) + sum(self.data["shared"][k][1] for k in {k for t in tests for k in self.shares.get(t, ())} - set(ready))
 
     @classmethod
     def load(cls, path: Path = MAP) -> "Record":
@@ -157,7 +168,7 @@ def changes(since: str, root: Path = ROOT) -> dict[str, set[int]]:
 
 def chosen(rec: Record, changed: dict[str, set[int]], seconds: float, root: Path = ROOT) -> dict:
     """The tests of the gate, within `seconds` of processor time in all, and what they leave out."""
-    files, take, spent, cpu = set(test_files(root)), {}, 0.0, rec.cpu
+    files, take, spent, cpu, ready = set(test_files(root)), {}, 0.0, rec.cpu, set()
     known = defaultdict(list)
     for t in rec.ids:
         known[t.split("::")[0]].append(t)
@@ -165,9 +176,10 @@ def chosen(rec: Record, changed: dict[str, set[int]], seconds: float, root: Path
     def add(ts, why):
         nonlocal spent
         for t in ts:
-            if t not in take and t.split("::")[0] in files and spent + cpu.get(t, 2.0) <= seconds:
+            if t not in take and t.split("::")[0] in files and spent + (more := rec.seconds([t], ready)) <= seconds:
                 take[t] = why
-                spent += cpu.get(t, 2.0)
+                spent += more
+                ready.update(rec.shares.get(t, ()))
     own = [f for f in changed if f in files]
     for f in sorted(files - set(known)) + [f for f in own if f in known]:
         add([f] if f not in known else spread(known[f], cpu, len(known[f])), "its test file changed or is new")
@@ -189,7 +201,7 @@ def chosen(rec: Record, changed: dict[str, set[int]], seconds: float, root: Path
     left = {x for xs in reach.values() for x in xs} - {x for t in take for x in reach.get(t, ())}
     pool = {t for t in reach if t not in take and t.split("::")[0] in files}
     while left and pool:
-        best = max(pool, key=lambda t: (len(reach[t] & left) / (cpu[t] + 0.02), t))
+        best = max(pool, key=lambda t: (len(reach[t] & left) / (rec.seconds([t]) + 0.02), t))
         if not reach[best] & left:
             break
         pool.discard(best)
@@ -203,27 +215,29 @@ def chosen(rec: Record, changed: dict[str, set[int]], seconds: float, root: Path
 
 
 # ---- running ----------------------------------------------------------------------------------------------
-def units(tests: list[str], cpu: dict, size: float) -> list[list[str]]:
-    """Groups of about `size` seconds. Tests of one file stay together where they fit, because they share what is set up once."""
+def units(tests: list[str], rec: Record, size: float) -> list[list[str]]:
+    """Groups of about `size` seconds. Tests that share something dear stay together, and those of one file where they fit."""
     files, out, room = defaultdict(list), [], []
     for t in tests:
         files[t.split("::")[0]].append(t)
-    weight = lambda ts: sum(cpu.get(t, 2.0) for t in ts)  # noqa: E731
     for ts in files.values():
+        tied: dict = defaultdict(list)
+        for k, t in enumerate(ts):
+            tied[max((s for s in rec.shares.get(t, ()) if rec.data["shared"][s][1] >= size / 10), default=f"alone {k}")].append(t)
         part: list[str] = []
-        for t in ts:
-            if part and weight(part) + cpu.get(t, 2.0) > size:
+        for block in tied.values():
+            if part and rec.seconds(part + block) > size:
                 out.append(part)
                 part = []
-            part.append(t)
+            part = part + block
         room.append(part)
-    for part in sorted(room, key=weight, reverse=True):
-        home = next((u for u in out if weight(u) + weight(part) <= size), None)
+    for part in sorted(room, key=rec.seconds, reverse=True):
+        home = next((u for u in out if rec.seconds(u + part) <= size), None)
         if home is None:
             out.append(list(part))
         else:
             home += part
-    return sorted(out, key=weight, reverse=True)
+    return sorted(out, key=rec.seconds, reverse=True)
 
 
 def run(groups: list[list[str]], jobs: int, record: bool = False, env: dict | None = None, where: Path = ROOT, seconds: float = 3600) -> tuple[bool, list[str], list[dict]]:
@@ -268,7 +282,7 @@ def main(argv=None) -> int:
     a.add_argument("--map", nargs="?", const=str(MAP), help="night: also write down which test runs which line")
     a.add_argument("--keep", type=int, default=KEEP, help="night: tests to remember for one line. jobs.mutate finds more with all of them")
     o = a.parse_args(argv)
-    rec, began = Record.load() if MAP.exists() else Record({"tests": [], "files": {}, "sets": []}), time.time()
+    rec, began = Record.load() if MAP.exists() else Record({"tests": [], "shared": [], "files": {}, "sets": []}), time.time()
     if o.what == "gate":
         try:
             changed = changes(o.since)
@@ -298,7 +312,7 @@ def main(argv=None) -> int:
         tests, size = [t for t in rec.ids if t.split("::")[0] in files] + [f for f in files if f not in seen], 60.0
         fresh = _collected(files)                                      # the record may be older than the tests: names come from pytest, times from the record
         tests = fresh or tests
-    ok, rows, parts = run(units(tests, rec.cpu, size), o.jobs, record=bool(o.map))
+    ok, rows, parts = run(units(tests, rec, size), o.jobs, record=bool(o.map))
     if o.map:
         Record(joined(parts, keep=o.keep)).save(Path(o.map))
     print(f"{counted(rows)} in {(time.time() - began) / 60:.1f} minutes on {o.jobs} processes")

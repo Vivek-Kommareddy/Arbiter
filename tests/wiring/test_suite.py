@@ -143,10 +143,22 @@ def test_work_that_is_committed_counts_as_changed_since_the_branch_began(repo):
 def test_every_test_lands_in_exactly_one_group_and_the_longest_come_first(size, groups):
     tests = [f"tests/test_{f}.py::test_{n}" for f in "abc" for n in range(3)]
     cpu = {t: 1.0 + 2 * ("_a" in t) for t in tests}
-    out = suite.units(tests, cpu, size)
+    out = suite.units(tests, record(cpu), size)
     assert sorted(t for g in out for t in g) == sorted(tests) and abs(len(out) - groups) <= 1
     weights = [sum(cpu[t] for t in g) for g in out]
     assert weights == sorted(weights, reverse=True) and all(w <= size or len(g) == 1 for w, g in zip(weights, out))
+
+
+def record(cpu, shared=(), uses=None):
+    return suite.Record({"made": "", "shared": [list(x) for x in shared], "tests": [[t, c, 0, (uses or {}).get(t, [])] for t, c in cpu.items()], "files": {}, "sets": []})
+
+
+def test_tests_that_share_something_dear_are_not_parted_and_it_is_counted_once():
+    tests = [f"tests/test_a.py::test_{n}" for n in range(6)]
+    rec = record(dict.fromkeys(tests, 4.0), [["fixture dear", 30.0], ["fixture cheap", 1.0]], {t: [k % 2] for k, t in enumerate(tests)})
+    assert rec.seconds(tests) == 6 * 4 + 31 and rec.seconds(tests[:1], ready={0}) == 4.0
+    out = suite.units(tests, rec, 20)
+    assert out[0] == tests[::2] and sorted(t for g in out for t in g) == tests and [len(g) for g in out[1:]] == [3]
 
 
 def test_a_group_that_fails_or_never_ends_makes_the_run_red(repo, capsys):
@@ -162,7 +174,7 @@ def test_a_break_meets_the_tests_that_run_its_line_and_a_test_that_fails_anyway_
     where, rec = repo
     monkeypatch.setattr(mutate, "ROOT", where)
     (where / "tests" / "test_thing.py").write_text(TESTS + "\n\ndef test_always_red():\n    assert thing.double(1) == 99\n")
-    rec.data["tests"].append(["tests/test_thing.py::test_always_red", 0.0, 0])
+    rec.data["tests"].append(["tests/test_thing.py::test_always_red", 0.0, 0, []])
     rec = suite.Record(rec.data)
     rec.data["sets"] = [s + [len(rec.ids) - 1] if s else s for s in rec.data["sets"]]
     places = [b | {"file": "core/thing.py", "name": f"{b['line']}", "source": "random", "about": b["new"]} for b in mutate.breakable(CODE)]
