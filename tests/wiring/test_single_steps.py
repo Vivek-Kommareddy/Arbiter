@@ -307,3 +307,13 @@ def test_a_remedy_that_helped_some_says_which_and_one_that_helped_none_is_an_err
     assert none.status_code == 409 and "a is being worked on" in none.text
     away = set()
     assert len(api("POST", "/incidents/inc/remedy/retry_work", body={"reason": ""}).json()["done"]) == 2
+
+
+@pytest.mark.parametrize("text", ["patient Q3 2026 readmissions", "employee 2026-11-01 turnover", "Total for account 2026-11-01 to 2026-11-30", "member H1 2026 costs", "customer FY2026 churn", "Customers called about a bill", "How many members called in March?", "patients who called twice", "the plan was called off"])
+def test_a_period_and_an_ordinary_word_are_not_taken_for_a_person(text):
+    assert privacy.redact(text) == text
+
+
+@pytest.mark.parametrize("text,gone", [("customer named ann lee", "ann lee"), ("a patient called oksana", "oksana"), ("patient 2026-1101-77 readmissions", "1101"), ("member Q3X2026Z", "Q3X2026Z"), ("account 20261101", "20261101"), ("a member called Will", "Will")])
+def test_what_looks_nearly_like_one_is_still_removed(text, gone):
+    assert gone not in privacy.redact(text)

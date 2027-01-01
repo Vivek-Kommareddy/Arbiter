@@ -62,7 +62,7 @@ TOOLS = ("jobs/mutate.py", "jobs/suite.py", "jobs/touched.py", "jobs/loadtest.py
 OPPOSITE = {ast.Lt: "<=", ast.LtE: "<", ast.Gt: ">=", ast.GtE: ">", ast.Eq: "!=", ast.NotEq: "==", ast.In: "not in", ast.NotIn: "in", ast.Is: "is not", ast.IsNot: "is"}
 
 
-LAST = "tests/record/test_record.py"       # says that something changed, not that it is wrong: met last, and counted apart
+LAST = "tests/record/"      # says that something changed, not that it is wrong: met last, and counted apart
 
 
 def breakable(text: str) -> list[dict]:
@@ -220,7 +220,7 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
                     tried += len(ids)
                     if result != "green":
                         break
-                for files in ([f for f in also if f != LAST], [LAST] if (copy / LAST).exists() else []):
+                for files in ([f for f in also if not f.startswith(LAST)], [LAST] if (copy / LAST).exists() else []):
                     if result == "green" and files:
                         result, why = _pytest(str(copy), files, 900)
                 return {**out, "result": "survived" if result == "green" else result, "why": why if result != "green" else "", "fails_anyway": sorted(never), "tests_tried": tried, "seconds": round(time.time() - began, 1)}
