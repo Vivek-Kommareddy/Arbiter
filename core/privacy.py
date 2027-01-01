@@ -818,9 +818,3 @@ def project(row: dict, viewer, cohort: int | None = None, floor: int = 5) -> dic
     if cohort is None or cohort >= floor:
         return row
     return {k: (None if k in WHO or k in WHEN else v) for k, v in row.items()}
-
-
-def apply_floor(groups: list[dict], people_field: str, minimum: int) -> tuple[list[dict], int]:
-    """Drop groups with fewer distinct people than the floor. Returns (kept, hidden count)."""
-    kept = [g for g in groups if g.get(people_field, 0) >= minimum]
-    return kept, len(groups) - len(kept)

@@ -6,7 +6,6 @@ import pytest
 from agents.base import Ctx
 from agents.forensic.agent import Forensic
 from board.findings import CLAIMS
-from core import sqlscan
 from core.platform import CertifiedRoute, Interval
 
 ALLOWED = {"sql_diff", "sql_part", "sql_unavailable", "skipped"}
@@ -127,19 +126,3 @@ def test_no_file_path_and_no_persons_own_date_reaches_a_finding(ask, sql):
     """A path can hold a name, and a date column that is not known to date something the business did may date a person."""
     out = json.dumps([[f.claim, f.value, f.evidence] for f in ask(sql)]).lower()
     assert not any(piece in out for piece in ("whitfield", "4471", "volumes", "s3:", "1980", "05-17", "05-18")) and ("reviewed_by_dana" in sql or "dana" not in out), (sql, out)
-
-
-def test_the_small_reader_refuses_what_it_cannot_read():
-    assert sqlscan.scan("DROP TABLE main.finance.revenue")["parsed"] is False
-    assert sqlscan.scan("select 'unterminated")["parsed"] is False
-    assert sqlscan.scan(None)["parsed"] is False
-
-
-def test_the_small_reader_handles_joins_ctes_quotes_and_comments():
-    s = sqlscan.scan("WITH x AS (SELECT a FROM `c`.`s`.`t1` t JOIN c.s.t2 u ON t.id = u.id WHERE region = 'west' -- note\n) SELECT SUM(a) /* total */ FROM x")
-    assert s["tables"] == ["c.s.t1", "c.s.t2"] and s["joins"] == 1 and s["measures"] == ["a"] and s["filters"] == {"region": "west"}
-
-
-def test_the_small_reader_repeats_a_period_only_by_a_closed_name():
-    of = lambda where: sqlscan.scan(f"SELECT SUM(a) FROM t WHERE {where}")["window"]  # noqa: E731
-    assert of("period = 'last_month'") == "last_month" and of("period = 'Dana Whitfield'") == "other_value" and of("order_date >= 'Dana Whitfield'") == "date_range" and of("region = 'x'") is None

@@ -951,3 +951,30 @@ def test_a_note_on_an_earlier_try_stands_in_a_fix_and_never_in_a_reply(make_worl
     pipeline._act(w.store, w.cfg, w.platform, w.store.get("cases", case["case_id"]))
     texts = {f["fix_id"]: f["draft"] for f in w.store.select("fixes", {"case_id": case["case_id"]})}
     assert "Tried before: 1 earlier fix for this case, the last sent on 2026-12-01" in texts[fix["fix_id"]] and texts["a_reply"] == "It is being put right."
+
+
+def test_the_check_of_the_answer_is_never_left_out_for_its_price(store, cfg):
+    from agents.friday import agent as friday
+    on, ctx = cfg.with_overrides({"budget": {"case_cost_cap": 1.0}}), types.SimpleNamespace(first=lambda claim: {"x": 1}, failed_turn=lambda: False)
+    belief = types.SimpleNamespace(ranked=lambda: [("data_wrong", 0.4)], entropy=lambda: 2.0)
+    why = lambda agent, spent: friday._skip_reason(store, on, ctx, belief, agent, spent, 0.4)  # noqa: E731
+    assert [why("verifier", 0.9), why("hunter", 0.9), why("hunter", 0.5)] == [None, "case_budget_reached", None]
+
+
+def test_a_log_entry_about_a_withheld_case_is_hidden_wherever_it_names_it(store):
+    gate = privacy.Gate(store, {"roles": set()}, 5)
+    for n in range(2):          # one case of a subject that one person asked about, and the fix made for it
+        store.insert("cases", {"case_id": f"case_{n}", "domain": "claims", "cause": "ai_wrong", "state": "close", "opened_at": util.iso()})
+    store.insert("fixes", {"fix_id": "fix_0", "case_id": "case_0", "type": "reply", "state": "sent", "created_at": util.iso()})
+    gate.small = lambda case: (case["case_id"] if isinstance(case, dict) else case) == "case_0"
+    entry = lambda action, subject="", **detail: {"action": action, "subject": subject, "detail": detail}  # noqa: E731
+    assert gate.hides(entry("fix.sent", "fix_0")) and gate.hides(entry("precedent.recorded", "pre_1", cases=["case_0"])) and not gate.hides(entry("fix.sent", "fix_9")) and not gate.hides(entry("verdict.issued", "case_1"))
+    assert not any(gate.hides(entry(kept, "case_0")) for kept in privacy.KEPT_ENTRIES)
+
+
+def test_the_patterns_are_made_again_without_a_withheld_case(store):
+    gate = privacy.Gate(store, {"roles": set()}, 5)
+    gate.closed_cases = lambda where=None: {"case_0": {}}
+    for n, (sub, cases) in enumerate((("wrong_source", ["case_0", "case_1"]), ("wrong_source", ["case_0"]), ("wrong_filter", ["case_2"]))):
+        store.insert("precedents", {"precedent_id": f"p{n}", "state": "active", "domain": "claims", "verdict": "ai_wrong", "sub_cause": sub, "pattern_key": f"k{n}", "cases": cases})
+    assert gate.patterns([{"as": "counted at night"}]) == [{"domain": "claims", "verdict": "ai_wrong", "sub_cause": s, "signatures": [k], "cases": 1} for s, k in (("wrong_filter", "k2"), ("wrong_source", "k0"))]
