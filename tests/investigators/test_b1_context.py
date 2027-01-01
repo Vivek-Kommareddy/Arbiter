@@ -147,6 +147,20 @@ def test_the_year_so_far_is_no_slip_when_the_conversation_spoke_of_a_year():
     assert slips(found) == set() and "resolved_request" not in found          # the words were misread, or the period was lost: a person looks
 
 
+def test_in_january_the_year_so_far_may_be_the_month_so_far():
+    """The running month in place of the one asked for is a wrong period; the year so far is what is left when the period was lost. On 10 January they are the same days."""
+    def found(at, start, end, asked):
+        c = desk("Net revenue was $1,000.", "And in November?" if asked[1] == "2025-12-01" else "And in Q4 2025?", SQL.replace("2026-03-01", start).replace("2026-04-01", end) + WEST, earlier=[BEFORE], path=WESTERN,
+                 said=Asked("What was net revenue then for West?", "net_revenue", None, *asked, "West", "total", 2, True))
+        c.turn["time"] = at
+        c.store.update("turns", {"turn_id": "t_0"}, {"time": "2026-01-01T00:00:00Z"})
+        return run(K, c)
+    month, quarter = ("2025-11-01", "2025-12-01"), ("2025-10-01", "2026-01-01")
+    for at, end, asked, lost in (("2026-01-10T10:00:00Z", "2026-01-11", month, False), ("2026-02-10T10:00:00Z", "2026-02-11", month, True), ("2026-02-10T10:00:00Z", "2026-02-11", quarter, False), ("2026-04-10T10:00:00Z", "2026-04-11", quarter, True)):
+        got = found(at, "2026-01-01", end, asked)
+        assert slips(got) == ({("context_lost", "window")} if lost else set()) and ("resolved_request" in got) is lost, (at, asked)
+
+
 def test_the_year_so_far_that_was_asked_for_was_not_lost_when_a_day_is_missing():
     said = Asked("What was net revenue year to date for West?", "net_revenue", "ytd", "2026-01-01", "2026-04-16", "West", "total", 2, True)
     found = follow(SQL.replace("2026-03-01", "2026-01-01").replace("2026-04-01", "2026-04-15"), "And year to date?", said)

@@ -147,6 +147,9 @@ class ContextKeeper(Agent):
         stock = next((s for w in read if (s := self._stock(ctx, w))), None)
         if stock and (stock != "ytd" or re.search(r"\byear\b|\bytd\b|\bannual", str(ctx.turn.get("question") or ""), re.I) or "year" in str(asked.window or "")):
             return None
+        days, now = (date.fromisoformat(want[1]) - date.fromisoformat(want[0])).days, periods.clock(ctx.turn.get("time"), str(ctx.cfg.get("calendar.timezone") or "UTC")).now
+        if stock == "ytd" and now and 28 <= days <= 92 and periods.floor(now.date(), "month" if days <= 31 else "quarter") == date(now.year, 1, 1):
+            return None                 # in January the year so far is the month so far as well: lost, or the running month taken for the one asked for
         return [Finding(self.name, "context_lost", {"slot": "window"}, ev, 0.7)] if stock else []
 
     @staticmethod
