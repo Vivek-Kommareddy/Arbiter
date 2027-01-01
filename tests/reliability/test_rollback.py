@@ -293,3 +293,20 @@ def test_a_word_that_arrives_between_two_writes_of_the_rollback_is_not_lost(ship
     approvals.rollback(store, H.BASE, target, fix["fix_id"], ONE, WHY)
     assert said and approvals.taken_back(store.get("fixes", fix["fix_id"]))["live"] is False
     assert not store.count("alerts", {"kind": "undo_by_hand", "seen": False})
+
+
+def test_the_day_somebody_undid_a_fix_by_hand_cuts_the_watch_of_another(store):
+    """The other fix was taken back here long ago and stayed live at its target until a person undid it, a week into this watch. The same
+    question failed again from that day on: no fault of the fix that is being watched."""
+    from core import fixes
+    for cid, sent, state in (("c", 14, "watching"), ("d", 60, "reverted")):
+        store.insert("cases", {"case_id": cid, "turn_id": f"opened-{cid}", "turn_ids": [f"opened-{cid}"], "pattern_key": "own", "domain": "claims", "state": "learn", "reopened": 0, "planted": False})
+        store.insert("fixes", {"fix_id": "fix-" + cid, "case_id": cid, "type": "ontology_page", "state": state, "mode": "manual", "handed_off_at": util.ago(days=sent), "watch_until": util.ago(hours=1)})
+    for action, days in (("fix.rolled_back", 40), ("fix.undone_by_hand", 7)):
+        store.insert("activity_log", {"activity_id": action, "time": util.ago(days=days), "actor": TWO, "action": action, "subject": "fix-d", "detail": {}, "cost": 0.0})
+    for key, days, fails in (("own", 20, 20), ("own", 10, 20), ("own", 3, 90), ("other", 20, 30), ("other", 10, 30), ("other", 3, 30)):
+        rows = [{"turn_id": f"{key}{days}-{i}", "time": util.ago(days=days, minutes=i), "pattern_key": key, "domain": "claims", "status": "ok", "cited_assets": []} for i in range(100)]
+        store.insert("turns_redacted", rows)
+        store.insert("scores", [{"turn_id": r["turn_id"], "satisfaction": 0.5, "basis": ["thumb_down" if i < fails else "thumb_up"]} for i, r in enumerate(rows)])
+    out = fixes.watch(store, H.BASE, None)[0]
+    assert (out["before"], out["after"], out["turns_after"], out["other_fixes"]) == (0.2, 0.2, 100, 1) and out["verdict"] != "harmed" and out["helped"] is not False

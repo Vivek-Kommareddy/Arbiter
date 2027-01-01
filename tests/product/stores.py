@@ -159,3 +159,13 @@ def scenarios(n: int, seed: int, only=()):
                     review.review(st, harness.base(), r.detail["platform"], c["case_id"], "reviewer@example.invalid", "confirmed", "Read the evidence, and it holds.")
             yield name, r, st
             st._db.close()
+
+
+def confirmed(w):
+    """With reruns off, as Arbiter ships, a case whose cause no experiment could show waits for a person. Here a reviewer has confirmed
+    each of them, so that the drafts exist as they do on the first day in a workspace."""
+    from core import pipeline
+    for c in w.store.select("cases", {"state": "review"}, order="case_id asc"):
+        if c["cause"] not in (None, "unresolved"):
+            pipeline.review(w.store, w.base, w.platform, c["case_id"], "rev@example.invalid", "confirmed", "I read the evidence and agree with it.")
+    return w

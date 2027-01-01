@@ -11,7 +11,7 @@ from agents.steward import agent as steward
 from board.schema import FIX_STATES, FIX_TYPES, SUB_CAUSES, VERDICTS
 from core import outcome, truth, util
 from core.store import SqliteStore
-from product import by_hand
+from product import by_hand, stores
 
 DEEP = os.environ.get("ARBITER_DEEP") == "1"
 AT = "2026-11-20T10:00:00.000Z"
@@ -444,12 +444,13 @@ def _held_reply(w):
     return case, s.get("fixes", reply["fix_id"]), p
 
 
-def test_a_reply_does_not_leave_once_the_case_is_about_somebody_elses_question(make_world):
+@pytest.mark.parametrize("reruns", [True, False])
+def test_a_reply_does_not_leave_once_the_case_is_about_somebody_elses_question(make_world, reruns):
     """The connector was down, the case closed, and the same question failed again for somebody who never rated it. An admin sends the
     failed reply again: it thanks a person for flagging a question that is not the case's any more. It is withdrawn, and a new one is written."""
     from board import cases
     from core import approvals
-    w = make_world(reruns=True, investigate=True, outbound=True)
+    w = stores.confirmed(make_world(reruns=reruns, investigate=True, outbound=True))
     s = w.store
     case, reply, p = _held_reply(w)
     later = {**s.get("turns_redacted", case["turn_id"]), "turn_id": "later", "person_hash": "p_ffffffffffffffff", "question": "Net revenue, please", "time": util.iso()}
@@ -461,10 +462,11 @@ def test_a_reply_does_not_leave_once_the_case_is_about_somebody_elses_question(m
     assert now["state"] == "rejected" and "opened again" in now["reason"] and not s.count("activity_log", {"action": "fix.sent", "subject": reply["fix_id"]})
 
 
-def test_a_text_that_stopped_being_true_does_not_leave(make_world):
+@pytest.mark.parametrize("reruns", [True, False])
+def test_a_text_that_stopped_being_true_does_not_leave(make_world, reruns):
     """The findings are read at the door as well: an approved reply whose figure is not the one on record any more goes back to a person."""
     from core import approvals
-    w = make_world(reruns=True, investigate=True, outbound=True)
+    w = stores.confirmed(make_world(reruns=reruns, investigate=True, outbound=True))
     s = w.store
     case, reply, p = _held_reply(w)
     row = s.select("findings", {"case_id": case["case_id"], "claim": "answer_incorrect"})[0]
