@@ -1,5 +1,6 @@
 """One played fortnight, written down whole: every row it leaves, every page the app shows of it, every call it made outside.
-Beside it, what is read from the labelled statements and sentences of tests/reading.
+Beside it: what every button answers (clicks.py), what is read from the labelled statements and sentences of tests/reading, and
+what the fixed rules make of boards drawn by chance (boards.py).
 
     python -m tests.record.build           show what differs from the record
     python -m tests.record.build --write   the differences are right: keep the new record
@@ -28,6 +29,7 @@ MACHINE = ("latency.", "cost.statements", "queue.age")                # measures
 GIVEN = ("turns", "turns_redacted", "scores", "signals")              # what came in, and is the same for every change: a checksum for each row
 PEOPLE = {"admin": "admin.one@example.invalid", "reviewer": "rev.one@example.invalid", "approver": "app.one@example.invalid"}
 WHY = "Checked by hand against the source."
+PAIRS = (("net_revenue", "usd"), ("margin", "percent"), (None, None))         # a metric as it may be asked for, and its unit
 CALLS = ("ask", "verify", "recompute", "value_as_of", "join_max_rows", "investigate", "complete", "send", "undo")
 
 ASKED = ["/api/cases?state=review", "/api/cases?cause=ai_wrong&page_size=5", "/api/cases?q=revenue&page=2&page_size=3", "/api/cases?state=nothing", "/api/search?q=revenue", "/api/search?q=", "/api/known-issues/lookup?q=net%20revenue%20last%20month", "/api/audit?page_size=20",
@@ -227,7 +229,7 @@ def read_out() -> dict:
     from agents.verifier import reading
     from core import answer, periods, privacy, sqldiff, sqlshape, util
     from core.platform import CertifiedRoute, Interval
-    from tests.record import words
+    from tests.record import routes, words
     from tests.reading import generator, golden, test_answer, test_golden, test_periods, test_rewrites
     out: dict = {"statements": {}, "sentences": {}, "spelt": {}, "generated": {}, "dates": {}, "texts": {}, "windows": {}}
     for text in words.TEXTS:
@@ -245,13 +247,19 @@ def read_out() -> dict:
         route.time_column = "order_date"
         shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
         out["statements"][f"{facts} {sql}"] = [plain(shape), [plain(p) for p in sqldiff.compare(shape, route)]]
-    for sql in words.STATEMENTS + words.BOUNDS:
+    found = json.loads(RECORD.with_name("found.json").read_text())      # inputs out of some 17,000 drawn by chance that told a broken reader from a whole one, when nothing before them did
+    for sql in words.STATEMENTS + words.BOUNDS + found["statements"]:
         shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
-        out["spelt"][sql] = [plain(shape), *([plain(p) for p in sqldiff.compare(shape, test_golden.route(s))] for s in (None, "hmo")), str(sqlshape.moments([sql], periods.clock(test_golden.AT, "UTC", 2)))]
+        out["spelt"][sql] = [plain(shape), *([plain(p) for p in sqldiff.compare(shape, test_golden.route(s))] for s in (None, "hmo")), *(zlib.crc32(repr(sqldiff.compare(shape, r)).encode()) for r in routes.of(sql)), str(sqlshape.moments([sql], periods.clock(test_golden.AT, "UTC", 2)))]
     joined = test_golden.route(joins=[{"table": "main.finance.orders", "keys": ["id"], "on": ["id"], "kind": "left", "optional": True}, {"table": "main.finance.order_lines", "keys": ["order_id", "line_no"], "on": ["order_id"], "kind": "inner"}])
     for sql in words.JOINED + [x for x in words.STATEMENTS if " JOIN " in x]:
         shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
         out["spelt"][f"joined {sql}"] = [plain(shape), *([plain(p) for p in sqldiff.compare(shape, r)] for r in (joined, test_golden.route()))]
+    out["columns"] = {f"{name} beside {stated}": [periods.shown(name, stated), periods.timely(name), [periods.timely(name, [v]) for v in ("2026-11", 11, True, "north", None)], periods.personal(name), periods.role(name), periods.event(name)]
+                      for name in routes.COLUMNS for stated in (None, "order_date", "ship_date", "period")}
+    for name in routes.NAMES:
+        shape = sqlshape.read(f"SELECT SUM(net_revenue) AS v FROM {routes.R} WHERE order_date >= '2026-11-01' AND order_date < '2026-12-01' AND plan = '{name}'", test_golden.AT, "UTC", 1)
+        out["spelt"][f"plan is {name!r}"] = {f"{kept!r}{told}": " ".join(f"{p.outcome} {p.relation} {p.why}" for p in sqldiff.compare(shape, test_golden.route(kept and str(kept), told, **({"filters": {"plan": kept}} if told else {}))) if p.part == "filter") for kept in routes.VALUES + routes.NAMES[6:] for told in (True, False)}
     rng = random.Random(41)
     for n in range(160):
         plan = generator.base(rng)
@@ -260,20 +268,21 @@ def read_out() -> dict:
         sql = generator.render(changed or plan, style, generator.Databricks, rng)
         if sql:
             shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
-            out["generated"][sql] = [plain(shape), [plain(p) for p in sqldiff.compare(shape, test_rewrites.route(plan))]]
+            out["generated"][sql] = [plain(shape), [plain(p) for p in sqldiff.compare(shape, test_rewrites.route(plan))], *(zlib.crc32(repr(sqldiff.compare(shape, r)).encode()) for r in routes.of(sql))]
     for n in range(400):
         today = test_periods.DAYS[rng.randrange(600, len(test_periods.DAYS) - 300)]
         sql, _ = test_periods.predicate(rng, today, "order_date" if n % 3 else "order_ts")
         out["dates"][f"{today} {sql}"] = str([[(lo, hi) for lo, hi in s] for s in sqlshape.moments([sql], periods.clock(f"{today}T10:00:00Z", "UTC", 1 + n % 4))])
     told = [row for rows in (test_answer.REVIEW, test_answer.HARD, test_answer.SECOND, test_answer.ORDINARY) for row in rows]
-    for text, metric, unit, *_ in told + [(t, m, u) for t in words.FIGURES for m, u in (("net_revenue", "usd"), ("margin", "percent"), (None, None))]:
+    for text, metric, unit, *_ in told + [(t, m, u) for t in words.FIGURES for m, u in PAIRS] + [(t, *PAIRS[zlib.crc32(t.encode()) % 3]) for t in found["sentences"]]:
         frame, figure = answer.read(text, metric, unit), reading.read(text, f"What was {str(metric or 'it').replace('_', ' ')} last month?", metric, unit)
         out["sentences"][f"{text} | {metric} | {unit}"] = [plain(frame), plain(figure), reading.read(text, "", metric, unit).value]
     return out
 
 
 def record() -> dict[str, dict[str, str]]:
-    return {section: value if " GET " in section else lines(value) for section, value in json.loads(json.dumps({**played(), **investigated(), **told(), **clicked(), **read_out()}, default=lambda x: sorted(map(str, x)) if isinstance(x, (set, frozenset)) else str(x))).items()}
+    from tests.record import boards
+    return {section: value if " GET " in section else lines(value) for section, value in json.loads(json.dumps({**played(), **investigated(), **told(), **clicked(), **read_out(), **boards.decided(), **boards.reckoned(), **boards.worded()}, default=lambda x: sorted(map(str, x)) if isinstance(x, (set, frozenset)) else str(x))).items()}
 
 
 def differences(old: dict, new: dict) -> list[str]:

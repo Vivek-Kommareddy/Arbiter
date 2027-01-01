@@ -9,7 +9,7 @@ import pytest
 from agents.repairer import figures
 from core import answer, approvals, benchmark, certified, controls, duties, erasure, incidents, learning, living, llm, privacy, reconcile, sqlshape, util
 from core.log import set_setting, setting
-from core.platform import Asked, Verified
+from core.platform import Asked, Verified, get_platform
 from core.store import StoreError
 from tests.adapter.conftest import _server, adapter, lake, workspace  # noqa: F401  (fixtures)
 from tests.control.conftest import api, world  # noqa: F401
@@ -700,7 +700,7 @@ def test_a_region_that_counted_no_failure_says_none(store):
 def test_what_a_confirmed_verdict_does_with_the_drafts_it_finds(world, monkeypatch, state, reason, then):
     from core import pipeline, review
     store, went = world.store, []
-    fix = store.select("fixes", {"state": "awaiting_approval"}, order="fix_id asc")[0]
+    fix = store.select("fixes", {"state": "awaiting_approval", "type": "ontology_page"}, order="fix_id asc")[0]       # ids are random: a question to the owner would be no draft
     case = fix["case_id"]
     for f in store.select("fixes", {"case_id": case}):
         store.update("fixes", {"fix_id": f["fix_id"]}, {"state": state, "reason": reason, "created_at": util.iso()})
@@ -710,3 +710,109 @@ def test_what_a_confirmed_verdict_does_with_the_drafts_it_finds(world, monkeypat
     monkeypatch.setattr(review, "_draft_again", lambda *a, **k: went.append("redrafted"))
     review.review(store, world.cfg, world.platform, case, "reviewer@example.invalid", "confirmed", "The evidence is clear.")
     assert went == [then]
+
+
+@pytest.mark.parametrize("cost,asked", [(0.47, True), (0.48, True), (0.49, False)])
+def test_a_second_query_may_use_the_budget_to_the_last_cent(cfg, cost, asked):
+    from agents.verifier.agent import Verifier
+    agent, ran = Verifier(), []
+    agent.limit = lambda: 0.5
+    ctx = types.SimpleNamespace(cfg=cfg.with_overrides({"budget": {"cost_per_recompute": 0.02}}), spec=lambda: "a query", recompute=lambda q: ran.append(q) or Verified(5.0))
+    assert agent._second(ctx, Verified(5.0, "sim", None, cost)).value == (5.0 if asked else None) and ran == ["a query"] * asked
+
+
+def test_an_open_case_without_a_priority_comes_after_every_case_that_has_one(store, cfg):
+    from app.backend import views
+    for n, priority in enumerate([None, 0.0, 3.0, None, 1.0, 2.0, 0.5, 0.2]):
+        store.insert("cases", {"case_id": f"c{n}", "state": "review", "planted": False, "priority": priority, "opened_at": util.iso(), "updated_at": util.iso()})
+    assert [c["case_id"] for c in views.overview(store, cfg, get_platform(cfg, store))["first"]] == ["c2", "c5", "c4", "c6", "c7", "c1"]
+
+
+def test_a_period_in_words_of_its_own_is_not_repeated_in_a_finding():
+    from agents.context_keeper.agent import ContextKeeper
+    said = lambda mine, theirs: ContextKeeper._request(types.SimpleNamespace(metric=lambda: "net_revenue", context=lambda: types.SimpleNamespace(window=theirs, segment=None)), Asked("q", "net_revenue", mine)).get("window")  # noqa: E731
+    assert [said("last_month", None), said("month of john smith", "last_quarter"), said("month of john smith", None), said(None, "since maria left")] == ["last_month", "last_quarter", None, None]
+
+
+def test_a_list_of_columns_leaves_out_only_a_table_that_feeds_the_answers_own(monkeypatch):
+    """Further up the columns have other names: a list there says nothing about the figure."""
+    from agents.lineage import agent as lineage
+    from core.platform import Edge
+    here = next(c for c in vars(lineage).values() if isinstance(c, type) and "upstream" in vars(c))
+    monkeypatch.setattr(lineage.figures, "columns", lambda reading, table: {"net"})
+    edges = [Edge("f.feed", "f.answer", ["NET"]), Edge("f.memo", "f.answer", ["remark"]), Edge("f.landing", "f.feed", ["raw_amount"]), Edge("f.first", "f.landing", ["x"]), Edge("f.zero", "f.first", None)]
+    me = types.SimpleNamespace(r=None, ctx=types.SimpleNamespace(cfg={"lineage.max_depth": 3}, platform=types.SimpleNamespace(lineage=lambda table, most: edges)))
+    assert here.upstream(me, "f.answer") == ([("f.feed", 1), ("f.landing", 2), ("f.first", 3)], True)
+
+
+def test_a_text_of_nothing_but_removed_words_is_not_shown_to_the_model(store, cfg):
+    on, asked = cfg.with_overrides({"features": {"redaction_model": True, "hosted_models": True}, "models": {"redaction": "a-model"}}), []
+    model = types.SimpleNamespace(complete=lambda prompt, endpoint=None: asked.append(prompt) or '{"1": []}')
+    texts, stats = privacy.second_pass(["", "[NAME] [NUMBER]", None, "net revenue"], on, store, model)
+    assert texts == ["", "[NAME] [NUMBER]", None, "net revenue"] and len(asked) == 1 and stats["withheld"] == 0
+
+
+def test_auto_mode_that_was_taken_back_is_told_and_logged(store, cfg):
+    on = cfg.with_overrides({"approval": {"types": {"ontology_page": {"mode": "auto"}}}})
+    for n, (ftype, mode) in enumerate((("ontology_page", "auto"), ("ontology_page", "manual"), ("reply", "auto"))):
+        store.insert("fixes", {"fix_id": f"f{n}", "case_id": "case_1", "type": ftype, "mode": mode, "state": "watching", "created_at": util.iso()})
+    assert approvals.suspend_for_case(store, on, "case_1", "a regression") == ["ontology_page"], "named to whoever overturned the verdict"
+    assert approvals.suspend(store, on, "ontology_page", "another") is False, "it is manual already"
+    (told,), (entry,) = store.select("alerts"), store.select("activity_log", {"action": "approval.auto_suspended"})
+    assert (told["kind"], told["subject"]) == ("auto_suspended", "case_1") and "ontology page returned to manual: a regression" in told["message"]
+    assert (entry["subject"], entry["detail"]) == ("ontology_page", {"reason": "a regression", "subject": "case_1"})
+
+
+def test_a_proposal_whose_decision_failed_waits_again(store, cfg, monkeypatch):
+    store.insert("proposals", {"proposal_id": "p1", "kind": "threshold", "target": "x", "change": {}, "state": "proposed", "created_at": util.iso()})
+    monkeypatch.setattr(learning, "decide_proposal", lambda *a: (_ for _ in ()).throw(ValueError("it is worse")))
+    for _ in range(2):          # and may be tried again at once
+        with pytest.raises(ValueError, match="it is worse"):
+            duties.decide_proposal(store, cfg, "p1", ADMIN, True, "Checked by hand against the source.")
+    assert {k: store.get("proposals", "p1")[k] for k in ("state", "decided_by", "reason", "decided_at")} == {"state": "proposed", "decided_by": None, "reason": None, "decided_at": None}
+
+
+@pytest.mark.parametrize("have,ends", [("this one", None), ("an older one", "needs"), ("none written", "needs"), ("no tables", "not there yet")])
+def test_a_job_starts_in_a_workspace_only_on_tables_as_new_as_its_code(store, cfg, monkeypatch, have, ends):
+    from board.schema import SCHEMA_VERSION
+    from jobs import run
+    ran, away = [], cfg.with_overrides({"deployment": {"mode": "databricks"}})
+    store.delete("settings", {"key": "schema.version"})
+    if have in ("this one", "an older one"):
+        set_setting(store, "schema.version", {"version": SCHEMA_VERSION - (have == "an older one")}, "setup")
+    if have == "no tables":
+        monkeypatch.setattr(store, "get", lambda *a: (_ for _ in ()).throw(StoreError("no such table")))
+    for name, value in {"open_store": lambda c: store, "load_secrets": lambda name: [], "job": lambda name, *a: ran.append(name) or {}, "failed": lambda *a: None}.items():
+        monkeypatch.setattr(run, name, value)
+    monkeypatch.setattr(run.Config, "load", lambda *a, **k: away)
+    monkeypatch.setattr(sys, "argv", ["run", "ledger"])
+    if ends:
+        with pytest.raises(SystemExit, match=ends):
+            run.main()
+    else:
+        run.main()
+    assert ran == ([] if ends else ["ledger"])
+
+
+def test_one_fix_that_cannot_be_sent_does_not_hold_up_the_others(world, monkeypatch):
+    from core import pipeline
+    store, tried = world.store, []
+    some = [f["fix_id"] for f in store.select("fixes", {"state": "awaiting_approval"}, order="fix_id asc", limit=3)]
+    for f in some:
+        store.update("fixes", {"fix_id": f}, {"state": "approved"})
+    monkeypatch.setattr(approvals, "release_held", lambda *a: 1 / 0)
+    monkeypatch.setattr(approvals, "handoff", lambda store, cfg, platform, fix_id: tried.append(fix_id) or (1 / 0 if fix_id == some[0] else True))
+    pipeline.run(store, world.cfg, world.platform)
+    assert sorted(tried) == sorted(some)
+
+
+@pytest.mark.parametrize("expr,read", [("SUM(amount)", ("sum", "amount")), ("count( * )", ("count", "*")), ("COUNT(1)", ("count", "*")), ("COUNT(DISTINCT id)", ("count_distinct", "id")), ("SUM(DISTINCT amount)", None), ("SUM(*)", None), ("SUM(1)", None),
+                                       ("SUM(a) / SUM(b)", None), ("amount", None), ("", None), (7, None), (None, None)])
+def test_a_measure_is_a_plain_call_or_not_known(expr, read):
+    assert certified.call(expr) == read
+
+
+def test_no_number_without_end_is_left_however_deep_it_stands():
+    nan, inf = float("nan"), float("inf")
+    assert util.finite({"a": [nan, (inf, 1)], "b": {"c": -inf, "d": 2.5}, "e": nan}) == {"a": [None, (None, 1)], "b": {"c": None, "d": 2.5}, "e": None}
+    assert util.finite(nan) is None and util.finite(0.0) == 0.0 and util.finite(True) is True
