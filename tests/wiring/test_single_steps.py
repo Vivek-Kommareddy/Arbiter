@@ -590,3 +590,23 @@ def test_a_fix_that_may_have_arrived_is_not_sent_again_blindly(api, monkeypatch,
     monkeypatch.setattr(main, "retry_handoff", lambda fix_id, user: {"sent": fix_id})
     said = api("POST", f"/fixes/{fix}/retry-handoff", "approver", "app@example.invalid", {})
     assert said.status_code == (409 if refused else 200) and (refused or said.json() == {"sent": fix})
+
+
+@pytest.mark.parametrize("old,new,differs", [("a", "a", False), ("a", "", True), ("", "a", True), ("ab", "ba", False), ("ab", "a", True), ("a", "ab", True)])
+def test_a_reading_differs_when_a_finding_is_gone_and_when_one_is_new(old, new, differs):
+    from core import evals
+    rows = lambda names: [{"claim": n, "value": {"n": 1}} for n in names]  # noqa: E731
+    assert evals._reads_differently("verifier", rows(old), rows(new)) is differs and evals._reads_differently("tracer", rows(old), rows(new)) is differs
+
+
+@pytest.mark.parametrize("note,drafted,said", [(None, ["wrong_source"], "also found, with no fix drafted: wrong time window"), (None, ["wrong_source", "wrong_time_window"], None), ("known pattern: p1", ["wrong_source"], "known pattern: p1")])
+def test_a_cause_without_a_draft_is_named_on_the_case(api, monkeypatch, note, drafted, said):
+    from core import pipeline
+    store, main = api.store, api.main
+    store.insert("cases", {"case_id": "c_two", "state": "act", "turn_id": "t1", "note": note, "pattern_key": "k"})
+    verdict = {"verdict": "ai_wrong", "sub_cause": "wrong_source", "contributing": [{"cause": "ai_wrong:wrong_source"}, {"cause": "ai_wrong:wrong_time_window"}]}
+    monkeypatch.setattr(approvals, "current_verdict", lambda *a: verdict)
+    monkeypatch.setattr(pipeline.steward, "draft", lambda *a, **k: [{"fix_id": f"f_{c}", "type": "ontology_page", "state": "rejected", "cause": f"ai_wrong:{c}"} for c in drafted])
+    assert pipeline._act(store, main.BASE, main.platform(), store.get("cases", "c_two"))
+    after = store.get("cases", "c_two")
+    assert after["note"] == said and after["state"] == "prove" and store.count("activity_log", {"action": "fix.cause_without_draft", "subject": "c_two"}) == (note is None and len(drafted) == 1)
