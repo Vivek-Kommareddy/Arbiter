@@ -133,7 +133,7 @@ def test_a_change_that_may_still_be_live_is_an_alert_until_somebody_has_read_it(
         reconcile.run(store, H.BASE, H.platform_for(store))
     assert store.get("fixes", fix["fix_id"])["undo"]["undone_at_target"] is stored
     assert [a["message"] for a in store.select("alerts", {"kind": "undo_by_hand"})] == [says] * bool(says)
-    mine = lambda: [i for i in incidents.derive(store, H.BASE) if "undo by hand" in i["title"].lower()]  # noqa: E731
+    mine = lambda: [i for i in incidents.derive(store, H.BASE) if i["key"] == "undo_by_hand"]  # noqa: E731
     assert [(i["status"], i["severity"]) for i in mine()] == [("open", "major")] * bool(says)
     approvals.alerts_seen(store, TWO)
     assert [i["status"] for i in mine()] == ["resolved"] * bool(says)
