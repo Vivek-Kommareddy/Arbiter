@@ -74,7 +74,7 @@ def overview(store, cfg, platform) -> dict:
     ids = {t["turn_id"] for t in turns}
     thumbs = {x["turn_id"]: x["thumb"] for x in store.select("signals", {"thumb": ("in", ["up", "down"])}, columns=["turn_id", "thumb"]) if x["turn_id"] in ids}
     scores = {x["turn_id"]: x["satisfaction"] for x in store.select("scores", columns=["turn_id", "satisfaction"]) if x["turn_id"] in ids}
-    real = store.select("cases", {"planted": False}, columns=["case_id", "state", "trigger", "opened_at", "updated_at", "closed_at", "priority"])
+    real = store.select("cases", {"planted": False}, columns=["case_id", "state", "trigger", "opened_at", "updated_at", "closed_at", "priority", "metric", "cause", "sub_cause"])
     current: dict[str, str] = {}
     for v in store.select("verdicts", {"superseded": False}, order="created_at asc", columns=["case_id", "verdict"]):
         current[v["case_id"]] = v["verdict"]
@@ -107,7 +107,7 @@ def overview(store, cfg, platform) -> dict:
     mix = [{"week": w, **{k: n.get(k, 0) for k in ("ai_wrong", "data_wrong", "belief_wrong", "org_disagrees", "unresolved")}} for w, n in weeks.items()]
 
     recent = _rows(store, heapq.nlargest(6, real, key=lambda c: (c["updated_at"] or "", c["case_id"])))
-    first = _rows(store, heapq.nlargest(6, (c for c in real if c["state"] in OPEN), key=lambda c: (c["priority"] is not None, c["priority"] or 0, c["opened_at"] or "", c["case_id"])))
+    first = _first_in_line(store, [c for c in real if c["state"] in OPEN])
     approved = lambda mode: store.count("approvals", {"mode": mode, "decision": "approved", "time": (">=", since)})      # noqa: E731
     return {
         "kpis": {"turns": len(turns), "satisfaction": round(sum(scores.values()) / len(scores), 3) if scores else None,
@@ -124,6 +124,16 @@ def overview(store, cfg, platform) -> dict:
         "controls": {"stopped": controls.stopped(store), "safe_mode": controls.safe_mode(store), "reruns": cfg.flag("reruns"),
                      "outbound": cfg.flag("outbound"), "auto_mode": cfg.flag("auto_mode")},
         "value": living.value(store, cfg), "demand": ledger.demand_map(store, cfg)}
+
+
+def _first_in_line(store, waiting: list[dict], most: int = 6) -> list[dict]:
+    """What is first in line, one row for each thing that goes wrong: the same metric with the same cause is one problem, however many
+    people ran into it. The row is its weightiest case, and `alike` says how many more there are."""
+    groups: dict = defaultdict(list)
+    for c in sorted(waiting, key=lambda c: (c["priority"] is not None, c["priority"] or 0, c["opened_at"] or "", c["case_id"]), reverse=True):
+        groups[(c["metric"], c["cause"], c["sub_cause"]) if c["metric"] and c["cause"] else c["case_id"]].append(c)
+    some = list(groups.values())[:most]
+    return [{**row, "metric": g[0]["metric"], "alike": len(g) - 1} for row, g in zip(_rows(store, [g[0] for g in some]), some)]
 
 
 def _rows(store, some: list[dict]) -> list[dict]:

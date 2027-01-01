@@ -248,7 +248,8 @@ def me(user=Depends(current_user)):
 def overview(user=Depends(current_user)):
     need(user, *STAFF)
     out = views.overview(_seen(user), cfg(), platform())
-    return {**out, "demand": _at_least(out["demand"])}
+    # What ships is one thing, and what somebody has switched on here is another: the page says both.
+    return {**out, "demand": _at_least(out["demand"]), "controls": {**out["controls"], "shipped": {f: BASE.flag(f) for f in ("reruns", "outbound", "auto_mode")}, "demo": BASE.sim}}
 
 
 def _at_least(demand: list[dict]) -> list[dict]:
