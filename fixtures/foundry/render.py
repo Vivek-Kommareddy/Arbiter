@@ -169,6 +169,8 @@ def answer(value: float | None, p: Plan, i: Intent, s: Scenario, c: Company, at:
         if s.number in ("short", "words", "european", "code") or p.unit == "fraction" and s.number != "digits":
             raise NotWritable("unit")
         shown = value / SIZE[p.unit]
+        if p.unit != "fraction" and abs(round(shown, 2) - shown) > 0.005 * abs(shown):          # "0.00 million" states another figure than the one that was worked out
+            raise NotWritable("unit")
         v = f"{shown:.4f}" if p.unit == "fraction" else figure(shown, "money", s.number)
     else:
         v = figure(value, kind, s.number)

@@ -5,7 +5,7 @@ import dataclasses
 
 from core import periods, util
 from core.log import setting, set_setting
-from core.platform import Answer, CertifiedRoute, Health, Platform, QuestionContext, Variant, Verified
+from core.platform import Answer, CertifiedRoute, Health, Platform, QuestionContext, Variant, Verified, Visibility
 from fixtures import world as W
 
 MEMBERS, LINES = "main.members.enrollment", "main.finance.revenue_lines"        # a lookup the claims tables may join, and the table under the revenue view
@@ -52,7 +52,8 @@ class SimPlatform(Platform):
         return Verified(v, "sim", None if v is not None else "no_route", cost)
 
     def certified_route(self, question, at=None) -> CertifiedRoute | None:
-        """The whole route, as the invented agents write their SQL (fixtures/world.py, sql_for)."""
+        """The whole route, as the invented agents write their SQL (fixtures/world.py, sql_for). Where no page defines the metric
+        nobody has said what to measure, and the route says so: else the SQL would follow it exactly and still give another figure."""
         r = W.certified_route(question)
         if r is None:
             return None
@@ -61,6 +62,8 @@ class SimPlatform(Platform):
         route = CertifiedRoute(r["source"], r["measure"], how, periods.window(r["window"], at or util.iso()), {"segment": segment} if segment else {}, segment, r["agent"],
                                [{"table": MEMBERS, "keys": ["member_id"], "on": ["member_id"], "kind": "left", "optional": True}] if r["source"].startswith("main.claims.") else [],
                                {MEMBERS: ["member_id"]}, "sim", [] if r["agent"] else ["agent"], "period")
+        if not spec["page"]:
+            route.measure, route.aggregate, route.unknown = None, None, [*route.unknown, "measure"]
         if W.ASSETS[route.source]["type"] == "metric_view":
             route.base, route.on_base = LINES, dataclasses.replace(route, source=LINES)
         return route
@@ -136,6 +139,10 @@ class SimPlatform(Platform):
             gap = (util.parse_ts(at) - (util.now() - _hours(W.CHANGED_HOURS_AGO))).total_seconds() / 3600
             changed = gap if gap >= 0 else None
         return Health(True, a["age_h"] <= a["every_h"] * grace, float(a["age_h"]), True, changed, a["type"], a["owner"], a["domain"])
+
+    def visibility(self, assets) -> list[Visibility]:
+        """No table of this company hides rows from anybody, and its catalog says so."""
+        return [Visibility(a, None, "no", True) if W.ASSETS.get(a, {}).get("type") not in (None, "agent") else Visibility(a) for a in assets]
 
     def test_identities(self, assets):
         return [{"name": f"sim-without-{a.split('.')[-1].replace('agent:', '')}", "lacks": [a]} for a in assets]

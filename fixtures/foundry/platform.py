@@ -270,7 +270,7 @@ class ScenarioPlatform(Platform):
         if self.s.told != "bare" and v is not None:
             out.period_start, out.period_end = str(p.period.start), str(p.period.end)
         if self.s.told == "full" and v is not None:
-            out.unit = {"rate": "percent", "money": "usd", "count": "rows"}[render.measure_kind(p)]
+            out.unit = {"rate": "percent", "money": "eur" if self.s.number == "european" else "usd", "count": "rows"}[render.measure_kind(p)]
             out.segment = self.c.segment(*p.segment[0][::2]) if p.segment else None
             out.source, out.definition = self.c.table["certified"], self.c.token[next(m for m, x in MEASURES.items() if x == (p.aggregate, p.column))]
         return out
