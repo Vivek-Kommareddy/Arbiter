@@ -6,7 +6,7 @@ import shutil
 import pytest
 import yaml
 
-from jobs import mutate
+from jobs import mutate, suite
 
 MUTANTS = mutate.load()
 
@@ -68,16 +68,15 @@ def test_every_test_file_runs_in_the_change_gate_at_night_and_against_planted_fa
     """The agents keep their tests beside their code."""
     files = {p.relative_to(mutate.ROOT).as_posix() for p in mutate.ROOT.rglob("test_*.py") if "node_modules" not in p.parts}
     assert sum(f.startswith("agents/") for f in files) >= 15
-    for flow in ("tests.yml", "nightly.yml"):
-        roots = [r for found in re.findall(r"find ([\w /]+?) -name 'test_\*\.py'", (mutate.ROOT / ".github" / "workflows" / flow).read_text()) for r in found.split()]
-        assert roots and not [f for f in files if f.split("/")[0] not in roots], flow
+    flows = {f: (mutate.ROOT / ".github" / "workflows" / f).read_text() for f in ("tests.yml", "nightly.yml")}
+    assert "python -m jobs.suite gate" in flows["tests.yml"] and flows["nightly.yml"].count("python -m jobs.suite night") == 2 and set(suite.test_files()) == files
     ran = ["tests/scenarios/test_foundry_rules.py", "tests/test_depth.py"]
     assert set(mutate.rest(ran)) == files - set(ran) and len(mutate.rest(ran)) == len(files) - 2 and mutate.rest([])[0].startswith("agents/")
 
 
 def test_every_file_the_foundry_speaks_of_exists():
     places = [*(mutate.ROOT / "fixtures" / "foundry").glob("*.py"), *(mutate.ROOT / "jobs").glob("*.py"), *(mutate.ROOT / "tests" / "scenarios").glob("*.py")]
-    named = {(p.name, m) for p in places for m in re.findall(r"\b((?:tests|fixtures|jobs|core|agents|rules)/[\w/]+\.(?:py|yaml|json))\b", p.read_text())}
+    named = {(p.name, m) for p in places for m in re.findall(r"\b((?:tests|fixtures|jobs|core|agents|rules)/[\w/]+\.(?:py|yaml|json\.gz|json))\b", p.read_text())}
     assert len(named) >= 5 and not [x for x in named if not (mutate.ROOT / x[1]).exists()]
 
 
