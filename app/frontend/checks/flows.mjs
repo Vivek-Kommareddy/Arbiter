@@ -131,6 +131,25 @@ await flow("take it back", async () => {
   need(seen.some((s) => / no$/.test(s)) && seen.some((s) => / yes$/.test(s)), `take it back: only ${seen.join(", ")} was sent in this store`); await page.context().close(); return seen.join(", ");
 });
 
+await flow("undone by hand", async () => {
+  /* a fix taken back that may still be live says so, and stops saying it once somebody has undone it */
+  const user = "flow.undone@example.invalid", f = (await get("/desk/items?list=decided&page_size=200", "approver", user)).body.items.find((x) => x.taken_back && x.taken_back.live !== false);
+  if (!f) return { lacks: "no fix was taken back without being undone at its target" };
+  const page = await person(b, { role: "approver", user, still: true }); await open(page, `/desk/${f.fix_id}`); need(/may still be live/.test(await page.locator(".desk-item").innerText()), "undone by hand: the page does not say that it may be live");
+  await page.getByRole("button", { name: "I undid it by hand" }).click(); await confirm(page, "Deleted the draft page and looked that it is gone.");
+  const t = await say(page), now = (await get(`/desk/items/${f.fix_id}`, "approver", user)).body.item.taken_back; need(now?.live === false && now.by === user, "undone by hand: it is not on record"); need(!(await page.getByRole("button", { name: "I undid it by hand" }).count()), "undone by hand: it is offered twice");
+  await page.context().close(); return `"${t}"`;
+});
+
+await flow("the log is explained", async () => {
+  /* a difference in the log is explained by an admin, and by nobody else */
+  if (!(await get("/ops/records")).body.seals?.may_settle) return { lacks: "no check found a difference in the log" };
+  const other = await person(b, { role: "governance", user: "flow.look@example.invalid", still: true }), page = await person(b, { role: "admin", user: "flow.log@example.invalid", still: true }), name = "Write down how it came about";
+  await open(other, "/ops"); need(!(await other.getByRole("button", { name }).count()), "the log is explained: offered to somebody who is no admin");
+  await open(page, "/ops"); await page.getByRole("button", { name }).click(); await confirm(page, "A drill of ours changed this line. The backup holds the old one."); await say(page);
+  const s = (await get("/ops/records")).body.seals; need(s.state === "settled" && !s.may_settle, `the log is explained: the page says ${s.state}`); await other.context().close(); await page.context().close(); return s.state;
+});
+
 await flow("together", async () => {
   const user = "flow.group@example.invalid", page = await person(b, { role: "approver", user, still: true }), d = (await get("/desk/items?page_size=200", "approver", user)).body.items, g = d.find((x) => x.group_size > 1);
   if (!g) return { lacks: "no two fixes are alike in this store" };

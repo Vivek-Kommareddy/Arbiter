@@ -55,27 +55,40 @@ Four more work around the cases and post no evidence about a cause:
 
 ### What each agent is worth
 
-Taking one agent out and running the same 620 invented cases again shows what the outcome rests on. These are simulated
-cases, reruns off, measured before the third wave.
+Taking one agent out and working the same 620 invented cases again shows what the outcome rests on: 20 cases of each of 31
+kinds of fault, reruns off, rules as shipped, measured on 1 January 2027 before the last changes to the agents. An outcome is the
+verdict, its cause, and whether a person is asked. With all agents 448 of the 620 verdicts were right before anybody
+looked, 384 went to a person, and no wrong one closed unread.
 
-| Taken out | Cases whose outcome changed | Right before a person, of 620 (416 with all) | Wrong and unread (1 with all) |
-|---|---|---|---|
-| Verifier | 370 | 190 | 0 |
-| Diagnoser | 180 | 344 | 0 |
-| Lineage | 147 | 323 | 11 |
-| Reader | 35 | 416 | 1 |
-| Forensic | 21 | 411 | 2 |
-| Reconciler | 5 | 416 | 1 |
-| Access Steward | 4 | 416 | 1 |
-| Repairer | 4 | 416 | 1 |
-| Analyst | 3 | 415 | 1 |
-| Context Keeper | 2 | 416 | 1 |
-| Tracer, Sceptic, Hunter | 0 | 416 | 1 |
+| Taken out | Outcomes changed | Right, of 620 (448 with all) | To a person (384 with all) | Wrong and unread (0 with all) |
+|---|---|---|---|---|
+| Verifier | 373 | 189 | 601 | 0 |
+| Diagnoser | 205 | 346 | 535 | 0 |
+| Lineage | 146 | 346 | 449 | **14** |
+| Forensic | 57 | 432 | 417 | **1** |
+| Reader | 35 | 448 | 384 | 0 |
+| Reconciler | 12 | 448 | 372 | 0 |
+| Repairer | 8 | 448 | 390 | 0 |
+| Context Keeper | 3 | 448 | 387 | 0 |
+| Analyst | 3 | 447 | 384 | 0 |
+| Access Steward, Tracer, Hunter, Sceptic | 0 | 448 | 384 | 0 |
 
-The Hunter and the Tracer say how far a failure reaches and who relied on it, which the verdict does not rest on. The
-Access Steward decides what a reply may show. The Sceptic changed no outcome on these cases. In use, the FRIDAY page shows
-the same thing from the other side: in how many verdicts a finding of each agent was used, and how often its step put the
-cause in front that the case ended with.
+Read it as it stands. Four agents carry the verdicts. Two keep wrong ones from closing unread: Lineage and Forensic.
+**Four changed no outcome here:**
+
+- The **Hunter** and the **Tracer** say how far a failure reaches and who relied on it. That goes into the fix, the recalls and the
+  order of work, not into the verdict.
+- The **Access Steward** decides whether a reply may show a figure. The generator of faults cannot put a row filter and a fault
+  in one case, so what it protects against is not measured.
+- The **Sceptic** tries to break the leading explanation. Taking it out changed neither an outcome nor a
+  reason for asking a person. One of its tests needs reruns, which were off. So far nothing shows that it earns its cost (0.006 units a case).
+
+Without the Reconciler fewer cases go to a person. Those are cases in which the checker and a certified definition disagree: it finds
+that, and a person settles it. The Analyst adds little here: hosted models were off, as
+shipped, so it had only its built-in tests.
+
+In use, the FRIDAY page shows the same from the other side: in how many verdicts a finding of each agent was used, and how
+often its step put the cause in front that the case ended with.
 
 An agent that had nothing to check on a case records `skipped` with the reason, and the board says what it looked at.
 One that could not reach something records `could_not_check`. Neither counts as

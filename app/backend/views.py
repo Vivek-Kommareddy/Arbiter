@@ -466,12 +466,17 @@ def still_wrong(store, person_hash: str, turn_id: str, about: str, direction: st
     return next(iter(my_feedback(store, person_hash, turn_id)["feedback"]))
 
 
+FEW_LOOKS = 20        # with fewer second looks than this the best estimate would say more than is known
+
+
 def _escapes(e: dict) -> dict:
     """How many verdicts nobody read are wrong, in words. Without a second look it says that it is not known."""
     if not e["decided"]:
         said = f"Not known: none of the {e['sampled']} verdicts drawn for a second look has been read yet." if e["sampled"] else "Not known: no verdict has been drawn for a second look yet."
     else:
-        said = f"Of the verdicts nobody read, about {e['rate']:.1%} are wrong ({e['low']:.1%} to {e['high']:.1%}), from {e['decided']} random second look{'' if e['decided'] == 1 else 's'}, {e['wrong']} of them overturned. "
+        looked = f"{e['decided']} random second look{'' if e['decided'] == 1 else 's'}, {e['wrong']} of them overturned. "
+        said = f"Too few to say how many of the verdicts nobody read are wrong, anything from {e['low']:.1%} to {e['high']:.1%}: {looked}" if e["decided"] < FEW_LOOKS else \
+            f"Of the verdicts nobody read, about {e['rate']:.1%} are wrong ({e['low']:.1%} to {e['high']:.1%}), from {looked}"
         said += f"The target is at most {e['target']:.0%}: " + (f"{e['needs']} more without another mistake would show it is met." if e["needs"] else "it is met.")
     return {**e, "sentence": said}
 

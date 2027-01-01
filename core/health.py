@@ -17,6 +17,10 @@ NO_CHECKER = "no_checker"       # reruns may run and no checker may: somebody ha
 INVESTIGATED = 50                # statements: a queue item that sent more was an investigation, not a look at a case that waits
 MOVING = ("open", "enrich", "investigate", "verdict", "act", "close")     # states a worker moves on without a person
 
+def _amount(v, unit: str) -> str:
+    return f"{v:.1%}".replace(".0%", "%") if unit == "share" else f"{v} {unit}"
+
+
 def _pct(values: list[float], q: float) -> float | None:
     if not values:
         return None
@@ -171,7 +175,7 @@ def check(store, cfg) -> dict:
     today = util.iso()[:10]
     for t in breached:
         if told.get(t["name"]) != today:
-            approvals.alert(store, "service_target", f"Service target missed: {t['name']} is {t['actual']} against a target of {t['target']} {t['unit']}.", "")
+            approvals.alert(store, "service_target", f"Service target missed: {t['name']} is {_amount(t['actual'], t['unit'])}, against a target of {_amount(t['target'], t['unit'])}.", "")
             told[t["name"]] = today
     if breached:
         store.update_setting("health.alerted", lambda _: told, "health")
