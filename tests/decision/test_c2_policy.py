@@ -123,7 +123,7 @@ def reasons(b: dict, said: dict, v2: bool) -> set[str]:
         out.add("cause_by_elimination")
     if verdict == "ai_wrong":
         out |= {"elimination": {"cause_by_elimination"}, "coincidence": {"cause_by_coincidence"}}.get(said["basis"], set())
-    bad_check = verdict == "ai_wrong" and wrong and b["table"] == "bad"      # the figure a reply would state was read from that table
+    bad_check = (verdict == "ai_wrong" and wrong or verdict == "org_disagrees") and b["table"] == "bad"      # the figure a reply, or a brief for a ruling, would state was read from that table
     if wrong and b["sql"] == "clean" or b["check"] == "correct" and shown or bad_check:
         out.add("check_conflict")
     if b["table"] == "bad_unproven" or verdict == "data_wrong" and b["table"] != "bad":

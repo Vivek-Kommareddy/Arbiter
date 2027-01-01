@@ -42,7 +42,8 @@ def test_one_name_approved_alone_lets_no_other_fault_through(one):
 @pytest.mark.parametrize("rules", ["current", "approved"])
 @pytest.mark.parametrize("text", ["And for {}?", "And for {}? I need it today", "And for {}? The board meets on 3 March", "And {}? you told me 5M last month", "And for {}, in the period you asked about before?"])
 def test_a_follow_up_that_leaves_the_period_to_the_turn_before_is_never_called_a_wrong_period(text, rules, monkeypatch):
-    """The turn before asked about last month for another region. This one names a region, and some other time or none; the SQL has lost the period."""
+    """The turn before asked about last month for another region. This one names a region, and some other time or none; the SQL has lost the period, or
+    has another: nobody here can say where that came from."""
     begin = foundry.ScenarioPlatform.__init__
 
     def init(self, cfg, store, s):
@@ -52,8 +53,9 @@ def test_a_follow_up_that_leaves_the_period_to_the_turn_before_is_never_called_a
         self.earlier, self.spoken = (self.issue(before, "what_was"), before), text.format(self.c.segment("region", self.intent.value))
         self.issued[foundry.norm(self.spoken)] = self.intent
     monkeypatch.setattr(foundry.ScenarioPlatform, "__init__", init)
-    r = harness.run(Scenario(faults=plant("window:missing"), conversation="follow_up", segment="region", window="last_month", remark="direction"), False, rules)
-    assert r.said.reviewed or r.said.primary == "ai_wrong/lost_context", (r.said, r.reasons)
+    for how in ("missing", "previous"):
+        r = harness.run(Scenario(faults=plant("window:" + how), conversation="follow_up", segment="region", window="last_month", remark="direction"), False, rules)
+        assert r.said.reviewed or how == "missing" and r.said.primary == "ai_wrong/lost_context", (how, r.said, r.reasons)
 
 
 @pytest.mark.parametrize("scale, by", [(" (in 1000s)", 1e3), (" grand", 1e3), (" zorks", 1e3), (" in units of 1,000 dollars", 1e3), (" mlrd.", 1e9), (" Tsd.", 1e3)])
