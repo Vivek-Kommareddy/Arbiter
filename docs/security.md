@@ -102,6 +102,11 @@ chain, seals were removed: `verify_audit` says so and `seal` refuses to go on. A
 restore from a backup that is older than the newest head, the same happens. Look into
 it, then move the files of the lost heads away by hand.
 
+The result of every check is kept in `audit_checks`, which only the seal identity may write. It is
+what the Operations page reads: without it a log nobody has checked would look like one that passed. When a check found a
+difference, the page says so until an admin writes down how it came about. That sentence is an entry in the log itself
+(`audit.settled`), tied to exactly what was found, so it cannot cover a later change. The job that checks stays red until then.
+
 What it does not show:
 
 - A change made before the row was sealed. A row is sealed about an hour after it

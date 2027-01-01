@@ -1,93 +1,131 @@
-# Untested points
+# What nobody has tested in a workspace
 
-The build brief says: at each point marked Untested, run the smallest test that
-settles it and report before building on it. **This build had no access to a
-Databricks workspace or its documentation, so none of the workspace points
-below is settled.** What was done instead, for each one: the dependency sits
-behind a switch that ships off, a fallback keeps the stage working without it,
-and the smallest test that would settle it is written down here.
+This build had no access to a Databricks workspace. So every point below is **open**: the code is written and passes its tests on
+invented data, and whether the platform behaves that way is not known. Each point has the smallest test that settles it.
 
-"Settled on invented data" means the logic is proven against the simulated
-platform in `fixtures/sim.py`. It says nothing about the real platform.
+**How to use this page.** Go from top to bottom: each part needs the ones above it. Do it in a non-production workspace with
+synthetic or de-identified data. Write the result beside the point. Until a point is settled, leave its switch off: the column "Until then"
+says what Arbiter does without it. The numbers (U1, U2, ...) are the ones used in the code and do not change.
 
-## Blocking (the design document's first three)
+## 1. Before anything is deployed
 
-| # | Point | State | The smallest test that settles it |
+These three block a deployment. Only people can settle them.
+
+| | Point | How to settle it |
+|---|---|---|
+| B1 | Is Genie One Tracing cleared for health data on Azure, in your region? | The compliance owner reads the current list and sets the line in Admin, Gate |
+| B2 | Who may read the annotations table? | `SHOW GRANTS ON TABLE <annotations>`, compare with the trace table, tick the check in Admin, Gate |
+| B3 | Which identity does a Genie Code task run as? | The probe in [genie-code-task.md](genie-code-task.md), step 2 |
+
+## 2. Installing
+
+| | Point | How to settle it | Until then |
 |---|---|---|---|
-| B1 | Genie One Tracing cleared for health data on Azure | **Open.** The gate reports it as blocked and nothing can clear it but a person. | Compliance owner reads the current Azure HIPAA list for the region and sets the line in Admin, Gate. |
-| B2 | Access rules of the annotations table | **Open.** | `SHOW GRANTS ON TABLE <annotations>`; compare with the trace table; tick the check in Admin, Gate. |
-| B3 | Genie Code task run identity on Azure | **Open.** | The probe in [genie-code-task.md](genie-code-task.md), step 2. |
+| U9 | The bundle: app bindings, API scopes, job environments, file paths (`databricks.yml`) | `databricks bundle validate`, then deploy to a dev workspace | Nothing runs |
+| U23 | Values given at install reach the setup job and the settings | Deploy with `--var source_traces=...`, run setup, look at Admin, Sources | Attach the sources in the app |
+| U33 | The app gets its catalog and three more values through the bundle | Open `/api/livez` after the deploy | Set them in `app.yaml`; without a catalog the app refuses to start |
+| U32 | Jobs read their secrets from a secret scope (`jobs/run.py load_secrets`) | Put `ARBITER_HASH_SALT` in the scope, run intake twice, see that a `person_hash` stays the same | Intake stops at its first row rather than hash people without a salt |
+| U27, U34, U35 | Delta accepts what the store sends: `MERGE`, up to 240 parameters in a statement, column names such as `time` and `key`, new columns on old tables (`core/store.py`) | Run setup twice: the second run must report that nothing was added. Save a setting twice in the app | Nothing runs |
+| U37 | The grants as printed, with your real principals (`board/grants.py`) | Run the printed statements, then U55 | |
+| U52 | Append-only protection on tables that already exist | Run setup, then try an `UPDATE` on `approvals`: it must be refused. Find out who may switch the protection off | A change is still found by the seals, not prevented |
+| U47 | The seal key is out of reach of the app and the workers | As the app's identity, try to read it | Keep the seal jobs paused |
+| U53 | The result of every check of the log is kept (`audit_checks`), written by the seal identity only and read by the app | Run `arbiter_verify_audit` once, see Operations, "Is the log unchanged?" As the app, try to write the table: it must be refused | The page cannot say whether a broken log was explained |
+| U39 | Workers, health and watch still run when intake failed (`run_if: ALL_DONE`) | Make the intake task fail on purpose | |
+| U10 | The dashboard file opens | Open the deployed dashboard | The app shows the same figures |
+| U48 | Backup and restore with Delta copies (`core/backup.py`) | `docs/runbook.md`, "Put a backup back", into an empty schema | Take your own copies |
 
-## Workspace points
+## 3. Reading what Genie One leaves behind
 
-| # | Point | Where in the code | State | The smallest test |
-|---|---|---|---|---|
-| U1 | Shape of the unified trace table (column names, where the question, answer, SQL and tool calls sit) | `config/arbiter.yaml` `sources.*.mapping`; `intake/extract.py` | **Open, but designed around.** The mapping is a guess; Admin, Sources reads the real columns and lets an admin correct it. Dotted paths into struct and JSON columns work on invented data. | Attach the real table, press Read columns, check that coverage is above zero for question and answer. |
-| U2 | How a thumb is stored (table, join key, value spelling) | `sources.annotations`, `annotation_values` | Open | Give one thumbs-down in Genie One, then find its row. |
-| U3 | Genie One MCP route for reruns (path, tool name, argument and reply shape) | `core/databricks_platform.py` `ask`; `endpoints.genie_one_*` | Open. Reruns ship off. | One `ask` call from a notebook as `arbiter-test-full`. |
-| U4 | Access-scoped reruns: does the same question under an identity that lacks one table fail or change? The causal proof depends on it. | `agents/diagnoser`, `identities.test` | **Settled on invented data only.** Open in a workspace. | Run one known failure under two identities and compare. |
-| U5 | Genie Code job task: can a job parameter carry the question, and can the output be read back through the Jobs API? | `verify` | Open. Fallback: certified metric view, else `answer_unverifiable` and a person reviews. | Step 5 of genie-code-task.md. |
-| U6 | Unity Ontology MCP: search and save-draft tool names; whether a draft lands in a review queue | `describe`, `send`; `endpoints.ontology_*` | Open. Fallback: the draft stays on the board for a curator to copy. | Save one draft page from a notebook and find it in Ontology Manager. |
-| U7 | Proving a fix before it is live. Arbiter passes the candidate text as extra context on the rerun. Whether the route accepts that is unknown. | `ask(candidate_fix=...)` | **Open, and the weakest assumption in stage 3.** If it does not work, proof must run against a staging agent or space instead. | Ask one failing question with the candidate definition supplied and see whether the answer changes. |
-| U8 | Genie Agents API: can it edit instructions? | not built: Arbiter only drafts instructions and hands them to the owner's queue | Not needed for this build | n/a |
-| U9 | The bundle: app resource bindings (`valueFrom`), `user_api_scopes`, serverless job environments, paths of `spark_python_task` | `databricks.yml`, `app.yaml` | Open | `databricks bundle validate`, then deploy to a dev workspace. |
-| U10 | Dashboard file format | `dashboards/build.py` | Open. The SQL is checked; the widget JSON is not. | Open the deployed dashboard. |
-| U11 | Reading restricted evidence with the reviewer's own rights (the forwarded user token and a SQL connection made with it) | `app/backend/auth.py`, `DatabricksStore.with_token` | Open | As a reviewer and as a non-reviewer, open the same case. |
-| U12 | `DatabricksStore`: SQL dialect, named parameters, JSON columns, `delta.appendOnly` on the activity log | `core/store.py` | Open. The same store API is fully tested on SQLite. | Run the setup job, then the intake job. |
-| U13 | Table health from table history; the change feed the Sentinel reads | `asset_health`, `sources.table_changes` | Open | Run the sentinel job after a table change. |
-| U14 | Databricks-hosted model endpoint for proposing question variants | `complete`, `describe`; `agents/hunter/prompt.md` | Open. Off by default; without it variants come from templates. | One call to the serving endpoint. |
-| U15 | Model judge for answers the code judge cannot read | `core/judge.py` | Built; settled on invented data only. Off until it agrees with the code judge on 90% of at least 10 answers. | Turn on `hosted_models`, run the learning job, read the agreement on the result. |
-| U16 | Statistical layer (team-level model of rater disagreement) | `rules/statistical.py` | Settled on invented data only. Nothing calls it yet; it needs rating volume. | Compare its output with reviewed verdicts once there are a few hundred ratings. |
-| U17 | Managed agent memory | not used | Patterns are kept in a governed table, which is the documented fallback. | n/a |
-| U18 | Rerun cost after 31 January 2027 | `budget.*` | Open. Costs are counted in configurable units with a daily cap. | Read the price list when it is published. |
-| U19 | Calling a Databricks model serving endpoint by name; its reply shape | `DatabricksPlatform.complete`, `core/llm.py`, `models:` | Open. The gateway (schema check, screening, logging) is tested with a simulated model. | Set `models.default`, turn on `hosted_models`, investigate one case, read Model-written notes on it. |
-| U20 | Deep probes through the Genie Code task (a `probe` parameter, a `PROBE:` reply line) | `DatabricksPlatform.investigate`, [genie-code-task.md](genie-code-task.md) | Open. Without it the Analyst uses its built-in probes only. | Add the probe line to the task's prompt and run one deep dive. |
-| U21 | A staging Genie One route for proof reruns | `endpoints.staging_mcp_path` | Open. Empty by default: the draft is carried in the rerun request (U7). | If U7 fails, create a staging copy and set the path. |
-| U22 | Reading real Genie SQL: dialect features beyond joins, CTEs, quoting and comments | `core/sqlscan.py`, `agents/forensic` | Settled on invented SQL only. Anything unreadable is reported as unreadable, never guessed. | Open ten real cases and read the Forensic finding against the SQL shown. |
-| U23 | Install-time variables reaching the setup job and the settings table | `databricks.yml`, `jobs/run.py install_settings` | Open | Deploy with `--var source_traces=...`, run setup, check Admin, Sources. |
-| U24 | The certified route (source, measure, window) from the ontology for a question | `DatabricksPlatform.describe` | Open. Without it Forensic reports `no definition` and the other agents carry on. | Check one question with a certified metric view. |
-| U25 | The work queue on Delta: three workers updating the one small `work` table | `core/queue.py`, `core/store.py` `conflict` | Open, and the largest unknown. A write that loses a Delta commit race is sent once more by the store, then raised; the queue treats a raised conflict on a claim as "the other worker won" and a worker that hits one elsewhere fails that attempt, which the queue retries. Tested with a simulated conflict only. What is not known: how often Delta raises one, what message it carries (the match is on names such as `ConcurrentAppendException`), and what each claim costs in seconds. | Run the three worker tasks against 200 queued cases. Count conflicts in the logs, check no case has two live verdicts, read seconds per claim. If conflicts dominate, move `work` to Lakebase. |
-| U26 | Statements per investigation on a SQL warehouse (about 170 to 220 on the simulator) and what each costs in time | `core/store.py`, `core/health.py` | Open. The load test adds 25 ms per statement. A Delta `UPDATE` is a commit and can take a second or more, so the simulator's capacity figure does not transfer. | Read "SQL statements sent for one investigation" and the working time on System health after a day. |
-| U27 | `MERGE` statements for insert-or-update and insert-if-absent | `DatabricksStore._merge`, `_insert_absent` | Open. The text is pinned by a test; it has never been executed. Typed with `CAST(:p AS <type>)` so a null binds. | Run the setup job, then save one setting twice from the app. |
-| U28 | Grouping quality on real wording | `intake/cluster.py` | Settled on invented data only. Vectors are local; there is no hosted embedding path. | Review "joined by similarity" cases for a week; adjust `thresholds.cluster_similarity`, or switch `features.clustering` off. |
-| U29 | Rows landing later than the 30 minute overlap; a thumb whose trace lands more than 30 minutes after it | `intake/pipeline.py _read` | Open. Both are missed. | Measure how late rows land in the system tables; set `intake.lookback_minutes` above it. |
-| U30 | Load at 500 responses an hour on a real workspace | `jobs/loadtest.py` | Settled on the simulator only. Real Genie rate limits, warehouse queueing and rerun latency are not in it. | Run for a day at real volume with reruns on; read System health. |
-| U31 | Settings cache: a worker in another job sees a changed setting, including the stop switch, up to 3 seconds late, plus the platform call already in flight | `core/store.py get` | By design. `ARBITER_SETTINGS_TTL=0` turns the cache off. | None needed. |
-| U32 | Jobs reading their secrets (the hashing salt, connector addresses, test identities) from a secret scope | `jobs/run.py load_secrets` | Open. Written against the SDK, never run. Without it intake stops at its first row, by design, rather than hash people with an empty salt. | Put `ARBITER_HASH_SALT` in the scope, run intake once, check a `person_hash` is stable across two runs. |
-| U33 | The app's deployment values (`ARBITER_CATALOG` and three more) through `config.env` in the bundle | `databricks.yml` `apps.arbiter.config` | Open. If the CLI does not accept it, set them in `app.yaml`. The app refuses to start without a catalog, and `/api/livez` fails if its catalog has no Arbiter tables. | Deploy; open `/api/livez`. |
-| U34 | Parameter limit of the SQL connector (assumed about 255 markers per statement) | `DatabricksStore.max_params = 240` | Open. Every statement is sized under it. If the real limit is higher, raise the number to send fewer statements. | First intake run. |
-| U35 | Schema upgrade on Delta (`DESCRIBE TABLE`, `ALTER TABLE ADD COLUMN`) | `Store.ensure_schema` | Settled on SQLite. Open on Delta, including column names such as `time`, `key`, `value` under ANSI mode. | Run setup twice; the second run must report no columns added. |
-| U36 | Reconnect after a warehouse restart or session expiry | `DatabricksStore._run` | Open. The match is on words in the error text. | Restart the warehouse while the app is open. |
-| U40 | How long one verification can take against the lease | `core/databricks_platform.py verify`, `core/queue.py heartbeat` | Open. The lease is 30 minutes and is proven before every platform call, at most every 2.5 minutes. One verification is a job start, a wait of up to 10 minutes and a read, each with bounded retries: about 26 minutes at the very worst, under the lease by a small margin. | Read real verifier run times; if they approach 10 minutes, raise `queue.lease_seconds`. |
-| U38 | The second redaction pass by a hosted model (`features.redaction_model`) | `core/privacy.py second_pass` | Open. Tested with a stand-in model only: its recall on real names, its cost at 500 responses an hour (about 50 calls an hour, 20 texts each) and its latency are unknown. It fails closed: text it cannot check is withheld. | Switch it on in a non-production workspace, run intake, then `python -m jobs.run redaction_audit`. |
-| U39 | `run_if: ALL_DONE` on the worker, health, watch and retention tasks | `databricks.yml` | Open. | Fail the intake task on purpose; the workers must still run. |
-| U37 | Grants as printed, against the real principals | `board/grants.py` | Open. The app's principal id is known only after the first deploy (`app_sp`). | Run the printed statements; open each screen as each role. |
-| U51 | Compare and set, and versioned settings: the count of changed rows in the reply to an `UPDATE` or `MERGE`, and a lost reply settled by reading the token back | `core/store.py claim`, `update_setting` | Open. Settled on SQLite, including six stores on one file. | Approve one fix from two sessions at once; one must win. |
-| U52 | Turning `delta.appendOnly` on for a table that already exists (`approvals`) | `DatabricksStore._protect` | Open. | Run setup on an upgraded schema, then try an `UPDATE` on `approvals`; it must be refused. |
+| | Point | How to settle it | Until then |
+|---|---|---|---|
+| U1 | The shape of the trace table: where question, answer, SQL and tool calls are | Admin, Sources: attach it, press Read columns, see that question and answer are covered | The mapping is a guess |
+| U2 | How a thumb is stored | Give one thumb down in Genie One and find its row | |
+| U29 | How late rows arrive. More than 30 minutes late is missed | Measure it, set `intake.lookback_minutes` above it | |
+| U13 | The state of a table, from its history, and the feed of changes | Change a table, run the Sentinel job | Tables read as "not known", and a person looks |
+| U28 | Whether real wordings of one problem are grouped, and different ones kept apart | Read the cases "joined by similarity" for a week; adjust `thresholds.cluster_similarity` | Switch `features.clustering` off |
+| U38 | Redaction on real questions, and the second pass by a hosted model: what it finds, costs and how long it takes (about 50 calls an hour at 500 responses) | `python -m jobs.run redaction_audit`, read by the privacy owner | Patterns alone miss about one question in ten that names a person, on an independent invented set |
 
-## Not workspace-dependent, and settled by tests
+## 4. The app
 
-- Typed findings reject free text and unknown claims.
-- A verdict is only ever issued by a rule or a person.
-- Three runs per variant, majority result; identity differences are recorded.
-- The five-person floor, people hashed, redaction before the analytics tier, retention.
-- The activity log cannot be updated or deleted through the store.
-- Reruns, outbound and auto mode are off as shipped; unsendable fix types need a separate unlock.
-- A case is never held by two workers; a failed case is retried with a growing wait and then set aside with an alert.
-- A late row behind the intake checkpoint is still taken, and nothing is taken twice.
-- Different time windows, numbers or measures are never grouped into one case.
-- A rule or threshold proposal that fails the evaluation cannot be approved.
-- Three jobs filling the queue at once create one row per case; no case is worked by two workers at once, across two stores on one database.
-- A case whose worker keeps dying is set aside after four attempts; a worker whose lease is gone stops before its next step.
-- An approved fix is sent once however many workers see it; a failed send is retried three times, then alerts.
-- A proof that fails half-way is proved again on the retry.
-- An intake run that dies at any of three points loses nothing when it runs again.
-- Spend from two jobs adds up; alerts raised at the same moment are all kept.
-- An outage (throttling, timeout) is retried and never counts against an agent.
-- A person with no role is refused on every staff route.
-- A fix sent late (stop switch, failed send, a person's retry) moves its case on; a decision that lands while a worker finishes is not lost.
-- A worker that lost its case stops at its next platform call and writes nothing more, whether it was investigating, proving or asking a model.
-- A delivered send whose record failed is finished from the log, not sent twice. A rolled-back fix returns its case to a reviewer and is drafted again.
-- Questions that differ in a number, or in a named person or record, are different cases. (Two questions with the same words in a different order share a key: "claims paid to members", "members paid claims".)
-- The second redaction pass withholds any text it could not check, and a withheld text reaches no other column.
-- One relabelled or newly labelled hard case is a note; many, or a real regression on unchanged cases, fail the night. A proposal that trades right cases for wrong verdicts that skip review is refused.
+| | Point | How to settle it | Until then |
+|---|---|---|---|
+| U49 | Who the caller is, from the token the platform forwards; whether the proxy stops forged headers and requests from other sites | Call the app with a made-up address header: it must refuse | |
+| U55 | The app's own rights on every page. A test refuses the tables the app may not read; no real grant was tried | Open every page as each role | |
+| U11 | Restricted evidence is read with the reviewer's own rights | Open one case as a reviewer and as somebody else | The evidence stays hidden |
+| U56 | How fast the desk and the overview are on a warehouse. Timed on a local database only | Time both with 20,000 cases | |
+| U57 | The screens with a workspace's real answers. A part that cannot be read is named and the rest is shown | Open every page once; look for "could not be read" | |
+| U58 | Do people understand the replies and the states of their feedback? They were checked for truth, not for clarity | Ask ten people who gave feedback what they think happens next | |
+| U36 | Arbiter connects again after the warehouse restarted or the session ended (the match is on words in the error) | Restart the warehouse while the app is open | |
+
+## 5. Evidence
+
+Without these, more cases go to a person. None of them can make a wrong verdict pass unseen on the simulator.
+
+| | Point | How to settle it | Until then |
+|---|---|---|---|
+| U5 | The checker: a Genie Code task gets the question as a parameter and its output can be read back | [genie-code-task.md](genie-code-task.md), step 5 | A certified metric view, or a person |
+| U45 | The checker names its period, unit, segment and definition, and keeps to a date it is given | Ten questions with known answers, two of them about a past date | **Matters most here:** a checker that stays silent about them cannot be caught answering another question |
+| U46 | A check started twice runs once (`idempotency_token`) | Start one check twice with the same token | It may cost twice |
+| U24, U44 | The certified route of a metric, from the ontology and from a metric view: its definition, conditions and joins. Does repeating the view's own condition change nothing? How many views have a condition that is not a plain equality? (Statements on the table below those are never cleared) | Compare the route with one question you know; only then set `features.certified_route` | Off. The SQL cannot be compared, which costs much of the evidence |
+| U22, U50 | The SQL that Genie really writes (`core/sqlshape.py`). What cannot be read in full clears nothing | Read the Forensic finding beside the SQL in the first few hundred cases; count "could not be read" | |
+| U41 | Lineage tables: may the identity read them, and how fresh are they? | Ask for the tables above one you know | Only the cited tables are looked at |
+| U42 | Row filters, masks and dynamic views can be read | One table with a row filter | "Not known", and a reply leaves the figure out |
+| U43 | A table as it stood earlier: may it be read, and what does it cost? | One `SELECT ... TIMESTAMP AS OF` as the verifier identity | Late or changed tables go to a person |
+| U59 | Labels that real tables keep for periods (`2026Q3`, `P07`), and real answers that name several periods | Read the cases with "the period could not be told" | A person looks |
+| U60 | A row filter together with a fault in the answer. The generator of faults cannot make that pair, so it is measured nowhere | Look at the first such cases by hand | |
+
+## 6. Reruns and the proof of a fix
+
+Reruns ship off. Everything that says "the fix works" rests on this part.
+
+| | Point | How to settle it | Until then |
+|---|---|---|---|
+| U3 | The route for asking Genie One again: path, name of the tool, shape of the reply | One `ask` from a notebook as `arbiter-test-full` | No reruns |
+| U7 | **The weakest assumption.** A draft sent along with the question changes the answer | Ask a failing question with the right definition supplied | If not, set up a staging copy (U21) |
+| U21 | A staging copy of Genie One | Set `endpoints.staging_mcp_path` and ask once | Empty: the draft travels with the question |
+| U4 | The same question fails or changes for an identity that lacks one table | Run one known failure under two identities | No cause shown by taking access away |
+| U61 | How often Genie One answers the same question differently. It sets how many runs a proof needs; cost and power were simulated | Ask ten questions twenty times each | |
+| U18 | What a rerun costs (the price list was announced for after 31 January 2027) | Put the prices in `budget.*` | Placeholder units and a daily cap |
+
+## 7. Hosted models
+
+All off as shipped. Arbiter works without them.
+
+| | Point | How to settle it |
+|---|---|---|
+| U19 | A serving endpoint called by name, and the shape of its reply | Set `models.default`, switch on `hosted_models`, work one case, read the notes a model wrote |
+| U14 | A model that proposes other wordings of a question | One call. Without it the wordings come from templates |
+| U20 | Deep probes through the Genie Code task | Add the probe line to the task's prompt, run one deep dive |
+| U15 | The model judge, for answers without a clear number | Run the learning job, read its agreement. It is not used before 90% on at least 10 answers |
+
+## 8. Sending
+
+| | Point | How to settle it | Until then |
+|---|---|---|---|
+| U6 | The ontology: names of the tools for search and for saving a draft, and whether a draft lands in a review queue | Save one draft page and find it in Ontology Manager | The draft stays in Arbiter for somebody to copy |
+| U62 | **Whether any target can be undone by a connector.** None can today | Delete one draft page through the API | Every fix taken back waits for somebody to press "I undid it by hand" |
+
+## 9. Volume
+
+| | Point | How to settle it | Until then |
+|---|---|---|---|
+| U25, U51 | **The largest unknown.** Workers updating the one small `work` table: how often Delta refuses a write, with what message, and what a claim costs in seconds. Two people deciding at once: one must win | Three workers on 200 cases; approve one fix from two sessions. Count the conflicts, and see that no case has two live verdicts | If conflicts dominate, move the live tables to Lakebase ([scale.md](scale.md)) |
+| U26 | What 180 to 260 statements for a case cost in time | System health after a day | |
+| U30 | 500 responses an hour: real rate limits, queues at the warehouse, time of a rerun | One day at real volume with reruns on | |
+| U40 | One check stays within the lease of 30 minutes. About 26 at the very worst | Read the real times | Raise `queue.lease_seconds` |
+| U63 | What a warehouse sends when a statement fails without a code. It is taken for an outage and tried again | Look at the first failures in the job log | |
+| U31 | By design: the stop switch reaches a job that is running up to 3 seconds late, plus the call in flight | Nothing to test; `ARBITER_SETTINGS_TTL=0` takes the 3 seconds away | |
+
+## Not needed for this build
+
+U8 (Arbiter does not edit a Genie agent's instructions, it hands over a draft), U12 (now U27, U34 and U35), U16 (the statistical layer in
+`rules/statistical.py` is used by nothing until there are a few hundred ratings), U17 (managed agent memory is not used).
+
+## Limits that are not about the workspace
+
+- **The second reader** judges the sentences on the case, desk and my-feedback pages and everything that is sent. It does not judge fixed
+  text of the interface, bare figures, or the learning, operations and governance pages.
+- **The exchange between the agents** is stored when an investigation ends. While one runs, the board shows which agents have worked, not what they said.
+- **No metric arithmetic is declared.** Checks such as "net is gross less returns" do nothing until an admin writes them down.
+- **Real reviewers, how often they agree, and the real mix of faults:** nothing stands in for these.
+- **The tests miss one break in four** that is put into the code by chance ([test-honesty.md](test-honesty.md)).

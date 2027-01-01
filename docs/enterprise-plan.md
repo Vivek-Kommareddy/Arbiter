@@ -670,7 +670,7 @@ It can be split into Python and TypeScript with no shared files.
 | Reading a person's effective permissions | Not possible with the hash only, and not worth weakening privacy for. |
 | Raising the seed count to reach a headline number | Refused. Only distinct signatures are reported. |
 
-## 4.5 New open points for `docs/untested.md`
+## 4.5 New open points for `docs/untested.md` (added there; its list is the current one)
 
 - **U41** lineage tables and rights
 - **U42** row filter and mask metadata

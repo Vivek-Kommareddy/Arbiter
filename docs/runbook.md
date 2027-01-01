@@ -14,9 +14,9 @@
 ## Stop everything
 
 Operations, stop switch. Anyone on staff may press it, with a reason, and it
-works at once. No case is investigated, reruns stop, auto mode stops, approved
-fixes are held. A case that is being worked stops after the step it is in.
-Intake keeps reading, so cases wait and nothing is lost.
+works at once. No case is investigated while it is on, reruns and auto mode stop,
+and approved fixes are held. A case that is being worked stops after the step it
+is in. Feedback is still read, so nothing is lost.
 
 Releasing it takes two admins: one asks, another approves the request. Held
 fixes then go out if outbound is on. (With `duties.two_person: false` in the
@@ -28,11 +28,15 @@ incident.)
 Approval desk, Decided, **Roll back** (with a reason). The fix is marked
 reverted and its case goes back to a reviewer. Arbiter can undo at the target
 only what its connector can undo. When it cannot, or when the step was cut
-short and nobody knows, an alert stays open under Incidents: **the change may
-still be live**, although the fix reads "Rolled back". Look at the target, undo
-the change there by hand, then mark the alert as seen. (No connector for a real
-workspace can undo anything yet, so there every rollback ends this way.) If the fix type was in auto mode it has
-already returned to manual by itself and raised an alert.
+short and nobody knows, the fix reads **Taken back here, may still be live** and an
+incident stays open. Look at the target, undo the change there, then open the
+fix on the desk and press **I undid it by hand** (an approver or an admin, with a
+reason). That is logged, and it ends the incident. Marking the alert as seen closes
+the incident too, but not the matter: the fix keeps saying that the change may be live. (No connector for a real
+workspace can undo anything yet, so there every rollback ends this way.)
+
+If the fix type was in auto mode it has already returned to manual by itself and
+raised an alert.
 
 ## A verdict was wrong
 
@@ -237,6 +241,12 @@ for three reasons:
    `approvals` table and the log disagree.
 3. **The decisions could not be checked at all**, because the seal identity
    may not read `approvals`. Run the grants the setup job prints.
+
+**When you know how it came about,** write it down: Operations, "Is the log
+unchanged?", **Write down how it came about** (an admin, with a reason). The page then says
+"explained" with the name and the words, and the daily job is no longer red for it. Nothing in the log is
+repaired or hidden. It counts only for exactly what the last check found: when a later check finds
+anything else, the page says broken again. Marking the alert as seen settles nothing.
 
 `seal` refuses to go on when a head kept in the folder `seal_heads` is no longer
 in the chain of the table. After a restore that is expected: the copy is older

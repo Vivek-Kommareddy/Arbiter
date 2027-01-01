@@ -1,19 +1,27 @@
 # Arbiter
 
-A feedback system for Databricks Genie One. Every thumbs-down and every silent
-failure becomes a case. Agents gather typed evidence, fixed rules reach one of
-five verdicts, a fix is drafted and proven by rerun, and a person (or, where an
-admin allows it, auto mode) decides whether it ships.
+Genie One answers questions about a company's data, and people give its answers a thumb up or down. A thumb down says
+that somebody was unhappy. It does not say whether the answer was wrong, why, or who should do something about it.
 
-Built from the design document "Arbiter: a living feedback system for Genie
-One". It targets Azure Databricks first and AWS Databricks second.
+Arbiter finds out. It reads the complaints, and the wrong answers nobody complained about, from the trace tables of a
+Databricks workspace. Each becomes a case. Agents collect evidence, fixed rules reach one of five verdicts, and Arbiter
+drafts a fix. A person decides whether the fix is sent.
 
-> **Status.** Everything here runs and passes its tests on **invented data** in
-> a simulated workspace. **Nothing has been run in a real Databricks workspace.**
-> The parts that talk to the platform are written but unverified, and each one
-> is listed in [docs/untested.md](docs/untested.md). Read that file before deploying.
+| Verdict | In plain words | What is drafted |
+|---|---|---|
+| The answer was wrong | The data was sound and Genie One used it wrongly | A correction to the definition, the instruction or the agent, and a reply |
+| The data was wrong | The query was right, the table was not | An incident for the owner of the table |
+| The answer was right | The person expected another figure | An explanation |
+| The definition is contested | Two teams mean different things by the same word | A brief for the people who rule on definitions |
+| Not settled | The evidence does not decide it | At most one question back to the person; a reviewer reads the case |
 
-## Try it locally (invented data, no workspace)
+> **Status.** Everything here was built and tested on **invented data** in a simulated workspace. **Nothing has been run in
+> a real Databricks workspace.** The parts that talk to the platform are written but unproven.
+> [docs/untested.md](docs/untested.md) lists each one with the smallest test that settles it. Read it before deploying.
+
+## Try it on your machine
+
+You need Python (tested on 3.13) and Node. No workspace, no account, invented data only.
 
 ```bash
 pip install -r requirements-dev.txt
@@ -21,68 +29,88 @@ pip install -r requirements-dev.txt
 ARBITER_MODE=sim python -m uvicorn app.backend.main:app --port 8000
 ```
 
-Open http://localhost:8000. The first start takes one to two minutes: it plays 60
-days of an invented company using Arbiter (`fixtures/history.py`), through the
-same intake, worker and approval code a workspace would run. You get about 160
-problems spread over two months, fixes that were approved, sent, watched and
-rolled back, a stop-switch drill, a day of failed sends, and problems that came
-back after an invented Genie One update. In this demo an invented admin turned
-outbound on in the third week; auto mode stays off. `ARBITER_DEMO_DAYS=0` gives
-the small labelled set instead, with every switch as shipped.
+Open http://localhost:8000. The first start takes a few minutes: it plays 60 days of an invented company through the same
+code a workspace would run. You get about 160 problems, with fixes that were approved, sent, watched and taken back, an
+outage, and problems that came back. In this demo an invented admin has switched reruns and sending on.
+`ARBITER_DEMO_DAYS=0` gives a small set instead, with every switch as shipped.
 
-Use "View as" in the top bar to see the app as an admin, approver, reviewer,
-governance member or feedback giver. Press Ctrl+K to search.
+Where to look first:
 
-```bash
-python -m pytest -q        # the whole suite, invented data only; about 5 minutes
-```
+1. **Overview**, then the first case in the list. "What happens next" says who has to act.
+2. In the case, **Evidence** shows the answer beside the certified figure, and the SQL compared part by part.
+   **Investigation** shows what the agents asked each other and which finding changed the leading explanation.
+3. **Approval desk**: a draft, the proof that it works, and the decision.
+4. **View as** in the top bar shows the app as an admin, an approver, a reviewer, a governance member, or a person who
+   gave feedback. Ctrl+K searches.
+
+## How it decides
+
+- **Agents investigate, rules decide.** FRIDAY, the supervisor, sends out thirteen investigators, each with one question.
+  They may post only typed findings (numbers, flags, names), never free text. The verdict comes from
+  `rules/rules.yaml` or from a person, never from a model. [docs/agents.md](docs/agents.md)
+- **It compares like with like.** An answer is checked only against a figure for the same metric, period and segment.
+  When answer and check differ, a second query on the certified source decides, or a person does.
+- **Doubt goes to a person.** So does a cause reached only by elimination, every "the person was mistaken", and any case
+  in which two checks of the figure differ.
+- **A fix is tried before anybody approves it** (once reruns are on): the failing questions are asked again with and
+  without it, and so are benchmark questions that must not get worse. [docs/statistics.md](docs/statistics.md)
+- **What people are told is checked.** Every sentence sent to a person comes from a closed list, each tied to a fact in the
+  store and read again before it leaves.
+
+## What ships switched off
+
+Reruns, sending anything, auto mode and hosted models are all off until an admin switches them on. Source tables are only
+read. Only models served by Databricks can be used, by the name of the endpoint.
+
+By default a named approver reads every draft and decides with a written reason. An admin may let a fix type pass without a
+person (**auto mode**). Even then it passes only when the policy allows it, the proof passed, the confidence is high enough,
+an undo exists and was rehearsed, and no earlier fix for the case failed. One overturned verdict or one regression
+returns that type to a person.
+
+## How good is it?
+
+On the simulator, with invented faults, reruns off and the rules as shipped. No figure says what a real workspace will show.
+
+| | Result |
+|---|---|
+| Wrong verdicts closed without a person | 0 in 18,000 distinct cases (600 in each of 30 kinds of fault); again 0 in 3,100 on the merged code |
+| Cases that go to a person | 62% of the 3,100, where most cases hold a fault that is hard on purpose |
+| The same for one plain fault with every piece of evidence there (the clean control) | 4%, and every verdict right |
+| Breaks planted in the code by chance that the tests notice | 75%. The goal was 95% and is **not met** ([docs/test-honesty.md](docs/test-honesty.md)) |
+
+Zero in 600 still allows a true rate of about 0.5% for one kind of fault. And the same people wrote the faults and the agents.
 
 ## Where things are
 
 | Folder | What it holds |
 |---|---|
-| `config/` | `arbiter.yaml`, the one configuration file, the agent charters, and a compliance checklist per cloud |
-| `intake/` | Reads the attached trace, annotation and audit tables; redacts; scores; opens cases |
-| `board/` | The table definitions, typed findings, case states and grants |
-| `agents/` | FRIDAY the supervisor and seventeen agents, four of them not built yet, each with `agent.py`, `prompt.md` and `test_agent.py` ([docs/agents.md](docs/agents.md)) |
-| `rules/` | The verdict rules (`rules.yaml`), the engine, precedents, the statistical layer |
-| `core/` | Store, privacy, approvals, proof, recalls, ledger, living layer, the platform client; FRIDAY's reasoning (`reasoning.py`), the model gateway (`llm.py`), learning (`learning.py`), the SQL reader (`sqlscan.py`) |
-| `app/` | FastAPI back end and the React front end (a Databricks App) |
+| `config/` | `arbiter.yaml`, the one configuration file; what each agent may do (`charters.yaml`); a compliance checklist per cloud |
+| `intake/` | Reads the trace, annotation and audit tables; removes personal data; opens cases |
+| `board/` | Table definitions, typed findings, the states of a case, grants |
+| `agents/` | FRIDAY, thirteen investigators, and four agents that work around the cases |
+| `rules/` | The verdict rules, the engine that applies them, and how past rulings count |
+| `core/` | Everything shared: the store, the queue, approvals and sending, proof, privacy, the SQL reader (`sqlshape.py`, `sqldiff.py`), learning, and what people are told (`truth.py`) |
+| `app/` | The Databricks App: a FastAPI back end and a React front end |
 | `jobs/` | One entry point for every scheduled job |
-| `dashboards/` | The AI/BI dashboard, generated from the configuration |
-| `fixtures/` | The invented company used by tests and the local demo. Never deployed. |
-| `docs/` | Setup, runbook, the one manual step, untested points, the hand-back |
-| `tests/` | Exit tests for the gate and the five stages, guardrails, API |
+| `migrations/`, `dashboards/` | Numbered changes of the tables; the AI/BI dashboard |
+| `fixtures/` | The invented company and the generator of faults. Never deployed |
+| `tests/` | The tests, by subject |
 
-`core/`, `jobs/` and `tests/` are additions to the folder list in the build brief.
+| Read this | When |
+|---|---|
+| [docs/setup.md](docs/setup.md) | You install it: checklist, `databricks bundle deploy -t azure_dev`, the setup job, the source tables, then the schedules |
+| [docs/untested.md](docs/untested.md) | You have a workspace and want to know whether it works there |
+| [docs/runbook.md](docs/runbook.md) | You run it |
+| [docs/security.md](docs/security.md) | You have to approve it |
+| [docs/scale.md](docs/scale.md) | You want to know how much it can take |
+| [docs/handback.md](docs/handback.md) | You own it and want the state of the work in a few pages |
 
-## Running at volume
+## Testing a change
 
-Sized for 500 responses an hour. Cases are worked through a leased work queue by parallel workers,
-similar complaints are grouped into one case, service targets are checked hourly, and no rule or
-threshold change ships without passing an evaluation over a labelled set. What was built, the load
-test and its limits are in [docs/scale.md](docs/scale.md).
-
+```bash
+ARBITER_MODE=sim python -m pytest -q tests/product    # one subject
+python -m jobs.suite gate                             # before a merge: the tests your change touches, about 4 minutes
+python -m jobs.suite night                            # everything: 10 to 12 minutes on four free cores
 ```
-python -m jobs.loadtest --rate 500 --hours 3 --workers 4 --statement-ms 25 --call-ms 300
-```
 
-## The two ways a fix is approved
-
-- **Manual (the default for every fix type).** A named approver reads the draft
-  and its proof and approves or rejects with a written reason.
-- **Auto (off until an admin turns it on).** An admin sets a fix type to auto in
-  Admin, Approval modes, and turns on the master switch. A fix then passes
-  without a person only when six conditions hold: the admin's policy allows it,
-  the proof passed, the verdict's confidence meets the admin's threshold, an undo
-  exists and was rehearsed, no earlier fix for the case failed to hold, and the
-  approval is logged like a person's. One
-  regression or one overturned verdict returns that fix type to manual.
-
-Reruns, outbound actions and auto mode all ship switched off.
-
-## Deploying
-
-See [docs/setup.md](docs/setup.md). In short: fill in the compliance checklist,
-`databricks bundle deploy -t azure_dev`, run the setup job, attach the source
-tables in Admin, Sources, then unpause the schedules.
+`gate` measures against `main`; name another branch with `--since`.

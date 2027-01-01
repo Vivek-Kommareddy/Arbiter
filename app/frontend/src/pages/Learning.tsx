@@ -13,7 +13,7 @@ export const title = (p: any) => { const c = p.change || {}; return p.kind === "
 
 /* What replaying the past showed. Each kind of proposal has its own evidence, and what is not known is said to be. */
 /** A verdict as a lesson keeps it. An unsettled case is counted under "nobody was at fault", and no rule ever said that. */
-const ruled = (code: string) => (code === "no_fault" ? says("verdict", "unresolved") : says("cause", code.replace("ai_wrong:", "")));
+const ruled = (code: string) => (code === "no_fault" || code === "unresolved" ? says("verdict", "unresolved") : says("cause", code.replace("ai_wrong:", "")));
 
 export function Shown({ p }: { p: any }) {
   const e = p.evidence || {}, r = p.replay || {}, c = p.change || {};
