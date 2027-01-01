@@ -129,7 +129,7 @@ function Item({ id, lists, go, way, changed, plain }: { id: string; lists: any; 
       </Glass>
       <Glass label="The draft">
         <Head title="The draft" aside={<span>Drafted <When iso={f.created_at} /></span>}>What the target would receive, word for word.</Head>
-        {f.patch_sentence && <div className="well" style={{ marginBottom: 12 }}><span className="lab">What it changes</span><p className="strong">{f.patch_sentence}</p>{patch.length > 0 && <details onToggle={saw("patch")} style={{ marginTop: 6 }}><summary>The change, field by field</summary><dl className="kv">{patch.map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{BLOCK[k] || cap(words(k))}</dt><dd className="mono">{String(v)}</dd></div>)}</dl></details>}</div>}
+        {f.patch_sentence && <div className="well" style={{ marginBottom: 12 }}><span className="lab">What it changes</span><p className="strong"><Coded>{f.patch_sentence}</Coded></p>{patch.length > 0 && <details onToggle={saw("patch")} style={{ marginTop: 6 }}><summary>The change, field by field</summary><dl className="kv">{patch.map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{BLOCK[k] || cap(words(k))}</dt><dd className="mono">{String(v)}</dd></div>)}</dl></details>}</div>}
         <div className={`draft ${/sql|metric|route|certified/.test(f.type) ? "mono" : ""}`}>{f.draft || "There is no text in this draft."}</div>
         {d.conflicts?.length > 0 && <div style={{ marginTop: 12 }}><Banner tone="warning"><b>It touches something certified already.</b><ul className="stack tight">{d.conflicts.map((c: any, i: number) => <li key={i}><Coded>{c.sentence}</Coded></li>)}</ul></Banner></div>}
       </Glass>

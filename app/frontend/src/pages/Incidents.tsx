@@ -90,7 +90,7 @@ export function IncidentDetail() {
           <Glass label="Touches" className="stack"><Head title="What it touches" />
             {!a.case_count && !a.fix_count && !a.agents.length && <p className="muted small">Arbiter as a whole, not one case or fix.</p>}
             {a.agents.length > 0 && <p>{a.agents.map((g: string, n: number) => <Fragment key={g}>{n ? ", " : ""}<Link className="link" to="/friday">{agent(g)}</Link></Fragment>)}</p>}
-            {a.fix_count > 0 && <section><h3>{count(a.fix_count, "fix", "fixes")}</h3><ul className="list">{a.fixes.slice(0, 12).map((f: any) => <li key={f.fix_id} className="row between top"><Link className="link" to={`/desk/${f.fix_id}`}>{f.title || shortId(f.fix_id)}</Link><StateChip kind="fix_state" state={f.state} /></li>)}</ul>{a.fix_count > 12 && <p className="small faint">and {num(a.fix_count - 12)} more</p>}</section>}
+            {a.fix_count > 0 && <section><h3>{count(a.fix_count, "fix", "fixes")}</h3><ul className="list">{a.fixes.slice(0, 12).map((f: any) => <li key={f.fix_id} className="row between top"><Link className="link" to={`/desk/${f.fix_id}`}><Coded>{f.title || shortId(f.fix_id)}</Coded></Link><StateChip kind="fix_state" state={f.state} /></li>)}</ul>{a.fix_count > 12 && <p className="small faint">and {num(a.fix_count - 12)} more</p>}</section>}
             {a.case_count > 0 && <section><h3>{count(a.case_count, "case")}</h3><p className="row wrap">{a.cases.slice(0, 40).map((c: string) => <Link key={c} className="link mono small" to={`/cases/${c}`}>{shortId(c)}</Link>)}{a.case_count > 40 && <span className="small faint">and {num(a.case_count - 40)} more</span>}</p></section>}</Glass>
         </div>
       </div>
