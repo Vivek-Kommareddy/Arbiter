@@ -125,19 +125,24 @@ class ContextKeeper(Agent):
     def _window(self, ctx: Ctx, asked: Asked, earlier: list[dict], value, ev: list) -> list[Finding] | None:
         """The period of a follow-up: the one the turn before had, or none at all where the conversation had set one. Any other wrong period
         was not carried over from anywhere, and is Forensic's to report. So is a missing one that this very turn had named. None: it may have been
-        lost or misread. The turn speaks of a time and does not clearly ask about it, or tools fall back on this period and a year was spoken of."""
-        if not (asked.window_start and asked.window_end) or not value.period or "window" in value.unknown:
+        lost, misread or wrong from the start. The turn speaks of a time and does not clearly ask about it, or tools fall back on this period and a year was spoken of."""
+        if not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(d or "")) for d in (asked.window_start, asked.window_end)) or not value.period or "window" in value.unknown:
             return []
-        want = (asked.window_start, asked.window_end)
+        want, own = (asked.window_start, asked.window_end), ctx.names_its_period()
         if value.period == (periods.ALL,):
-            return {True: [], None: None, False: [Finding(self.name, "context_lost", {"slot": "window"}, ev, 0.8)]}[ctx.names_its_period()]
+            since = [self._read(ctx, t) for t in earlier] if own is False else []
+            if any(s and s.period != value.period for s in since):
+                return [Finding(self.name, "context_lost", {"slot": "window"}, ev, 0.8)]
+            return None if own is None or None in since else []        # no statement before had one either: it is missing each time
         read = [periods.as_interval(got if got[-1][1] % periods.DAY != 1 else ((*got[:-1], (got[-1][0], got[-1][1] - 1)))) for got in value.period]      # up to midnight of a day: with that day, or without it
         if None in read or any(ctx.one_period((w.start.isoformat(), w.end.isoformat()), want) for w in read):
             return []
         before = self._read(ctx, earlier[-1])
         if before is not None and before.period == value.period:
+            if not own:                 # the turn before was to have this period as well, and got the same wrong one; or nobody can tell
+                return None
             return [Finding(self.name, "context_overcarried", {"slot": "window"}, ev, 0.85)]
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", want[1]) and any(w.start.isoformat() == want[0] and abs((w.end - date.fromisoformat(want[1])).days) <= 1 for w in read):
+        if any(w.start.isoformat() == want[0] and abs((w.end - date.fromisoformat(want[1])).days) <= 1 for w in read):
             return []                   # the period asked for, give or take its last day, which is Forensic's to report
         stock = next((s for w in read if (s := self._stock(ctx, w))), None)
         if stock and (stock != "ytd" or re.search(r"\byear\b|\bytd\b|\bannual", str(ctx.turn.get("question") or ""), re.I) or "year" in str(asked.window or "")):

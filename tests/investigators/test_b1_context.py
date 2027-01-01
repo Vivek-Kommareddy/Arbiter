@@ -108,6 +108,17 @@ def test_a_word_of_time_is_the_period_asked_about_only_where_the_turn_asks_for_i
     assert ("resolved_request" in found) is (own is not None)
 
 
+def test_a_period_was_lost_or_kept_only_where_the_turn_before_had_another_one_to_lose_or_to_keep():
+    """East is asked for, for the February of the turn before. What that turn's own SQL had wrong is not a slip between the two."""
+    said = Asked("What was net revenue in February for East?", "net_revenue", "2026_02", "2026-02-01", "2026-03-01", "East", "total", 2, True)
+    east, bare = route(filters={"region": "East"}), f"SELECT SUM(o.net_amount) AS v FROM {TABLE} o WHERE o.region = '{{}}'"
+    now = lambda sql, *before: follow(sql, "And for East?", said, east, tuple((q, s) for q, s in zip((BEFORE[0], "And again?"), before)))  # noqa: E731
+    assert slips(now(bare.format("east"), FEB + WEST)) == {("context_lost", "window")} == slips(now(bare.format("east"), FEB + WEST, bare.format("west")))
+    for sql, before in ((bare.format("east"), bare.format("west")), (bare.format("east"), "SELECT ("), (SQL + " AND o.region = 'east'", SQL + WEST)):
+        assert slips(now(sql, before)) == set(), before
+    assert slips(follow(FEB + WEST)) == {("context_overcarried", "window")}, "March was asked for in this turn, and February stayed"
+
+
 @pytest.mark.parametrize("before, slip, told", [
     (FEB, set(), True), (FEB + " AND o.region = 'east'", set(), True),                # left out, or wrong, in the turn before as well: a filter that is missing each time
     (FEB + " AND my_udf(o.region)", set(), False), (None, set(), False),                 # nobody can read whether it was there
@@ -145,11 +156,12 @@ def test_the_year_so_far_that_was_asked_for_was_not_lost_when_a_day_is_missing()
 @pytest.mark.parametrize("window, start, end", [("this_month", "2026-04-01", "2026-05-01"), ("this_quarter", "2026-04-01", "2026-07-01"), ("this_year", "2026-01-01", "2027-01-01")])
 @pytest.mark.parametrize("until, slip", [("2026-04-16", False), ("2026-04-15", False), (None, False), ("2026-04-02", True)])
 def test_a_period_that_is_still_running_up_to_today_was_not_carried_over(window, start, end, until, slip):
-    """Rows of a running period end today, however the statement writes the end of it. One that stops earlier is another period."""
+    """Rows of a running period end today, however the statement writes the end of it. One that stops earlier is another period, and here the
+    turn before was asked for the same one: it was wrong from the start and not kept by mistake, so nothing is called clear and a person looks."""
     sql = SQL.replace("2026-03-01", start).replace("2026-04-01'", f"{until or end}'") if start != "2026-04-01" else f"SELECT SUM(o.net_amount) AS v FROM {TABLE} o WHERE o.order_date >= '{start}' AND o.order_date < '{until or end}'"
     said = Asked(f"What was net revenue {window.replace('_', ' ')} for West?", "net_revenue", window, start, end, "West", "total", 2, True)
     found = follow(sql + WEST, "And for West?", said, earlier=((f"What was net revenue {window.replace('_', ' ')}?", sql),))
-    assert slips(found) == ({("context_overcarried", "window")} if slip else set())
+    assert slips(found) == set() and ("resolved_request" not in found) is slip
 
 
 def test_the_year_so_far_is_the_year_up_to_today_and_not_up_to_some_day():
