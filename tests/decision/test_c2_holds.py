@@ -1,15 +1,19 @@
 """When FRIDAY asks for a person. Each reason has boards that must raise it and near neighbours that must not."""
+import random
+from pathlib import Path
+
 import pytest
 
 from agents.friday import agent as friday
 from agents.friday import holds
-from board.schema import HOLD_REASONS, PROPOSED_SUB_CAUSES
+from board.schema import HOLD_REASONS, PROPOSED_SUB_CAUSES, SUB_CAUSES
 from core import pipeline, reasoning
 from core.log import set_setting
 from fixtures.foundry import harness
 from fixtures.foundry.platform import ScenarioPlatform
 from fixtures.foundry.spec import Scenario
 from rules import engine
+from tests.reading import DEEP
 
 T, RAW = "main.sales.orders", "main.sales.orders_raw"
 RIGHT = ("answer_correct", {"answer_value": 100.0, "verified_value": 100.0}, 0.9)
@@ -206,6 +210,30 @@ def test_a_person_is_asked_for_these_reasons_and_no_others(name):
     board, want = BOARDS[name]
     assert look(*board)[1] == want
     assert look(*reversed(board))[1] == want, "the order of the findings"
+
+
+def test_any_board_at_all_is_looked_at_in_any_order_and_says_the_same():
+    """Boards nobody thought of, under both rule sets: what other boards hold, mixed. A scale that is wrong beside a wrong figure and no cause, for one."""
+    rng, pool = random.Random(7), list({str(c): c for board, _ in BOARDS.values() for c in board}.values())
+    second = engine.load_rules(Path(engine.__file__).with_name("challenger.yaml"))
+    for n in range(30_000 if DEEP else 1500):
+        mixed = rng.sample(pool, rng.randint(1, 6))
+        if len({c for c, _, _ in mixed if c not in ("context_cause", "sql_part", "source_unhealthy", "definition_match", "experiment")}) != sum(c not in ("context_cause", "sql_part", "source_unhealthy", "definition_match", "experiment") for c, _, _ in mixed):
+            continue            # two answers to one question: the later one stands, and that is meant
+        for rules in (None, second):
+            v, why = look(*mixed, rules=rules, approved=SUB_CAUSES)
+            again, same = look(*rng.sample(mixed, len(mixed)), rules=rules, approved=SUB_CAUSES)
+            assert why <= set(HOLD_REASONS) and (again["verdict"], again["sub_cause"], again["confidence"], same) == (v["verdict"], v["sub_cause"], v["confidence"], why), mixed
+
+
+@pytest.mark.parametrize("first,then", [("wrong_source", "wrong_filter"), ("wrong_time_window", "lost_context"), ("wrong_metric_definition", "wrong_aggregation")])
+def test_of_two_causes_equally_sure_the_same_one_leads_whoever_posted_last(first, then):
+    for a, b in ((cause(first), cause(then)), (cause(then), cause(first))):
+        v, _ = look(WRONG, a, b)
+        assert v["sub_cause"] == first and [c["cause"] for c in v["contributing"]] == ["ai_wrong:" + then]
+        assert reasoning.observe([{"agent": "diagnoser", "claim": c, "value": {**x, "derived_from": "none"}, "confidence": k} for c, x, k in (a, b)])["cause"] == "cause:" + first
+    shown, guessed = cause(then, basis="experiment"), cause(first, "metric_match", basis="coincidence")
+    assert {look(WRONG, *pair)[0]["sub_cause"] for pair in ((shown, guessed), (guessed, shown))} == {then}, "what was shown, before what was guessed"
 
 
 def test_these_boards_raise_every_reason_the_evidence_can_give():
