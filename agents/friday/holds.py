@@ -53,9 +53,11 @@ def _compound(b, v: dict, approved) -> bool:
         counted = m.get("found") in engine.ROW_COUNT and any(p.get("part") == "aggregate" and p.get("outcome") == "same" for p in b.lists.get("sql_part", []))
         if m.get("expected") and (m.get("found") == m["expected"] or counted):      # a count of rows is right where rows are to be counted
             doubts = {p: d for p, d in doubts.items() if p != "measure"}
+    if b.get("context_cause", {}).get("experiment") == "access_removed" and doubts.get("window", {}).get("relation") == "other":
+        del doubts["window"]      # a label on another table: without that table the answer came right, so what the label stands for there holds nothing more
     if beside:
         settled = v["basis"] == "experiment" and all(c.get("basis") == "experiment" and _names(c["cause"]) in (*approved, "data_wrong") for c in beside)
-        return not (settled and engine.read_whole(b) and all(engine.PART_CAUSES.get(p) in named for p in doubts))      # what is in doubt there has been named and proven
+        return not (settled and engine.read_whole(b) and not doubts)
     if v["verdict"] != "ai_wrong" or v["basis"] != "experiment" or "answer_incorrect" not in b:
         return False
     if v["sub_cause"] in engine.repaired(b) or v["sub_cause"] == "should_have_asked" or v["sub_cause"] == "missing_knowledge" and engine.metric_matched(b) or b["context_cause"].get("experiment") == "access_removed":

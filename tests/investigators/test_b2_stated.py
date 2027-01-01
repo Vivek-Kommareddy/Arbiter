@@ -97,6 +97,14 @@ def test_a_label_on_a_copy_is_no_second_cause_of_its_own():
     assert r.said.primary == "ai_wrong/wrong_source" and not r.said.contributing
 
 
+@pytest.mark.parametrize("s", [{"clock": "late_year", "company": 6, "faults": [["source", "legacy"]], "fiscal": 7, "window": "last_fiscal_quarter"}, {"company": 66, "faults": [["agent", "desk"]], "metric": "row_count", "segment": "region", "sql": "subquery", "window": "last_30_days"}],
+                         ids=("source", "agent"))
+def test_a_last_day_with_two_readings_on_a_copy_is_not_settled_by_naming_it(s):
+    """Whether the copy holds dates or times nobody knows. The period named for it may be no cause at all."""
+    r, _, _ = work(Scenario.from_json({**s, "dates": "between", "raters": "split"}))
+    assert not r.escaped and r.said.reviewed
+
+
 @pytest.mark.parametrize("metric", ("avg_amount", "customers", "net_amount"))
 def test_a_sum_in_place_of_an_average_goes_to_a_person_with_or_without_a_page(metric):
     for page in ("found", "absent"):

@@ -93,8 +93,9 @@ BOARDS = {
     "two wrong tables, nothing read": ([WRONG, cause("wrong_source", "access_removed", asset=RAW), cause("wrong_source", "access_removed", asset="main.x.z")], {"compound_cause"}),
     "a statement read only in part": ([WRONG, diff("unclear", "partial"), part("window"), cause("wrong_agent", asset="agent:b")], {"compound_cause"}),
     "another table, asked for the period by its label": (SOURCE + [BY_LABEL], {"compound_cause"}),      # nobody knows which days that label stands for there
-    "the same, and the period is a cause of its own, proven": (SOURCE + [BY_LABEL, cause("wrong_time_window", "window_match", basis="experiment")], set()),
-    "the same, and the period only fits by chance": (SOURCE + [BY_LABEL, cause("wrong_time_window", "window_match", 0.7)], {"compound_cause"}),
+    "the same, and a period named on top of that doubt": (SOURCE + [BY_LABEL, cause("wrong_time_window")], {"compound_cause"}),
+    "the same, and without that table the answer came right": (SOURCE[:-1] + [BY_LABEL, cause("wrong_source", "access_removed", 0.9, RAW), cause("wrong_time_window")], set()),
+    "the same, and the dates can be read in two ways": (SOURCE[:-1] + [part("window", "cannot_tell", expected_start="2025-07-01"), cause("wrong_source", "access_removed", 0.9, RAW), cause("wrong_time_window")], {"compound_cause"}),
     "a wrong period on a bad table, both proven": (WINDOW + [sick("yes")], {"check_conflict"}),      # the causes are clear, and the checked figure came from that table
     "the same, and the table that feeds it is the bad one": (KNOWN + [sick("yes", asset="main.land.feed", cited=T, depth=1)], {"check_conflict"}),
     "the same, and the bad table is a copy the check never read": (KNOWN + [sick("yes", asset=RAW)], set()),
