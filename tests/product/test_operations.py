@@ -110,7 +110,8 @@ def test_an_admin_writes_down_how_a_difference_came_about(logged, monkeypatch):
     monkeypatch.setattr(main, "STORE", logged)
     monkeypatch.setattr(main.controls, "store", logged, raising=False)
     api, url, why = TestClient(main.app), "/api/ops/records/settle", "A restore on Monday wrote this line a second time."
-    send = lambda role, reason=why: api.post(url, json={"reason": reason}, headers={"x-arbiter-dev-role": role})  # noqa: E731
+    shown = lambda: (records.seals(logged)["open"] or {}).get("check_id", "")  # noqa: E731
+    send = lambda role, reason=why, **at: api.post(url, json={"reason": reason, "check_id": shown(), **at}, headers={"x-arbiter-dev-role": role})  # noqa: E731
     seal.seal(logged, CFG)
     assert send("admin").status_code == 409, "nothing to explain"
     logged._run("DROP TRIGGER IF EXISTS activity_log_no_update", [])
@@ -124,6 +125,14 @@ def test_an_admin_writes_down_how_a_difference_came_about(logged, monkeypatch):
     assert got["state"] == "settled" and got["settled"]["note"] == why and got["settled"]["differences"] == 1 and not got["may_settle"]
     seal.verify_audit(logged, CFG)
     assert records.seals(logged)["state"] == "settled" and send("admin").status_code == 409
+    logged._run("UPDATE activity_log SET actor = 'nobody' WHERE subject = 'r3'", [])
+    seal.verify_audit(logged, CFG)
+    now = records.seals(logged)
+    assert now["state"] == "broken" and now["may_settle"], "the same line, changed once more"
     logged._run("UPDATE activity_log SET actor = 'somebody' WHERE subject = 'r4'", [])
     seal.verify_audit(logged, CFG)
-    assert records.seals(logged)["state"] == "broken"
+    for old in (now["open"]["check_id"], ""):       # the form was open since before the last check
+        r = send("admin", check_id=old)
+        assert r.status_code == 409 and "something else since you opened" in r.json()["detail"]
+    assert records.seals(logged)["state"] == "broken" and records.seals(logged)["open"]["differences"] == 2
+    assert approvals.alerts(logged, 10, unseen=True) and send("admin").json()["seals"]["state"] == "settled"

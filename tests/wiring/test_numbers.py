@@ -54,7 +54,8 @@ def test_digits_inside_an_id_or_the_name_of_a_table_are_no_number_of_a_person(na
     assert privacy.redact(f"{name} and 123456789") == f"{name} and [NUMBER]"
 
 
-@pytest.mark.parametrize("number", ["case_123456789012", "a_0d123456789b", "W123456789", "case_0d123456789b7", "case-0d123456789", "x.y_99991231120000", "orders_20260115103000", "main.raw.orders_20261315103000", "member 4991-0d-123456789"])
+@pytest.mark.parametrize("number", ["case_123456789012", "a_0d123456789b", "W123456789", "case_0d123456789b7", "case-0d123456789", "x.y_99991231120000", "orders_20260115103000", "main.raw.orders_20261315103000", "member 4991-0d-123456789",
+                                    "mrn_12345678901a", "acct_4111111111ab", "passport_c01234567890", "ssn_a12345678901", "claim.jane.ssn_201212312359", "main.raw.member_id_202601151030"])
 def test_what_only_looks_like_an_id_is_still_removed(number):
     assert not re.search(r"\d{9}", privacy.redact(f"Look at {number} again")), number
 

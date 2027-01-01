@@ -16,7 +16,8 @@ BROKEN = "audit_chain_broken"
 
 
 def seals(store) -> dict:
-    """{state: none | sealed | behind | broken | settled, seals, last, rows, not_sealed, oldest_not_sealed, alert, checked, settled, sentence}."""
+    """{state: none | sealed | behind | broken | settled, seals, last, rows, not_sealed, oldest_not_sealed, alert, checked, open, settled, may_settle, sentence}. `open` is the check an
+    admin would explain: its id goes back with their sentence, so that it covers what they had before them and nothing else."""
     rows = sorted(store.select("seals", {"table_name": "activity_log"}, columns=["last_id", "sealed_at", "row_count"]), key=lambda s: (s["last_id"] or "", s["sealed_at"] or ""))
     upto = str(rows[-1]["last_id"] or "").split(" ")[0] if rows else ""
     after = {"time": (">", upto)} if upto else {}
@@ -31,9 +32,11 @@ def seals(store) -> dict:
     mended = bool(open_ and last["ok"])
     return {"state": state, "seals": len(rows), "last": rows[-1]["sealed_at"] if rows else None, "rows": sum(s["row_count"] or 0 for s in rows), "not_sealed": left, "oldest_not_sealed": (first or {}).get("time"),
             "alert": alert and {"time": alert["time"], "message": alert["message"]}, "checked": last and {"time": last["at"], "ok": bool(last["ok"]), "differences": last["differences"]},
-            "settled": word and {**{k: word[k] for k in ("time", "by", "differences")}, "note": (store.get("staff_notes", word["note"] or "") or {}).get("text")}, "may_settle": bool(open_),
+            "settled": word and {**{k: word[k] for k in ("time", "by", "differences")}, "note": (store.get("staff_notes", word["note"] or "") or {}).get("text")}, "may_settle": seal.may_settle(open_),
+            "open": open_ and {"check_id": open_["check_id"], "time": open_["at"], "differences": open_["differences"], "earlier": now["earlier"]},
             "sentence": {"broken": ("An earlier check found that the log did not match its seals. The last one found no difference, and nobody has written down how it came about." if mended else
-                                    "A full check found that the log does not match its seals. Look at the alert before anything else.") + " Marking it as read settles nothing: an admin has to write down how it came about.",
+                                    "A full check found that the log does not match its seals. Look at the alert before anything else.") + " Marking it as read settles nothing: an admin has to write down how it came about."
+                                   + (" That has to wait: the check could not read the log to its end, so nobody knows what else is in it. Put right the value it names, and run it again." if open_ and not seal.may_settle(open_) else ""),
                          "settled": "The log does not match its seals, and an admin has written down how that came about. The last check found the same and nothing else. Another difference raises the alert again.",
                          "none": "The seal job has not run here yet, so nothing would show a changed line.",
                          "behind": "Part of the log has waited too long for a seal. Look whether the seal job runs.",

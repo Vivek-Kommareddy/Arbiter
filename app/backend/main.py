@@ -153,6 +153,10 @@ class Reason(Body):
     reason: Text = ""
 
 
+class Explained(Reason):
+    check_id: Name = ""
+
+
 class Stop(Body):
     on: bool
     reason: Text = ""
@@ -533,12 +537,12 @@ def ops_records(user=Depends(current_user)):
 
 
 @app.post("/api/ops/records/settle")
-def settle_records(body: Reason, user=Depends(current_user)):
-    """An admin writes down how a difference between the log and its seals came about. Nothing in the log is changed by it."""
+def settle_records(body: Explained, user=Depends(current_user)):
+    """An admin writes down how the differences of one check came about, the one the page showed them. Nothing in the log is changed by it."""
     need(user, "admin")
     privacy.reason_given(body.reason)
     try:
-        seal.settle(STORE, user["email"], body.reason)
+        seal.settle(STORE, user["email"], body.reason, body.check_id)
     except ValueError as e:
         raise HTTPException(409, str(e))
     return records.governed(STORE, _seen(user))

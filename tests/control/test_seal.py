@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from control.people import DEEP
-from core import approvals, seal, util
+from core import approvals, privacy, seal, util
 from core.store import SqliteStore
 
 START = datetime(2026, 1, 5, tzinfo=timezone.utc)
@@ -229,16 +229,21 @@ def _spoil(store, n):
     return row
 
 
+def _explain(store):
+    """An admin explains what the page shows them at this moment."""
+    return seal.settle(store, ADMIN, HOW, seal.standing(store)["open"]["check_id"])
+
+
 def test_an_explained_difference_raises_no_second_alert_and_another_one_does(sealed, cfg):
     with pytest.raises(ValueError, match="No full check is on record"):
-        seal.settle(sealed, ADMIN, HOW)
+        seal.settle(sealed, ADMIN, HOW, "chk_none")
     assert _checked(sealed, cfg)[1]["open"] is None
     with pytest.raises(ValueError, match="No check has found"):
-        seal.settle(sealed, ADMIN, HOW)
+        seal.settle(sealed, ADMIN, HOW, seal.standing(sealed)["last"]["check_id"])
     row = _spoil(sealed, 20)
     out, now = _checked(sealed, cfg)
     assert not out["ok"] and not out["settled"] and now["open"]["differences"] == 1 and _unseen(sealed) == 1
-    seal.settle(sealed, ADMIN, HOW)
+    _explain(sealed)
     entry = sealed.select("activity_log", {"action": seal.SETTLED})[0]
     assert entry["actor"] == ADMIN and HOW not in json.dumps(entry["detail"]) and sealed.get("staff_notes", entry["detail"]["reason"])["text"] == HOW
     assert _unseen(sealed) == 0 and seal.standing(sealed)["open"] is None
@@ -247,7 +252,7 @@ def test_an_explained_difference_raises_no_second_alert_and_another_one_does(sea
     _spoil(sealed, 90)
     out, now = _checked(sealed, cfg)
     assert not out["settled"] and out["problem_count"] == 2 and now["open"]["differences"] == 2 and _unseen(sealed) == 1
-    seal.settle(sealed, ADMIN, HOW)
+    _explain(sealed)
     _raw(sealed, "UPDATE activity_log SET actor = ? WHERE activity_id = ?", row["actor"], row["activity_id"])
     out, now = _checked(sealed, cfg)
     assert not out["settled"] and now["open"]["differences"] == 1, "a line put back is a change as well"
@@ -259,7 +264,7 @@ def test_a_log_that_was_mended_still_needs_its_explanation(sealed, cfg):
     _raw(sealed, "UPDATE activity_log SET actor = ? WHERE activity_id = ?", row["actor"], row["activity_id"])
     out, now = _checked(sealed, cfg)
     assert out["ok"] and now["last"]["ok"] and now["open"]["differences"] == 1
-    seal.settle(sealed, ADMIN, HOW)
+    _explain(sealed)
     assert seal.standing(sealed)["open"] is None
 
 
@@ -282,3 +287,94 @@ def test_a_check_that_was_rewritten_is_named(sealed, cfg):
     sealed._db.execute("DROP TRIGGER IF EXISTS audit_checks_no_update")
     _raw(sealed, "UPDATE audit_checks SET ok = 1, differences = 0")
     assert "check_changed" in {p["what"] for p in seal.verify_audit(sealed, cfg)["problems"]}
+
+
+@pytest.mark.parametrize("again", [
+    "UPDATE activity_log SET actor = 'ceo@example.invalid', action = 'fix.approved' WHERE activity_id = ?",
+    "UPDATE activity_log SET cost = 7 WHERE activity_id = ?",
+    "UPDATE activity_log SET subject = 'another' WHERE activity_id = ?"])
+def test_a_line_that_was_explained_and_is_changed_once_more_raises_the_alert_again(sealed, cfg, again):
+    """The explanation is for what the line said then. Otherwise one explained line could be rewritten to anything from then on."""
+    row = _spoil(sealed, 20)
+    _checked(sealed, cfg)
+    _explain(sealed)
+    assert _checked(sealed, cfg)[0]["settled"]
+    _raw(sealed, again, row["activity_id"])
+    out, now = _checked(sealed, cfg)
+    assert not out["settled"] and now["open"]["differences"] == 1 and _unseen(sealed) == 1
+
+
+def test_the_same_holds_for_a_line_that_was_slipped_in_and_for_an_approval(make_world):
+    w = make_world(reruns=True, outbound=True, investigate=True)
+    w.approve_all(w.case_for("D1")["case_id"])
+    s, cfg = w.store, w.cfg
+    seal.seal(s, cfg, settle_minutes=-1)
+    s._db.execute("DROP TRIGGER IF EXISTS approvals_no_update")
+    s._db.execute("DROP TRIGGER IF EXISTS activity_log_no_update")
+    one, added = s.select("approvals")[0], {**_rows(s)[3], "activity_id": "act_slipped", "actor": "first"}
+    s.insert("activity_log", added)
+    _raw(s, "UPDATE approvals SET reason = 'first' WHERE approval_id = ?", one["approval_id"])
+    out, _ = _checked(s, cfg)
+    assert {"row_added", "decision_changed"} <= {p["what"] for p in out["problems"] + out["decisions"]["problems"]}
+    _explain(s)
+    assert _checked(s, cfg)[0]["settled"]
+    for change in (("UPDATE approvals SET reason = 'second' WHERE approval_id = ?", one["approval_id"]), ("UPDATE activity_log SET actor = 'second' WHERE activity_id = ?", "act_slipped")):
+        _raw(s, *change)
+        assert not _checked(s, cfg)[0]["settled"], change
+        _explain(s)
+        assert _checked(s, cfg)[0]["settled"]
+
+
+def test_an_admin_explains_only_what_they_had_before_them(sealed, cfg):
+    """Another line is changed and found while the form is open. The sentence about the first line does not cover the second."""
+    _spoil(sealed, 20)
+    _checked(sealed, cfg)
+    shown = seal.standing(sealed)["open"]
+    assert seal.verify_audit(sealed, cfg)["found"] == shown["found"]         # found again by a later check: that is the same thing
+    _spoil(sealed, 90)
+    _checked(sealed, cfg)
+    with pytest.raises(ValueError, match="something else since you opened"):
+        seal.settle(sealed, ADMIN, HOW, shown["check_id"])
+    for no in ("", None, "chk_guess"):
+        with pytest.raises(ValueError, match="something else"):
+            seal.settle(sealed, ADMIN, HOW, no)
+    assert not sealed.count("activity_log", {"action": seal.SETTLED}) and _unseen(sealed) == 1
+
+
+def test_a_check_that_runs_while_the_explanation_is_written_stays_open(sealed, cfg, monkeypatch):
+    _spoil(sealed, 20)
+    _checked(sealed, cfg)
+    shown, write = seal.standing(sealed)["open"], privacy.staff_text
+
+    def slow(*a):
+        _spoil(sealed, 90)
+        seal.verify_audit(sealed, cfg)
+        return write(*a)
+    monkeypatch.setattr(privacy, "staff_text", slow)
+    now = seal.settle(sealed, ADMIN, HOW, shown["check_id"])
+    assert now["open"]["differences"] == 2 and _unseen(sealed) == 1
+
+
+def test_what_earlier_checks_found_is_counted_until_it_is_explained(sealed, cfg):
+    """One line was changed and put back, another one was changed after it: who explains the second has to hear of the first."""
+    row = _spoil(sealed, 20)
+    _checked(sealed, cfg)
+    _raw(sealed, "UPDATE activity_log SET actor = ? WHERE activity_id = ?", row["actor"], row["activity_id"])
+    _spoil(sealed, 90)
+    now = _checked(sealed, cfg)[1]
+    assert now["open"]["differences"] == 1 and now["earlier"] == 1
+    _explain(sealed)
+    assert seal.standing(sealed)["earlier"] == 0
+
+
+def test_a_log_that_could_not_be_read_to_its_end_cannot_be_explained(sealed, cfg):
+    """One value nobody can read hides every other change: an explanation of it would cover them all."""
+    row = _spoil(sealed, 20)
+    _raw(sealed, "UPDATE activity_log SET detail = '{' WHERE activity_id = ?", row["activity_id"])
+    out, now = _checked(sealed, cfg)
+    assert {p["what"] for p in out["problems"]} == {"unreadable"} and now["open"] and not seal.may_settle(now["open"])
+    with pytest.raises(ValueError, match="could not read the log to its end"):
+        _explain(sealed)
+    from core.log import activity
+    activity(sealed, ADMIN, seal.SETTLED, "audit", {"found": now["open"]["found"], "check_id": now["open"]["check_id"], "differences": 1, "reason": "note_1"})
+    assert not seal.verify_audit(sealed, cfg)["settled"]

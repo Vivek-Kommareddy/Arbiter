@@ -31,7 +31,7 @@ function Seals({ s, settle }: { s: any; settle?: () => void }) {
 
 /* What the records say about themselves, and what waits for somebody or something. */
 function Records({ rec, health }: { rec: any; health: any }) {
-  const admin = can(useMe(), "admin"), [ask, setAsk] = useState(false);
+  const admin = can(useMe(), "admin"), [ask, setAsk] = useState<any>(null);      // the check as it was when the form was opened: a later one is not explained by it
   const d = rec.data, r = d?.reconciler, broken = Object.entries(r?.broken || {}) as [string, string[]][], repairs = Object.values(r?.repaired || {}).reduce((s: number, n: any) => s + n, 0) as number;
   const w = d?.watches, q = health?.queue, c = health?.checks, none = <p className="small faint">Nothing.</p>;
   return (
@@ -40,9 +40,10 @@ function Records({ rec, health }: { rec: any; health: any }) {
         <Glass label="Do the records agree?"><Head title="Do the records agree?" />
           {r.last_run ? <><Chip tone={broken.length ? "critical" : r.overdue ? "warning" : "good"} icon={broken.length ? "x" : r.overdue ? "clock" : "check"}>{broken.length ? `${count(broken.length, "rule")} not kept` : r.overdue ? "The check is overdue" : "They agree"}</Chip>
             <p className="small muted" style={{ marginTop: 8 }}>{broken.length ? `${broken.map(([k, ids]) => `${say("invariant", k)}: ${count(ids.length, "record")}`).join(". ")}. A person has to settle it.` : "Every hour the tables are compared with each other, and what can be repaired is repaired."}</p><p className="small faint">Checked <When iso={r.last_run} />, {repairs ? count(repairs, "repair") : "nothing to repair"}.</p></> : <p className="small muted">The hourly check has not run here yet. An admin can run it below.</p>}</Glass>
-        <Glass label="Is the log unchanged?"><Head title="Is the log unchanged?" /><Seals s={d.seals} settle={admin ? () => setAsk(true) : undefined} />
-          {ask && <Ask title="How did the difference come about?" go="Write it down" keep="settle-log" onClose={() => setAsk(false)} placeholder="What happened to these lines, who did it, and how you know."
-            send={async (reason) => { await post("/ops/records/settle", { reason }); rec.reload(); return "Written down under your name. Another difference raises the alert again."; }}>
+        <Glass label="Is the log unchanged?"><Head title="Is the log unchanged?" /><Seals s={d.seals} settle={admin ? () => setAsk(d.seals.open) : undefined} />
+          {ask && <Ask title="How did the difference come about?" go="Write it down" keep="settle-log" onClose={() => setAsk(null)} refused={rec.reload} placeholder="What happened to these lines, who did it, and how you know."
+            send={async (reason) => { await post("/ops/records/settle", { reason, check_id: ask.check_id }); rec.reload(); return "Written down under your name. Another difference raises the alert again."; }}>
+            <p>This explains {count(ask.differences, "difference")}, found <When iso={ask.time} />, and nothing that is found later.{ask.earlier ? ` Before that, ${count(ask.earlier, "check")} found something else that is not there any more. Say what that was as well.` : ""}</p>
             <p>Nothing in the log is put right by this, and nothing is hidden: the lines stay as they are, and every later check finds them again. Your explanation is kept in the log itself. Read the output of the full check first.</p></Ask>}</Glass>
         <Glass label="Watches"><Head title="What was sent, and is watched" />
           <Chip tone={w.ended_not_read ? "warning" : w.running ? "accent" : ""} icon={w.ended_not_read ? "clock" : "eye"}>{w.ended_not_read ? `${count(w.ended_not_read, "watch", "watches")} ended and not read` : `${num(w.running)} running`}</Chip>

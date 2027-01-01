@@ -57,7 +57,7 @@ def test_the_seal_identity_may_do_what_its_jobs_do_and_no_more(worked, monkeypat
     may = granted("arbiter-seal")
     assert read <= may["SELECT"] and wrote <= may["MODIFY"], (read - may["SELECT"], wrote - may["MODIFY"])
     assert may["MODIFY"] == {"seals", "alerts", "audit_checks"} == wrote
-    seal.settle(s, "admin@example.invalid", "A restore on Monday wrote this line again.")
+    seal.settle(s, "admin@example.invalid", "A restore on Monday wrote this line again.", seal.standing(s)["open"]["check_id"])
     assert jobs.failed("verify_audit", jobs.job("verify_audit", s, worked.base)) is None, "an explained difference is no red job every night"
 
 

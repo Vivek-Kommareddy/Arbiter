@@ -95,8 +95,12 @@ _SIMPLE = [
 ]
 _NUMBER = re.compile(r"(?<![\d$%])(?<!\d[.,])(?:\d{9,}|\d{4}(?:[ -]\d{4}){2,4})(?!\d|[.,]\d|%)")       # long runs, and groups of four ("4991 1866 5246")
 # Digits that belong to a name nobody typed as a number: the id of a row of Arbiter's (an older one can hold nine digits in a row), and a
-# table whose name ends in the moment it was made. A bare number behind a word ("note_123456789012") is still somebody's number.
-_IN_A_NAME = re.compile(r"(?<![\w.-])(?:[a-z]{2,12}_(?=\d*[a-f])[0-9a-f]{12}|(?:[A-Za-z_]\w*\.){1,2}[A-Za-z]\w*_20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:_?(?:[01]\d|2[0-3])(?:[0-5]\d){1,2})?)(?![\w-])")
+# table whose name ends in the moment it was made. Any other word before the digits says nothing of the kind ("mrn_12345678901a" is
+# somebody's record number), and neither does a bare number behind one of Arbiter's ("note_123456789012"), or a name that ends in a word for
+# a person's number.
+_OURS = "act|alert|apr|bm|case|chk|fix|fnd|msg|note|prop|rcl|seal|trc|vdt"
+_PERSONS = r"(?:ssn|mrn|nhs|npi|ein|tin|mbi|dob|id|no|num|number|passport|licen[cs]e|account|acct|card|phone|mobile|tel|fax|member|patient|subscriber|beneficiary|policy|person)"
+_IN_A_NAME = re.compile(r"(?<![\w.-])(?:(?:" + _OURS + r")_(?=\d*[a-f])[0-9a-f]{12}|(?:[A-Za-z_]\w*\.){1,2}(?!(?:\w*_)?(?i:" + _PERSONS + r")_\d)[A-Za-z]\w*_20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?:_?(?:[01]\d|2[0-3])(?:[0-5]\d){1,2})?)(?![\w-])")
 _AFTER_STRONG = re.compile(r"\b(" + _STRONG + r")(\s+)(?=((?:[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]+)(?:\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’-]+)?))", re.I)     # looked at, not used up: in "a patient called ann", "called" is read next
 _AFTER_WEAK = re.compile(r"\b(" + _WEAK + r")(\s+)(" + _CAP + r"(?:\s+" + _CAP + r")?)", re.I)
 _RUNS = re.compile(r"(?<![\w\[])(?:" + _LAST_FIRST + "|" + _RUN + r")(?:'s|’s)?(?![\w\]])")
