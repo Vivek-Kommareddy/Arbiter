@@ -219,6 +219,10 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
                             break
                         alone = lambda: _pytest(str(copy), [by.split("::")[0]], 600, [by])[0]  # noqa: E731
                         red = alone() != "green"
+                        if not red and met(ids)[0] != "killed":            # it failed once and not again: a test of chance
+                            never.add(by)
+                            result = "green"
+                            continue
                         (copy / m["file"]).write_text(whole)               # without the break: a test that fails there as well, by itself or after the others, has noticed nothing
                         if (alone() if red else met(ids)[0]) == "green":
                             break
@@ -231,6 +235,11 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
                 for files in ([f for f in also if not f.startswith(LAST)], [LAST] if (copy / LAST).exists() else []):
                     if result == "green" and files:
                         result, why = _pytest(str(copy), files, 900)
+                        if result == "killed" and files != [LAST]:         # the same question. The record plays in a process of its own, always the same
+                            again = _pytest(str(copy), files, 900)[0]
+                            (copy / m["file"]).write_text(whole)
+                            if again != "killed" or _pytest(str(copy), files, 900)[0] != "green":
+                                result, why = "broken", f"fails now and then, or without the break as well: {why}"
                 return {**out, "result": "survived" if result == "green" else result, "why": why if result != "green" else "", "fails_anyway": sorted(never), "tests_tried": tried, "seconds": round(time.time() - began, 1)}
             finally:
                 (copy / m["file"]).write_text(whole)
