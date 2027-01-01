@@ -827,3 +827,50 @@ def test_two_findings_that_cannot_both_be_true_hold_the_case_and_are_noted(make_
     out = friday.supervise(w.store, w.cfg, w.platform, case)
     (noted,) = w.store.select("guard_events", {"rule": "contradiction"})
     assert "contradiction" in out["hold"] and (noted["case_id"], noted["severity"], noted["detail"]) == (case["case_id"], "note", {"between": ["source_healthy", "source_unhealthy"]})
+
+
+@pytest.mark.parametrize("asked,held", [(0.95, {}), (0.9, {}), (0.89, {"min_confidence": 0.89})])
+def test_only_a_lower_threshold_waits_for_a_second_admin(store, cfg, asked, held):
+    on = cfg.with_overrides({"approval": {"types": {"ontology_page": {"mode": "manual", "min_confidence": 0.9}}}})
+    assert duties._mode_parts(store, on, "ontology_page", {"min_confidence": asked})[1] == held
+
+
+@pytest.mark.parametrize("sure,spread,settled", [(0.75, 1.5, True), (0.74, 1.5, False), (0.75, 1.51, False), (0.9, 0.2, True)])
+def test_the_analyst_is_left_out_exactly_where_the_cause_is_settled(store, cfg, sure, spread, settled):
+    from agents.friday import agent as friday
+    on = cfg.with_overrides({"thresholds": {"deep_dive_below": 0.75, "deep_dive_entropy": 1.5}})
+    ctx, belief = types.SimpleNamespace(first=lambda claim: {}), types.SimpleNamespace(ranked=lambda: [("ai_wrong:wrong_source", sure)], entropy=lambda: spread)
+    assert (friday._skip_reason(store, on, ctx, belief, "analyst", 0.0, 0.0) == "cause_already_settled") is settled
+
+
+def test_what_retention_removed_is_on_the_log(store, cfg):
+    from intake import pipeline as intake
+    removed = intake.retention(store, cfg)
+    (entry,) = store.select("activity_log", {"action": "retention.run"})
+    assert entry["detail"]["removed"] == removed and entry["detail"]["cutoff"] < util.iso() and "held" not in entry["detail"]
+
+
+def test_a_question_that_was_wrong_before_or_is_asked_often_is_checked_first(store):
+    from agents.sentinel import agent as sentinel
+    for n in range(5):
+        store.insert("turns", {"turn_id": f"t{n}", "time": util.ago(days=1 if n < 4 else 20), "pattern_key": "often", "question": "q", "answer": "a"})
+    for n, (key, cause) in enumerate((("wrong", "ai_wrong"), ("late", "data_wrong"))):
+        store.insert("cases", {"case_id": f"c{n}", "pattern_key": key, "cause": cause, "state": "learn", "opened_at": util.iso()})
+    assert sentinel._risk(store, [{"pattern_key": k} for k in ("often", "wrong", "late", "quiet", "often")]) == pytest.approx({"often": 1.8, "wrong": 3.0, "late": 1.5, "quiet": 1.0})
+
+
+@pytest.mark.parametrize("how,kept", [(None, 2), (ValueError, 2), ("lost", 0)])
+def test_what_the_agents_said_is_kept_when_an_investigation_breaks_but_not_by_a_worker_that_lost_its_case(store, how, kept):
+    from board import messages
+    from core.queue import LostLease
+    exc = LostLease if how == "lost" else how
+    try:
+        with messages.buffered(store, "case_1"):
+            for _ in range(2):
+                messages.post(store, "case_1", "friday", "verifier", "guard", {"agent": "verifier", "rule": "off_charter", "action": "dropped", "severity": "strike"})
+            assert store.count("messages") == 0
+            if exc:
+                raise exc("it broke")
+    except (ValueError, LostLease):
+        pass
+    assert store.count("messages", {"case_id": "case_1"}) == kept
