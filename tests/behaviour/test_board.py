@@ -139,3 +139,12 @@ def test_random_text_never_gets_through():
             assert fits
         except MessageError:
             assert not fits
+
+
+def test_how_deep_a_message_may_go():
+    b = Board()
+    for ok in ({"a": {"b": "x"}}, {"a": ["x", "y"]}, {"a": {"b": ["x"]}}, {"a": [{"b": "x"}]}, {"a": {"b": {"c": "x"}}}, {"a": [["x", "y"]]}):
+        messages.post(b.store, "c1", "friday", "all", "learn", ok)
+    for bad in ({"a": {"b": {"c": {"d": "x"}}}}, {"a": [["x", ["y"]]]}, {"a": {"b": [{"c": "x"}]}}, {"a": {"b": {"c": ["x"]}}}):
+        with pytest.raises(messages.MessageError):
+            messages.post(b.store, "c1", "friday", "all", "learn", bad)

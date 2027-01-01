@@ -121,6 +121,19 @@ def test_a_metric_that_is_a_loss_is_stated_as_one():
     assert value("The net loss was $5M", "net loss", "$") == 5e6
 
 
+@pytest.mark.parametrize("text, unit, want, others", [
+    ("Amounts in millions: 1,200,000", None, None, [1.2e12]), ("Amounts in millions: 900,000", None, 9e11, [9e11]), ("Amounts in millions: 13.02", None, 13.02e6, [13.02e6]), ("It was 12.345 bps", "bps", 12.345, [12.345]), ("1. North $4.0M 2. South $5.0M", None, None, [4e6, 5e6]), ("1. North $4.0M 2. South $5.0M 3. West $6.0M", None, None, [4e6, 5e6, 6e6]), ("1. Net revenue was $5M", None, 5e6, [5e6]),
+    ("It was 13,020,000 or 13.02 million", None, 13020000, [13020000]), ("It was 13.0 million (13,020,000)", None, 13020000, [13020000]), ("It was 1.2 million (1,234,567)", None, 1234567, [1234567]), ("It was 1,3 Mio. (1.302.000)", None, 1302000, [1302000]), ("It was 0.084 (8.4%)", "%", 8.4, [8.4]), ("It was 8% (8.4%)", "%", None, [8, 8.4]),
+    ("It was 412 days", "days", 412, [412]), ("It was 412 days", "$", None, [412]), ("It was 412 days", "%", None, [412]), ("It was 412 orders", "$", None, [412]), ("It was 12 in 5 stores", None, 12, [12])])
+def test_one_value_said_twice_and_a_value_in_another_unit(text, unit, want, others):
+    f = answer.read(text, None, unit)
+    assert f.value == (want if want is None else pytest.approx(want)) and f.ambiguous is (want is None) and (others is None or f.candidates == [pytest.approx(x) for x in others])
+
+
+def test_a_word_behind_a_number_is_its_unit_only_when_it_names_things():
+    assert [answer.read(f"It was 412 {w}").unit for w in ("in", "for", "and", "was", "today", "claims", "orders")] == [None] * 5 + ["claims", "orders"]
+
+
 def test_tables_and_lists():
     t = answer.read("| Region | Revenue |\n|---|---|\n| North | $4M |\n| South | $5M |")
     assert (t.kind, t.value, t.ambiguous, t.items) == ("table", None, True, [{"label": "North", "value": 4e6, "unit": "usd"}, {"label": "South", "value": 5e6, "unit": "usd"}]) and t.candidates == [4e6, 5e6]

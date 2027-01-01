@@ -182,3 +182,16 @@ def test_a_case_keeps_its_id_and_what_it_was_opened_with():
     assert len(last["related_cases"]) == 5 and set(last["related_cases"]) <= set(olds)
     long = b.store.get("cases", ask(b, "long", "Hamburg " * 200)[0])
     assert long["search"].startswith("hamburg hamburg") and 200 <= len(long["search"]) <= 400 and (long["impact"], long["priority"]) == (0, 1.0)
+
+
+def test_which_open_case_may_be_joined_later():
+    from core import privacy
+    b = Board()
+    plain = b.case(question="shipments delayed in hamburg")
+    assert cases.wants_cluster(b.store, plain) and not cases.wants_cluster(b.store, {**plain, "planted": True}) and not cases.wants_cluster(b.store, {**plain, "pattern_key": "hamburg zqname"}) and not cases.wants_cluster(b.store, {**plain, "turn_id": "gone"})
+    for question in (privacy.WITHHELD, "claims for [NAME]"):
+        assert not cases.wants_cluster(b.store, b.case(question=question))
+    for _ in range(2):
+        cases.start_cluster(b.store, b.cfg, plain)
+    k = b.store.select("clusters")
+    assert len(k) == 1 and k[0]["case_id"] == plain["case_id"] and k[0]["domain"] == "finance" and k[0]["tokens"]
