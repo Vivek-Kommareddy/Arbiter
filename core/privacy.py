@@ -66,7 +66,11 @@ _ID_CUE = (r"(?:MRN|SSN|NHS|NPI|EIN|TIN|MBI|passport|licen[cs]e|social\s+securit
            r"member|patient|subscriber|beneficiary|claim|policy|invoice|order|customer|employee|card|case|ticket|booking|reservation|loan|device)")
 _STREET = r"(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|terrace|court|ct|way|place|pl|square|close|crescent|highway|hwy)"
 
-_NO_PERIOD = r"(?!(?:(?:19|20)\d{2}-\d{2}-\d{2}|[QH][1-4][ -]?(?:19|20)\d{2}|(?:19|20)\d{2}[ -][QH][1-4]|FY ?(?:19|20)\d{2})\b(?!-?\d))"
+# A named period is not an id, and neither are two dates that make a range. One date after a word for a person is taken for a
+# date of birth, whatever its year. After a word for a thing it is when that was, unless it lies in the last century.
+_DAY = r"20\d{2}-\d{2}-\d{2}"
+_NO_PERIOD = r"(?!(?:[QH][1-4][ -]?(?:19|20)\d{2}|(?:19|20)\d{2}[ -][QH][1-4]|FY ?(?:19|20)\d{2}|" + _DAY + r"(?=\s*(?:to|until|till|through|thru|[-–—]|\.\.)\s*" + _DAY + r"))\b(?!-?\d))"
+_NO_DAY = r"(?<!\bclaim )(?<!\bpolicy )(?<!\binvoice )(?<!\border )(?<!\bticket )(?<!\bbooking )(?<!\breservation )(?<!\bloan )(?<!\bdevice )(?<!\bcase )"
 # What follows "called" when nobody is named.
 _CALLED = set("about after again and as at back because before between by during every for from in into last less more next not of off on once or out since than the they this to today twice up us was when while who with without yesterday".split())
 
@@ -79,7 +83,7 @@ _SIMPLE = [
     ("DOB", re.compile(r"\b(?:DOB|d\.o\.b\.?|date\s+of\s+birth|birth\s*date|birthday|born(?:\s+on)?)\s*(?:is|was|of)?\s*[:#]?\s*" + _DATE, re.I)),
     # An id after a word that announces one. A bare 4-digit year ("invoice 2024 totals") is not an id, nor is a date or a named period.
     ("ID", re.compile(r"\b" + _ID_CUE + r"\s*(?:(?:id|no\.?|number|num|#)\s*)?[:#]?\s*"
-                      r"(?=[A-Z0-9][A-Z0-9 -]*\d)(?!(?:19|20)\d{2}\b(?![-\d]))" + _NO_PERIOD + r"(?:(?=[A-Z0-9]*\d)[A-Z0-9]+(?:[- ](?=[A-Z0-9]*\d)[A-Z0-9]+){1,3}|[A-Z0-9-]*\d[A-Z0-9-]{3,}|\d{5,})\b", re.I)),
+                      r"(?=[A-Z0-9][A-Z0-9 -]*\d)(?!(?:19|20)\d{2}\b(?![-\d]))" + _NO_PERIOD + r"(?:" + _NO_DAY + r"|(?!" + _DAY + r"\b(?!-?\d)))(?:(?=[A-Z0-9]*\d)[A-Z0-9]+(?:[- ](?=[A-Z0-9]*\d)[A-Z0-9]+){1,3}|[A-Z0-9-]*\d[A-Z0-9-]{3,}|\d{5,})\b", re.I)),
     ("ID", re.compile(r"\b(?:(?:MRN|SSN|NHS|NPI|EIN|TIN|MBI)\s*(?:id|no\.?|number|#)?|" + _ID_CUE + r"\s*(?:id|no\.?|number|num|#))\s*[:#]?\s*\d[\d-]{2,}\b", re.I)),
     ("PHONE", re.compile(r"(?<![\w.])\+\d[\d\s().-]{6,17}\d(?!\d)")),                                     # anything written with a country code
     ("PHONE", re.compile(r"(?<![\d.])0\d{2,4}[\s.-]\d{3,4}[\s.-]?\d{3,4}(?!\d)")),                         # national formats that start with 0

@@ -116,12 +116,13 @@ def test_an_answer_and_a_check_in_other_terms_are_compared_as_the_verifier_compa
     assert [(r["wrong_value"], pytest.approx(r["corrected_value"])) for r in store.select("recalls")] == ([taken] if taken else [])
 
 
-def test_an_answer_a_thousand_times_too_small_is_taken_back_once_that_is_what_the_case_is_about(store, cfg):
-    store.insert("turns", {"turn_id": "t1", "time": util.iso(), "question": "What was churn last month?", "answer": "It was 7.02.", "cited_assets": [TABLE], "person_hash": "p", "team": "finance", "status": "ok", "pattern_key": "k"})
+@pytest.mark.parametrize("said,found,taken", [("It was 7.02.", 7020.0, [(7.02, 7020.0)]), ("It was 7.020 million.", 7.02e9, [])])        # the second may be 7,020 million, grouped another way
+def test_an_answer_a_thousand_times_too_small_is_taken_back_once_that_is_what_the_case_is_about(store, cfg, said, found, taken):
+    store.insert("turns", {"turn_id": "t1", "time": util.iso(), "question": "What was churn last month?", "answer": said, "cited_assets": [TABLE], "person_hash": "p", "team": "finance", "status": "ok", "pattern_key": "k"})
     store.insert("cases", {"case_id": "c0", "trigger": "thumbs_down", "state": "close", "turn_id": "x", "turn_ids": ["x"], "pattern_key": "k", "cause": "ai_wrong", "opened_at": util.iso(), "updated_at": util.iso()})
     store.insert("findings", {"finding_id": "f0", "case_id": "c0", "agent": "verifier", "claim": "unit_or_scale_mismatch", "value": {"factor": 1000.0, "stated": "missing"}, "confidence": 0.9, "created_at": util.iso()})
-    recalls.sweep(store, cfg, Checker(cfg, store, Verified(7020.0)), store.get("cases", "c0"))
-    assert [(r["wrong_value"], r["corrected_value"]) for r in store.select("recalls")] == [(7.02, 7020.0)]
+    recalls.sweep(store, cfg, Checker(cfg, store, Verified(found)), store.get("cases", "c0"))
+    assert [(r["wrong_value"], r["corrected_value"]) for r in store.select("recalls")] == taken
 
 
 def test_with_no_checker_switched_on_nothing_is_retired(store, cfg):

@@ -159,6 +159,37 @@ def test_work_that_is_committed_counts_as_changed_since_the_branch_began(repo):
         suite.changes("no-such-branch", where)
 
 
+@pytest.mark.parametrize("how", ["deleted", "renamed"])
+def test_a_file_that_is_gone_is_a_change_and_brings_the_tests_that_ran_it(repo, how):
+    where, rec = repo
+    git(where, "checkout", "-q", "-b", "mine")
+    (where / "config").mkdir()
+    (where / "config" / "limits.yaml").write_text("limit: 3")
+    git(where, "add", "-A")
+    git(where, "commit", "-q", "-m", "limits")
+    for f in ("core/thing.py", "config/limits.yaml"):
+        git(where, *(("rm", "-q", f) if how == "deleted" else ("mv", f, f.replace(".", "s."))))
+    for committed in (False, True):
+        if committed:
+            git(where, "commit", "-q", "-m", "gone")
+        changed = suite.changes("HEAD~1" if committed else "HEAD", where)
+        assert changed["core/thing.py"] == set() == changed["config/limits.yaml"] and len(changed) == (2 if how == "deleted" else 4)
+        rec.cpu.update({t: 1.0 for t in rec.cpu})
+        got = suite.chosen(rec, changed, 100.0, where)
+        assert {t for t, why in got["tests"].items() if "gone" in why} == set(rec.of_file("core/thing.py")) != set()
+        assert {"core/thing.py", "config/limits.yaml"} <= set(got["other"])
+
+
+def test_without_a_name_the_change_is_measured_against_main_or_the_remotes(repo, tmp_path):
+    where, _ = repo
+    assert suite.began(where) == "main"
+    git(where, "checkout", "-q", "-b", "mine")
+    subprocess.run(["git", "clone", "-q", str(where), str(tmp_path / "clone")], check=True, capture_output=True)         # has `mine`, and main only as origin/main
+    assert suite.began(tmp_path / "clone") == "origin/main"
+    git(tmp_path / "clone", "update-ref", "-d", "refs/remotes/origin/main")
+    assert suite.began(tmp_path / "clone") == "origin/HEAD"
+
+
 @pytest.mark.parametrize("size,groups", [(100, 1), (10, 3), (1, 9)])
 def test_every_test_lands_in_exactly_one_group_and_the_longest_come_first(size, groups):
     tests = [f"tests/test_{f}.py::test_{n}" for f in "abc" for n in range(3)]

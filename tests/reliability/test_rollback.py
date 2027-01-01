@@ -71,13 +71,14 @@ def test_a_fix_that_moved_on_is_not_undone(shipped):
     assert not target.undone and read("fixes", fix["fix_id"])["state"] == "confirmed"
 
 
-def test_a_rollback_cut_short_is_finished_by_the_hourly_check(shipped):
-    """Every write of the step fails in turn, and every one after it, as when the process dies there."""
+@pytest.mark.parametrize("able", [True, False])
+def test_a_rollback_cut_short_is_finished_by_the_hourly_check(shipped, able):
+    """Every write of the step fails in turn, and every one after it, as when the process dies there. The connector can undo, or cannot."""
     path, fix = shipped
     cuts = 0
     for n in range(1, 30):
         store = H.copy_of(path)
-        target = Target(H.platform_for(store))
+        target = Target(H.platform_for(store), able=able)
         store.arm([n], "outage", "before")
         try:
             approvals.rollback(store, H.BASE, target, fix["fix_id"], ONE, WHY)
@@ -98,7 +99,7 @@ def test_a_rollback_cut_short_is_finished_by_the_hourly_check(shipped):
         assert now["state"] == "reverted" and target.undone <= 1
         assert len(entries) == 1 and entries[0]["actor"] == ONE and entries[0]["detail"]["undone_at_target"] is now["undo"]["undone_at_target"]
         told = [a["message"] for a in store.select("alerts", {"kind": "undo_by_hand", "subject": fix["fix_id"]})]
-        assert now["undo"]["undone_at_target"] is True and not told or now["undo"]["undone_at_target"] is None and told == [approvals.LIVE_PERHAPS]
+        assert now["undo"]["undone_at_target"] in (able, None) and told == {True: [], False: [approvals.LIVE_STILL], None: [approvals.LIVE_PERHAPS]}[now["undo"]["undone_at_target"]]
         assert store.get("staff_notes", entries[0]["detail"]["reason"])["text"] == WHY
         assert store.get("cases", fix["case_id"])["state"] == "review"
         assert not reconcile.run(store, H.BASE, H.platform_for(store))["repaired"].get("a_rollback_is_on_record"), "it is finished once"
@@ -209,3 +210,12 @@ def test_a_store_that_goes_away_while_a_fix_is_proved_leaves_it_to_be_finished(s
             fixes.prove(ctx, fix, {})
         now = store.get("fixes", fix["fix_id"])
         assert now["state"] == left and not now["proof"], "a proof that may be finished already is not thrown away, one that broke is no proof under way"
+
+
+def test_neighbouring_rows_of_two_tables_each_reach_their_own(store):
+    """Neighbours that add rows to one table go out as one statement. Those of another table start the next one."""
+    note = lambda n: {"do": "insert", "table": "memory", "row": {"memory_id": f"m{n}", "kind": "ruling", "key": "k", "value": {}, "created_at": util.iso()}}  # noqa: E731
+    recall = lambda n: {"do": "insert", "table": "recalls", "row": {"recall_id": f"r{n}", "case_id": "c", "turn_id": f"t{n}", "state": "corrected", "created_at": util.iso()}}  # noqa: E731
+    step = intents.run(store, "two.tables", "s", None, [note(1), note(2), recall(1), recall(2), note(3)])
+    assert sorted(step.done) == [0, 1, 2, 3, 4] and not store.count("intents", {"state": "open"})
+    assert {m["memory_id"] for m in store.select("memory")} == {"m1", "m2", "m3"} and {r["recall_id"] for r in store.select("recalls")} == {"r1", "r2"}

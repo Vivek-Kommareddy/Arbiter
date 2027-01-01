@@ -309,7 +309,7 @@ def test_a_remedy_that_helped_some_says_which_and_one_that_helped_none_is_an_err
     assert len(api("POST", "/incidents/inc/remedy/retry_work", body={"reason": ""}).json()["done"]) == 2
 
 
-@pytest.mark.parametrize("text", ["patient Q3 2026 readmissions", "employee 2026-11-01 turnover", "Total for account 2026-11-01 to 2026-11-30", "member H1 2026 costs", "customer FY2026 churn", "Customers called about a bill", "How many members called in March?", "patients who called twice", "the plan was called off"])
+@pytest.mark.parametrize("text", ["patient Q3 2026 readmissions", "claim 2026-11-01 denials", "employee 2026-11-01 to 2026-11-30 turnover", "Total for account 2026-11-01 to 2026-11-30", "member H1 2026 costs", "customer FY2026 churn", "Customers called about a bill", "How many members called in March?", "patients who called twice", "the plan was called off"])
 def test_a_period_and_an_ordinary_word_are_not_taken_for_a_person(text):
     assert privacy.redact(text) == text
 
@@ -317,6 +317,21 @@ def test_a_period_and_an_ordinary_word_are_not_taken_for_a_person(text):
 @pytest.mark.parametrize("text,gone", [("customer named ann lee", "ann lee"), ("a patient called oksana", "oksana"), ("patient 2026-1101-77 readmissions", "1101"), ("member Q3X2026Z", "Q3X2026Z"), ("account 20261101", "20261101"), ("a member called Will", "Will")])
 def test_what_looks_nearly_like_one_is_still_removed(text, gone):
     assert gone not in privacy.redact(text)
+
+
+@pytest.mark.parametrize("cue", ["patient", "member", "subscriber", "beneficiary", "employee", "customer", "account", "Patient ID", "MRN", "passport"])
+def test_one_date_beside_a_person_is_a_date_of_birth_whatever_its_year(cue):
+    """25 dates from 1930 to 2026 in 4 sentences. A child born last year has a birth date as well."""
+    for year in range(1930, 2027, 4):
+        day = f"{year}-05-{year % 28 + 1:02}"
+        for text in (f"why is {cue} {day} denied", f"claims for {cue} {day} last month", f"{cue}: {day}.", f"{cue} {day} and the one before"):
+            assert day not in privacy.redact(text), text
+
+
+@pytest.mark.parametrize("cue", ["claim", "policy", "invoice", "order"])
+def test_a_date_beside_a_thing_is_left_only_in_this_century(cue):
+    assert privacy.redact(f"denials for {cue} 2026-01-15") == f"denials for {cue} 2026-01-15"
+    assert "1984" not in privacy.redact(f"denials for {cue} 1984-05-12") and "7788" not in privacy.redact(f"{cue} 2026-01-15-7788")
 
 
 def test_a_statement_with_too_many_parts_is_refused_and_one_at_the_limit_is_read():

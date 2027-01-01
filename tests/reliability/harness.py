@@ -137,6 +137,9 @@ def one_case(store, expected: dict, scenario: str) -> str:
     return keep
 
 
+UNDER_WAY = ["awaiting_approval", "approved", "sending", "failed", "check_at_target"]
+
+
 def people(store, platform, tries: list) -> None:
     """A reviewer and an approver who do whatever waits for them. A click that ends in an error is made again at once:
     whoever reviewed the case before the fix was approved would withdraw it, and that is another story, not a fault."""
@@ -164,6 +167,8 @@ def people(store, platform, tries: list) -> None:
         else:
             attempt(store.update, "fixes", {"fix_id": f["fix_id"]}, {"state": "approved", "handoff_ref": None, "undo": {**(f["undo"] or {}), "handoff_tries": 0, "sending_since": None}})
     for c in store.select("cases", {"state": "review"}):
+        if store.count("fixes", {"case_id": c["case_id"], "type": "follow_up", "state": ("in", UNDER_WAY)}):
+            continue            # a question to the owner is on its way: a reviewer waits for the answer. Who does not is in test_failure_sweep.py
         attempt(pipeline.review, store, BASE, platform, c["case_id"], "reviewer@example.invalid", "confirmed", "Reviewed and the verdict is right.")
     for w in store.select("work", {"state": "dead"}):
         attempt(queue.retry, store, w["work_id"], "admin@example.invalid")

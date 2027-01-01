@@ -9,7 +9,7 @@ import random
 
 import pytest
 
-from core import health
+from core import approvals, controls, health, pipeline
 from tests.reliability import harness as H
 
 SCENARIOS = ["B1", "B2", "D1", "D2", "D3", "D4", "D5", "D6", "N1", "O1", "S1", "S2", "U1"]
@@ -19,11 +19,6 @@ REPEATED_CLICK = {("log:fix.deciding", "+")}
 # A send whose reply was lost is never repeated by itself: somebody looks at the target. That is one alert, and the
 # entry the worker did not get to write, with one about the interruption in its place.
 LOOKED_UP = {("alerts:handoff_interrupted", "+"), ("log:fix.sent", "-")} | {(f"log:fix.{a}", "+") for a in ("handoff_interrupted", "found_at_target", "handoff_retried")}
-
-# A question to the owner whose approval or sending was broken, and whose case a person settled before it could leave: the review
-# takes it back with that reason. Nothing was sent, and nothing is asked any more.
-OVERTAKEN = {("approvals", "-"), ("fixes:follow_up|handed_off|None", "-"), ("fixes:follow_up|rejected|None", "+"), ("log:fix.approved", "-"), ("log:fix.handed_off", "-"), ("log:fix.sent", "-"),
-             ("log:fix.withdrawn", "+"), ("sent:follow_up|1", "-")}
 
 
 def _trial(board, scenario, at=(), kind="burst", mode="before", rate=0.0, seed=0):
@@ -55,9 +50,6 @@ def _judge(clean, store, out, seen, where) -> set:
         left -= LOOKED_UP
     if out["people"]:
         left -= REPEATED_CLICK
-    back = store.select("activity_log", {"action": "fix.withdrawn"})
-    if back and all(a["detail"]["why"] == "the case was reviewed" and not store.count("activity_log", {"action": "fix.sent", "subject": a["subject"]}) for a in back):
-        left -= OVERTAKEN
     assert not left, f"{where}: {sorted(left)}"
     assert not out["dead"], f"{where}: set aside"
     assert seen["strikes"] == 0, f"{where}: an agent was blamed for the store"
@@ -122,6 +114,34 @@ def test_random_store_faults(board, clean, rate):
         _judge(clean[scenario][0], store, out, got, f"{scenario} rate {rate} seed {seed}")
 
 
+@pytest.mark.parametrize("patient", [True, False])
+def test_a_question_to_the_owner_is_sent_or_taken_back_by_the_review_and_never_both(board, patient):
+    """It was approved while the stop switch was on, so it waits. A reviewer who waits changes nothing. One who settles the case first takes the
+    question back: it does not leave any more, the log says why, and what the approver decided stays on record."""
+    path, expected = board
+    with H.clock():
+        store = H.copy_of(path)
+        case, platform = H.one_case(store, expected, "N1"), H.platform_for(store)
+        for _ in range(3):
+            pipeline.run(store, H.BASE, platform)
+            H.later(16)
+        q = store.select("fixes", {"case_id": case, "type": "follow_up"})[0]
+        controls.set_stop(store, True, "admin@example.invalid", "Held for this test.")
+        approvals.decide(store, H.BASE, platform, q["fix_id"], "approver@example.invalid", "approved", "Ask the owner.")
+        assert store.get("fixes", q["fix_id"])["state"] == "approved" and store.get("cases", case)["state"] == "review"
+        if not patient:
+            pipeline.review(store, H.BASE, platform, case, "reviewer@example.invalid", "confirmed", "Reviewed and the verdict is right.")
+        controls.set_stop(store, False, "admin@example.invalid", "Held for this test.")
+        out = H.drive(store, platform)
+        now = store.get("fixes", q["fix_id"])
+        said = [a["action"] for a in store.select("activity_log", {"subject": q["fix_id"]}, order="time asc") if a["action"] in ("fix.approved", "fix.sent", "fix.withdrawn")]
+        assert store.get("cases", case)["state"] == "learn" and [a["decision"] for a in store.select("approvals", {"fix_id": q["fix_id"]})][0] == "approved"
+        if patient:
+            assert now["state"] == "handed_off" and out["sent"][q["fix_id"]] == 1 and said == ["fix.approved", "fix.sent"]
+        else:
+            assert now["state"] == "rejected" and now["reason"] == "withdrawn: the case was reviewed" and not out["sent"][q["fix_id"]] and said == ["fix.approved", "fix.withdrawn"]
+
+
 def test_a_case_that_is_stuck_is_reported(board):
     """0 stuck cases that health does not report: a worker that never comes back leaves its mark within the lease."""
     path, expected = board
@@ -130,7 +150,6 @@ def test_a_case_that_is_stuck_is_reported(board):
         case = H.one_case(store, expected, "D1")
         platform = H.platform_for(store)
         store.arm({30}, "outage", "before")
-        from core import pipeline
         try:
             pipeline.run(store, H.BASE, platform)
         except Exception:

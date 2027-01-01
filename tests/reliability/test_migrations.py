@@ -88,6 +88,18 @@ def test_an_applied_migration_may_not_be_edited(store):
         migrations.run(store)
 
 
+def test_checks_owed_before_the_upgrade_are_still_run(store):
+    """They waited under states that no queue worker looks for, and the count of owed checks left them out."""
+    from agents.sentinel import agent as sentinel
+    for n, state in enumerate(("owed", "checking", "queued", "leased", "done", "dead")):
+        store.insert("work", {"work_id": f"{sentinel.KIND}:b{n}@x", "kind": sentinel.KIND, "subject": f"b{n}@x", "state": state, "priority": 1.0, "attempts": n, "lease_owner": "gone", "created_at": util.iso(), "updated_at": util.iso()})
+    store.insert("work", {"work_id": "advance:c1", "kind": "advance", "subject": "c1", "state": "checking", "created_at": util.iso(), "updated_at": util.iso()})
+    migrations.run(store)
+    assert [w["state"] for w in store.select("work", {"kind": sentinel.KIND}, order="work_id asc")] == ["queued", "queued", "queued", "leased", "done", "dead"]
+    assert sentinel.backlog(store)["owed"] == 4 and store.get("work", "advance:c1")["state"] == "checking"
+    assert all(w["lease_owner"] is None for w in store.select("work", {"state": "queued"}) if not w["work_id"].endswith("b2@x"))
+
+
 def test_shares_count_as_before_the_move(world):
     """The signal is read from rows now. Nothing else about it changes."""
     shared = [s["turn_id"] for s in world.store.select("signals", {"share": True})]

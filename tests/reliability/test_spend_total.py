@@ -45,11 +45,11 @@ def test_what_others_spend_is_seen_after_twenty_seconds_and_not_later(store, mon
         assert store.total("spend", "amount", WHERE) == 0
         store._run("INSERT INTO spend (spend_id, day, amount, time) VALUES ('other', '2026-06-01', 7.0, '2026-06-01T11:00:00+00:00')", [])
         store.insert("spend", spent(1.0))
-        clock[0] += store.TOTAL_TTL - 0.01
+        clock[0] += 19.99
         assert store.total("spend", "amount", WHERE) == 1.0
         clock[0] += 0.02
         assert store.total("spend", "amount", WHERE) == 8.0
-        clock[0] += store.TOTAL_TTL - 0.01
+        clock[0] += 19.99
         assert store.total("spend", "amount", WHERE) == 8.0
     with store.gathering():
         assert store.total("spend", "amount", WHERE) == 8.0, "the next gathering starts afresh"
