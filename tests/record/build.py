@@ -16,7 +16,7 @@ import random
 import sys
 import zlib
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 RECORD = Path(__file__).with_name("record.json.gz")
@@ -134,18 +134,65 @@ def played() -> dict:
     return out
 
 
+def investigated(each: int = 3) -> dict:
+    """What is found, decided and drafted about a few complaints of every family of planted faults, half of them with reruns."""
+    from core import util
+    from fixtures.foundry import families, harness
+    out, clock, real = {}, [START], {n: getattr(util, n) for n in ("new_id", "now", "set_clock", "advance")}
+
+    def now():
+        clock[0] += timedelta(milliseconds=1)
+        return clock[0]
+    util.now, util.set_clock, util.advance = now, lambda at: clock.__setitem__(0, at or START), lambda seconds: clock.__setitem__(0, clock[0] + timedelta(seconds=seconds / 4))
+    try:
+        for name in families.everything():
+            for n, s in enumerate(families.drawn(name, each, 11)):
+                util.new_id = lambda prefix, ids=itertools.count((1 + len(out)) << 16): f"{prefix}_r{next(ids):08x}"
+                r = harness.run(s, reruns=bool(n % 2), keep=True)
+                store = r.detail["store"]
+                out[f"{name} {n}"] = {"ended": [r.outcome, r.rule, r.confidence, r.reasons, r.state]} | {t: [{k: v for k, v in row.items() if k not in UNTIMED and not k.endswith("_at")}
+                                      for row in store.select(t)] for t in ("verdicts", "findings", "beliefs", "fixes", "reruns")}
+                store._db.close()
+    finally:
+        for name, kept in real.items():
+            setattr(util, name, kept)
+    return out
+
+
 def read_out() -> dict:
-    """What is read from the labelled statements, and from every sentence of the answer tests, in words that are not judged here."""
+    """What is read from the labelled statements, from generated ones, from date conditions, and from every sentence of the
+    answer tests. Nothing is judged here."""
     import dataclasses
 
     from agents.verifier import reading
     from core import answer, sqldiff, sqlshape
-    from tests.reading import golden, test_answer, test_golden
-    out: dict = {"statements": {}, "sentences": {}}
+    from core import periods
+    from core.platform import CertifiedRoute, Interval
+    from tests.reading import generator, golden, test_answer, test_golden, test_periods, test_rewrites
+    out: dict = {"statements": {}, "sentences": {}, "generated": {}, "dates": {}}
     plain = lambda x: dataclasses.asdict(x) if dataclasses.is_dataclass(x) else x  # noqa: E731
     for _, segment, sql in golden.statements():
         shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
         out["statements"][sql] = [plain(shape), [plain(p) for p in sqldiff.compare(shape, test_golden.route(segment))]]
+    other = CertifiedRoute(golden.O, window=Interval(date(2026, 11, 1), date(2026, 12, 1)), unique_keys={golden.O: ["order_id"], golden.U: ["member_id"], golden.L: ["order_id", "line_no"]})
+    for facts, _, sql in golden.OTHER_ROUTES:
+        route = dataclasses.replace(other, **facts)
+        route.time_column = "order_date"
+        shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
+        out["statements"][f"{facts} {sql}"] = [plain(shape), [plain(p) for p in sqldiff.compare(shape, route)]]
+    rng = random.Random(41)
+    for n in range(160):
+        plan = generator.base(rng)
+        changed = generator.mutate(plan, rng.choice(list(generator.MUTATIONS)), rng) if n % 2 else None
+        style = rng.choice(list(generator.STYLES))
+        sql = generator.render(changed or plan, style, generator.Databricks, rng)
+        if sql:
+            shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
+            out["generated"][sql] = [plain(shape), [plain(p) for p in sqldiff.compare(shape, test_rewrites.route(plan))]]
+    for n in range(400):
+        today = test_periods.DAYS[rng.randrange(600, len(test_periods.DAYS) - 300)]
+        sql, _ = test_periods.predicate(rng, today, "order_date" if n % 3 else "order_ts")
+        out["dates"][f"{today} {sql}"] = str([[(lo, hi) for lo, hi in s] for s in sqlshape.moments([sql], periods.clock(f"{today}T10:00:00Z", "UTC", 1 + n % 4))])
     told = [row for rows in (test_answer.REVIEW, test_answer.HARD, test_answer.SECOND, test_answer.ORDINARY) for row in rows]
     for text, metric, unit, *_ in told:
         frame, figure = answer.read(text, metric, unit), reading.read(text, f"What was {str(metric or 'it').replace('_', ' ')} last month?", metric, unit)
@@ -154,7 +201,7 @@ def read_out() -> dict:
 
 
 def record() -> dict[str, dict[str, str]]:
-    return {section: value if " GET " in section else lines(value) for section, value in json.loads(json.dumps({**played(), **read_out()}, default=lambda x: sorted(map(str, x)) if isinstance(x, (set, frozenset)) else str(x))).items()}
+    return {section: value if " GET " in section else lines(value) for section, value in json.loads(json.dumps({**played(), **investigated(), **read_out()}, default=lambda x: sorted(map(str, x)) if isinstance(x, (set, frozenset)) else str(x))).items()}
 
 
 def differences(old: dict, new: dict) -> list[str]:

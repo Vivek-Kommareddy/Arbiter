@@ -62,6 +62,9 @@ TOOLS = ("jobs/mutate.py", "jobs/suite.py", "jobs/touched.py", "jobs/loadtest.py
 OPPOSITE = {ast.Lt: "<=", ast.LtE: "<", ast.Gt: ">=", ast.GtE: ">", ast.Eq: "!=", ast.NotEq: "==", ast.In: "not in", ast.NotIn: "in", ast.Is: "is not", ast.IsNot: "is"}
 
 
+LAST = "tests/record/test_record.py"       # says that something changed, not that it is wrong: met last, and counted apart
+
+
 def breakable(text: str) -> list[dict]:
     """Every place in a Python file that can be broken in one way: where it starts and ends in the file's bytes, and what comes there instead."""
     lines, starts, out = text.encode().split(b"\n"), [0], []
@@ -166,7 +169,7 @@ def meets(m: dict, rec: suite.Record, each: float) -> tuple[list[list[str]], int
     first = m["line"] if "line" in m else 1 + len(text[:text.index(m["old"])].splitlines()) - (not text[:text.index(m["old"])].endswith("\n") and text.index(m["old"]) > 0)
     could, how = rec.of_line(m["file"], first, suite.functions(text))
     steps, spent, size, broad, nth = [[]], 0.0, 10.0, rec.breadth(), Counter()
-    cost, ranked = {t: 0.05 + rec.seconds([t]) + broad[t] / 200 for t in could - rec.failed}, []
+    cost, ranked = {t: 0.05 + rec.seconds([t]) + broad[t] / 200 for t in could - rec.failed if not t.startswith(LAST)}, []
     for t in sorted(cost, key=lambda t: (cost[t], t)):              # the quick and the pointed first, and not all from one file
         nth[t.split("::")[0]] += 1
         ranked.append((cost[t] * nth[t.split("::")[0]], t))
@@ -181,8 +184,9 @@ def meets(m: dict, rec: suite.Record, each: float) -> tuple[list[list[str]], int
     return [s for s in steps if s], len(could), how
 
 
-def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, say=print) -> list[dict]:
-    """Every break in turn, each worker in a copy of its own, which is put right again afterwards."""
+def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, say=print, also: list[str] = ()) -> list[dict]:
+    """Every break in turn, each worker in a copy of its own, which is put right again afterwards. `also`: test files the
+    record does not know yet. What they miss as well meets the played record."""
     with tempfile.TemporaryDirectory(prefix="arbiter-chance-") as tmp:
         spare = queue.Queue()
         for k in range(jobs):
@@ -216,6 +220,9 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
                     tried += len(ids)
                     if result != "green":
                         break
+                for files in ([f for f in also if f != LAST], [LAST] if (copy / LAST).exists() else []):
+                    if result == "green" and files:
+                        result, why = _pytest(str(copy), files, 900)
                 return {**out, "result": "survived" if result == "green" else result, "why": why if result != "green" else "", "fails_anyway": sorted(never), "tests_tried": tried, "seconds": round(time.time() - began, 1)}
             finally:
                 (copy / m["file"]).write_text(whole)
@@ -233,7 +240,7 @@ def summary(results: list[dict]) -> dict:
     count = {k: sum(r["result"] == k for r in results) for k in ("killed", "hung", "survived", "broken", "gone")}
     caught, tried = count["killed"] + count["hung"], len(results)
     silent = [r["name"] for r in results if r["result"] == "survived" and not r["why"]]
-    return {**count, "tried": tried, "kill_rate": round(caught / tried, 4) if tried else 0.0, "survivors_without_a_reason": silent, "met": tried > 0 and caught / tried >= NEEDED and not silent}
+    return {**count, "tried": tried, "kill_rate": round(caught / tried, 4) if tried else 0.0, "by_the_record_only": sum(r["result"] == "killed" and r["why"].startswith(f"FAILED {LAST}") for r in results), "survivors_without_a_reason": silent, "met": tried > 0 and caught / tried >= NEEDED and not silent}
 
 
 def main(argv=None) -> int:
@@ -243,6 +250,7 @@ def main(argv=None) -> int:
     a.add_argument("--random", type=int, default=0, metavar="N", help="break N places of the product's code drawn by chance, in place of the list")
     a.add_argument("--map", default=str(suite.MAP), help="--random: the record of which test runs which line")
     a.add_argument("--each", type=float, default=240, help="--random: processor seconds of tests one break may meet")
+    a.add_argument("--also", action="append", default=[], metavar="FILE", help="--random: a test file the record does not know yet; may be repeated")
     a.add_argument("--seed", type=int, default=0, help="which places --random draws")
     a.add_argument("--full", action="store_true", help="a fault the quick tests miss meets the whole suite")
     a.add_argument("--seconds", type=float, default=1800, help="processor seconds one step may take before it counts as hung")
@@ -255,7 +263,7 @@ def main(argv=None) -> int:
     if o.random:
         if rec is None:
             a.error("no record of which test runs which line: python -m jobs.suite night --map")
-        results = by_chance(drawn(o.random, o.seed), rec, o.jobs, o.each)
+        results = by_chance(drawn(o.random, o.seed), rec, o.jobs, o.each, also=o.also)
         rep = {"measured": date.today().isoformat(), "record": rec.data["made"], "places": f"random, seed {o.seed}", "each": o.each, **summary(results), "results": results}
         print(json.dumps({k: v for k, v in rep.items() if k != "results"}))
         if o.out:
