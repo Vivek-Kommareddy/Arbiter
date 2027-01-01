@@ -368,6 +368,13 @@ Invented data only; none of it needs a workspace.
 | Every night | `python -m jobs.mutate --random 120 --seed <a new number>` | Breaks the product in 120 places drawn by chance and says which breaks no test noticed. |
 | After a change to a fault's place | `python -m jobs.mutate --jobs 4` | The known faults of `tests/mutants.yaml`. |
 
+- `tests/record` keeps what one played fortnight leaves in every table, shows on
+  every page and sends outside, what is found in three complaints of every fault
+  family, and what is read from some 1,300 statements, conditions and sentences. A
+  change shows as lines, from what to what. Read them: `python -m tests.record.build`.
+  If all of them are meant, `--write` keeps them (`ARBITER_WRITE_RECORD=1` with the
+  tests of `test_workspace_record.py`). The record says that something changed,
+  never that it is right, and every meant change of behaviour needs it written again.
 - The gate goes by a record of which test runs which line, `tests/map.json.gz`.
   `python -m jobs.suite night --map` writes it again; do that when the gate says
   that it does not know many of the changed functions, and commit it.
