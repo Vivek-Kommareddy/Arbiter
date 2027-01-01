@@ -20,6 +20,11 @@ REPEATED_CLICK = {("log:fix.deciding", "+")}
 # entry the worker did not get to write, with one about the interruption in its place.
 LOOKED_UP = {("alerts:handoff_interrupted", "+"), ("log:fix.sent", "-")} | {(f"log:fix.{a}", "+") for a in ("handoff_interrupted", "found_at_target", "handoff_retried")}
 
+# A question to the owner whose approval or sending was broken, and whose case a person settled before it could leave: the review
+# takes it back with that reason. Nothing was sent, and nothing is asked any more.
+OVERTAKEN = {("approvals", "-"), ("fixes:follow_up|handed_off|None", "-"), ("fixes:follow_up|rejected|None", "+"), ("log:fix.approved", "-"), ("log:fix.handed_off", "-"), ("log:fix.sent", "-"),
+             ("log:fix.withdrawn", "+"), ("sent:follow_up|1", "-")}
+
 
 def _trial(board, scenario, at=(), kind="burst", mode="before", rate=0.0, seed=0):
     path, expected = board
@@ -50,6 +55,9 @@ def _judge(clean, store, out, seen, where) -> set:
         left -= LOOKED_UP
     if out["people"]:
         left -= REPEATED_CLICK
+    back = store.select("activity_log", {"action": "fix.withdrawn"})
+    if back and all(a["detail"]["why"] == "the case was reviewed" and not store.count("activity_log", {"action": "fix.sent", "subject": a["subject"]}) for a in back):
+        left -= OVERTAKEN
     assert not left, f"{where}: {sorted(left)}"
     assert not out["dead"], f"{where}: set aside"
     assert seen["strikes"] == 0, f"{where}: an agent was blamed for the store"
