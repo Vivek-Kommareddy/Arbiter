@@ -37,7 +37,7 @@ FOLDERS = ("tests", "agents")          # every folder that holds tests
 KEEP = 40                              # tests remembered for one line: the quickest of each test file first
 KEPT = "tests/record/"                 # what the product did when its record was last kept: runs for every change of the product
 UNKNOWN = 2.0                          # seconds, for a test the record does not know
-START, FULL = 3.0, 0.7                 # seconds one process needs before its first test, and how much of four processors a run really gets
+START, FULL = 3.0, 0.58                # seconds one process needs before its first test, and how much of four processors the recorded times may fill: runs take a fifth longer than the record says
 
 
 # ---- the record: which test runs which line ----------------------------------------------------------

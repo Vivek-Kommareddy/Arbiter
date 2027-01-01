@@ -29,7 +29,7 @@ def test_how_many_places_drawn_by_chance_are_noticed_is_told_in_every_run(not_me
     seen = yaml.safe_load(mutate.MANIFEST.read_text())["by_chance"]
     assert seen["tried"] >= 60 and 0 <= seen["noticed"] <= seen["tried"]
     if seen["noticed"] / seen["tried"] < mutate.NEEDED:
-        not_met(f"criterion 19      the whole suite noticed {seen['noticed']} of {seen['tried']} places of the product broken by chance on {seen['measured']}; the bar is {mutate.NEEDED:.0%}")
+        not_met(f"criterion 19      the tests noticed {seen['noticed']} of {seen['tried']} places of the product broken by chance on {seen['measured']}; the bar is {mutate.NEEDED:.0%}")
 
 
 def test_a_fault_is_planted_only_where_its_text_stands_once():
