@@ -50,6 +50,11 @@ What would help most, in this order: run `--random` every night with a new seed 
 survivors weekly; search inputs for the agents as was done for the readers; take redundant guards out of `core/sqlshape.py`
 and `core/periods.py`.
 
+## The planted faults
+
+`tests/mutants.yaml` holds 85 faults that reviews and this work planted by hand. All were put in again on the code of this
+day: 79 were noticed at once. Four of the other six have a test now. Two change nothing that can be seen, and the file says why.
+
 ## Every survivor of seed 9011
 
 | Place | The break | What about it |

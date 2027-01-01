@@ -1055,3 +1055,32 @@ def test_people_must_have_only_complained_before_and_after_to_say_nothing_of_the
     nothing = type("Empty", (), {"select": lambda *a, **k: []})()
     out = fixes._measure(nothing, cfg, {"handed_off_at": util.ago(days=14)}, {"case_id": "c", "turn_id": "t", "turn_ids": ["t"], "pattern_key": "own", "domain": "claims"}, [], look=2)
     assert out["helped"] is helped and ("only complained" in out["note"]) is (helped is None)
+
+
+def test_a_word_from_a_statement_that_is_no_name_is_not_repeated():
+    from agents.forensic.agent import _name
+    assert [_name(v) for v in ("main.finance.revenue", "net_revenue", "dana@example.invalid", "x = 'north'", "a" * 161, "", None)] == ["main.finance.revenue", "net_revenue", "other_value", "other_value", "other_value", None, None]
+
+
+def test_a_rise_that_chance_explains_is_not_written_down_as_support(store, cfg, monkeypatch):
+    from agents.diagnoser import agent as diagnoser
+    from tests.investigators.test_b2_figures import LINES, OLD, ran, scene, values, wrong
+    cfg.data["features"]["reruns"] = True
+
+    def compare(batch, names, out):
+        out.screened, out.tested, out.fresh = {n: (1, 3) for n in names}, {names[0]: (3, 6, 0.04), names[1]: (6, 6, 0.01)}, (0, 6)        # two tables looked at: each may be blamed below 0.025
+        return out
+    monkeypatch.setattr(diagnoser.rates, "compare", compare)
+    found = ran(diagnoser.Diagnoser(), scene(store, cfg, None, 7.0, [wrong(7.0, 100.0)], turn={"sql": None, "cited_assets": [OLD, LINES], "agent": None}, genie=lambda lacks: False))
+    assert [(v["subject"], v["outcome"]) for v in values(found, "experiment") if v["name"] == "rate_comparison"] == [(OLD, "inconclusive"), (LINES, "supports")]
+
+
+def test_another_period_is_checked_as_of_the_day_of_the_question(store, cfg, monkeypatch):
+    from agents.diagnoser.agent import Diagnoser
+    from tests.investigators.test_b2_diagnoser import CHECK
+    from tests.investigators.test_b2_figures import AT, ran, scene, wrong
+    ctx, asked = scene(store, cfg, None, 7.0, [wrong(7.0)], turn={"sql": None}, checker=CHECK.get), []
+    real = ctx.platform.verify
+    monkeypatch.setattr(ctx.platform, "verify", lambda q, at=None, *a, **k: asked.append((q, at)) or real(q, at, *a, **k))
+    ran(Diagnoser(), ctx)
+    assert asked and {at for _, at in asked} == {util.iso(AT)}

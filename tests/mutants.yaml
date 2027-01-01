@@ -195,6 +195,7 @@ mutants:
   about: two ratings are enough for a team split
   old: len(ratings) >= ctx.cfg.threshold("split_rating_min", 4)
   new: len(ratings) >= 1
+  survives: the test of chance never calls three or fewer ratings a split (every case of one to three ratings in three teams was tried), so the limit of four decides nothing
 - name: window_never_compared
   file: core/sqldiff.py
   about: a wrong period in the SQL is not noticed
@@ -312,6 +313,7 @@ mutants:
             return fix
   tests:
   - tests/test_stage5_living.py
+  survives: the switch is looked at again after the fix was claimed and before it is sent, and the claim is given back. Nothing leaves either way
 - name: sends_while_outbound_off
   file: core/approvals.py
   about: fixes leave although outbound was never switched on
