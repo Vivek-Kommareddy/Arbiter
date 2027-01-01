@@ -217,7 +217,7 @@ class ScenarioPlatform(Platform):
         except render.NotWritable:
             if person:
                 raise
-            text = render.answer(value, p, i, replace(self.s, number="digits" if p.unit == "fraction" else "commas"), self.c, when)      # another question, whose figure this style cannot say
+            text = render.answer(value, p, i, replace(self.s, number="digits" if p.unit else "commas"), self.c, when)      # another question, whose figure this style cannot say
         style, dates = self.s.sql, self.s.dates
         try:
             sql = render.sql(replace(p, seen=()), self.c, style, dates)          # a row filter is applied by the catalog, it is not in the SQL
