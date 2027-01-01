@@ -52,7 +52,8 @@ class SimPlatform(Platform):
         return Verified(v, "sim", None if v is not None else "no_route", cost)
 
     def certified_route(self, question, at=None) -> CertifiedRoute | None:
-        """The whole route, as the invented agents write their SQL (fixtures/world.py, sql_for)."""
+        """The whole route, as the invented agents write their SQL (fixtures/world.py, sql_for). Where no page defines the metric
+        nobody has said what to measure, and the route says so: else the SQL would follow it exactly and still give another figure."""
         r = W.certified_route(question)
         if r is None:
             return None
@@ -61,6 +62,8 @@ class SimPlatform(Platform):
         route = CertifiedRoute(r["source"], r["measure"], how, periods.window(r["window"], at or util.iso()), {"segment": segment} if segment else {}, segment, r["agent"],
                                [{"table": MEMBERS, "keys": ["member_id"], "on": ["member_id"], "kind": "left", "optional": True}] if r["source"].startswith("main.claims.") else [],
                                {MEMBERS: ["member_id"]}, "sim", [] if r["agent"] else ["agent"], "period")
+        if not spec["page"]:
+            route.measure, route.aggregate, route.unknown = None, None, [*route.unknown, "measure"]
         if W.ASSETS[route.source]["type"] == "metric_view":
             route.base, route.on_base = LINES, dataclasses.replace(route, source=LINES)
         return route
