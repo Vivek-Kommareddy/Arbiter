@@ -214,7 +214,7 @@ def test_a_person_is_asked_for_these_reasons_and_no_others(name):
 
 def test_any_board_at_all_is_looked_at_in_any_order_and_says_the_same():
     """Boards nobody thought of, under both rule sets: what other boards hold, mixed. A scale that is wrong beside a wrong figure and no cause, for one."""
-    rng, pool = random.Random(7), list({str(c): c for board, _ in BOARDS.values() for c in board}.values())
+    rng, pool = random.Random(7), list({str(c): c for board, _ in BOARDS.values() for c in [*board, ("unit_or_scale_mismatch", {"stated": "wrong"}, 0.9)]}.values())
     second = engine.load_rules(Path(engine.__file__).with_name("challenger.yaml"))
     for n in range(30_000 if DEEP else 1500):
         mixed = rng.sample(pool, rng.randint(1, 6))

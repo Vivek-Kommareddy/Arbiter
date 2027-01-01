@@ -17,7 +17,7 @@ import re
 from agents.base import Agent, Ctx
 from agents.repairer import figures
 from board.findings import Finding
-from core import answer, periods, sqldiff, sqlshape
+from core import answer, certified, periods, sqldiff, sqlshape
 from core.platform import CertifiedRoute
 
 _NAME = re.compile(r"(agent:)?[A-Za-z0-9_$\-]+(\.[A-Za-z0-9_$\-]+){0,3}")
@@ -84,7 +84,7 @@ class Forensic(Agent):
             return [Finding(self.name, "sql_unavailable", {"reason": UNREAD.get(why, "unparsed" if why == "switched_off" else "unknown_syntax")}, ev, 0.9)]
         parts = sqldiff.compare(shape, route, turn.get("agent"), self._repeats(ctx, shape, route))
         shape.quality = sqldiff.by_name(shape, parts, asked)
-        parts = _told(parts)
+        parts = self._columns(ctx, route, _told(parts))
         return [self._summary(shape, route, parts, turn, asked, ev), *(self._part(p, shape, ev) for p in parts if p.why not in ("not_stated", "not_read"))]
 
     @staticmethod
@@ -149,6 +149,17 @@ class Forensic(Agent):
             if w:
                 value |= {f"{side}_start": w.start.isoformat(), f"{side}_end": w.end.isoformat()}
         return Finding(self.name, "sql_diff", value, ev, 0.5 if kind == "unclear" else 0.8 if kind == "none" else 0.88)
+
+    @staticmethod
+    def _columns(ctx: Ctx, route, parts: list[sqldiff.Part]) -> list[sqldiff.Part]:
+        """A condition is named by its column. Where the route gives only the segment's value, the admin's own list of the metric's segments says which
+        column holds it: "filters differ" beside "filters are the same" tells a reader nothing."""
+        known = certified.metrics(ctx.cfg).get(ctx.metric() or "")
+        held = [c for c, values in (known.segments.items() if known and route.segment else ()) if any(str(v).lower() == str(route.segment).lower() for v in values)]
+        for p in parts:
+            if p.part == "filter" and p.why == "segment" and not p.expected and len(held) == 1:
+                p.expected = held[0]
+        return parts
 
     def _part(self, p: sqldiff.Part, shape, ev) -> Finding:
         value = {"part": p.part, "outcome": p.outcome, "relation": p.relation}
