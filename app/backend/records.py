@@ -39,7 +39,11 @@ def watches(store) -> dict:
     return {"running": len(rows) - len(over), "ended_not_read": len(over), "next_ends": nearest, "helped": done.count(True), "did_not_help": done.count(False)}
 
 
-def governed(store) -> dict:
-    """The three together, with the last result of the hourly check: {last_run, repaired, broken, overdue}."""
+def governed(store, seen=None) -> dict:
+    """The three together, with the last result of the hourly check: {last_run, repaired, broken, overdue}. How many lines the log
+    has is left out, and the watches are counted from what this person may see (`seen`): compared from one day to the next, either
+    would tell what became of the one case of a small group."""
     last = setting(store, "reconcile.last", {}) or {}
-    return {"reconciler": {"last_run": last.get("at"), "repaired": last.get("repaired") or {}, "broken": last.get("broken") or {}, "overdue": reconcile.overdue(store)}, "seals": seals(store), "watches": watches(store)}
+    sealed = seals(store)
+    shown = {**{k: v for k, v in sealed.items() if k not in ("rows", "not_sealed", "oldest_not_sealed")}, "newer_lines": sealed["not_sealed"] > 0}
+    return {"reconciler": {"last_run": last.get("at"), "repaired": last.get("repaired") or {}, "broken": last.get("broken") or {}, "overdue": reconcile.overdue(store)}, "seals": shown, "watches": watches(seen or store)}

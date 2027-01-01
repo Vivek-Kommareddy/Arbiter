@@ -22,7 +22,7 @@ const SEALED: Record<string, [any, string, string]> = { sealed: ["good", "check"
 function Seals({ s }: { s: any }) {
   const [tone, icon, text] = SEALED[s.state] || SEALED.none;
   return <div className="stack tight"><div><Chip tone={tone} icon={icon}>{text}</Chip></div><p className="small muted">{s.sentence}</p>
-    {s.seals > 0 && <p className="small faint">{count(s.seals, "seal")} over {count(s.rows, "line")}, the last <When iso={s.last} />.{s.not_sealed ? ` ${count(s.not_sealed, "newer line")} wait for the next one.` : ""}</p>}{s.alert && <Banner tone="critical">{s.alert.message}</Banner>}</div>;
+    {s.seals > 0 && <p className="small faint">{count(s.seals, "seal")}, the last <When iso={s.last} />.{s.newer_lines ? " Newer lines wait for the next one." : ""}</p>}{s.alert && <Banner tone="critical">{s.alert.message}</Banner>}</div>;
 }
 
 /* What the records say about themselves, and what waits for somebody or something. */

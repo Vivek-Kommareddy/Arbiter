@@ -80,3 +80,13 @@ def test_the_demo_has_run_the_hourly_check_and_the_seals(monkeypatch):
     got = TestClient(main.app).get("/api/ops/records", headers={"x-arbiter-dev-role": "admin"}).json()
     assert got["reconciler"]["last_run"] and got["reconciler"]["broken"] == {} and got["seals"]["state"] in ("sealed", "none")
     assert approvals.alerts(s, 10) == []
+
+
+def test_the_page_says_nothing_that_counts_the_lines_of_the_log(logged, monkeypatch):
+    """A line more or less in the log is what became of somebody's case: two logs that differ in that look the same here."""
+    seal.seal(logged, CFG)
+    monkeypatch.setattr(main, "STORE", logged)
+    ask = lambda: TestClient(main.app).get("/api/ops/records", headers={"x-arbiter-dev-role": "governance"}).json()["seals"]  # noqa: E731
+    one = ask()
+    activity(logged, "rules", "verdict", "case_x", {})
+    assert ask() == one and one["newer_lines"] is True and "30" not in str(one.values()).replace(one["last"], "")

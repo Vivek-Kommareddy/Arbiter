@@ -36,7 +36,7 @@ changes that take two people, privacy) follows it and still holds. A later chang
 
 - 2026-12-31, third wave:
   - `GET /api/ops/records` (admin, reviewer, approver): `reconciler` `{"last_run", "repaired", "broken", "overdue"}` (the hourly check of the records),
-    `seals` `{"state", "seals", "last", "rows", "not_sealed", "oldest_not_sealed", "alert", "sentence"}` and `watches`
+    `seals` `{"state", "seals", "last", "newer_lines", "alert", "sentence"}` (never how many lines: that tells what became of a small group's case) and `watches`
     `{"running", "ended_not_read", "next_ends", "helped", "did_not_help"}`. `last_run` and `last` are null where the job has not run.
   - `GET /api/second-looks` (staff): the verdicts drawn for a second look: `cases`, `total`, `page`, `page_size`, `pages`, `escapes`, and
     `may_look`: whether this person may give one. Governance may read it.

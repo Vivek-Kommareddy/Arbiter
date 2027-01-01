@@ -525,7 +525,7 @@ def ops(user=Depends(current_user)):
 def ops_records(user=Depends(current_user)):
     """Whether the records agree, what of the log is sealed, and what is still being watched."""
     need(user, *STAFF)
-    return records.governed(STORE)
+    return records.governed(STORE, _seen(user))
 
 
 @app.post("/api/ops/stop")
