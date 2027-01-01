@@ -47,7 +47,7 @@ admin approves it.
 |---|---|---|
 | **Proof of a fix** | A useless fix passes 1.5% of the time. A benchmark question that is mostly right today and lost half of its right answers is found about 19 times in 20. When answers vary so much that the runs do not settle it, the approver reads how many questions stayed open. One that lost less can pass | 10,000 simulated worlds for each claim, [statistics.md](statistics.md) |
 | **Decisions and sending** | One decision per fix, a rejected fix is never sent, and a changed text is never sent on an old approval | Every order of two approvers and a worker |
-| **The log** | 5,000 of 5,000 changes made behind Arbiter's back were found and located. When the daily check has found one, the page says "broken" until an admin writes down how it came about; a further difference opens it again | [security.md](security.md) |
+| **The log** | 5,000 of 5,000 changes made behind Arbiter's back were found and located. When the daily check has found one, the page says "broken" until an admin writes down how it came about. That covers what was on their screen: another difference, or the same line changed again, opens it again | [security.md](security.md) |
 | **Failures** | A write that fails at any position, and outages from five minutes to twelve hours, end like the run without them | The demo cases, both modes |
 | **What people read** | A second reader, written apart from the product, judges every sentence sent or shown on the case, desk and my-feedback pages from the database alone. Over five played histories of 60 days, and cases of every kind of invented fault, it finds none untrue. On the way it found one that mattered: a person was told that a right answer was wrong. That is repaired. Of untruths planted to test the reader, it must notice at least 95% of every kind | `tests/product/eyes.py` |
 | **Screens** | 540 views (27 addresses, five roles, dark and light, 1480 and 390 pixels wide) without an accessibility violation or sideways scrolling; lowest contrast of text 4.6. Approve, send back, reject and review work by keyboard alone. When a part of an answer cannot be read, the page names that part and keeps the rest | `app/frontend/checks` |
@@ -59,7 +59,7 @@ still be live" and an alert stays open. An approver looks at the target, undoes 
 hand**. No connector for a real workspace can undo anything yet, so there this happens every time.
 
 **When the certified figure itself is in doubt,** because two checks of it differ or a table it is worked out from was found wrong, no text
-states it and the benchmark does not learn it, even after a person approved the case.
+and no list of recalls states it and the benchmark does not learn it, even after a person approved the case.
 
 ## The exit tests of the design document
 
@@ -97,7 +97,8 @@ states it and the benchmark does not learn it, even after a person approved the 
 - **Folders and tables were added:** `core/`, `jobs/`, `migrations/` and `tests/`; tables for settings, the redacted copy of a
   turn, the queue, the seals of the log and others. `board/schema.py` lists them all.
 - **Known pattern.** When a fix for the same question has already been sent, and a new report is about an answer from before it that
-  states the very same wrong figure, it gets the earlier verdict and a reply. Any other answer is investigated.
+  states the very same wrong figure, and the Verifier finds that figure wrong for the day it was asked, it gets the earlier verdict and a reply. Any other
+  answer is investigated.
 - **Order of the rules.** "The definition is contested" is tried before "the person was mistaken", so a split between teams is
   never told to one team as its mistake.
 - **Arbiter edits nothing by itself.** It drafts an instruction and hands it to the owner's queue.

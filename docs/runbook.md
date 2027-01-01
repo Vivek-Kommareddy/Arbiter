@@ -245,8 +245,14 @@ for three reasons:
 **When you know how it came about,** write it down: Operations, "Is the log
 unchanged?", **Write down how it came about** (an admin, with a reason). The page then says
 "explained" with the name and the words, and the daily job is no longer red for it. Nothing in the log is
-repaired or hidden. It counts only for exactly what the last check found: when a later check finds
-anything else, the page says broken again. Marking the alert as seen settles nothing.
+repaired or hidden. It counts only for the differences that were on your screen, as those lines stood then: when a later check finds
+anything else, or the same line changed once more, the page says broken again. If another check has found something else while the
+form was open, it is refused: read what was found and begin again. Marking the alert as seen settles nothing.
+
+**When the check could not read the log to its end** (`unreadable` in its output), it cannot be explained: nobody knows what else
+was changed. Put a readable value into the row it names and run `verify_audit` again. That row then shows as a changed line, which can be explained.
+
+**An explanation that no admin remembers writing** is an incident too: whoever can write the table `activity_log` can write one.
 
 `seal` refuses to go on when a head kept in the folder `seal_heads` is no longer
 in the chain of the table. After a restore that is expected: the copy is older

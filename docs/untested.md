@@ -29,7 +29,7 @@ These three block a deployment. Only people can settle them.
 | U37 | The grants as printed, with your real principals (`board/grants.py`) | Run the printed statements, then U55 | |
 | U52 | Append-only protection on tables that already exist | Run setup, then try an `UPDATE` on `approvals`: it must be refused. Find out who may switch the protection off | A change is still found by the seals, not prevented |
 | U47 | The seal key is out of reach of the app and the workers | As the app's identity, try to read it | Keep the seal jobs paused |
-| U53 | The result of every check of the log is kept (`audit_checks`), written by the seal identity only and read by the app | Run `arbiter_verify_audit` once, see Operations, "Is the log unchanged?" As the app, try to write the table: it must be refused | The page cannot say whether a broken log was explained |
+| U53 | The result of every check of the log is kept (`audit_checks`), written by the seal identity's job, signed, and read by the app | Run `arbiter_verify_audit` once, see Operations, "Is the log unchanged?" As the app, add a row to the table: the next check must name it (`check_changed`). Changing or removing a row must be refused | The page cannot say whether a broken log was explained |
 | U39 | Workers, health and watch still run when intake failed (`run_if: ALL_DONE`) | Make the intake task fail on purpose | |
 | U10 | The dashboard file opens | Open the deployed dashboard | The app shows the same figures |
 | U48 | Backup and restore with Delta copies (`core/backup.py`) | `docs/runbook.md`, "Put a backup back", into an empty schema | Take your own copies |

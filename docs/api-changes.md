@@ -66,9 +66,13 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - New: `POST /api/fixes/{fix_id}/undone-by-hand` (approver, admin) `{"reason": "..."}`: the change is gone at its target because a person took it away there.
     400 for a fix that was not rolled back, 409 when it is on record as undone. It ends the alert, and the log has `fix.undone_by_hand`.
   - `GET /api/ops/records`: `seals.state` has a fifth value, `settled`: a difference an admin explained. New beside it: `checked` `{"time", "ok", "differences"}` (the last
-    full check, null before the first), `settled` `{"time", "by", "differences", "note"}` or null, and `may_settle`. While `state` is `broken`, `may_settle` is true once a
-    check is on record that nobody has explained.
-  - New: `POST /api/ops/records/settle` (admin) `{"reason": "..."}`: answers what `GET /api/ops/records` does. 409 when there is nothing to explain. No line of the log changes.
+    full check, null before the first), `settled` `{"time", "by", "differences", "note"}` or null, `open` `{"check_id", "time", "differences", "earlier"}` or null (the check
+    nobody has explained, and how many others before it found something else), and `may_settle`: true when that check read the log to its end.
+  - New: `POST /api/ops/records/settle` (admin) `{"reason": "...", "check_id": "..."}`, with the `open.check_id` the person had before them when they began to write: answers what
+    `GET /api/ops/records` does. 409 when there is nothing to explain, when a later check found something else, and when the check could not read the whole log. No line of the log changes.
+  - `corrected_value` of a recall in `GET /api/recalls` and `GET /api/cases/{id}` is null while the certified figure is in doubt, for every role. In the register
+    `sentence` says why. `reason` is still `corrected`: null alone does not mean that no figure is known.
+  - `evidence.next` of a case: when a fix may still be live at its target and something else waits for a person, `sentence` says both, and `to` leads to what waits.
   - `POST /api/quality/accept-evidence`: 200 `{"cases", "sentence"}` in the simulator, **202** `{"cases": null, "sentence"}` in a workspace, where the job of the nightly evaluation
     carries it out. `GET /api/quality` has `evidence_asked` `{"by", "at"}` until then, else null: show it in place of the button.
   - `item.proof.benchmark.unsettled`: how many benchmark questions vary so much that the runs did not settle whether they got worse. They stop nothing: the approver has to read it.

@@ -43,7 +43,7 @@ def statements(cfg) -> list[str]:
         out.append(f"-- {verifier}: grant SELECT on certified sources only. No MODIFY anywhere. No connectors.")
     seal = ids.get("seal")
     if seal:  # signs summaries of the log: it can add a seal and can never write the log it vouches for
-        out += [f"-- {seal}: seals the log. Others hold MODIFY on the schema `seals` is in, so what makes a seal count is its signature, not its row.",
+        out += [f"-- {seal}: seals the log. Others hold MODIFY on the schema `seals` and `audit_checks` are in, so what makes a seal or the result of a check count is its signature, not its row.",
                 *use(seal), f"GRANT SELECT ON TABLE {r}.`activity_log` TO {q(seal)}", f"GRANT SELECT ON TABLE {a}.`approvals` TO {q(seal)}",
                 *(f"GRANT SELECT, MODIFY ON TABLE {a}.`{t}` TO {q(seal)}" for t in ("seals", "audit_checks", "alerts"))]
         out.append(f"-- {seal} alone may write the folder ARBITER_SEAL_HEADS names (bundle variable `seal_heads`), for example a volume. Whoever may write both the table and that folder could remove the newest seals unseen.")
