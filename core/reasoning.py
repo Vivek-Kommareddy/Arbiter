@@ -15,7 +15,9 @@ Two things make this more than bookkeeping:
   that outcome is. Experiments are ordered by gain per unit of cost.
 * **Learning.** Priors and likelihoods start from design-time defaults and are
   blended with counts from cases a person confirmed (`core/learning.py`), so
-  the table drifts toward how this workspace actually fails.
+  the table drifts toward how this workspace actually fails. A prior goes from
+  the design table to the workspace's other areas to the area itself, each step
+  moved by its own counts, so one local case cannot erase shared experience.
 
 The belief never issues a verdict. Fixed rules do. The belief orders the work,
 says when to stop or dig deeper, and flags a case for a person when it
@@ -23,6 +25,7 @@ disagrees with the rules.
 """
 from __future__ import annotations
 
+import copy
 import math
 
 from board.schema import CORE_SUB_CAUSES, PROPOSED_SUB_CAUSES, SUB_CAUSES
@@ -32,6 +35,7 @@ HYPOTHESES = AI + ["data_wrong", "belief_wrong", "org_disagrees", "no_fault", "u
 # Every number in this file is a design-time estimate, not a measurement. Confirmed cases move it (core/learning.py).
 PRIOR = {**{h: 0.04 for h in AI}, "data_wrong": 0.13, "belief_wrong": 0.09, "org_disagrees": 0.08, "no_fault": 0.13, "unmodelled": 0.05}
 PSEUDO = 12.0        # how many confirmed cases the design-time table is worth
+WORTH = 20.0         # how many confirmed cases a prior is worth to the next, more local one: a single case moves no prior by five points
 EPS = 0.02           # no outcome is ever impossible: a floor keeps one odd finding from zeroing a hypothesis
 
 _g = lambda *subs: ["ai_wrong:" + s for s in subs]  # noqa: E731
@@ -125,6 +129,8 @@ EXPERIMENTS = {
     "analyst": {"variables": ["deep"], "cost": 1.2, "after": ["diagnoser"]},
     "hunter": {"variables": ["region"], "cost": 3.5, "after": ["diagnoser"]},
 }
+# Experiments that only read another finding again. A cause they name says nothing the board did not say already.
+READ_OFF = {"sql_forensics": "sql_forensics", "status": "status", "deep_dive": "deep_dive"}
 SQL_CAUSES = {"source": "wrong_source", "measure": "wrong_metric_definition", "window": "wrong_time_window", "agent": "wrong_agent", "aggregate": "wrong_aggregation",
               "segment": "wrong_filter", "extra_filter": "wrong_filter", "missing_filter": "wrong_filter", "fan_out": "wrong_join_grain", "grain": "wrong_join_grain"}
 # Agents that came after the Diagnoser stopped checking tables and definitions. A board with none of them is an older one.
@@ -180,7 +186,7 @@ def observe(findings: list[dict], turn: dict | None = None) -> dict[str, str]:
     if "diagnoser" in present:
         c = val("context_cause")
         if c.get("sub_cause") in SUB_CAUSES:
-            if c.get("derived_from") in (None, "none"):
+            if (c.get("derived_from") or READ_OFF.get(c.get("experiment"), "none")) == "none":
                 o["cause"] = "cause:" + c["sub_cause"]
         elif "diagnoser" in agents:
             o["cause"] = "none"
@@ -242,12 +248,10 @@ class Belief:
 
     def __init__(self, learned: dict | None = None, domain: str | None = None):
         self.learned = learned or {}
-        prior = dict(PRIOR)
-        counts = (self.learned.get("prior") or {}).get(domain or "") or (self.learned.get("prior") or {}).get("*") or {}
-        total = sum(counts.values())
-        if total:
-            prior = {h: (PRIOR[h] * PSEUDO + counts.get(h, 0)) / (PSEUDO + total) for h in HYPOTHESES}
-        self.prior = _normal(prior)
+        counts = self.learned.get("prior") or {}
+        here = counts.get(domain or "") or {} if domain != "*" else {}
+        elsewhere = {h: max(0, n - here.get(h, 0)) for h, n in (counts.get("*") or {}).items()}      # "*" counts every case, this area's too
+        self.prior = _normal(_moved(_moved(PRIOR, elsewhere), here))
         self.p = dict(self.prior)
         self.seen: dict[str, str] = {}
 
@@ -270,6 +274,12 @@ class Belief:
             self.p = _normal({h: self.p[h] * self.likelihood(variable, outcome, h) for h in HYPOTHESES})
             self.seen[variable] = outcome
         return self
+
+    def with_more(self, outcomes: dict[str, str]) -> "Belief":
+        """What this belief would become with these outcomes. It stays as it is itself."""
+        other = copy.copy(self)
+        other.p, other.seen = dict(self.p), dict(self.seen)
+        return other.update(outcomes)
 
     def entropy(self, p: dict | None = None) -> float:
         p = p or self.p
@@ -317,6 +327,11 @@ class Belief:
                 if d > score:
                     best, score = agent, d
         return best
+
+
+def _moved(prior: dict, counts: dict) -> dict:
+    total = sum(counts.get(h, 0) for h in HYPOTHESES)
+    return {h: (prior[h] * WORTH + counts.get(h, 0)) / (WORTH + total) for h in HYPOTHESES}
 
 
 def _normal(p: dict) -> dict:

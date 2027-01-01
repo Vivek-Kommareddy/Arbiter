@@ -8,6 +8,8 @@
 #
 # Derived names: `.material` means material is yes. `.affects` means affects_measure is not no.
 # `definition_match.other` means a non-default definition matches the answer and the default does not.
+# `context_cause.elimination` and `.coincidence` say how the leading cause was established. The Diagnoser says so itself;
+# where it does not, its experiment tells. A cause that the statement shows by itself, or that one change puts right, is neither.
 version: "2027.01-2"
 # Rules are tried in this order; the first whose evidence is on the board fires.
 order: [ai_wrong_failed_turn, org_other_definition, ai_wrong, ai_wrong_presentation, data_wrong, org_disagrees, belief_wrong]

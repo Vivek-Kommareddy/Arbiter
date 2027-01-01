@@ -87,9 +87,9 @@ def demo_seed() -> None:
     platform = get_platform(cfg(), STORE)
     for c in [c for c in STORE.select("cases", {"state": "review"}, order="opened_at asc")][:4]:
         pipeline.review(STORE, cfg(), platform, c["case_id"], "sim-reviewer", "confirmed", "Simulated review on invented data: the evidence supports this verdict.")
-    close = sorted((c for c in STORE.select("cases", {"state": "prove"}) if c["sub_cause"] == "missing_knowledge"), key=lambda c: c["confidence"] or 0)[:2]
+    close = sorted((c for c in STORE.select("cases", {"state": "prove"}) if c["sub_cause"] == "wrong_time_window"), key=lambda c: c["confidence"] or 0)[:2]
     for c in close:
-        pipeline.second_look(STORE, cfg(), c["case_id"], "sim-second-reviewer", False, "Simulated second look on invented data: the definition page exists under another name.", "ai_wrong", "wrong_metric_definition")
+        pipeline.second_look(STORE, cfg(), c["case_id"], "sim-second-reviewer", False, "Simulated second look on invented data: the period is right, the table is a stale copy.", "ai_wrong", "wrong_source")
     learning.sweep(STORE, cfg())
     from core import evals
     evals.nightly(STORE, cfg())

@@ -730,7 +730,7 @@ def test_every_cause_reaches_the_steward_and_none_is_dropped_in_silence(one, mon
     store, case, platform = one
     from rules import engine
     real, given = engine.decide, []
-    causes = [{"cause": "ai_wrong:wrong_source", "asset": "a.b.c"}, {"cause": "ai_wrong:wrong_time_window", "asset": "x.y.z"}]
+    causes = [{"cause": "ai_wrong:wrong_source", "asset": "a.b.c", "basis": "experiment"}, {"cause": "ai_wrong:wrong_time_window", "asset": "x.y.z", "basis": "experiment"}]
     monkeypatch.setattr(engine, "decide", lambda *a, **k: {**real(*a, **k), "contributing": causes})
     draft = pipeline.steward.draft
     monkeypatch.setattr(pipeline.steward, "draft", lambda ctx, verdict, **k: given.append(verdict) or draft(ctx, verdict, **k))
@@ -740,11 +740,29 @@ def test_every_cause_reaches_the_steward_and_none_is_dropped_in_silence(one, mon
     assert "wrong time window" in c["note"] and store.select("activity_log", {"action": "fix.cause_without_draft"})[0]["detail"] == {"causes": ["wrong_time_window"]}
 
 
+def test_a_cause_without_a_draft_is_named_even_when_the_first_try_was_cut_short_after_drafting(one, monkeypatch):
+    store, case, platform = one
+    from rules import engine
+    real, move, draft, cut, drafted = engine.decide, pipeline.set_state, pipeline.steward.draft, [], []
+    monkeypatch.setattr(engine, "decide", lambda *a, **k: {**real(*a, **k), "contributing": [{"cause": "ai_wrong:wrong_time_window", "asset": None, "basis": "experiment"}]})
+    monkeypatch.setattr(pipeline.steward, "draft", lambda *a, **k: drafted.append(1) or [r for r in draft(*a, **k) if "wrong_time_window" not in str(r["cause"])])
+
+    def once(st, cid, state, *a, **k):
+        if state == "prove" and not cut:
+            cut.append(st.count("fixes", {"case_id": cid}))
+            raise ConnectionError("the store went away")
+        return move(st, cid, state, *a, **k)
+    monkeypatch.setattr(pipeline, "set_state", once)
+    H.drive(store, platform)
+    assert cut[0] and drafted == [1], "the drafts were there already"
+    assert "wrong time window" in store.get("cases", case)["note"] and store.count("activity_log", {"action": "fix.cause_without_draft"}) == 1
+
+
 def test_a_draft_for_each_cause_leaves_no_note_and_is_proved_against_its_own(one, monkeypatch):
     store, case, platform = one
     from rules import engine
     real, proved = engine.decide, []
-    monkeypatch.setattr(engine, "decide", lambda *a, **k: {**real(*a, **k), "contributing": [{"cause": "ai_wrong:wrong_time_window"}]})
+    monkeypatch.setattr(engine, "decide", lambda *a, **k: {**real(*a, **k), "contributing": [{"cause": "ai_wrong:wrong_time_window", "asset": None, "basis": "experiment"}]})
     draft = pipeline.steward.draft
 
     def both(ctx, verdict, **k):

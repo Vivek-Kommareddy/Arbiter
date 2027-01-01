@@ -210,14 +210,16 @@ def _act(store, cfg, platform, case) -> bool:
                 store.update("fixes", {"fix_id": f["fix_id"], "state": f["state"]}, {"state": "rejected", "reason": "withdrawn: the fix it announced was rolled back"})
         live = []
     more, after = {}, []
+    verdict = approvals.current_verdict(store, case["case_id"])
+    reply_only = (case["note"] or "").startswith("known pattern")
     if not live:
-        verdict = approvals.current_verdict(store, case["case_id"])
-        reply_only = (case["note"] or "").startswith("known pattern")
         live = steward.draft(ctx, verdict, reply_only=reply_only)       # `verdict` carries every contributing cause: one draft each
+    if verdict and not reply_only:         # looked at again when an earlier try was cut short after the drafts were made
         causes, named = _causes(verdict), {str(f["cause"]).split(":")[-1] for f in live if f.get("cause")}
         left = [c for c in causes if c not in named] if named else causes[1:]
-        if left and not reply_only:         # never dropped in silence: the approver and the case page see what has no draft
-            more["note"] = "also found, with no fix drafted: " + ", ".join(c.replace("_", " ") for c in left)
+        note = "also found, with no fix drafted: " + ", ".join(c.replace("_", " ") for c in left)
+        if left and case["note"] != note:         # never dropped in silence: the approver and the case page see what has no draft
+            more["note"] = note
             after = [intents.log(ACTOR, "fix.cause_without_draft", case["case_id"], {"causes": left})]
     mine = [f for f in live if f["type"] not in steward.REPLY_TYPES and f["state"] == "drafted" and "\n\nTried before: " not in f["draft"]]
     before = approvals.did_not_hold(store, case["case_id"]) if mine and case["reopened"] else []
