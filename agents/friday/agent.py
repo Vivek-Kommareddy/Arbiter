@@ -399,9 +399,10 @@ def _broken(findings: list[dict]) -> bool:
 
 
 def _agrees(cfg, belief, v: dict) -> bool:
-    """Does the belief go along with the verdict? Unless it is sure of another cause, it does."""
+    """Does the belief go along with the verdict? Unless it is sure of another cause, it does. The wrong agent reads its own table, so the
+    wrong table is no other cause."""
     top, p = belief.ranked()[0]
-    return top == reasoning.hypothesis_of(v["verdict"], v["sub_cause"]) or reasoning.verdict_of(top)[0] == v["verdict"] and v["verdict"] != "ai_wrong" or p < cfg.threshold("dissent_belief", 0.8)
+    return (top, v["sub_cause"]) == ("ai_wrong:wrong_source", "wrong_agent") or top == reasoning.hypothesis_of(v["verdict"], v["sub_cause"]) or reasoning.verdict_of(top)[0] == v["verdict"] and v["verdict"] != "ai_wrong" or p < cfg.threshold("dissent_belief", 0.8)
 
 
 def _doubted(cfg, belief, v: dict, broken: bool) -> bool:

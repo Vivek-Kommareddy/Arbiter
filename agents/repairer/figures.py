@@ -90,7 +90,7 @@ class Reading:
     def _otherwise(a, b) -> bool:
         if a is None or b is None:
             return False
-        a = a.column if isinstance(a, Share) else a
+        a, b = (x.column if isinstance(x, Share) else x for x in (a, b))
         if isinstance(a, str):
             return a.lower() != b.lower()
         if isinstance(a, dict):
@@ -441,7 +441,9 @@ def settle_share(bench: Bench, checked: float | None = None) -> bool | None:
     if a is None or b is None:
         return None
     told = math.isclose(a, b, rel_tol=1e-4, abs_tol=1e-4)
-    if told:
+    if told and any(isinstance(x, Not) for x in (r.used.get("filter") or {}).values()):
+        r.certified["measure"] = mine             # both are this value's share, and a condition turned round takes the counts a share is made of
+    elif told:
         r.used["measure"] = r.certified["measure"]
     for p in r.parts:
         if p.part == "measure" and p.outcome == "cannot_tell":

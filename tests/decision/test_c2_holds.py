@@ -461,3 +461,5 @@ def test_the_belief_asks_for_a_person_over_another_cause_it_holds_likely_or_an_o
     alone = reasoning.Belief()
     alone.p = {h: 0.0 for h in alone.p} | {leader: 0.9, second: 0.1}
     assert not friday._doubted(cfg, alone, v, False) and friday._doubted(cfg, alone, {"verdict": "belief_wrong", "sub_cause": None}, False)
+    alone.p = {h: 0.0 for h in alone.p} | {"ai_wrong:wrong_source": 0.9, "ai_wrong:wrong_time_window": 0.1}      # the wrong agent reads its own table: that is no other cause
+    assert friday._agrees(cfg, alone, {"verdict": "ai_wrong", "sub_cause": "wrong_agent"}) and not friday._agrees(cfg, alone, {"verdict": "ai_wrong", "sub_cause": "wrong_time_window"})

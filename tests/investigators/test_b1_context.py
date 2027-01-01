@@ -157,6 +157,19 @@ def test_no_word_of_a_question_or_of_the_sql_reaches_a_finding():
     assert "whitfield" not in str(found).lower() and "!" not in str(found) and "window_start" not in found["resolved_request"][0]
 
 
+def test_a_period_written_up_to_a_day_is_lost_as_well_whichever_way_its_last_day_is_read():
+    """BETWEEN two dates is the whole of the last day in a column of dates, and its midnight in a column of times."""
+    ytd = f"SELECT SUM(o.net_amount) AS v FROM {TABLE} o WHERE o.region = 'west' AND o.order_date BETWEEN '2026-01-01' AND '2026-04-15'"
+    march = ytd.replace("2026-01-01", "2026-03-01").replace("2026-04-15", "2026-03-31")
+    assert slips(follow(ytd)) == {("context_lost", "window")} and slips(follow(march)) == set()
+
+
+def test_a_segment_is_carried_over_whatever_a_label_of_the_period_stands_for():
+    """Nobody here can turn `rolling_4w` into dates. The conditions beside it are read all the same."""
+    found = follow(f"SELECT SUM(o.net_amount) AS v FROM {TABLE} o WHERE o.period = 'rolling_4w' AND o.region = 'west'", "What was gross margin last month?", SWITCH, route(filters={}))
+    assert slips(found) == {("context_overcarried", "segment")}
+
+
 @pytest.mark.parametrize("where", ["resolve", "describe", "certified_route"])
 def test_an_outage_is_passed_on(where):
     c = desk("Net revenue was $1,000.", "And in March?", SQL, earlier=[BEFORE], said=FOLLOW, path=WESTERN, gone=(where,))

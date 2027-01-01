@@ -61,7 +61,7 @@ class ContextKeeper(Agent):
         if not ctx.cfg.get("features.sql_parser", True):
             return None
         shape = sqlshape.read(turn.get("sql"), turn.get("time"), ctx.cfg.get("calendar.timezone", "UTC"), ctx.cfg.get("calendar.fiscal_year_start_month", 1))
-        if shape.quality != "exact" or len(shape.values) != 1 or any((x.period, x.filters) != (shape.values[0][0].period, shape.values[0][0].filters) for x in shape.values[0][1:]):
+        if shape.quality != "exact" and set(shape.reasons) != {"unknown_period"} or len(shape.values) != 1 or any((x.period, x.filters) != (shape.values[0][0].period, shape.values[0][0].filters) for x in shape.values[0][1:]):
             return None                 # a rate can be read in two ways, over the same rows
         v = shape.values[0][0]
         return None if v.mixed or v.loose or "filter" in v.unknown or any(f.op in OPAQUE for f in v.filters) else shape
@@ -123,18 +123,18 @@ class ContextKeeper(Agent):
         """The period of a follow-up: the one the turn before had, or none at all where the conversation had set one. Any other wrong period
         was not carried over from anywhere, and is Forensic's to report. So is a missing one that this very turn had named. None: a period that
         tools fall back on, where a year was spoken of: it may have been lost or misread."""
-        if not (asked.window_start and asked.window_end) or len(value.period) != 1 or "window" in value.unknown:
+        if not (asked.window_start and asked.window_end) or not value.period or "window" in value.unknown:
             return []
-        want, got = (asked.window_start, asked.window_end), value.period[0]
+        want = (asked.window_start, asked.window_end)
         if value.period == (periods.ALL,):
             return [] if names_a_period(ctx.turn.get("question")) else [Finding(self.name, "context_lost", {"slot": "window"}, ev, 0.8)]
-        w = periods.as_interval(got)
-        if w is None or ctx.one_period((w.start.isoformat(), w.end.isoformat()), want):
+        read = [periods.as_interval(got if got[-1][1] % periods.DAY != 1 else ((*got[:-1], (got[-1][0], got[-1][1] - 1)))) for got in value.period]      # up to midnight of a day: with that day, or without it
+        if None in read or any(ctx.one_period((w.start.isoformat(), w.end.isoformat()), want) for w in read):
             return []
         before = self._read(ctx, earlier[-1])
         if before is not None and before.values[0][0].period == value.period:
             return [Finding(self.name, "context_overcarried", {"slot": "window"}, ev, 0.85)]
-        stock = self._stock(ctx, w)
+        stock = next((s for w in read if (s := self._stock(ctx, w))), None)
         if stock and (stock != "ytd" or re.search(r"\byear\b|\bytd\b|\bannual", str(ctx.turn.get("question") or ""), re.I) or "year" in str(asked.window or "") or asked.window == "ytd"):
             return None
         return [Finding(self.name, "context_lost", {"slot": "window"}, ev, 0.7)] if stock else []

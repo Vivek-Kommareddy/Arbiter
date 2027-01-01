@@ -260,7 +260,17 @@ def test_a_checked_rate_settles_the_value_only_when_it_is_the_same_figure(store,
     """The platform cannot give the certified rate. A check a little off may be a rate of another value, and proves nothing either way."""
     ctx = scene(store, cfg, SHARE.format("paid"), share("paid"), route=PAID)
     bench = figures.Bench(ctx, figures.read(ctx), 1.0)
-    assert figures.settle_share(bench, None if off is None else off * share("paid")) is same
+    assert figures.settle_share(bench, None if off is None else off * share("paid")) is same and bench.r.changed() == []
+
+
+def test_a_rate_over_a_condition_turned_round_is_made_of_counts(store, cfg, monkeypatch):
+    told = Company._told
+    monkeypatch.setattr(Company, "_told", lambda self, data, spec: Verified(share("paid", spec.window), cost=0.02) if spec.aggregate == "rate" else told(self, data, spec))
+    held = [r for r in rows() if JULY.start <= r["sold_on"] < JULY.end and r["region"] != "north"]
+    want = 100.0 * sum(r["status"] == "paid" for r in held) / len(held)
+    bench = figures.Bench(ctx := scene(store, cfg, SHARE.format("paid").replace("o.region = 'north'", "o.region <> 'north'"), want, route=PAID), figures.read(ctx), 1.0)
+    assert figures.settle_share(bench) is True and bench.r.changed() == ["filter"]
+    assert bench.value(bench.r.used) == pytest.approx(want, abs=1e-3) and bench.value(bench.mix()) == pytest.approx(share("paid"), abs=1e-3)
 
 
 def test_what_cannot_be_put_in_the_closed_form_is_not_known_and_nothing_is_asked(store, cfg):
