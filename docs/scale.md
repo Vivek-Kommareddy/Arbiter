@@ -56,6 +56,12 @@ The capacity limit is investigations, not responses: reading and scoring a
 response costs about one statement, an investigation about 180. If a day brings
 far more distinct problems than this mix, add worker tasks.
 
+A week of more complaints than planned, played against the queue alone with simulated time
+(`ARBITER_DEEP=1 python -m pytest -s tests/reliability/test_flood.py`): at twice the planned rate no case
+waited; at five times the longest wait was 1.8 hours. At twenty times 24,839 cases were waiting at the
+end and the queue needed 461 more hours to empty: none was lost, and the priority of a case
+no longer mattered, because after days an hour of waiting outweighs it. That load needs more worker tasks.
+
 ## What this does not show
 
 - **Nothing here has run on a real workspace.** The 25 ms per statement is a
