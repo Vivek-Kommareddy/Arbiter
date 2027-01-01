@@ -3,6 +3,7 @@ every sentence the case, desk and My feedback pages show at the end. Then the ey
 
 Five histories that differ in the day they end and in who asks what. All five hold the same labelled questions of the last
 days, so the cases of two histories overlap. What a page writes around these sentences in its own code is not read here."""
+import itertools
 import os
 import re
 from collections import Counter, defaultdict
@@ -317,6 +318,27 @@ def test_every_sentence_is_true_over_the_families_of_faults(monkeypatch):
     print(f"\n{sum(n.values())} sentences of {len(n)} families; {sum(caught.values())} of {sum(told.values())} untruths caught: " + ", ".join(f"{k} {caught[k]}/{told[k]}" for k in told))
     assert len(n) >= 25 and len(kinds_seen) >= 30
     assert all(caught[k] >= 0.95 * told[k] for k in told), {k: (caught[k], told[k]) for k in told if caught[k] < 0.95 * told[k]}
+
+
+def test_no_trial_is_without_a_rule():
+    """Every trial with every outcome, with and without its figures, its runs and its subject: 720 findings. 24 of them contradict themselves
+    (two figures that are the same, or that settled nothing, of which one is said not to be the other), and the reader has to refuse those."""
+    from core import dossier
+    s = stores.empty()
+    s.insert("turns_redacted", {"turn_id": "t", "time": util.iso(), "question": "q", "answer": "5", "cited_assets": ["a.b.c"]})
+    s.insert("cases", {"case_id": "c", "state": "act", "turn_id": "t", "turn_ids": ["t"], "opened_at": util.iso(), "planted": False})
+    s.insert("findings", [{"finding_id": "f", "case_id": "c", "agent": "diagnoser", "claim": "experiment", "value": {}, "confidence": 0.9, "created_at": util.iso()},
+                          {"finding_id": "g", "case_id": "c", "agent": "forensic", "claim": "sql_part", "value": {"part": "measure", "outcome": "different"}, "confidence": 0.9, "created_at": util.iso()}])
+    refused, n = Counter(), 0
+    for name, out, (runs, passed), (value, beside), about in itertools.product(sorted(set(eyes.TRIAL.values())), ("supports", "refutes", "inconclusive"), ((None, None), (3, 2)), ((None, None), (10.0, 12.5), (None, 12.5), (10.0, None), (10.0, 10.0)), ("", "measure")):
+        v = {"name": name, "outcome": out, "runs": runs, "passed": passed, "value": value, "compared_with": beside, "subject": about, "points_to": ""}
+        s.update("findings", {"finding_id": "f"}, {"value": v})
+        n += 1
+        got = read(dossier.trial(v), eyes.Rows(s._db, "c"))
+        assert got != "no rule", dossier.trial(v)
+        refused[name] += got == "untrue"
+    print(n, refused)
+    assert set(+refused) == {"window_match", "metric_match"} and n == 720 and sum(refused.values()) == 24
 
 
 def test_the_eyes_are_their_own():
