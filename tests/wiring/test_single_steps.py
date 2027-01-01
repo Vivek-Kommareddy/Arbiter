@@ -644,14 +644,12 @@ def test_a_key_that_is_the_same_for_every_row_splits_nothing(group, keys):
     assert len(v.keys) == keys
 
 
-@pytest.mark.xfail(strict=True, reason="core/sqlshape.py drops the word NOT: the parser marks `a NOT LIKE b` with `negate` and the reader does not look. Take this mark away with the fix")
 @pytest.mark.parametrize("one,other", [("plan NOT LIKE 'h%'", "NOT plan LIKE 'h%'"), ("plan NOT ILIKE 'h%'", "NOT plan ILIKE 'h%'"), ("order_date NOT LIKE '2026-11%'", "NOT order_date LIKE '2026-11%'")])
 def test_not_like_is_the_opposite_of_like(one, other):
     shape = lambda w: str(sqlshape.read(f"SELECT SUM(net) AS v FROM main.f.r WHERE {w}", "2026-12-15T10:00:00Z", "UTC", 1).values)  # noqa: E731
     assert shape(one) == shape(other)
 
 
-@pytest.mark.xfail(strict=True, reason="core/answer.py blanks the letters and the digits before them as a code, and reads 5.2mio as 5. Take this mark away with the fix")
 @pytest.mark.parametrize("scale,times", [("mio", 1e6), ("mrd", 1e9), ("mil", 1e6), ("mln", 1e6), ("tsd", 1e3), ("thou", 1e3)])
 def test_a_scale_written_against_the_number_is_read_with_it(scale, times):
     read = answer.read(f"Net revenue was 5.2{scale}.", "net_revenue", "usd").value

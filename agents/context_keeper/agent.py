@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 from agents.base import Agent, Ctx
+from agents.verifier.reading import names_a_period
 from board.findings import Finding
 from core import certified, periods, sqldiff, sqlshape
 from core.platform import Asked
@@ -41,6 +42,8 @@ class ContextKeeper(Agent):
             return [Finding(self.name, "skipped", {"reason": "not_applicable"})] if asked.changed else out
         value = shape.values[0][0]
         followed = asked.changed or asked.turns_used > 1
+        if self._dropped(ctx, asked, earlier, value, followed) is None:
+            return [Finding(self.name, "skipped", {"reason": "not_applicable"})]        # gone, and nobody can see whether it was there before
         return out + self._segment(ctx, asked, earlier, value, followed, ev) + (self._window(ctx, asked, earlier, value, ev) if followed else [])
 
     @staticmethod
@@ -66,13 +69,7 @@ class ContextKeeper(Agent):
     def _segment(self, ctx: Ctx, asked: Asked, earlier: list[dict], value, followed: bool, ev: list) -> list[Finding]:
         now = ctx.turn.get("question")
         held = [f for f in value.filters if f.op == "in" and len(f.values) == 1]
-        out = []
-        before = self._read(ctx, earlier[-1])
-        if followed and asked.segment and not _names(now, asked.segment) and any(_names(t.get("question"), asked.segment) for t in earlier) \
-                and all(sqldiff._same(asked.segment, x) is False for f in value.filters for x in f.values) \
-                and (column := self._column(ctx, asked.segment, before)) and column not in {sqldiff._name(f.column) for f in value.filters} \
-                and self._could_be_seen(ctx, value, before):      # another value in that column is a wrong filter
-            out.append(Finding(self.name, "context_lost", {"slot": "segment"}, ev, 0.85))
+        out = [Finding(self.name, "context_lost", {"slot": "segment"}, ev, 0.85)] if self._dropped(ctx, asked, earlier, value, followed) else []
         kept = self._certified(ctx)
         for f in held:
             v = next(iter(f.values))
@@ -81,6 +78,21 @@ class ContextKeeper(Agent):
                 out.append(Finding(self.name, "context_overcarried", {"slot": "segment"}, ev, 0.85))
                 break
         return out
+
+    def _dropped(self, ctx: Ctx, asked: Asked, earlier: list[dict], value, followed: bool) -> bool | None:
+        """Is the segment the person had set gone from this statement, and was it in one before? Genie One can only lose what it had. Where the
+        turns before left it out as well, the same filter is missing each time, and that is a wrong filter. None: gone, and whether it was there
+        before cannot be read."""
+        spoke = [t for t in earlier if _names(t.get("question"), asked.segment)] if followed and asked.segment else []
+        if not spoke or _names(ctx.turn.get("question"), asked.segment) or any(sqldiff._same(asked.segment, x) is not False for f in value.filters for x in f.values):
+            return False
+        since = [self._read(ctx, t) for t in earlier[earlier.index(spoke[0]):]]
+        before = since[-1]
+        if not (column := self._column(ctx, asked.segment, before)) or column in {sqldiff._name(f.column) for f in value.filters} or not self._could_be_seen(ctx, value, before):
+            return False                # another value in that column is a wrong filter
+        if any(s and any(sqldiff._same(asked.segment, x) is not False for f in s.values[0][0].filters if f.op == "in" for x in f.values) for s in since):
+            return True
+        return None if None in since else False
 
     @staticmethod
     def _could_be_seen(ctx: Ctx, value, before) -> bool:
@@ -107,13 +119,13 @@ class ContextKeeper(Agent):
 
     # -- the period --------------------------------------------------------------------------
     def _window(self, ctx: Ctx, asked: Asked, earlier: list[dict], value, ev: list) -> list[Finding]:
-        """The period of a follow-up: the one the turn before had, or none at all. Any other wrong period was not carried
-        over from anywhere, and is Forensic's to report."""
+        """The period of a follow-up: the one the turn before had, or none at all where the conversation had set one. Any other wrong period
+        was not carried over from anywhere, and is Forensic's to report. So is a missing one that this very turn had named."""
         if not (asked.window_start and asked.window_end) or len(value.period) != 1 or "window" in value.unknown:
             return []
         want, got = (asked.window_start, asked.window_end), value.period[0]
         if value.period == (periods.ALL,):
-            return [Finding(self.name, "context_lost", {"slot": "window"}, ev, 0.8)]
+            return [] if names_a_period(ctx.turn.get("question")) else [Finding(self.name, "context_lost", {"slot": "window"}, ev, 0.8)]
         w = periods.as_interval(got)
         if w is None or ctx.one_period((w.start.isoformat(), w.end.isoformat()), want):
             return []

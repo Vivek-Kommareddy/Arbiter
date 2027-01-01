@@ -138,6 +138,13 @@ SINCE_SPLIT = {"context_keeper", "access_steward", "lineage", "reconciler", "rep
 SQL_KINDS = {"segment": "filter", "extra_filter": "filter", "missing_filter": "filter", "fan_out": "join", "grain": "join", "partial_rows": "unclear"}
 
 
+def standing(cause: dict, confidence: float) -> tuple:
+    """Which of two named causes stands first, the greater one. The surer one, then the one that was shown over the one that was guessed, then the
+    fixed order of `board/schema.py`. Which agent happened to post last must not decide what a verdict says."""
+    sub = cause.get("sub_cause")
+    return confidence, {"experiment": 2, None: 1}.get(cause.get("basis"), 0), -SUB_CAUSES.index(sub) if sub in SUB_CAUSES else -len(SUB_CAUSES), str(cause.get("asset") or "")
+
+
 def observe(findings: list[dict], turn: dict | None = None) -> dict[str, str]:
     """Turn the typed findings on the board into one outcome per variable that has been settled.
 
@@ -147,7 +154,7 @@ def observe(findings: list[dict], turn: dict | None = None) -> dict[str, str]:
     figure, add nothing here, because what they rest on is already counted."""
     by: dict[str, dict] = {}
     for f in findings:
-        if f["claim"] == "context_cause" and "context_cause" in by and by["context_cause"]["confidence"] > f["confidence"]:
+        if f["claim"] == "context_cause" and "context_cause" in by and standing(by["context_cause"]["value"] or {}, by["context_cause"]["confidence"]) > standing(f["value"] or {}, f["confidence"]):
             continue
         by[f["claim"]] = f
     present = {f["agent"] for f in findings}
@@ -349,3 +356,8 @@ def hypothesis_of(verdict: str, sub_cause: str | None) -> str:
     if verdict == "ai_wrong":
         return "ai_wrong:" + sub_cause if sub_cause in SUB_CAUSES else "ai_wrong:missing_knowledge"
     return "no_fault" if verdict == "unresolved" else verdict
+
+
+def said_by_rules(verdict: str, sub_cause: str | None) -> str:
+    """What a verdict says, for the record. A verdict that could not tell says `unresolved`, which is not "nobody was at fault"."""
+    return verdict if verdict == "unresolved" else hypothesis_of(verdict, sub_cause)

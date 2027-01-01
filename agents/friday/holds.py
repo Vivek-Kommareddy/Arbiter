@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 
+from agents.verifier.reading import names_a_period
 from board.schema import CORE_SUB_CAUSES
 from core import answer, util
 from rules import engine
@@ -60,7 +61,7 @@ def _compound(b, v: dict, approved) -> bool:
         return not (settled and engine.read_whole(b) and not doubts)
     if v["verdict"] != "ai_wrong" or v["basis"] != "experiment" or "answer_incorrect" not in b:
         return False
-    if v["sub_cause"] in engine.repaired(b) or v["sub_cause"] == "should_have_asked" or v["sub_cause"] == "missing_knowledge" and engine.metric_matched(b) or b["context_cause"].get("experiment") == "access_removed":
+    if v["sub_cause"] in engine.repaired(b) or v["sub_cause"] == "should_have_asked" or v["sub_cause"] == "missing_knowledge" and engine.metric_matched(b) or b.get("context_cause", {}).get("experiment") == "access_removed":
         return False                          # with this one thing put right the figure came right: nothing else is wrong
     if not engine.read_whole(b):              # what was not read may hold another
         return "sql_diff" in b
@@ -133,10 +134,10 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
     if "intermittent" in b:
         hold.append("intermittent")
     # Part of the request came from earlier turns. A period the conversation may have set is a slip of the query or a lost context,
-    # and the Context Keeper says which only when it can: `changed` alone leaves both open.
+    # and the Context Keeper says which only when it can: `changed` alone leaves both open. One that this turn named itself was not lost.
     said = {"context_lost", "context_overcarried"} & set(b)
     dropped = wrong and not said and (turns_used > 1 and set(seen) & {"measure", "window", "filter"} and "resolved_request" not in b
-                                      or b.get("resolved_request", {}).get("changed") and "window" in seen)
+                                      or b.get("resolved_request", {}).get("changed") and "window" in seen and not names_a_period((turn or {}).get("question")))
     if set(seen) & {"grain", "rows"} or dropped or verdict == "ai_wrong" and (
             "no_single_repair" in b or _unexplained(b, v) or any(c.get("observation") not in (None, "none") for c in b.lists.get("no_context_cause", []))):
         hold.append("unmodelled_evidence")

@@ -219,6 +219,8 @@ def test_a_follow_up_is_held_until_somebody_has_read_the_earlier_turns():
     assert look(*WINDOW, ("resolved_request", {"turns_used": 2}, 0.9), turns_used=2)[1] == set()
     changed = ("resolved_request", {"turns_used": 2, "changed": True}, 0.9)
     assert look(*WINDOW, changed, turns_used=2)[1] == {"unmodelled_evidence"}, "the period may have come from the conversation, and nobody says that it did or did not"
+    assert look(*WINDOW, changed, turns_used=2, turn={"question": "And for the west?"})[1] == {"unmodelled_evidence"}
+    assert look(*WINDOW, changed, turns_used=2, turn={"question": "And in March?"})[1] == set(), "this turn named the period itself, so it was not lost on the way"
     assert look(*SOURCE, changed, turns_used=2)[1] == set(), "a table is not something the conversation sets"
     v, why = look(*WINDOW, ("context_lost", {"slot": "window"}, 0.9), turns_used=2)
     assert why == {"compound_cause"} and [c["cause"] for c in v["contributing"]] == ["ai_wrong:lost_context"], "the period is missing because it was dropped"

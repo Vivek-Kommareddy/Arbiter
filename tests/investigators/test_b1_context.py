@@ -75,11 +75,31 @@ def test_a_follow_up_that_changes_the_segment_and_keeps_the_old_one():
     assert slips(follow(FEB + WEST, "And for East?", said, route(filters={}))) == {("context_overcarried", "segment")}
 
 
-@pytest.mark.parametrize("sql, slip", [(FEB + WEST, ("context_overcarried", "window")), (f"SELECT SUM(o.net_amount) AS v FROM {TABLE} o WHERE o.region = 'west'", ("context_lost", "window")),
+@pytest.mark.parametrize("sql, slip", [(FEB + WEST, ("context_overcarried", "window")), (f"SELECT SUM(o.net_amount) AS v FROM {TABLE} o WHERE o.region = 'west'", None),      # March was named in this very turn: nothing that had been set was lost
                                        (SQL.replace("2026-03-01", "2026-01-01").replace("2026-04-01", "2026-04-16") + WEST, ("context_lost", "window")),
                                        (SQL.replace("2026-03-01", "2025-03-01").replace("2026-04-01", "2025-04-01") + WEST, None), (SQL.replace("2026-04-01", "2026-03-20") + WEST, None)])
 def test_a_period_kept_or_dropped_is_a_slip_and_any_other_wrong_period_is_not(sql, slip):
     assert slips(follow(sql)) == ({slip} if slip else set())
+
+
+def test_a_period_set_earlier_and_missing_from_the_sql_was_lost():
+    said = Asked("What was net revenue in February for East?", "net_revenue", "2026_02", "2026-02-01", "2026-03-01", "East", "total", 2, True)
+    bare = f"SELECT SUM(o.net_amount) AS v FROM {TABLE} o WHERE o.region = 'east'"
+    assert slips(follow(bare, "And for East?", said, route(filters={"region": "East"}))) == {("context_lost", "window")}
+    assert slips(follow(bare, "And for East between 1 and 28 February?", said, route(filters={"region": "East"}))) == set()
+
+
+@pytest.mark.parametrize("before, slip, told", [
+    (FEB, set(), True), (FEB + " AND o.region = 'east'", set(), True),                # left out, or wrong, in the turn before as well: a filter that is missing each time
+    (FEB + " AND my_udf(o.region)", set(), False), (None, set(), False),                 # nobody can read whether it was there
+    (FEB + WEST, {("context_lost", "segment")}, True)])
+def test_a_segment_was_lost_only_where_a_statement_before_had_it(before, slip, told):
+    found = follow(SQL, earlier=((BEFORE[0], before),))
+    assert slips(found) == slip and ("resolved_request" in found) is told
+
+
+def test_a_segment_that_two_turns_kept_apart_was_still_there():
+    assert slips(follow(SQL, earlier=((BEFORE[0], FEB + WEST), ("And in January?", FEB)))) == {("context_lost", "segment")}
 
 
 def test_the_year_so_far_is_no_slip_when_the_conversation_spoke_of_a_year():

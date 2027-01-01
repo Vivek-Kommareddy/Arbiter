@@ -157,6 +157,11 @@ def _periods(text: str) -> list[tuple[int, int, str]]:
     return sorted(out)
 
 
+def names_a_period(text: str | None) -> bool:
+    """Does the text say itself which days are meant, or does it leave that to what was said before?"""
+    return bool(_periods(str(text or ""))) or bool(re.search(rf"\b\d{{1,2}}(?:st|nd|rd|th)? (?:of )?{answer._MONTH}\b|\b(?:19|20)\d\d[-/]\d\d?\b|\b\d{{1,2}}[./]\d{{1,2}}[./]\d{{2,4}}\b", str(text or ""), re.I))
+
+
 # ---- the figure that belongs to the period asked about --------------------------------------------------
 @dataclass
 class _Placed:

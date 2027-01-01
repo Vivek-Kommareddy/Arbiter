@@ -23,6 +23,7 @@ from agents.base import Agent, Ctx, rerun
 from agents.repairer import figures
 from board.findings import Finding
 from core import controls, sqldiff, util
+from core.reasoning import standing
 
 BUDGET = 0.35
 CLAUSE = {"wrong_time_window": "window", "wrong_filter": "filter", "wrong_metric_definition": "measure", "wrong_aggregation": "aggregate", "wrong_join_grain": "join", "wrong_source": "source"}
@@ -58,7 +59,7 @@ class Sceptic(Agent):
         """(the explanation a verdict would rest on, what it blames)."""
         if ctx.failed_turn():
             return None                  # the platform said itself that it failed
-        cause = max(ctx.all("context_cause"), key=lambda c: c["_confidence"], default=None)
+        cause = max(ctx.all("context_cause"), key=lambda c: standing(c, c["_confidence"]), default=None)
         if cause and ctx.first("answer_incorrect"):
             return cause["sub_cause"], cause.get("asset")
         if ctx.first("answer_correct"):

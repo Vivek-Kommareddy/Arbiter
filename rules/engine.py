@@ -16,7 +16,7 @@ import yaml
 from board.findings import CLAIMS
 from board.schema import SUB_CAUSES, VERDICTS
 from core.log import setting
-from core.reasoning import SQL_KINDS, other_definition
+from core.reasoning import SQL_KINDS, other_definition, standing
 
 RULES_PATH = Path(__file__).with_name("rules.yaml")
 # The part of a statement that departs from the certified route -> the cause it shows. Groups and dropped rows have no cause of their own.
@@ -107,7 +107,7 @@ def board(findings: list[dict]) -> Board:
     b = Board()
     for f in findings:
         b.lists.setdefault(f["claim"], []).append({**(f["value"] or {}), "_confidence": f["confidence"]})
-        if f["claim"] == "context_cause" and "context_cause" in b and b["context_cause"]["_confidence"] > f["confidence"]:
+        if f["claim"] == "context_cause" and "context_cause" in b and standing(b["context_cause"], b["context_cause"]["_confidence"]) > standing(f["value"] or {}, f["confidence"]):
             continue      # two agents named a cause: the better-evidenced one stands
         b[f["claim"]] = {**(f["value"] or {}), "_confidence": f["confidence"]}
     diff = b.get("sql_diff")
@@ -205,8 +205,8 @@ def shown_causes(b: Board) -> dict[str, dict]:
 
     One mistake can show in two places. The wrong agent brings its own table; a count of rows where people should be
     counted is a wrong calculation, not also a wrong metric; another metric, whose figure the answer is, comes with its own
-    way of adding up; and what a person set earlier and Genie One dropped is
-    missing from the statement because it was dropped."""
+    way of adding up; and what a person set earlier and Genie One dropped is missing from the statement because it was
+    dropped. That it was dropped shows nothing where the comparison with the certified route does not show it missing."""
     seen = departures(b)
     out = {PART_CAUSES[p]: rows[0] for p, rows in seen.items() if p in PART_CAUSES and (read_whole(b) or p == "agent")}
     if "wrong_agent" in out:
@@ -217,8 +217,8 @@ def shown_causes(b: Board) -> dict[str, dict]:
         out.pop("wrong_aggregation")
     for claim in ("context_lost", "context_overcarried"):
         for v in b.lists.get(claim, []):
-            out.pop(PART_CAUSES.get(SLOT_PARTS.get(v.get("slot"), ""), ""), None)
-            out["lost_context"] = v
+            if out.pop(PART_CAUSES.get(SLOT_PARTS.get(v.get("slot"), ""), ""), None):
+                out["lost_context"] = v
     return out
 
 
@@ -264,7 +264,7 @@ def _causes(b: Board, right: bool) -> list[dict]:
             out.append({"cause": cause, "asset": asset or None, "basis": basis, "confidence": round(confidence, 3)})
         elif basis == "experiment" != same["basis"]:
             same["basis"] = basis
-    for c in sorted(b.lists.get("context_cause", []), key=lambda c: -c["_confidence"]):
+    for c in sorted(b.lists.get("context_cause", []), key=lambda c: standing(c, c["_confidence"]), reverse=True):
         if c.get("sub_cause"):
             add("ai_wrong:" + c["sub_cause"], c.get("asset"), basis_of(c, b), c["_confidence"])
     if not right:

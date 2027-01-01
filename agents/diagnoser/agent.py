@@ -401,8 +401,10 @@ class _Work:
         if lost:
             hit = [c for c in self.causes if c.sub in subs]
             self.causes = [c for c in self.causes if c.sub not in subs]
-            if hit or not self.causes:
-                self.causes.append(Cause("lost_context", self.target, hit[0].experiment, hit[0].basis, "none", hit[0].confidence) if hit else Cause("lost_context", self.target, derived="none"))
+            if hit:
+                self.causes.append(Cause("lost_context", self.target, hit[0].experiment, hit[0].basis, "none", hit[0].confidence))
+            elif not self.causes:       # the conversation shows that something was dropped, and nothing shows yet that the figure comes from that
+                self.causes.append(Cause("lost_context", self.target, basis="elimination", derived="none", confidence=HALF))
             return
         spoke = any(f["claim"] not in ("skipped", "could_not_check") for f in ctx.findings(agent="context_keeper"))
         turn, talk = ctx.turn, ("conversation_id", "person_hash", "time")

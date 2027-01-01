@@ -241,7 +241,7 @@ def test_a_checked_rate_settles_the_value_only_when_it_is_the_same_figure(store,
 
 
 def test_what_cannot_be_put_in_the_closed_form_is_not_known_and_nothing_is_asked(store, cfg):
-    for n, sql in enumerate((f"SELECT SUM(v) FROM (SELECT o.net AS v FROM {T} AS o WHERE {WHERE} LIMIT 10) AS x", f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE} AND o.region LIKE 'n%'",
+    for n, sql in enumerate((f"SELECT SUM(v) FROM (SELECT o.net AS v FROM {T} AS o WHERE {WHERE} LIMIT 10) AS x", f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE} AND o.note LIKE 'n%'",
                               f"SELECT SUM(o.net * o.buyer_id) AS v FROM {T} AS o WHERE {WHERE}", "SELECT", None)):
         store.delete("turns", {"turn_id": "t1"}), store.delete("cases", {"case_id": "case1"})
         ctx = scene(store, cfg, "SELECT 1", 5.0, turn={"sql": sql})

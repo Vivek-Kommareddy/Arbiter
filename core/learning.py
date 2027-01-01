@@ -36,7 +36,7 @@ from core import intents, reasoning, stats, util
 from core.log import activity, set_setting, setting
 
 ACTOR = "friday"
-MEMORY_VERSION = 3          # raise it when the variables or the meaning of the counts change: memory is then rebuilt from the cases
+MEMORY_VERSION = 4          # raise it when the variables or the meaning of the counts change: memory is then rebuilt from the cases
 COUNTS = ("prior", "likelihood", "calibration", "playbook", "lesson")      # all of it is worked out from the `absorbed` rows, one per case
 NOBODY = reasoning.hypothesis_of("unresolved", None)
 DISMISSED, UNCLEAR = "closed_no_action", "verdict.ruling_unclear"
@@ -257,8 +257,9 @@ def _lesson(store, ruled: dict, outcomes: dict, truth: str) -> list[str] | None:
     """[signature, rule, what it said] of the verdict a person replaced, when the truth turned out to be another."""
     case_id = ruled["case_id"]
     wrong = [v for v in store.select("verdicts", {"case_id": case_id}, order="created_at asc") if v["review_outcome"] == "overturned" and v["rule"] != "human_review"] if ruled["rule"] == "human_review" else []
-    said = reasoning.hypothesis_of(wrong[-1]["verdict"], wrong[-1]["sub_cause"]) if wrong else truth
-    return [signature(outcomes) or case_id, wrong[-1]["rule"], said] if said != truth else None
+    said = reasoning.said_by_rules(wrong[-1]["verdict"], wrong[-1]["sub_cause"]) if wrong else truth
+    same = said == truth or wrong and wrong[-1]["verdict"] == ruled["verdict"] == "unresolved"
+    return None if same else [signature(outcomes) or case_id, wrong[-1]["rule"], said]
 
 
 def _counts(records: dict[str, dict]) -> dict[str, dict]:
