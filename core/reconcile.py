@@ -79,6 +79,14 @@ class _Run:
                 yield rid, lambda f=f, rid=rid: self.store.update("recalls", {"recall_id": rid, "state": "awaiting_signoff"},
                                                                   {"state": "notified", "signed_off_by": f["approver"], "notified_at": f["handed_off_at"]})
 
+    def a_rollback_is_on_record(self):
+        """A fix that was taken back has its entry in the log, and its case is with a reviewer."""
+        taken = [f for f in self.store.select("fixes", {"state": "reverted"}) if util.ago(days=LOOK_BACK_DAYS) <= (((f["undo"] or {}).get("rollback") or {}).get("at") or "") < self.cutoff]
+        logged = {a["subject"] for a in self.store.select("activity_log", {"action": "fix.rolled_back", "subject": ("in", [f["fix_id"] for f in taken])}, columns=["subject"])} if taken else set()
+        for f in taken:
+            if f["fix_id"] not in logged:
+                yield f["fix_id"], lambda f=f: approvals.record_rollback(self.store, f, again=True)
+
     def every_recall_reaches_the_desk(self):
         """A recall that waits for a signature has a notice that somebody can sign."""
         from core.pipeline import settle_notices
@@ -171,7 +179,7 @@ class _Run:
                 yield f["fix_id"], None
 
 
-RULES = ["steps_are_finished", "a_verdict_replaces_the_one_before", "a_decision_is_in_the_log", "what_was_sent_is_on_record", "every_recall_reaches_the_desk",
+RULES = ["steps_are_finished", "a_verdict_replaces_the_one_before", "a_decision_is_in_the_log", "what_was_sent_is_on_record", "a_rollback_is_on_record", "every_recall_reaches_the_desk",
          "a_fix_that_did_not_help_reopens_its_case", "cases_move_on", "open_cases_can_be_joined", "nothing_waits_for_a_service_that_answers", "no_send_is_left_undecided"]
 
 

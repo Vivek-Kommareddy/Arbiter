@@ -66,7 +66,7 @@ REMEDIES: dict[str, dict] = {
     "reinstate_agent": {"label": "Reinstate", "roles": ("admin",), "needs_reason": True, "targets": "agent",
                         "calls": "agents.friday.agent.reinstate", "confirm": "The agent works cases again with its strikes cleared. Fix the cause and run the agent's tests first."},
     "release_stop": {"label": "Release the stop switch", "roles": ("admin",), "needs_reason": True, "targets": None,
-                     "calls": "core.controls.set_stop, then core.approvals.release_held", "confirm": "Reruns and auto mode start again, and held fixes go out if outbound actions are on."},
+                     "calls": "core.controls.set_stop, then core.approvals.release_held", "confirm": "Investigations, reruns and auto mode start again, and held fixes go out if outbound actions are on."},
     "run_pulse": {"label": "Check the dependencies again", "roles": ("admin",), "needs_reason": False, "targets": None,
                   "calls": "jobs.run.job('pulse')", "confirm": "The pulse reads every source again. Safe mode ends by itself when every critical check passes; this never switches it off by hand."},
     "run_intake": {"label": "Run intake now", "roles": ("admin",), "needs_reason": False, "targets": None,
@@ -100,8 +100,8 @@ RUNBOOK: dict[str, dict] = {
         "Fix the cause (usually a prompt or a platform change) and run the agent's tests.",
         "Then Reinstate, with a reason."]},
     "stop_switch": {"section": "Stop everything", "steps": [
-        "While the stop switch is on, reruns stop, auto mode stops and approved fixes are held. Intake keeps reading so nothing is lost.",
-        "Release it with a reason once the cause is dealt with; held fixes then go out if outbound is on."]},
+        "While the stop switch is on, no case is investigated, reruns stop, auto mode stops and approved fixes are held. Intake keeps reading, so cases wait and nothing is lost.",
+        "Release it with a reason once the cause is dealt with. Waiting cases are then worked and held fixes go out if outbound is on."]},
     "safe_mode": {"section": "Every day", "steps": [
         "A failing critical check put Arbiter in safe mode by itself: reruns and outbound actions pause, intake continues.",
         "Operations, Health checks shows which source cannot be read. Restore it (attach the table, or grant the app's identity SELECT).",
@@ -554,7 +554,7 @@ def _stop_and_safe(store, bucket, by_action, alerts) -> None:
         b.fixes = {f["fix_id"]: f for f in held}
         b.title = "The stop switch is on" if b.active else "The stop switch was on"
         b.cause = (f"{stop.get('by') or 'An admin'} turned the stop switch on" + (f": \"{stop.get('reason')}\"" if stop.get("reason") else "") + ". " if b.active else "An admin turned the stop switch on. ") + \
-                  "Reruns stop, auto mode stops and approved fixes are held. Intake keeps reading, so nothing is lost."
+                  "No case is investigated, reruns stop, auto mode stops and approved fixes are held. Intake keeps reading, so cases wait and nothing is lost."
         b.severity, b.why = "critical", "nothing leaves Arbiter while the stop switch is on"
         b.remedies = [_remedy("release_stop", None, b.active, "" if b.active else "the stop switch is off")]
     safe = setting(store, "safe_mode", {}) or {}

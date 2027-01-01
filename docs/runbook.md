@@ -14,8 +14,9 @@
 ## Stop everything
 
 Operations, stop switch. Anyone on staff may press it, with a reason, and it
-works at once. Reruns stop, auto mode stops, approved fixes are held. Intake
-keeps reading so nothing is lost.
+works at once. No case is investigated, reruns stop, auto mode stops, approved
+fixes are held. A case that is being worked stops after the step it is in.
+Intake keeps reading, so cases wait and nothing is lost.
 
 Releasing it takes two admins: one asks, another approves the request. Held
 fixes then go out if outbound is on. (With `duties.two_person: false` in the

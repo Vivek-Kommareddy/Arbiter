@@ -254,7 +254,7 @@ def _stop_apply(store, cfg, subject, change, by):
 def _proposal_parts(store, cfg, subject, change):
     p = store.get("proposals", subject)
     if not p or p["state"] != "proposed":
-        raise Moved("this proposal is not waiting for a decision")
+        raise Moved("This proposal is not waiting for a decision")
     c = p["change"] or {}
     if change.get("approve") is not True:
         return {"approve": False}, {}, []
@@ -351,7 +351,7 @@ def decide_request(store, request_id: str, by: str, approve: bool, reason: str, 
     if r is None:
         raise ValueError("no such request")
     if r["state"] != WAITING:
-        raise Moved(f"this request was already decided: {r['state']}" + (f" by {r['decided_by']}" if r["decided_by"] else ""))
+        raise Moved(f"This request was already decided: {r['state']}" + (f" by {r['decided_by']}" if r["decided_by"] else ""))
     privacy.reason_given(reason, MIN_REASON)
     if approve:
         check(store, "change.approve", request_id, by, cfg)
@@ -359,15 +359,15 @@ def decide_request(store, request_id: str, by: str, approve: bool, reason: str, 
     here = {"request_id": request_id, "state": WAITING}
     if r["expires_at"] <= util.iso():
         store.update("change_requests", here, {"state": "expired"})
-        raise Moved("this request has expired: ask for the change again")
+        raise Moved("This request has expired. Ask for the change again.")
     if approve and digest_of(now(store, cfg, r["subject"], r["change"])) != r["before_digest"]:
         store.update("change_requests", here, {"state": "stale"})
         activity(store, by, "change.stale", request_id, {"action": r["action"]})
-        raise Moved("what this request would change has changed since it was asked for: ask for it again")
+        raise Moved("What this request would change has changed since it was asked for. Ask for it again.")
     note = privacy.staff_text(store, request_id, by, reason)
     if not store.claim("change_requests", here, {"state": "approved" if approve else "rejected", "decided_by": by, "decision_reason": note, "decided_at": util.iso()}, "decision_reason"):
         r = store.get("change_requests", request_id)
-        raise Moved(f"this request was already decided: {r['state']} by {r['decided_by']}")
+        raise Moved(f"This request was already decided: {r['state']} by {r['decided_by']}")
     said = {"action": r["action"], "subject": r["subject"], "requested_by": r["requested_by"], "reason": note}
     activity(store, by, "change.approved" if approve else "change.rejected", request_id, said)
     if approve:
@@ -392,7 +392,7 @@ def decide_proposal(store, cfg, proposal_id: str, by: str, approve: bool, reason
     check(store, "proposal.decide", proposal_id, by, cfg)
     p = store.get("proposals", proposal_id)
     if not p or p["state"] != "proposed":
-        raise Moved("this proposal is not waiting for a decision" + (f": {p['state']} by {p['decided_by']}" if p and p["decided_by"] else ""))
+        raise Moved("This proposal is not waiting for a decision" + (f": {p['state']} by {p['decided_by']}" if p and p["decided_by"] else ""))
     note = privacy.staff_text(store, proposal_id, by, reason)
     token = util.new_id("dec")
     free = {"decided_by": None}
@@ -400,7 +400,7 @@ def decide_proposal(store, cfg, proposal_id: str, by: str, approve: bool, reason
         free = {"decided_by": p["decided_by"], "reason": p["reason"]}       # whoever took it stopped half-way: it may be taken again
     if not store.claim("proposals", {"proposal_id": proposal_id, "state": "proposed", **free}, {"decided_by": by, "reason": token, "decided_at": util.iso()}, "reason"):
         p = store.get("proposals", proposal_id)
-        raise Moved(f"this proposal was already decided by {p['decided_by']}")
+        raise Moved(f"This proposal was already decided by {p['decided_by']}")
     try:
         return learning.decide_proposal(store, cfg, proposal_id, by, approve, note)
     except BaseException:       # it failed its evaluation, or the store did: it waits again
