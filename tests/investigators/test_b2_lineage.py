@@ -271,6 +271,18 @@ def test_with_no_certified_route_the_figure_of_the_statement_itself_is_asked_for
         assert [s["material"] for s in values(found, "source_unhealthy")] == material
 
 
+def test_where_the_dates_have_two_readings_the_certified_one_is_tested(store, cfg):
+    """Up to midnight of the 31st is the whole of that day in a column of dates, and none of it in a column of times. The certified period
+    ends before it, so a load that damaged the 31st alone did not move the figure. A load that damaged the 30th did."""
+    last = JULY.end - timedelta(1)
+    route = CertifiedRoute(T, "net", "sum", Interval(JULY.start, last), {"status": "paid", "region": "north"}, "north", None, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
+    sql = f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE o.sold_on >= '2025-07-01' AND o.sold_on <= '2025-07-31' AND o.status = 'paid' AND o.region = 'north'"
+    for day, moved in ((last, False), (last - timedelta(1), True)):
+        bad = [{**r, "net": 90 * r["net"]} if r["sold_on"] == day else r for r in rows()]
+        found = ran(Lineage(), scene(_clean(store), cfg, sql, 100.0, [right()], route=route, health=flagged(3), versions=loads((3, "data_load", bad), *SAME)))
+        assert ([s["material"] for s in values(found, "source_unhealthy")] == ["yes"]) is moved, day
+
+
 def test_a_label_is_tested_over_the_days_the_certified_route_gives_it(store, cfg):
     """The company's second quarter is May to July, and the settings say April to June. Only July was damaged."""
     window = Interval(AT.date().replace(month=5, day=1), JULY.end)
