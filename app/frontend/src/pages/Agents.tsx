@@ -158,6 +158,8 @@ function Card({ a, limit, admin, act }: { a: any; limit: number; admin: boolean;
   );
 }
 
+/* One line for the same agent and the same rule, the latest of them, and how often. */
+const struck = (rows: any[]) => Object.values(rows.reduce((m: Record<string, any>, g) => { const k = `${g.agent} ${g.rule} ${g.severity}`; m[k] ? m[k].n++ : (m[k] = { g, n: 1 }); return m; }, {}));
 /* What the verdicts rest on, agent by agent. */
 function Brought({ roster }: { roster: any[] }) {
   const all = roster.filter((a) => a.contribution).sort((a, b) => b.contribution.used - a.contribution.used || b.contribution.turned - a.contribution.turned), most = Math.max(1, ...all.map((a) => a.contribution.used));
@@ -196,7 +198,7 @@ export function Friday() {
         </Glass>
       </div>
       <Glass label="Guardrails"><Head title="Where a guardrail stepped in">{data.strikes_to_suspend} strikes suspend an agent. FRIDAY then stops sending it, and every case that needs it goes to a person until an admin reinstates it with a reason.</Head>
-        {data.guard.length ? <Table label="Guardrail events" head={["When", "Agent", "What happened", "Weight", "Case"]}>{data.guard.map((g: any) => <tr key={g.event_id}><td className="faint nowrap">{clock(g.time)}</td><td>{agent(g.agent)}</td><td>{say("guard", g.rule)}</td><td><Chip tone={g.severity === "strike" ? "critical" : "warning"} icon={g.severity === "strike" ? "stop" : "info"}>{g.severity === "strike" ? "Strike" : "Note"}</Chip></td><td>{g.case_id ? <Link className="link mono" to={`/cases/${g.case_id}`}>{shortId(g.case_id)}</Link> : <span className="faint">No case</span>}</td></tr>)}</Table> : <Empty icon="check">Nothing caught. Every agent has stayed inside its charter.</Empty>}
+        {data.guard.length ? <Table label="Guardrail events" stacks head={["Agent", "What happened", "Weight", { name: "Times", r: true }, "Last"]}>{struck(data.guard).map(({ g, n }: any) => <tr key={g.event_id}><td><b className="strong">{agent(g.agent)}</b></td><td data-of="What">{say("guard", g.rule)}</td><td data-of="Weight"><Chip tone={g.severity === "strike" ? "critical" : "warning"} icon={g.severity === "strike" ? "stop" : "info"}>{g.severity === "strike" ? "Strike" : "Note"}</Chip></td><td data-of="Times" className="r num">{num(n)}</td><td data-of="Last" className="nowrap"><When iso={g.time} />{g.case_id && <>, <Link className="link" to={`/cases/${g.case_id}`}>case <span className="mono">{shortId(g.case_id)}</span></Link></>}</td></tr>)}</Table> : <Empty icon="check">Nothing caught. Every agent has stayed inside its charter.</Empty>}
       </Glass>
       {act && <Ask title={`${act.what === "suspend" ? "Suspend" : "Reinstate"} ${says("agent", act.agent)}`} go={act.what === "suspend" ? "Suspend" : "Reinstate"} kind={act.what === "suspend" ? "danger" : "primary"} icon={act.what === "suspend" ? "stop" : "play"} keep={`agent:${act.agent}:${act.what}`} onClose={() => setAct(null)}
         send={async (reason) => { await post(`/friday/agents/${act.agent}/${act.what}`, { reason }); r.reload(); return `${agent(act.agent)} is ${act.what === "suspend" ? "suspended" : "active again"}.`; }}>

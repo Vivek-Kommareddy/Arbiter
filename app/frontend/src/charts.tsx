@@ -147,7 +147,10 @@ export function VerdictBars({ data, height = 220 }: { data: any[]; height?: numb
 }
 
 /* The trust map: domains by demand and trust. One series, named directly on each mark. */
-export function TrustMap({ data, height = 300 }: { data: any[]; height?: number }) {
+/* An area as people read it: a question that fits none of them has no area, which is not an area called "unknown". */
+const areaName = (d: string) => (d === "unknown" ? "No subject area" : d.charAt(0).toUpperCase() + d.slice(1).replace(/_/g, " "));
+export function TrustMap({ data: given, height = 300 }: { data: any[]; height?: number }) {
+  const data = given.map((d) => ({ ...d, domain: areaName(d.domain || "unknown") }));
   const { tip, ref, show, hide, w: CW } = useTip();
   if (!data.length) return <div className="empty">No subject area has enough people to be shown.</div>;
   const W = CW, H = height, L = 44, R = 26, T = 16, B = 34;

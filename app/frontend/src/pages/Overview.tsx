@@ -52,19 +52,17 @@ export function Overview({ data }: { data: any }) {
               {v.recall_notices_sent != null ? <><dt>Recall notices</dt><dd className="num">{num(v.recall_notices_sent)} sent, {num(v.recall_notices_read)} read</dd></> : null}
               {k.approved_by_person != null && <><dt>Fixes approved</dt><dd className="num">{num(k.approved_by_person)} by a person, {num(k.approved_auto)} in auto mode</dd></>}
               <dt>Cases closed</dt><dd className="num">{num(k.closed)}{k.closed_ever != null ? `, ${num(k.closed_ever)} ever` : ""}</dd><dt>Spent on investigating</dt><dd className="num">{units(v.spend)}</dd></dl></Glass>
+          <Glass label="Switches"><Head title="Switches">{switched(d.controls)}</Head><ul className="list">{SWITCHES.map(([key, label]) => <li key={key} className="row between"><span>{label}</span><Chip tone={d.controls[key] ? "accent" : ""} icon={d.controls[key] ? "check" : "lock"}>{d.controls[key] ? "On" : "Off"}</Chip></li>)}</ul></Glass>
         </div>
       </div>
       <Glass label="Cases at each step"><Head title="Where the cases are" aside={over("states") || "Now"}>How many stand at each step.</Head><Lifecycle counts={counts} /></Glass>
       <div className="grid cols-2">
-        <Glass label="Satisfaction over time"><Head title="Satisfaction" aside={over("trend")}>For each day, estimated from thumbs and from what people did next.</Head><TrendLine data={d.trend} /></Glass>
+        <Glass label="Satisfaction over time"><Head title="Satisfaction" aside={over("trend")}>For each day, estimated from thumbs and from what people did next.</Head><TrendLine data={d.trend} height={262} /></Glass>
         <Glass label="Verdicts over time"><Head title="Verdicts" aside={over("verdict_mix")}>{num(total)} in all. A complaint is often not the fault of the answer: each verdict has another owner.</Head><VerdictBars data={d.verdict_mix} /></Glass>
       </div>
       <div className="grid cols-21">
-        <Glass label="Demand and trust"><Head title="Demand and trust" aside={over("demand")}>Where people ask the most, and how far the answers there can be trusted.</Head><TrustMap data={d.demand} /></Glass>
-        <div className="grid">
-          <Glass label="Switches"><Head title="Switches">{switched(d.controls)}</Head><ul className="list">{SWITCHES.map(([key, label]) => <li key={key} className="row between"><span>{label}</span><Chip tone={d.controls[key] ? "accent" : ""} icon={d.controls[key] ? "check" : "lock"}>{d.controls[key] ? "On" : "Off"}</Chip></li>)}</ul></Glass>
-          <Glass label="Changed most recently" pad={false}><div style={{ padding: "20px 22px 0" }}><Head title="Changed most recently" /></div><ul className="list" style={{ padding: "0 22px 12px" }}>{d.recent.slice(0, 5).map((c: any) => <li key={c.case_id} style={{ padding: "9px 0" }}><Link className="link plain" to={`/cases/${c.case_id}`}>{c.question || "The question was removed"}</Link><div className="small faint">{c.withheld ? "Withheld: a small group" : c.cause ? say("verdict", c.cause) : say("case_state", c.state)}</div></li>)}</ul></Glass>
-        </div>
+        <Glass label="Demand and trust"><Head title="Demand and trust" aside={over("demand")}>Where people ask the most, and how far the answers there can be trusted.</Head><TrustMap data={d.demand} height={380} /></Glass>
+        <Glass label="Changed most recently" pad={false}><div style={{ padding: "20px 22px 0" }}><Head title="Changed most recently" /></div><ul className="list" style={{ padding: "0 22px 12px" }}>{d.recent.slice(0, 5).map((c: any) => <li key={c.case_id} style={{ padding: "9px 0" }}><Link className="link plain" to={`/cases/${c.case_id}`}>{c.question || "The question was removed"}</Link><div className="small faint">{c.withheld ? "Withheld: a small group" : c.cause ? say("verdict", c.cause) : say("case_state", c.state)}</div></li>)}</ul></Glass>
       </div>
     </div>
   );
