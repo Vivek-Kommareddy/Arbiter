@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MAP = ROOT / "tests" / "map.json.gz"
 FOLDERS = ("tests", "agents")          # every folder that holds tests
 KEEP = 40                              # tests remembered for one line: the quickest of each test file first
+KEPT = "tests/record/"                 # what the product did when its record was last kept: runs for every change of the product
 UNKNOWN = 2.0                          # seconds, for a test the record does not know
 START, FULL = 3.0, 0.7                 # seconds one process needs before its first test, and how much of four processors a run really gets
 
@@ -193,6 +194,8 @@ def chosen(rec: Record, changed: dict[str, set[int]], seconds: float, root: Path
     own = [f for f in changed if f in files]
     for f in sorted(files - set(known)) + [f for f in own if f in known]:
         add([f] if f not in known else spread(known[f], cpu, len(known[f])), "its test file changed or is new")
+    if any(f.startswith(tuple(p + "/" for p in PRODUCT)) and f not in files for f in changed):
+        add([t for f in sorted(files) if f.startswith(KEPT) for t in known.get(f, [f])], "it compares what the product does with the kept record")
     touched, wanted = [], []
     for f, lines in sorted(changed.items()):
         if f.startswith(tuple(p + "/" for p in PRODUCT)) and f.endswith(".py") and f not in files and (root / f).exists():

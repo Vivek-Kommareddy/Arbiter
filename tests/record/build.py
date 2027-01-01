@@ -12,6 +12,7 @@ from __future__ import annotations
 import gzip
 import itertools
 import json
+import logging
 import random
 import sys
 import types
@@ -250,8 +251,10 @@ def load() -> dict:
 
 
 if __name__ == "__main__":
+    logging.disable(logging.CRITICAL)
     now = record()
     found = differences(load(), now)
-    print("\n".join(found[:400]) + f"\n{len(found)} lines differ from the record, of {sum(map(len, now.values()))}")
+    print("\n".join(found[:400]) + f"\n{len(found)} lines differ from the record, of {sum(map(len, now.values()))} in {len(now)} parts")
     if "--write" in sys.argv:
         RECORD.write_bytes(gzip.compress(json.dumps(now, separators=(",", ":"), sort_keys=True).encode(), mtime=0))
+    sys.exit(1 if found and "--write" not in sys.argv else 0)
