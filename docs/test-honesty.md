@@ -52,8 +52,10 @@ and `core/periods.py`.
 
 ## The planted faults
 
-`tests/mutants.yaml` holds 85 faults that reviews and this work planted by hand. All were put in again on the code of this
+`tests/mutants.yaml` holds 93 faults that reviews and this work planted by hand. 85 were put in again on the code of this
 day: 79 were noticed at once. Four of the other six have a test now. Two change nothing that can be seen, and the file says why.
+The other eight came with the last review. It planted 22 faults in the newest code: 17 were noticed by ordinary tests, two by the
+record alone, three by nothing. Those five have a test of their own now, and each of the eight was seen to fail one.
 
 ## Every survivor of seed 9011
 

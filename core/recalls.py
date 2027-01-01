@@ -7,7 +7,7 @@ from datetime import timedelta
 from agents.steward import agent as steward
 from core import approvals, benchmark, util
 from core.log import activity
-from core.platform import Asked, asked, compared, stated
+from core.platform import Asked, asked, stated
 
 
 WITHDRAWN = "withdrawn"         # a recall nobody was told about, taken back with the verdict it rested on (core/approvals.py)
@@ -79,7 +79,7 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
                     figures[same] = platform.verify(question.question, turn["time"], question)
                     cost += figures[same].cost
                 v = figures[same]
-                agrees, wrong, right = compared(cfg, question, turn["answer"], v, "unit_or_scale_mismatch" in board)
+                agrees, wrong, right = benchmark.compared(cfg, question, turn["answer"], v, "unit_or_scale_mismatch" in board)
                 if agrees is False and benchmark.same_request(question, v):
                     candidates.append((turn, wrong, right))
     elif case["cause"] == "data_wrong":

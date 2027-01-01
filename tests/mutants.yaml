@@ -641,7 +641,7 @@ mutants:
   tests:
   - tests/wiring/test_single_steps.py
 - name: percent_beside_a_fraction_is_wrong
-  file: core/platform.py
+  file: core/benchmark.py
   about: 12.5% is taken back as wrong beside a check of 0.125
   old: here = said.beside(v.value, held)
   new: here = said

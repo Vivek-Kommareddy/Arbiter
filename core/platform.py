@@ -295,27 +295,6 @@ def stated(cfg, want: Asked, text: str | None, unit: str | None = None) -> float
     return reading.read(text, want.question, want.metric, (known.unit if known else None) or unit, want.segment).value
 
 
-def compared(cfg, want: Asked, text: str | None, v: Verified, scale_is_wrong: bool = False) -> tuple[bool | None, float | None, float | None]:
-    """An answer beside a check of the same question: (does it state that figure, its own figure, the check's figure in the
-    same terms). "12.5%" and a check of 0.125 held as a fraction are one figure. None, as with the Verifier: nothing can be read,
-    the digits agree only when they are grouped another way, or the two differ by a bare change of scale that nobody confirmed (`scale_is_wrong`: somebody did, for this question)."""
-    from agents.verifier import reading
-    from agents.verifier.agent import SCALES
-    from core import answer, certified, util
-    tol, known = cfg.threshold("judge_tolerance", 0.02), certified.metrics(cfg).get(want.metric or "")
-    said = reading.read(text, want.question, want.metric, (known.unit if known else None) or v.unit, want.segment)
-    if said.value is None or v.value is None:
-        return None, said.value, v.value
-    held = answer.unit_name(v.unit) or answer.unit_name(known.unit if known else None)
-    here = said.beside(v.value, held)
-    same = lambda x: util.same_number(x, v.value, tol) is True  # noqa: E731
-    unclear = held is None and here.unit == "percent" and 0 < abs(v.value) < 1          # "0.5%" and a check of 0.5: half a percent, or a half?
-    agrees = same(here.value)
-    if unclear if agrees else any(map(same, here.other)) or not scale_is_wrong and any(same(here.value * f) for f in SCALES if here.value):
-        agrees = None
-    return agrees, said.value, v.value if here.value == said.value or not here.value else v.value * said.value / here.value
-
-
 def get_platform(cfg, store) -> Platform:
     if cfg.sim:
         from fixtures.sim import SimPlatform

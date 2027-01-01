@@ -144,13 +144,13 @@ def test_a_question_that_is_wrong_anyway_gets_no_more_runs():
 
 
 def test_the_runs_that_are_left_go_to_the_question_that_is_least_settled(monkeypatch):
-    """After one round each, both look alike with and without the fix. The second says 3 to 1 against a loss of half, the first 16 to 1.
-    Runs are left for one more round: the second gets it, and both are still told as open."""
-    monkeypatch.setattr(fixes, "MOST_SETS", 9)
+    """Both look alike with and without the fix: the first after two rounds, which say 13 to 1 against a loss of half, the second after
+    one, which says hardly anything. Runs are left for one more round: the second gets it, and both are still told as open."""
+    monkeypatch.setattr(fixes, "MOST_SETS", 10)
     some = (2, 1, 0)
-    b = Script({"a": ([GOOD] * 2, [GOOD, some] + [GOOD] * 2), "b": ([GOOD] * 2, [some] + [GOOD] * 2)})
+    b = Script({"a": ([GOOD] * 3, [some] + [GOOD] * 3), "b": ([some, GOOD], [some, some, GOOD])})
     p = b.prove()
-    assert p["status"] == "passed" and p["benchmark"]["unsettled"] == 2 and (b.asked_for["b0", "before"], b.asked_for["b1", "before"]) == (1, 2)
+    assert p["status"] == "passed" and p["benchmark"]["unsettled"] == 2 and (b.asked_for["b0", "before"], b.asked_for["b1", "before"]) == (2, 2)
 
 
 def test_what_comes_after_a_question_looked_alike_can_still_stop_the_fix(monkeypatch):

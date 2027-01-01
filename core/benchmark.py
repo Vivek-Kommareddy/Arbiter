@@ -9,7 +9,7 @@ import re
 
 from core import controls, util
 from core.log import activity
-from core.platform import Asked, Verified, asked, compared, stated
+from core.platform import Asked, Verified, asked, stated
 
 RELATIVE = re.compile(r"\b(last|this|current|previous|past|year to date|ytd|today|yesterday|recent)\b", re.I)
 
@@ -23,6 +23,27 @@ def same_request(want: Asked, got: Verified) -> bool:
     """False when the checker says it measured another period or segment than was asked for. What it does not say is not held against it."""
     pairs = ((want.window_start, got.period_start), (want.window_end, got.period_end), (want.segment, got.segment))
     return all(a is None or b is None or str(a).lower() == str(b).lower() for a, b in pairs)
+
+
+def compared(cfg, want: Asked, text: str | None, v: Verified, scale_is_wrong: bool = False) -> tuple[bool | None, float | None, float | None]:
+    """An answer beside a check of the same question: (does it state that figure, its own figure, the check's figure in the
+    same terms). "12.5%" and a check of 0.125 held as a fraction are one figure. None, as with the Verifier: nothing can be read,
+    the digits agree only when they are grouped another way, or the two differ by a bare change of scale that nobody confirmed (`scale_is_wrong`: somebody did, for this question)."""
+    from agents.verifier import reading
+    from agents.verifier.agent import SCALES
+    from core import answer, certified
+    tol, known = cfg.threshold("judge_tolerance", 0.02), certified.metrics(cfg).get(want.metric or "")
+    said = reading.read(text, want.question, want.metric, (known.unit if known else None) or v.unit, want.segment)
+    if said.value is None or v.value is None:
+        return None, said.value, v.value
+    held = answer.unit_name(v.unit) or answer.unit_name(known.unit if known else None)
+    here = said.beside(v.value, held)
+    same = lambda x: util.same_number(x, v.value, tol) is True  # noqa: E731
+    unclear = held is None and here.unit == "percent" and 0 < abs(v.value) < 1          # "0.5%" and a check of 0.5: half a percent, or a half?
+    agrees = same(here.value)
+    if unclear if agrees else any(map(same, here.other)) or not scale_is_wrong and any(same(here.value * f) for f in SCALES if here.value):
+        agrees = None
+    return agrees, said.value, v.value if here.value == said.value or not here.value else v.value * said.value / here.value
 
 
 def refresh(store, cfg, platform, item: dict, retire: bool = True) -> tuple[str, Verified]:
