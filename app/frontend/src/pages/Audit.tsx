@@ -1,155 +1,69 @@
-import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { devRole, useApi } from "../api";
-import { can, useMe } from "../App";
-import { Banner, Button, Chip, Glass, Loading, Problem, useToast } from "../ui";
-import { PageHead } from "./common";
-import "../enterprise.css";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { role, useApi, user } from "../api";
+import { clock, count, num, stamp, units } from "../format";
+import { Coded, Banner, Button, Empty, Field, Glass, Head, pageOf, Pager, pending, Sheet, usePast, useToast } from "../ui";
+import { agent, say } from "../words";
+import { PageHead, Table } from "./common";
 
-/* The audit trail: the append-only activity log, searchable. Filters live in the address bar, so a filtered view
-   can be sent to someone, and the export carries exactly the filters on screen. */
-
+/* The activity log, searchable. The filters live in the address, so a view can be sent to a colleague, and an export
+   carries exactly the filters on the screen. */
 const KEYS = ["q", "actor", "action", "subject", "since", "until"] as const;
 type Filters = Record<(typeof KEYS)[number], string>;
-const stamp = (iso: string) => new Date(iso).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-const oneLine = (d: any) => { const s = d && Object.keys(d).length ? JSON.stringify(d) : ""; return s.length > 140 ? s.slice(0, 140) + "…" : s; };
+const OFTEN: [string, string][] = [["fix.", "Fixes"], ["verdict.", "Verdicts"], ["change.", "Changes by two people"], ["incident.", "Incidents"], ["guard.", "Guardrails"], ["restricted.viewed", "Restricted records opened"], ["audit.exported", "Exports"]];
+const to = (s?: string | null) => (!s ? null : s.startsWith("case_") ? `/cases/${s}` : s.startsWith("fix_") ? `/desk/${s}` : s.startsWith("inc-") ? `/incidents/${s}` : s.startsWith("chg_") ? "/changes?show=all" : null);
+const brief = (d: any) => { const s = Object.entries(d || {}).filter(([, v]) => v != null && typeof v !== "object" && !/^[0-9a-f]{32,}$/.test(String(v))).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join("; ") || (Object.keys(d || {}).length ? "Open it to read the detail" : ""); return s.length > 150 ? s.slice(0, 150) + "…" : s; };
 
-function Drawer({ entry, onClose, open }: { entry: any; onClose: () => void; open: (path: string) => void }) {
-  const toast = useToast();
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
-  const full = JSON.stringify({ activity_id: entry.activity_id, time: entry.time, actor: entry.actor, action: entry.action, subject: entry.subject, cost: entry.cost, detail: entry.detail }, null, 2);
-  const subject: string = entry.subject || "";
-  const link = subject.startsWith("case_") ? `/cases/${subject}` : subject.startsWith("inc-") ? `/incidents/${subject}` : null;
-  return createPortal(
-    <>
-      <div className="ent-drawer-veil" onMouseDown={onClose} />
-      <aside className="ent-drawer" role="dialog" aria-modal="true" aria-label="Log entry">
-        <div className="row between" style={{ alignItems: "flex-start" }}>
-          <div style={{ minWidth: 0 }}><div className="row wrap"><Chip tone="accent">{entry.action}</Chip></div>
-            <div className="mono faint" style={{ fontSize: 11.5, marginTop: 8 }}>{entry.activity_id}</div></div>
-          <Button kind="ghost" size="sm" icon="x" onClick={onClose} title="Close" />
-        </div>
-        <div className="body">
-          <dl className="kv">
-            <dt>When</dt><dd className="num">{stamp(entry.time)}<div className="mono faint" style={{ fontSize: 11.5, fontWeight: 400 }}>{entry.time}</div></dd>
-            <dt>Who</dt><dd>{entry.actor || "–"}</dd>
-            <dt>Action</dt><dd className="mono" style={{ fontSize: 12.5 }}>{entry.action}</dd>
-            <dt>Subject</dt><dd className="mono" style={{ fontSize: 12.5 }}>{subject ? link ? <button className="ent-link mono" onClick={() => open(link)}>{subject}</button> : subject : "–"}</dd>
-            <dt>Cost</dt><dd className="num">{entry.cost ? `${entry.cost.toFixed(2)} units` : "–"}</dd>
-          </dl>
-          {entry.masked?.length ? <Banner tone="warning">{entry.masked.length === 1 ? "One field is" : `${entry.masked.length} fields are`} withheld ({entry.masked.join(", ")}): the audit trail never shows text that could be someone's question, or a credential.</Banner> : null}
-          <div>
-            <div className="row between" style={{ marginBottom: 8 }}><h3>The whole entry</h3>
-              <Button size="sm" onClick={async () => { try { await navigator.clipboard.writeText(full); toast("Copied.", "good"); } catch { toast("Could not copy.", "critical"); } }}>Copy JSON</Button></div>
-            <pre className="ent-json">{full}</pre>
-          </div>
-          <p className="faint" style={{ fontSize: 12 }}>The log is append-only. This entry cannot be changed or deleted, by people or by agents.</p>
-        </div>
-      </aside>
-    </>, document.body);
+function Entry({ e, onClose }: { e: any; onClose: () => void }) {
+  const toast = useToast(), full = JSON.stringify({ activity_id: e.activity_id, time: e.time, actor: e.actor, action: e.action, subject: e.subject, cost: e.cost, detail: e.detail }, null, 2), link = to(e.subject);
+  return (
+    <Sheet className="glass drawer" label="One entry" onClose={onClose}><div className="modal-in">
+      <header><h2>{say("action", e.action)}</h2><Button kind="ghost" size="sm" icon="x" onClick={onClose} title="Close" /></header>
+      <div className="modal-body">
+        <dl className="kv"><dt>When</dt><dd>{stamp(e.time)}</dd><dt>Who</dt><dd title={e.actor}>{e.actor?.includes("@") ? e.actor : agent(e.actor)}</dd><dt>Action</dt><dd className="mono">{e.action}</dd><dt>About</dt><dd className="mono">{e.subject ? link ? <Link className="link" to={link} onClick={onClose}>{e.subject}</Link> : e.subject : "Nothing in particular"}</dd><dt>Cost</dt><dd>{e.cost ? units(e.cost) : "None"}</dd></dl>
+        {e.masked?.length > 0 && <Banner tone="warning">{count(e.masked.length, "field")} withheld ({e.masked.join(", ")}): the log never shows what could be somebody's question, or a password.</Banner>}
+        <div className="row between"><h3>The entry as stored</h3><Button size="sm" onClick={async () => { try { await navigator.clipboard.writeText(full); toast("Copied."); } catch { toast("Could not copy.", "critical"); } }}>Copy</Button></div>
+        <pre className="draft mono" tabIndex={0} aria-label="The entry as stored">{full}</pre>
+      </div><footer><p className="small faint grow">This line cannot be changed or deleted.</p></footer></div></Sheet>
+  );
 }
 
 export function Audit() {
-  const [params, setParams] = useSearchParams();
-  const me = useMe();
-  const allowed = can(me, "governance", "admin");
-  const go = useNavigate();
-  const toast = useToast();
-  const applied = useMemo(() => Object.fromEntries(KEYS.map((k) => [k, params.get(k) || ""])) as Filters, [params]);
-  const page = Math.max(1, Number(params.get("page")) || 1);
-  const [draft, setDraft] = useState<Filters>(applied);
-  const [entry, setEntry] = useState<any>(null);
-  const [exporting, setExporting] = useState("");
+  const [params, setParams] = useSearchParams(), toast = useToast(), applied = useMemo(() => Object.fromEntries(KEYS.map((k) => [k, params.get(k) || ""])) as Filters, [params]), page = pageOf(params);
+  const [draft, setDraft] = useState<Filters>(applied), [entry, setEntry] = useState<any>(null), [busy, setBusy] = useState("");
   useEffect(() => setDraft(applied), [applied]);
   const qs = useMemo(() => { const p = new URLSearchParams(); KEYS.forEach((k) => applied[k] && p.set(k, applied[k])); return p; }, [applied]);
-  const { data, error, loading, reload } = useApi(allowed ? `/audit?${qs.toString()}${qs.toString() ? "&" : ""}page=${page}&page_size=50` : null) as any;
-
-  const apply = (f: Filters, p = 1) => { const next = new URLSearchParams(); KEYS.forEach((k) => f[k].trim() && next.set(k, f[k].trim())); if (p > 1) next.set("page", String(p)); setParams(next); };
-  const set = (k: keyof Filters, v: string, now = false) => { const f = { ...draft, [k]: v }; setDraft(f); if (now) apply(f); };
-  const active = KEYS.filter((k) => applied[k]);
-  const dirty = KEYS.some((k) => draft[k].trim() !== applied[k]);
-
+  const r = useApi(`/audit?${qs}${qs.size ? "&" : ""}page=${page}&page_size=50`), d = r.data, active = KEYS.some((k) => applied[k]);
+  const apply = (f: Filters, p = 1, replace = false) => { const n = new URLSearchParams(); KEYS.forEach((k) => f[k].trim() && n.set(k, f[k].trim())); if (p > 1) n.set("page", String(p)); setParams(n, { replace }); };
+  const past = usePast(d, (p) => apply(applied, p, true));
+  const field = (k: keyof Filters, label: string, rest: any = {}) => <Field label={label}><input className="input" value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} {...rest} /></Field>;
   const download = async (format: "csv" | "jsonl") => {
-    setExporting(format);
+    setBusy(format);
     try {
       const p = new URLSearchParams(qs); p.set("format", format);
-      const res = await fetch(`/api/audit/export?${p.toString()}`, { headers: { "X-Arbiter-Dev-Role": devRole() } });
-      if (!res.ok) { let d = res.statusText; try { d = (await res.json()).detail; } catch { /* not JSON */ } throw new Error(d); }
-      const blob = await res.blob(), url = URL.createObjectURL(blob), a = document.createElement("a");
-      a.href = url; a.download = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || `arbiter-audit.${format}`;
-      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-      const cut = res.headers.get("X-Arbiter-Export-Truncated") === "true";
-      toast(cut ? `Exported the newest ${Number(res.headers.get("X-Arbiter-Export-Cap")).toLocaleString()} of ${Number(res.headers.get("X-Arbiter-Export-Matched")).toLocaleString()} entries. Narrow the time range for the rest.` : "Exported. The export is itself in the log.", cut ? "info" : "good");
-      reload();
+      const res = await fetch(`/api/audit/export?${p}`, { headers: { "X-Arbiter-Dev-Role": role.get(), ...(user.get() ? { "X-Arbiter-Dev-User": user.get() } : {}) } });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.detail || res.statusText);
+      const url = URL.createObjectURL(await res.blob()), a = document.createElement("a"), h = res.headers;
+      a.href = url; a.download = /filename="([^"]+)"/.exec(h.get("Content-Disposition") || "")?.[1] || `arbiter-audit.${format}`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      const cut = h.get("X-Arbiter-Export-Truncated") === "true", withheld = h.get("X-Arbiter-Export-Withheld");
+      toast([cut ? `Exported the newest ${num(Number(h.get("X-Arbiter-Export-Cap")))} of ${num(Number(h.get("X-Arbiter-Export-Matched")))} entries.` : "Exported. The export is itself in the log.", withheld && withheld !== "false" && withheld !== "0" ? "Entries about small groups are left out." : ""].join(" ").trim(), cut ? "info" : "good"); r.reload();
     } catch (e: any) { toast(e.message, "critical"); }
-    setExporting("");
+    setBusy("");
   };
-
-  if (!allowed) return (
-    <div className="page ent-page"><PageHead title="Audit trail">Everything a person or an agent did, in the order it happened.</PageHead>
-      <Banner tone="info" icon="lock"><b>The audit trail is for governance and admins.</b> It shows who did what across every case. Ask an admin for the governance role if you need it; your own actions are logged either way.</Banner></div>
-  );
-  if (error && !data) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading rows={4} />;
-  const over = data.total > data.export_max;
+  const head = <PageHead title="Audit trail" actions={d && <><Button icon="down" disabled={!!busy || !d.total} onClick={() => download("csv")}>{busy === "csv" ? "Exporting…" : "Export CSV"}</Button><Button icon="down" disabled={!!busy || !d.total} onClick={() => download("jsonl")}>{busy === "jsonl" ? "Exporting…" : "Export JSON"}</Button></>}>Everything a person or an agent did, as it happened. The log only grows. An export carries the filters on this screen and is written to the log under your name.</PageHead>;
+  if (!d || past) return <div className="page">{head}{pending({ ...r, data: null }, 4)}</div>;
   return (
-    <div className="page ent-page">
-      <PageHead title="Audit trail" actions={<>
-        <Button icon="down" disabled={!!exporting || !data.total} onClick={() => download("csv")} title="Download these entries as CSV">{exporting === "csv" ? "Exporting…" : "Export CSV"}</Button>
-        <Button icon="down" disabled={!!exporting || !data.total} onClick={() => download("jsonl")} title="Download these entries as JSON lines">{exporting === "jsonl" ? "Exporting…" : "Export JSONL"}</Button>
-      </>}>
-        Everything a person or an agent did, in the order it happened. The log is append-only and is kept without limit. An export carries the filters on this screen, stops at {data.export_max.toLocaleString()} entries, and is written to the log with your name.
-      </PageHead>
-
-      <Glass>
-        <form className="ent-filters" onSubmit={(e) => { e.preventDefault(); apply(draft); }}>
-          <div className="field"><label htmlFor="au-q">Text in the detail</label><input id="au-q" className="input" value={draft.q} onChange={(e) => set("q", e.target.value)} placeholder="a reason, a rule, an error…" /></div>
-          <div className="field"><label htmlFor="au-actor">Who</label><input id="au-actor" className="input" list="au-actors" value={draft.actor} onChange={(e) => set("actor", e.target.value)} placeholder="person or agent" />
-            <datalist id="au-actors">{data.facets.actors.map((a: any) => <option key={a.actor} value={a.actor} />)}</datalist></div>
-          <div className="field"><label htmlFor="au-action">Action starts with</label><input id="au-action" className="input" list="au-actions" value={draft.action} onChange={(e) => set("action", e.target.value)} placeholder="fix.  verdict.  incident." />
-            <datalist id="au-actions">{data.facets.groups.map((g: any) => <option key={g.prefix} value={g.prefix + "."} />)}{data.facets.actions.map((a: any) => <option key={a.action} value={a.action} />)}</datalist></div>
-          <div className="field"><label htmlFor="au-subject">Subject or case id</label><input id="au-subject" className="input" value={draft.subject} onChange={(e) => set("subject", e.target.value)} placeholder="case_…  fix_…" /></div>
-          <div className="field"><label htmlFor="au-since">From</label><input id="au-since" className="input" type="date" value={draft.since.slice(0, 10)} onChange={(e) => set("since", e.target.value, true)} /></div>
-          <div className="field"><label htmlFor="au-until">To</label><input id="au-until" className="input" type="date" value={draft.until.slice(0, 10)} onChange={(e) => set("until", e.target.value, true)} /></div>
-          <div className="row wrap" style={{ gridColumn: "1 / -1", justifyContent: "space-between" }}>
-            <div className="row wrap">
-              <span className="faint" style={{ fontSize: 12 }}>Often used</span>
-              {["fix.", "verdict.", "incident.", "agent.", "guard.", "setting.changed", "restricted.viewed", "audit.exported"].map((a) => <button type="button" key={a} className="chip" aria-pressed={applied.action === a} onClick={() => apply({ ...draft, action: applied.action === a ? "" : a })}>{a}</button>)}
-            </div>
-            <div className="row">{active.length ? <Button size="sm" kind="ghost" icon="x" onClick={() => setParams(new URLSearchParams())}>Clear</Button> : null}<Button size="sm" kind={dirty ? "primary" : ""} type="submit" icon="search">Search</Button></div>
-          </div>
-        </form>
-      </Glass>
-
-      {over && <Banner tone="info">{data.total.toLocaleString()} entries match. An export stops at the newest {data.export_max.toLocaleString()}; narrow the time range to get the rest in a second file.</Banner>}
-
-      <Glass pad={false} style={{ padding: "14px 10px 8px" }}>
-        <div className="row between wrap" style={{ padding: "0 12px 10px" }}>
-          <h2>{data.total.toLocaleString()} entr{data.total === 1 ? "y" : "ies"}{active.length ? " match" : ""}</h2>
-          <span className="faint" style={{ fontSize: 12 }}>{loading ? "Loading…" : "Newest first. Press a row for the whole entry."}</span>
-        </div>
-        {data.entries.length ? (
-          <div className="ent-audit"><table className="t">
-            <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Subject</th><th>Detail</th><th className="r">Cost</th></tr></thead>
-            <tbody>{data.entries.map((x: any) => (
-              <tr key={x.activity_id} tabIndex={0} aria-selected={entry?.activity_id === x.activity_id} onClick={() => setEntry(x)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setEntry(x))}>
-                <td className="time">{stamp(x.time)}</td><td style={{ whiteSpace: "nowrap" }}>{x.actor}</td><td><Chip>{x.action}</Chip></td>
-                <td><div className="subject">{x.subject || "–"}</div></td><td><div className="detail">{oneLine(x.detail) || "–"}</div></td><td className="r num">{x.cost ? x.cost.toFixed(2) : "–"}</td>
-              </tr>))}</tbody>
-          </table></div>
-        ) : <div className="empty">No entry matches these filters.</div>}
-      </Glass>
-
-      <div className="ent-pager">
-        <span className="num">{data.total ? `${((data.page - 1) * data.page_size + 1).toLocaleString()} to ${Math.min(data.total, data.page * data.page_size).toLocaleString()} of ${data.total.toLocaleString()}` : "0 entries"} · filter lists are built from the newest {data.facets.sample.toLocaleString()} entries</span>
-        <span className="row"><Button size="sm" icon="back" disabled={data.page <= 1} onClick={() => apply(applied, data.page - 1)} title="Newer entries" /><span className="num">Page {data.page.toLocaleString()} of {data.pages.toLocaleString()}</span><Button size="sm" icon="arrow" disabled={data.page >= data.pages} onClick={() => apply(applied, data.page + 1)} title="Older entries" /></span>
-      </div>
-      {entry && <Drawer entry={entry} onClose={() => setEntry(null)} open={(p) => { setEntry(null); go(p); }} />}
+    <div className="page">{head}
+      <Glass label="Filters"><form className="stack" onSubmit={(e: FormEvent) => { e.preventDefault(); apply(draft); }}>
+        <div className="grid cols-3 keep" style={{ gap: 12 }}>{field("q", "Words in the detail", { placeholder: "A reason, a rule, an error" })}{field("actor", "Who", { list: "au-actors", placeholder: "A person or an agent" })}{field("action", "Action begins with", { list: "au-actions", placeholder: "fix. or verdict." })}{field("subject", "About", { placeholder: "The id of a case or a fix" })}{field("since", "From", { type: "date", value: draft.since.slice(0, 10) })}{field("until", "To", { type: "date", value: draft.until.slice(0, 10) })}</div>
+        <datalist id="au-actors">{d.facets.actors.map((a: any) => <option key={a.actor} value={a.actor} />)}</datalist><datalist id="au-actions">{d.facets.groups.map((g: any) => <option key={g.prefix} value={g.prefix + "."} />)}{d.facets.actions.map((a: any) => <option key={a.action} value={a.action}>{say("action", a.action)}</option>)}</datalist>
+        <div className="row between wrap"><div className="row wrap" role="group" aria-label="Often used">{OFTEN.map(([a, l]) => <Button key={a} size="sm" pressed={applied.action === a} onClick={() => apply({ ...draft, action: applied.action === a ? "" : a })}>{l}</Button>)}</div><div className="row">{active && <Button size="sm" kind="ghost" icon="x" onClick={() => setParams({})}>Clear</Button>}<Button kind="primary" type="submit" icon="search">Search</Button></div></div></form></Glass>
+      {d.some_withheld && <Banner icon="hidden">Entries about small groups are left out: they would show what is withheld elsewhere.</Banner>}
+      {d.total > d.export_max && <Banner>{num(d.total)} entries match. An export stops at the newest {num(d.export_max)}: choose a shorter period to get the rest in a second file.</Banner>}
+      <Glass label="Entries"><Head title={`${count(d.total, "entry", "entries")}${active ? " match" : ""}`}>Newest first.</Head>
+        {d.entries.length ? <Table label="Entries" head={["When", "Who", "What", "About", "Detail"]}>{d.entries.map((x: any) => <tr key={x.activity_id} className="pick"><td className="nowrap faint">{clock(x.time)}</td><td>{agent(x.actor)}</td><td><button type="button" className="link cover-row" onClick={() => setEntry(x)}>{say("action", x.action)}</button></td><td className="mono small faint">{x.subject || ""}</td><td className="small muted" style={{ minWidth: 220 }}><Coded>{brief(x.detail)}</Coded></td></tr>)}</Table> : <Empty icon="search">No entry matches.</Empty>}
+        <Pager page={d.page} pages={d.pages} total={d.total} size={d.page_size} onPage={(p) => apply(applied, p)} noun="entry" nouns="entries" /></Glass>
+      {entry && <Entry e={entry} onClose={() => setEntry(null)} />}
     </div>
   );
 }

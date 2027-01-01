@@ -1,46 +1,35 @@
 import { useEffect, useState } from "react";
-import { useApi, VERDICTS, VERDICT_ORDER } from "../api";
-import { Empty, Glass, Loading, Pager, Problem, Segmented, Switch } from "../ui";
+import { useSearchParams } from "react-router-dom";
+import { STATES, useApi, VERDICT_ORDER } from "../api";
+import { Button, Empty, Glass, Icon, pageOf, Pager, pending, Segmented, usePast } from "../ui";
+import { say, words } from "../words";
 import { CaseItem, PageHead } from "./common";
 
+const QUICK = [["open", "Open"], ["review", "Need a reviewer"], ["learn", "Closed"], ["all", "All"]];
 export function Cases() {
-  const [state, setState] = useState("open");
-  const [cause, setCause] = useState("");
-  const [domain, setDomain] = useState("");
-  const [q, setQ] = useState("");
-  const [planted, setPlanted] = useState(false);
-  const [page, setPage] = useState(1);
-  const [typed, setTyped] = useState("");
-  useEffect(() => { const t = setTimeout(() => setQ(typed), 250); return () => clearTimeout(t); }, [typed]);   // search runs in the store: wait for a pause in typing
-  useEffect(() => setPage(1), [state, cause, domain, q, planted]);
-  const qs = new URLSearchParams({ page: String(page), page_size: "50" });
-  if (state !== "all") qs.set("state", state);
-  if (cause) qs.set("cause", cause);
-  if (domain) qs.set("domain", domain);
-  if (q.trim()) qs.set("q", q.trim());
-  if (planted) qs.set("planted", "true");
-  const { data, error, reload } = useApi(`/cases?${qs}`);
+  const [q, setQ] = useSearchParams(), [typed, setTyped] = useState(q.get("q") || ""), state = q.get("state") || "open", page = pageOf(q);
+  const set = (n: Record<string, string>) => setQ((old) => { const p = new URLSearchParams(old); if (!("page" in n)) p.delete("page"); Object.entries(n).forEach(([k, v]) => (v ? p.set(k, v) : p.delete(k))); return p; }, { replace: "q" in n || past });
+  useEffect(() => { if (typed.trim() === (q.get("q") || "")) return; const t = setTimeout(() => set({ q: typed.trim() }), 300); return () => clearTimeout(t); }, [typed]);      // eslint-disable-line react-hooks/exhaustive-deps
+  const p = new URLSearchParams({ page: String(page), page_size: "25" });
+  if (state !== "all") p.set("state", state);
+  ["cause", "domain", "q", "planted"].forEach((k) => q.get(k) && p.set(k, q.get(k)!));
+  const r = useApi(`/cases?${p}`), d = r.data, filtered = ["cause", "domain", "q", "planted"].some((k) => q.get(k));
+  const past = usePast(d, (n) => set({ page: n > 1 ? String(n) : "" }));
   return (
     <div className="page">
-      <PageHead title="Cases">One case per distinct problem. Reports of the same question join the same case, so the count is problems, not complaints.</PageHead>
-      <Glass>
-        <div className="row wrap">
-          <Segmented label="State" value={state} onChange={setState} options={[{ value: "open", label: "Open" }, { value: "review", label: "Needs review" }, { value: "prove", label: "Proving" }, { value: "learn", label: "Closed and learned" }, { value: "all", label: "All" }]} />
-          <select className="select" style={{ width: 210 }} value={cause} onChange={(e) => setCause(e.target.value)} aria-label="Verdict">
-            <option value="">Any verdict</option>{VERDICT_ORDER.map((v) => <option key={v} value={v}>{VERDICTS[v].label}</option>)}
-          </select>
-          <select className="select" style={{ width: 170 }} value={domain} onChange={(e) => setDomain(e.target.value)} aria-label="Domain">
-            <option value="">Any domain</option>{(data?.domains || []).map((d: string) => <option key={d}>{d}</option>)}
-          </select>
-          <input className="input grow" style={{ minWidth: 180, flex: 1 }} placeholder="Search questions or a case id" value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Search" />
-          <label className="row faint" style={{ fontSize: 12.5 }}><Switch on={planted} onChange={setPlanted} label="Show planted test cases" />Planted tests</label>
+      <PageHead title="Cases">One case for each problem. Reports of the same question join the same case, so this counts problems, not complaints.</PageHead>
+      <Glass label="Filters" className="stack">
+        <div className="row wrap"><label className="searchbox grow"><Icon name="search" size={16} /><span className="sr">Search</span><input className="input" placeholder="Words of the question, or a case id" value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
+          <Segmented label="Which cases" value={QUICK.some(([k]) => k === state) ? state : "all"} onChange={(v) => set({ state: v === "open" ? "" : v })} options={QUICK.map(([value, label]) => ({ value, label }))} /></div>
+        <div className="row wrap filters">
+          <select className="select" value={q.get("cause") || ""} onChange={(e) => set({ cause: e.target.value })} aria-label="Verdict"><option value="">Any verdict</option>{VERDICT_ORDER.map((v) => <option key={v} value={v}>{say("verdict", v)}</option>)}</select>
+          <select className="select" value={QUICK.some(([k]) => k === state && k !== "review" && k !== "learn") ? "" : state} onChange={(e) => set({ state: e.target.value })} aria-label="Step"><option value="">Any step</option>{STATES.map((s) => <option key={s} value={s}>{say("case_state", s)}</option>)}</select>
+          <select className="select" value={q.get("domain") || ""} onChange={(e) => set({ domain: e.target.value })} aria-label="Subject area"><option value="">Any subject area</option>{(d?.domains || []).map((x: string) => <option key={x} value={x}>{words(x)}</option>)}</select>
+          <label className="row small"><input type="checkbox" checked={q.get("planted") === "true"} onChange={(e) => set({ planted: e.target.checked ? "true" : "" })} />Only planted tests</label>
+          {filtered && <Button size="sm" kind="ghost" icon="x" onClick={() => { setTyped(""); setQ({}); }}>Clear</Button>}
         </div>
       </Glass>
-      {error && !data ? <Problem error={error} retry={reload} /> : !data ? <Loading /> : data.cases.length ? (
-        <><Pager page={data.page} pages={data.pages} total={data.total} size={data.page_size} onPage={setPage} />
-          <div className="list">{data.cases.map((c: any) => <CaseItem key={c.case_id} c={c} />)}</div>
-          {data.pages > 1 && <Pager page={data.page} pages={data.pages} total={data.total} size={data.page_size} onPage={setPage} />}</>
-      ) : <Empty>No case matches these filters.</Empty>}
+      {!d || past ? pending({ ...r, data: null }) : d.cases.length ? <><div className="list" aria-busy={r.loading}>{d.cases.map((c: any) => <CaseItem key={c.case_id} c={c} />)}</div><Pager page={d.page} pages={d.pages} total={d.total} size={d.page_size} onPage={(n) => set({ page: String(n) })} /></> : <Glass><Empty icon="cases">No case matches.</Empty></Glass>}
     </div>
   );
 }

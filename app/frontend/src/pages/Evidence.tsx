@@ -1,187 +1,105 @@
 import { ReactNode, useState } from "react";
-import { pct, words } from "../api";
-import { Chip, Empty, Icon } from "../ui";
-import "../depth.css";
+import { count, fig, long, num, pct, units } from "../format";
+import { Coded, Banner, Chip, Empty, Icon } from "../ui";
+import { agent, cause, say, says, words } from "../words";
+import { Table } from "./common";
 
-/* The evidence dossier: what backs this verdict, in the order a reviewer asks about it.
-   Everything here is built by the server from typed findings and recorded reruns (core/dossier.py). */
+const up = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/* The evidence behind a verdict, in the order a reviewer asks about it. All of it is built by the server from typed
+   findings and recorded reruns. What could not be read or checked is said to be so: it is never a match and never a zero. */
 
-const fig = (v?: number | null) => (v == null ? "–" : Math.abs(v) >= 1000 || Number.isInteger(v) ? Math.round(v).toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: 2 }));
-const OUTCOME: Record<string, { tone: "good" | "critical" | "warning"; label: string; icon: string }> = {
-  supports: { tone: "critical", label: "points to a cause", icon: "target" },
-  refutes: { tone: "good", label: "ruled out", icon: "check" },
-  inconclusive: { tone: "warning", label: "inconclusive", icon: "info" },
-};
-const KIND: Record<string, string> = { rewording: "Same question, other words", time_window: "Other time windows", segment: "Other segments", neighbor_metric: "Neighbouring metrics", original: "The original question" };
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const Section = ({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) =>
+  <section className="ev-section"><header><h3>{title}</h3>{aside && <span className="ev-aside">{aside}</span>}</header>{children}</section>;
 
-function Section({ n, title, aside, children }: { n: string; title: string; aside?: ReactNode; children: ReactNode }) {
+/* ---------- the figure, and what the gap is made of ---------- */
+const PART_COLOR = ["var(--s1)", "var(--s4)", "var(--s5)", "var(--s3)", "var(--s7)", "var(--s2)"];
+function Figure({ r, gap }: { r: any; gap: any }) {
+  const parts: any[] = gap?.parts || [], whole = parts.reduce((s, p) => s + Math.abs(p.value || 0), 0) + Math.abs(gap?.unexplained || 0);
   return (
-    <section className="ev-section">
-      <header><span className="ev-n">{n}</span><h3>{title}</h3>{aside && <span className="ev-aside">{aside}</span>}</header>
-      {children}
-    </section>
-  );
-}
-
-function Recompute({ r }: { r: any }) {
-  const hi = Math.max(Math.abs(r.verified || 0), Math.abs(r.answered || 0), 1e-9);
-  return (
-    <div className="ev-recompute">
-      <div className="ev-num"><span className="lab">Genie One answered</span><span className={`val num ${r.agrees ? "" : "bad"}`}>{fig(r.answered)}</span>
-        <span className="ev-bar"><i style={{ width: `${(Math.abs(r.answered || 0) / hi) * 100}%`, background: r.agrees ? "var(--good)" : "var(--critical)" }} /></span></div>
-      <div className="ev-num"><span className="lab">Recomputed from the certified route</span><span className="val num">{fig(r.verified)}</span>
-        <span className="ev-bar"><i style={{ width: `${(Math.abs(r.verified || 0) / hi) * 100}%`, background: "var(--good)" }} /></span></div>
-      <div className="ev-delta">
-        <span className={`big num ${r.agrees ? "ok" : "bad"}`}>{r.difference == null ? (r.agrees ? "match" : "differs") : pct(r.difference, r.difference < 0.1 ? 1 : 0)}</span>
-        <span className="faint">apart · tolerance {pct(r.tolerance ?? 0.02)}</span>
-        <span className="faint">route: <span className="mono">{words(r.route)}</span>, without seeing the original SQL</span>
-      </div>
+    <div className="stack">
+      {r && <div className="pair">
+        <div><span className="lab">Genie One answered</span><div className={`val num ${r.agrees ? "" : "bad"}`}>{fig(r.answered)}</div></div>
+        <div><span className="lab">Worked out from the certified tables</span><div className="val num">{fig(r.verified)}</div></div>
+        <div className="apart"><span className="lab">Apart</span><div className="big num">{r.difference == null ? (r.agrees ? "They match" : "They differ") : pct(r.difference)}</div><span className="small faint">Up to {pct(r.tolerance ?? 0.02)} counts as the same</span></div>
+      </div>}
+      {gap && whole > 0 && <div className="stack tight">
+        <span className="lab">What the gap of {fig(Math.abs(gap.difference))} is made of</span>
+        <div className="gapbar" role="img" aria-label={parts.map((p) => `${say("gap_part", p.part)} ${pct(p.share)}`).join(", ")}>
+          {parts.map((p, i) => <i key={p.part} style={{ flex: Math.abs(p.value || 0) / whole, "--c": PART_COLOR[i % 6] } as any} />)}
+          {gap.unexplained ? <i style={{ flex: Math.abs(gap.unexplained) / whole, "--c": "var(--s-neutral)" } as any} /> : null}</div>
+        <ul className="list">{parts.map((p, i) => <li key={p.part} className="row between top"><span className="row top"><i className="dot-key" style={{ background: PART_COLOR[i % 6] }} /><span><b className="strong">{say("gap_part", p.part)}</b><br /><span className="small muted">{p.sentence}</span></span></span><span className="num nowrap">{fig(p.value)} <span className="faint">({pct(p.share)})</span></span></li>)}
+          {gap.unexplained ? <li className="row between"><span className="row"><i className="dot-key" style={{ background: "var(--s-neutral)" }} />Not explained by any part that was tried</span><span className="num">{fig(gap.unexplained)}</span></li> : null}</ul>
+      </div>}
     </div>
   );
 }
 
-function SqlCompare({ sql, statement }: { sql: any; statement?: string | null }) {
-  const marks = sql.rows.filter((r: any) => r.match === false).map((r: any) => r.found).filter(Boolean) as string[];
-  const parts = statement && marks.length ? statement.split(new RegExp(`(${marks.map((m) => m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi")) : [statement || ""];
+/* ---------- the SQL, part by part ---------- */
+const value = (v: any): ReactNode => (v == null || v === "" ? null : Array.isArray(v) ? v.join(", ") : String(v));
+function Statement({ parts, sql, statement }: { parts: any[]; sql: any; statement?: string | null }) {
+  const rows = parts?.length ? parts : (sql?.rows || []).map((r: any) => ({ part: r.dimension, label: r.label, expected: r.expected, found: r.found, outcome: r.match == null ? "cannot_tell" : r.match ? "same" : "different" }));
+  const marks = rows.filter((r: any) => r.outcome === "different" && r.found).map((r: any) => String(r.found)), unread = rows.filter((r: any) => r.outcome === "cannot_tell").length;
+  const bits = statement && marks.length ? statement.split(new RegExp(`(${marks.map((m: string) => m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi")) : [statement || ""];
   return (
-    <div className="stack" style={{ gap: 12 }}>
-      {sql.rows.length ? (
-        <table className="t ev-compare"><thead><tr><th>Part of the statement</th><th>Certified route</th><th>What ran</th><th style={{ width: 110 }} /></tr></thead><tbody>
-          {sql.rows.map((r: any) => (
-            <tr key={r.dimension} className={r.match === false ? "miss" : ""}><td>{r.label}</td><td className="mono">{words(r.expected) || <span className="faint">not set</span>}</td>
-              <td className="mono">{r.found ? words(r.found) : <span className="faint">not found</span>}</td>
-              <td>{r.match == null ? <Chip>not compared</Chip> : r.match ? <Chip tone="good" icon="check">matches</Chip> : <Chip tone="critical" icon="x">differs</Chip>}</td></tr>
-          ))}</tbody></table>
-      ) : <p className="faint" style={{ fontSize: 13 }}>The statement could not be compared part by part.</p>}
-      <div className="row wrap faint" style={{ fontSize: 12 }}>
-        <span>{sql.tables.length} table{sql.tables.length === 1 ? "" : "s"} read</span><span>·</span><span>{sql.joins ?? 0} join{sql.joins === 1 ? "" : "s"}</span><span>·</span>
-        <span>{sql.filters ?? 0} filter{sql.filters === 1 ? "" : "s"}</span>{sql.aggregates?.length ? <><span>·</span><span>aggregates: <span className="mono">{sql.aggregates.join(", ")}</span></span></> : null}
-      </div>
-      {statement
-        ? <pre className="draft mono ev-sql">{parts.map((p, i) => (marks.some((m) => m.toLowerCase() === p.toLowerCase()) ? <mark key={i}>{p}</mark> : p))}</pre>
-        : <p className="faint" style={{ fontSize: 12 }}><Icon name="lock" size={13} /> The statement itself is shown to reviewers only.</p>}
+    <div className="stack">
+      {rows.length ? <Table stacks label="The SQL compared with the certified definition" head={["Part", "Certified definition", "What ran", "Compared"]}>{rows.map((r: any) => (
+        <tr key={r.part} role="row" className={r.outcome === "different" ? "differs" : r.outcome === "cannot_tell" ? "unread" : ""}>
+          <td role="cell" className="strong">{r.label || say("sql_part", r.part)}</td><td role="cell" className="mono" data-of="Certified">{value(r.expected) ?? <span className="faint">Not set</span>}</td><td role="cell" className="mono" data-of="What ran">{r.outcome === "cannot_tell" ? <span className="faint">Not read</span> : value(r.found) ?? <span className="faint">None</span>}</td>
+          <td role="cell">{r.outcome === "same" ? <Chip tone="good" icon="check">{say("sql_outcome", "same")}</Chip> : r.outcome === "different" ? <Chip tone="critical" icon="x">{r.relation ? up(say("sql_relation", r.relation)) : say("sql_outcome", "different")}</Chip> : <Chip icon="hidden">{say("sql_outcome", "cannot_tell")}</Chip>}{r.sentence && r.outcome === "different" && <div className="small faint" style={{ marginTop: 4 }}><Coded>{r.sentence}</Coded></div>}</td></tr>))}</Table>
+        : <p className="muted">The statement could not be compared part by part.</p>}
+      {unread > 0 && <p className="small faint">{cap(count(unread, "part"))} could not be read. That is neither a match nor a difference, and nothing was concluded from {unread === 1 ? "it" : "them"}.</p>}
+      {sql && <div className="meta"><span>{count(sql.tables?.length || 0, "table")} read</span><span>{count(sql.joins ?? 0, "join")}</span><span>{count(sql.filters ?? 0, "filter")}</span>{sql.aggregates?.length ? <span>Worked out with <span className="mono">{sql.aggregates.join(", ")}</span></span> : null}</div>}
+      {statement ? <pre className="draft mono sql short" tabIndex={0} aria-label="The SQL Genie One ran">{bits.map((p, i) => (marks.some((m: string) => m.toLowerCase() === p.toLowerCase()) ? <mark key={i}>{p}</mark> : p))}</pre>
+        : <p className="small faint row"><Icon name="lock" size={14} />The statement itself is shown to reviewers only.</p>}
     </div>
   );
 }
 
+/* ---------- how far it reaches ---------- */
 function Reach({ reach }: { reach: any }) {
-  const [open, setOpen] = useState(false);
-  const shown = open ? reach.variants : reach.variants.slice(0, 8);
+  const [open, setOpen] = useState(false), shown = open ? reach.variants : reach.variants.slice(0, 6);
   return (
-    <div className="stack" style={{ gap: 12 }}>
-      <div className="ev-kinds">
-        {reach.by_kind.map((k: any) => (
-          <div key={k.kind} className="ev-kind"><div className="lab">{KIND[k.kind] || words(k.kind)}</div>
-            <div className="dots">{Array.from({ length: k.tested }).map((_, i) => <i key={i} className={i < k.failed ? "bad" : "ok"} />)}</div>
-            <div className="num faint" style={{ fontSize: 12 }}>{k.failed} of {k.tested} fail</div></div>
-        ))}
-      </div>
-      <table className="t"><thead><tr><th>Question asked again</th><th>Kind</th><th className="r">Answered</th><th className="r">Expected</th><th className="r">Runs wrong</th></tr></thead><tbody>
-        {shown.map((v: any, i: number) => (
-          <tr key={i}><td>{v.question}</td><td className="faint">{words(v.kind)}</td><td className={`r num ${v.fails ? "ev-bad" : ""}`}>{fig(v.answer)}</td><td className="r num">{fig(v.expected)}</td>
-            <td className="r num">{v.failed} of {v.runs}</td></tr>
-        ))}</tbody></table>
-      {reach.variants.length > 8 && <button className="ev-more" onClick={() => setOpen(!open)}>{open ? "Show fewer" : `Show all ${reach.variants.length} questions`}</button>}
-      <p className="faint" style={{ fontSize: 12 }}>Each question is asked several times under a service identity and the majority counts, because Genie One's answers vary from run to run.</p>
+    <div className="stack">
+      <dl className="sums">{reach.by_kind.map((k: any) => <div key={k.kind}><dt>{say("rows_kind", k.kind)}</dt><dd className="small">{num(k.failed)} of {num(k.tested)} fail</dd><div className="dots" aria-hidden="true">{Array.from({ length: Math.min(30, k.tested) }).map((_, i) => <i key={i} className={i < k.failed ? "bad" : ""} />)}</div></div>)}</dl>
+      <Table label="The questions asked again" head={["Question asked again", { name: "Answered", r: true }, { name: "Expected", r: true }, { name: "Runs wrong", r: true }]}>{shown.map((v: any, i: number) => <tr key={i}><td>{v.question}</td><td className={`r num ${v.fails ? "bad" : ""}`}>{fig(v.answer)}</td><td className="r num">{fig(v.expected)}</td><td className="r num">{v.failed} of {v.runs}</td></tr>)}</Table>
+      {reach.variants.length > 6 && <div><button type="button" className="link" onClick={() => setOpen(!open)}>{open ? "Show fewer" : `Show all ${reach.variants.length} questions`}</button></div>}
+      <p className="small faint">Each question is asked several times under a service identity and the majority counts, because the answers of Genie One vary from run to run.</p>
     </div>
   );
 }
+
+const TRIAL: Record<string, { tone: "critical" | "good" | "warning"; label: string; icon: string }> = { supports: { tone: "critical", label: "Points to a cause", icon: "target" }, refutes: { tone: "good", label: "Ruled out", icon: "check" }, inconclusive: { tone: "warning", label: "Not settled", icon: "info" } };
+const sound = (s: any) => s.healthy ? "Fresh and unchanged when the answer was given" : s.check === "freshness" ? `Out of date: loaded ${long(s.age_hours == null ? null : s.age_hours * 3600)} before the answer` : s.check === "changed_just_before" ? `Changed ${long(s.age_hours == null ? null : s.age_hours * 3600)} before the answer` : `Failed a check: ${s.check ? words(s.check) : "quality"}`;
 
 export function EvidenceDossier({ ev, statement }: { ev: any; statement?: string | null }) {
-  if (!ev) return <Empty>No evidence yet. The agents have not run on this case.</Empty>;
-  const d = ev.decision;
-  let n = 0;
-  const next = () => String(++n).padStart(2, "0");
+  if (!ev) return <Empty icon="search">Nothing has been found yet. The agents have not worked on this case.</Empty>;
+  const d = ev.decision, spent = (ev.cost?.findings || 0) + (ev.cost?.rerun_cost || 0), statements: any[] = ev.statements || [];
+  const kinds = ev.sql_parts?.length ? ev.sql_parts.filter((p: any) => p.outcome === "different").map((p: any) => says("sql_part", p.part)) : ev.sql && ev.sql.kind !== "none" ? [says("sql_part", ev.sql.kind)] : [];
   return (
     <div className="ev">
-      {d && (
-        <div className="ev-verdictline">
-          <div><div className="lab">Decided by</div><div className="mono">rule {d.rule}</div><div className="faint" style={{ fontSize: 12 }}>rules {d.rules_version}{d.precedents ? ` · ${d.precedents} precedent${d.precedents === 1 ? "" : "s"}` : ""}</div></div>
-          <div><div className="lab">Rests on</div><div className="row wrap">{d.for.length ? d.for.map((s: string) => <Chip key={s} tone="good">{words(s.replace(".", ": "))}</Chip>) : <span className="faint">nothing named</span>}</div></div>
-          <div><div className="lab">Weighs against</div><div className="row wrap">{d.against.length ? d.against.map((s: string) => <Chip key={s} tone="warning">{words(s.replace(".", ": "))}</Chip>) : <span className="faint">nothing on the board</span>}</div></div>
-          <div><div className="lab">Reviewed</div>{d.reviewer ? <div><Chip tone={d.review_outcome === "overturned" ? "serious" : "good"}>{d.review_outcome}</Chip><div className="faint" style={{ fontSize: 12, marginTop: 4 }}>{d.review_reason}</div></div> : <span className="faint">by no person yet</span>}</div>
-        </div>
-      )}
-
-      {ev.recompute && <Section n={next()} title="Was the answer wrong?" aside={ev.recompute.agrees ? "the figure is right" : "the figure is wrong"}><Recompute r={ev.recompute} /></Section>}
-
-      {ev.sql && <Section n={next()} title="What did the SQL do?" aside={ev.sql.kind === "none" ? "follows the certified route" : `departs at the ${words(ev.sql.kind)}`}><SqlCompare sql={ev.sql} statement={statement} /></Section>}
-
-      {ev.experiments.length > 0 && (
-        <Section n={next()} title="What was tried, and what each trial showed" aside={`${ev.experiments.length} experiment${ev.experiments.length === 1 ? "" : "s"}`}>
-          <ol className="ev-trials">
-            {ev.experiments.map((e: any, i: number) => {
-              const o = OUTCOME[e.outcome] || OUTCOME.inconclusive;
-              return (
-                <li key={i} className={e.outcome}><span className="dot" />
-                  <div className="row between" style={{ alignItems: "flex-start", gap: 14 }}>
-                    <div><div className="name">{e.label}{e.points_to ? <span className="faint"> · tests {words(e.points_to.replace("ai_wrong:", ""))}</span> : null}</div>
-                      <div className="asks">{e.asks}</div><div className="says">{e.sentence}</div></div>
-                    <Chip tone={o.tone}>{o.label}</Chip>
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-        </Section>
-      )}
-
-      {ev.sources.length > 0 && (
-        <Section n={next()} title="Were the sources sound?">
-          <div className="ev-sources">{ev.sources.map((s: any, i: number) => (
-            <div key={i} className={`ev-source ${s.healthy ? "ok" : "bad"}`}><Icon name="db" size={15} /><span className="mono">{s.asset}</span>
-              <span className="faint">{s.healthy ? "fresh and unchanged when the answer was given" : s.check === "freshness" ? `stale: loaded ${fig(s.age_hours)} hours earlier` : s.check === "changed_just_before" ? `changed ${fig(s.age_hours)} hours before the answer` : s.check === "quality" || !s.check ? "failed a quality check" : `failed a check: ${words(s.check)}`}</span></div>
-          ))}</div>
-        </Section>
-      )}
-
-      {ev.reach && <Section n={next()} title="How far does it reach?" aside={`${ev.reach.failed} of ${ev.reach.tested} related questions fail`}><Reach reach={ev.reach} /></Section>}
-
-      {(ev.impact || ev.expectation || ev.split) && (
-        <Section n={next()} title="Who relied on it, and what did they expect?">
-          <div className="ev-facts">
-            {ev.impact && <div><div className="lab">Use of the answer</div><div className="row wrap">
-              <Chip>{ev.impact.similar_turns} similar question{ev.impact.similar_turns === 1 ? "" : "s"}</Chip><Chip>{ev.impact.follow_ups} follow-up{ev.impact.follow_ups === 1 ? "" : "s"}</Chip>
-              {ev.impact.shared && <Chip tone="serious">shared</Chip>}{ev.impact.scheduled && <Chip tone="serious">scheduled</Chip>}{ev.impact.artifact && <Chip tone="serious">saved</Chip>}{ev.impact.notified && <Chip tone="serious">sent as a notification</Chip>}</div></div>}
-            {ev.expectation && <div><div className="lab">The person expected</div><div>a {words(ev.expectation.direction)} figure{ev.expectation.expected_value != null ? <>, about <b className="num">{fig(ev.expectation.expected_value)}</b></> : null}</div></div>}
-            {ev.split && <div><div className="lab">Ratings</div><div>{ev.split.ratings} ratings, split {ev.split.follows_team_lines ? "along team lines" : "but not along team lines"}</div></div>}
-          </div>
-        </Section>
-      )}
-
-      {ev.debate?.length > 0 && (
-        <Section n={next()} title="Where the agents disagreed" aside={`${ev.debate.length} objection${ev.debate.length === 1 ? "" : "s"}`}>
-          <div className="ev-debate">{ev.debate.map((x: any, i: number) => (
-            <div key={i} className={x.outcome}>
-              <p><b>{x.sender}</b> to {x.recipient}: {x.asks}</p>
-              <p className="reply"><b>{x.recipient}</b>: {x.answers}</p>
-            </div>
-          ))}</div>
-        </Section>
-      )}
-
-      {d && d.belief.length > 0 && (
-        <Section n={next()} title="What else could it have been?" aside={`${d.steps} belief updates`}>
-          <div className="ev-belief">{d.belief.map((b: any) => (
-            <div key={b.hypothesis} className="row"><span className="h">{b.hypothesis === "no_fault" ? "Nobody at fault" : words(b.hypothesis.replace("ai_wrong:", "AI: "))}</span>
-              <span className="track"><i style={{ width: `${Math.max(0.5, b.p * 100)}%` }} /></span><span className="num">{pct(b.p, b.p < 0.1 ? 1 : 0)}</span></div>
-          ))}</div>
-          <p className="faint" style={{ fontSize: 12, marginTop: 8 }}>Belief orders the work and flags disagreement. It never issues the verdict: fixed rules do.{d.earlier.length ? ` This case was decided ${d.earlier.length + 1} times; the earlier verdicts are in the activity record.` : ""}</p>
-        </Section>
-      )}
-
-      <Section n={next()} title="What every agent stated" aside={`${ev.statements.length} findings · ${ev.cost.reruns} reruns · ${ev.cost.findings + ev.cost.rerun_cost > 0 ? (ev.cost.findings + ev.cost.rerun_cost).toFixed(2) + " cost units" : "no cost"}`}>
-        <div className="ev-statements">{ev.statements.map((s: any, i: number) => (
-          <div key={i} className={`ev-st ${s.stance}`}><span className="ev-who">{words(s.agent)}</span><span className="what">{s.sentence}</span>
-            <span className="conf num">{pct(s.confidence)}</span></div>
-        ))}</div>
-      </Section>
-
-      {ev.gaps.length > 0 && (
-        <Section n={next()} title="What this evidence does not show">
-          <ul className="ev-gaps">{ev.gaps.map((g: string, i: number) => <li key={i}>{g}</li>)}</ul>
-        </Section>
-      )}
+      {ev.visibility && ev.visibility.state !== "full" && <Banner tone="info" icon="hidden">{ev.visibility.sentence}</Banner>}
+      {(ev.recompute || ev.gap) && <Section title="Was the answer wrong?" aside={ev.recompute ? (ev.recompute.agrees ? "The figure is right" : "The figure is wrong") : undefined}><Figure r={ev.recompute} gap={ev.gap} /></Section>}
+      {(ev.sql || ev.sql_parts?.length > 0) && <Section title="What did the SQL do?" aside={kinds.length ? `Departs in: ${kinds.join(", ")}` : "No difference was found"}><Statement parts={ev.sql_parts} sql={ev.sql} statement={statement} /></Section>}
+      {ev.experiments?.length > 0 && <Section title="What was tried" aside={count(ev.experiments.length, "test")}>
+        <ol className="trials">{ev.experiments.map((e: any, i: number) => { const o = TRIAL[e.outcome] || TRIAL.inconclusive; return (
+          <li key={i}><div><b className="strong">{e.label || say("experiment", e.name)}</b>{e.points_to && <span className="faint small"> tests for: {says("cause", e.points_to.replace("ai_wrong:", ""))}</span>}<p className="muted small">{e.asks}</p><p><Coded>{e.sentence}</Coded></p></div><div><Chip tone={o.tone} icon={o.icon}>{o.label}</Chip></div></li>); })}</ol></Section>}
+      {ev.sources?.length > 0 && <Section title="Were the tables sound?"><ul className="ticks">{ev.sources.map((s: any, i: number) => <li key={i} className={s.healthy ? "yes" : "no"}><Icon name={s.healthy ? "check" : "x"} /><span><span className="mono">{s.asset}</span><small>{sound(s)}</small></span></li>)}</ul></Section>}
+      {ev.reach && <Section title="How far does it reach?" aside={`${num(ev.reach.failed)} of ${num(ev.reach.tested)} related questions fail`}><Reach reach={ev.reach} /></Section>}
+      {(ev.impact || ev.expectation || ev.split) && <Section title="Who relied on it?">
+        <dl className="kv">
+          {ev.impact && <><dt>Use of the answer</dt><dd>{[count(ev.impact.similar_turns, "similar question"), count(ev.impact.follow_ups, "follow-up"), ev.impact.shared && "shared with others", ev.impact.scheduled && "runs on a schedule", ev.impact.artifact && "saved in a document", ev.impact.notified && "sent as a notification"].filter(Boolean).join(", ")}</dd></>}
+          {ev.expectation && <><dt>The person expected</dt><dd>A {words(ev.expectation.direction)} figure{ev.expectation.expected_value != null ? <>, about <b className="num">{fig(ev.expectation.expected_value)}</b></> : null}</dd></>}
+          {ev.split && <><dt>Ratings</dt><dd>{count(ev.split.ratings, "rating")}, {ev.split.follows_team_lines ? "divided by team" : "not divided by team"}</dd></>}
+        </dl></Section>}
+      {ev.debate?.length > 0 && <Section title="Where the agents disagreed" aside={count(ev.debate.length, "objection")}><ul className="list">{ev.debate.map((x: any, i: number) => <li key={i} style={{ padding: "9px 0" }}><p><b className="strong">{agent(x.sender)}</b> to {says("agent", x.recipient)}: <Coded>{x.asks}</Coded></p><p className="muted"><b className="strong">{agent(x.recipient)}</b>: <Coded>{x.answers}</Coded></p></li>)}</ul></Section>}
+      {d?.belief?.length > 0 && <Section title="What else could it have been?" aside={count(d.steps, "step of evidence", "steps of evidence")}>
+        <div className="beliefs">{d.belief.map((b: any) => <div key={b.hypothesis}><span>{cause(b.hypothesis)}</span><div className="meter" style={{ "--c": "var(--accent-deep)" } as any} aria-hidden="true"><i style={{ width: `${Math.max(0.5, b.p * 100)}%` }} /></div><span className="num">{pct(b.p)}</span></div>)}</div>
+        <p className="small faint" style={{ marginTop: 10 }}>The belief decides which test comes next and warns when it disagrees. It never gives the verdict: fixed rules do.{d.earlier?.length ? ` This case was decided ${num(d.earlier.length + 1)} times.` : ""}</p></Section>}
+      <Section title="What every agent stated" aside={`${count(statements.length, "finding")}, ${count(ev.cost?.reruns || 0, "rerun")}${spent ? `, ${units(spent)}` : ""}`}>
+        <div>{statements.map((s: any, i: number) => <div key={i} className={`said ${s.stance === "for" ? "for" : s.stance === "against" ? "against" : ""}`}><b>{agent(s.agent)}</b><span className="what"><Coded>{s.sentence}</Coded>{s.stance === "for" ? <span className="sr"> (the verdict rests on this)</span> : s.stance === "against" ? <span className="sr"> (this speaks against the verdict)</span> : null}</span><span className="num faint" title="How sure the agent is">{pct(s.confidence)}</span></div>)}</div>
+        <p className="small faint" style={{ marginTop: 8 }}>Green at the left: the verdict rests on it. Amber: it speaks against the verdict.</p></Section>
+      {ev.gaps?.length > 0 && <Section title="What this does not show"><ul className="ticks">{ev.gaps.map((g: string, i: number) => <li key={i} className="open"><Icon name="info" />{g}</li>)}</ul></Section>}
     </div>
   );
 }

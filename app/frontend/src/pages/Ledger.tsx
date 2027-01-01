@@ -1,66 +1,51 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { pct, useApi, words } from "../api";
+import { Link } from "react-router-dom";
+import { useApi } from "../api";
 import { RangeBar, Spark, TrustMap } from "../charts";
-import { Banner, Chip, Empty, Glass, Loading, Pips, Problem, Segmented, StateChip } from "../ui";
-import { PageHead } from "./common";
+import { count, dec, hours, num, pct } from "../format";
+import { Banner, Chip, Empty, Glass, Head, Pager, pending, Pips, StateChip } from "../ui";
+import { cause, say, words } from "../words";
+import { PageHead, Table } from "./common";
+import { trustColor } from "./People";
 
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const LEVEL: Record<string, any> = { high: "critical", medium: "warning", low: "good" };
 export function Ledger() {
-  const { data, error, reload } = useApi("/ledger");
-  const [type, setType] = useState("all");
-  if (error && !data) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading rows={4} />;
-  const types = Array.from(new Set(data.assets.map((a: any) => a.asset_type))) as string[];
-  const rows = data.assets.filter((a: any) => type === "all" || a.asset_type === type).sort((a: any, b: any) => a.trust - b.trust);
+  const r = useApi("/ledger"), d = r.data, [type, setType] = useState("");
+  const head = <PageHead title="Trust ledger">How far every table, metric and agent can be trusted, with the range it could lie in. The scores come from verdicts and benchmarks, never from a single thumb.</PageHead>;
+  if (!d) return <div className="page">{head}{pending(r, 4)}</div>;
+  const types = [...new Set(d.assets.map((a: any) => a.asset_type))] as string[], rows = d.assets.filter((a: any) => !type || a.asset_type === type).sort((a: any, b: any) => a.trust - b.trust);
   return (
-    <div className="page">
-      <PageHead title="Trust ledger">A trust score for every table, metric and agent, with the range it could lie in. Scores come from verdicts and benchmark results, never from a single thumb.</PageHead>
-      {data.alerts.map((a: any, i: number) => <Banner key={i} tone="warning"><b>{words(a.kind)}.</b> {a.message}</Banner>)}
+    <div className="page">{head}
+      {d.alerts.map((a: any, i: number) => <Banner key={i} tone="warning"><b>{say("alert", a.kind)}.</b> {a.message}</Banner>)}
+      <Glass label="Scores"><Head title="Least trusted first" aside={types.length > 1 && <select className="select" style={{ width: 200 }} aria-label="Kind" value={type} onChange={(e) => setType(e.target.value)}><option value="">Every kind</option>{types.map((t) => <option key={t} value={t}>{cap(words(t))}</option>)}</select>}>A wide range means few observations: read it as not known yet, not as bad.</Head>
+        {rows.length ? <Table stacks label="Trust in each table, metric and agent" head={["Name", "Owner", { name: "Trust and its range", width: 220 }, { name: "Observations", r: true }, "Trend", "Fresh"]}>{rows.map((a: any) => (
+          <tr key={a.trust_id} role="row"><td role="cell"><span className="mono strong">{a.asset}</span><div className="small faint">{cap(words(a.asset_type))}</div></td><td role="cell" data-of="Owner">{a.owner ? cap(words(a.owner)) : <span className="faint">Nobody</span>}</td>
+            <td role="cell" data-of="Trust" className="mid"><div className="row"><b className="num" style={{ width: 44 }}>{pct(a.trust, 0)}</b><div className="grow"><RangeBar value={a.trust} low={a.low} high={a.high} color={trustColor(a.trust)} /></div></div></td>
+            <td role="cell" data-of="Observations" className="r num">{num(a.volume)}</td><td role="cell" data-of="Trend" className="mid">{a.history.length > 1 ? <Spark values={a.history.map((h: any) => h.trust)} /> : <span className="faint">First reading</span>}</td>
+            <td role="cell">{a.fresh == null || a.age_hours == null ? <span className="faint">Not known</span> : a.fresh ? <Chip tone="good" icon="check">{hours(a.age_hours)} old</Chip> : <Chip tone="serious" icon="warn">Out of date: {hours(a.age_hours)}</Chip>}</td></tr>))}</Table> : <Empty icon="ledger">Nothing has a score yet. The ledger job works them out.</Empty>}</Glass>
       <div className="grid cols-21">
-        <Glass><h2>Demand and trust by domain</h2><p className="muted" style={{ fontSize: 12.5, margin: "2px 0 10px" }}>Domains with fewer than {data.floor} people are not shown.</p><TrustMap data={data.demand} /></Glass>
-        <Glass>
-          <h2>Forecast</h2><p className="muted" style={{ fontSize: 12.5, margin: "2px 0 12px" }}>Where trust is most likely to fall next, from trend and recent table changes.</p>
-          <div className="stack" style={{ gap: 10 }}>{data.forecast.map((f: any) => (
-            <div key={f.domain} className="row between"><div><div style={{ fontWeight: 560, textTransform: "capitalize" }}>{f.domain}</div><div className="faint" style={{ fontSize: 12 }}>trend {f.trend > 0 ? "+" : ""}{(f.trend * 100).toFixed(1)} pts · {f.recent_changes} recent change{f.recent_changes === 1 ? "" : "s"}</div></div>
-              <Chip tone={LEVEL[f.level]} icon={f.level === "low" ? "check" : "warn"}>{f.level} risk</Chip></div>))}</div>
-        </Glass>
+        <Glass label="Demand and trust"><Head title="Demand and trust">By subject area. Areas that fewer than {d.floor} people asked about are not shown.</Head><TrustMap data={d.demand} /></Glass>
+        <Glass label="Outlook"><Head title="Where trust may fall next">From the trend and from changes to the tables.</Head><ul className="list">{d.forecast.map((f: any) => <li key={f.domain} className="row between"><div><b className="strong">{cap(words(f.domain))}</b><div className="small faint">{f.trend > 0 ? "+" : ""}{dec(f.trend * 100)} points, {count(f.recent_changes, "recent change")}</div></div><Chip tone={LEVEL[f.level]} icon={f.level === "low" ? "check" : "warn"}>{cap(f.level)} risk</Chip></li>)}</ul></Glass>
       </div>
-      <Glass>
-        <div className="row between wrap" style={{ marginBottom: 12 }}><h2>Assets, least trusted first</h2>
-          <Segmented label="Asset type" value={type} onChange={setType} options={[{ value: "all", label: "All" }, ...types.map((t) => ({ value: t, label: words(t) }))]} /></div>
-        {rows.length ? <div style={{ overflowX: "auto" }}><table className="t"><thead><tr><th>Asset</th><th>Type</th><th>Owner</th><th style={{ width: 230 }}>Trust and its range</th><th>Evidence</th><th>Trend</th><th>Freshness</th></tr></thead><tbody>
-          {rows.map((a: any) => (
-            <tr key={a.trust_id}><td className="mono" style={{ fontSize: 12.5 }}>{a.asset}</td><td>{words(a.asset_type)}</td><td>{words(a.owner) || "–"}</td>
-              <td><div className="row"><b className="num" style={{ width: 42 }}>{pct(a.trust)}</b><div className="grow"><RangeBar value={a.trust} low={a.low} high={a.high} color={a.trust < 0.6 ? "var(--critical)" : a.trust < 0.75 ? "var(--warning)" : "var(--good)"} /></div></div></td>
-              <td className="num">{a.volume}</td><td>{a.history.length > 1 ? <Spark values={a.history.map((h: any) => h.trust)} /> : <span className="faint">first reading</span>}</td>
-              <td>{a.fresh == null ? <span className="faint">–</span> : <Chip tone={a.fresh ? "good" : "serious"} icon={a.fresh ? "check" : "warn"}>{a.fresh ? "fresh" : "stale"} · {Math.round(a.age_hours)} h</Chip>}</td></tr>))}
-        </tbody></table></div> : <Empty>No asset has been scored yet. Run the ledger job from Operations.</Empty>}
-        <p className="faint" style={{ fontSize: 12, marginTop: 10 }}>A wide range means few observations. Treat a score with a wide range as unknown, not as bad.</p>
-      </Glass>
     </div>
   );
 }
 
 export function Regions() {
-  const { data, error, reload } = useApi("/regions");
-  const go = useNavigate();
-  if (error && !data) return <Problem error={error} retry={reload} />;
-  if (!data) return <Loading />;
+  const r = useApi("/regions"), d = r.data, [page, setPage] = useState(1), size = 12;
+  const head = <PageHead title="Failure regions">One complaint rarely stands alone. The Hunter asks reworded and neighbouring questions again, to find how far each failure reaches.</PageHead>;
+  if (!d) return <div className="page">{head}{pending(r)}</div>;
+  const list = d.regions.slice((page - 1) * size, page * size);
   return (
-    <div className="page">
-      <PageHead title="Failure regions">One complaint rarely stands alone. The Hunter reruns reworded and neighbouring questions to find how far each failure reaches.</PageHead>
-      {data.regions.length ? <div className="grid cols-2">{data.regions.map((r: any) => (
-        <Glass key={r.case_id} lift onClick={() => go(`/cases/${r.case_id}`)} style={{ cursor: "pointer" }}>
-          <div className="row between"><div style={{ fontWeight: 580, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.question}</div><StateChip state={r.state} /></div>
-          <div className="row wrap" style={{ margin: "8px 0 12px" }}><Chip>{r.domain}</Chip>{r.sub_cause && <Chip color="var(--s1)">{words(r.sub_cause)}</Chip>}<span className="row faint" style={{ fontSize: 12, gap: 5 }}>impact <Pips value={r.impact} /></span></div>
-          <div className="row between faint" style={{ fontSize: 12, marginBottom: 6 }}><span><b className="num" style={{ color: "var(--ink)", fontSize: 15 }}>{r.failed}</b> of {r.tested} related questions fail</span><span>{r.kinds.map(words).join(" · ")}</span></div>
-          <div className="row" style={{ gap: 3, flexWrap: "wrap" }} role="img" aria-label={`${r.failed} failing, ${r.tested - r.failed} passing`}>
-            {r.failing.map((k: string) => <i key={"f" + k} title={`fails: ${k}`} style={{ width: 14, height: 14, borderRadius: 4, background: "var(--critical)" }} />)}
-            {r.passing.map((k: string) => <i key={"p" + k} title={`passes: ${k}`} style={{ width: 14, height: 14, borderRadius: 4, background: "var(--field)", border: "1px solid var(--stroke-strong)" }} />)}
-          </div>
-          <div className="faint" style={{ fontSize: 11.5, marginTop: 8 }}>filled = fails · outlined = passes · {r.assets.join(", ")}</div>
-        </Glass>))}</div> : <Empty>No failure region has been mapped. Regions need reruns, which an admin switches on.</Empty>}
+    <div className="page">{head}
+      {list.length ? <><div className="grid cols-2">{list.map((x: any) => (
+        <Glass key={x.case_id} className="stack goes"><div className="row between top"><h2 className="clip"><Link className="cover" to={`/cases/${x.case_id}`}>{x.question || "The question was removed"}</Link></h2><StateChip state={x.state} /></div>
+          <p><b className="big num">{x.failed}</b> <span className="muted">of {x.tested} related questions fail</span></p>
+          <div className="dots" aria-hidden="true">{Array.from({ length: Math.min(60, x.tested) }).map((_, i) => <i key={i} className={i < x.failed ? "bad" : ""} />)}</div>
+          <div className="meta">{x.domain && <span>{cap(words(x.domain))}</span>}{x.sub_cause && <span>{cause(x.sub_cause)}</span>}<span className="row" style={{ gap: 5 }}>Impact <Pips value={x.impact} /></span><span>Tried: {x.kinds.map((k: string) => say("rows_kind", k).toLowerCase()).join(", ")}</span></div>
+          {x.assets.length > 0 && <p className="mono small faint">{x.assets.join(", ")}</p>}</Glass>))}</div>
+        <Pager page={page} pages={Math.ceil(d.regions.length / size)} total={d.regions.length} size={size} onPage={setPage} noun="region" /></> : <Glass><Empty icon="region">No region has been mapped. That takes reruns, which an admin turns on.</Empty></Glass>}
     </div>
   );
 }

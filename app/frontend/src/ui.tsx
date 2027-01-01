@@ -1,6 +1,9 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Component, createContext, ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { VERDICTS, words } from "./api";
+import { Link } from "react-router-dom";
+import { verdictColor } from "./api";
+import { clock, num, pct, stamp, when } from "./format";
+import { say, says, verdictLine } from "./words";
 
 /* ---------- icons: one small stroked set, no external assets ---------- */
 const P: Record<string, string> = {
@@ -19,6 +22,8 @@ const P: Record<string, string> = {
   board: "M4 5h11a2 2 0 012 2v5a2 2 0 01-2 2H9l-4 3v-3H4a2 2 0 01-2-2V7a2 2 0 012-2zM19 9h1a2 2 0 012 2v5a2 2 0 01-2 2h-1v3l-4-3h-3",
   friday: "M12 3l7 3v5c0 4.6-2.9 8.2-7 10-4.1-1.8-7-5.4-7-10V6zM12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z",
   learn: "M12 4a4 4 0 00-4 4 3.5 3.5 0 00-2 6.3A3.5 3.5 0 009 20h1V4.5M12 4a4 4 0 014 4 3.5 3.5 0 012 6.3A3.5 3.5 0 0115 20h-1V4.5M10 10h4M10 15h4",
+  menu: "M4 7h16M4 12h16M4 17h16", eye: "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 14.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z", clock: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3.5 2",
+  changes: "M7 4L3 8l4 4M3 8h13M17 12l4 4-4 4M21 16H8", people: "M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2.5 20a6.5 6.5 0 0113 0M16 4.5a3.5 3.5 0 010 6.4M18 14.4a6.5 6.5 0 013.5 5.6", hidden: "M4 4l16 16M9.9 5.7A9.8 9.8 0 0112 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 01-3 3.8M6.2 7.4A16.6 16.6 0 002.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1",
   target: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 16a4 4 0 100-8 4 4 0 000 8zM12 12h.01", send: "M4 12l16-8-6 16-3-6z", skip: "M5 5l8 7-8 7zM15 5v14M19 5v14", auto: "M12 3v3M12 18v3M4.2 7.5l2.6 1.5M17.2 15l2.6 1.5M4.2 16.5L6.8 15M17.2 9l2.6-1.5M12 8a4 4 0 100 8 4 4 0 000-8z",
 };
 export function Icon({ name, size }: { name: string; size?: number }) {
@@ -29,58 +34,49 @@ export function Icon({ name, size }: { name: string; size?: number }) {
   );
 }
 
-/* ---------- surfaces. A plain <Glass> is a blurred card (e1). The stylesheet turns glass nested inside glass
-   thin and clear (e0), stat tiles and agent cards into tinted hero tiles (e2), and dialogs and toasts into
-   floating panes (e3). `level` asks for one of those by hand. See the top of styles.css. ---------- */
+/* ---------- surfaces. A plain <Glass> is a pane that holds content. Glass inside glass turns thin and clear.
+   `level` asks for another height by hand. The heights are described at the top of styles.css. ---------- */
 const reducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-/* The colour field behind the glass. One small canvas (about 1/12 of the window each way), stretched by the
-   browser, so the blobs are soft for free and a frame costs a few gradient fills. It draws at about 30 frames a
-   second, stops while the tab is hidden, and draws a single still frame under prefers-reduced-motion. */
+/* The colour field behind the glass. One small canvas (about 1/12 of the window each way), stretched by the browser, so
+   the blobs are soft for free. It stands still, for everybody: a picture that moves behind text for as long as the page is
+   open is hard to read for some people, and the contrast of the text would then be another one at every moment. It is
+   painted once, and again when the theme or the window changes. */
 type Field = { base: string; mix: GlobalCompositeOperation; blobs: [rgb: string, alpha: number, radius: number][] };
 const FIELD: { dark: Field; light: Field } = {
-  dark: { base: "#060813", mix: "lighter", blobs: [["40,86,255", 0.5, 0.6], ["132,48,255", 0.44, 0.54], ["0,196,188", 0.3, 0.5], ["255,58,146", 0.25, 0.42], ["40,120,255", 0.18, 0.44], ["116,64,255", 0.16, 0.34]] },
-  light: { base: "#eaeefa", mix: "source-over", blobs: [["127,176,255", 0.9, 0.62], ["194,162,255", 0.85, 0.56], ["127,230,210", 0.75, 0.5], ["255,179,207", 0.75, 0.44], ["255,211,166", 0.65, 0.42], ["160,190,255", 0.6, 0.38]] },
+  dark: { base: "#070a13", mix: "lighter", blobs: [["42,84,214", 0.42, 0.62], ["96,62,206", 0.32, 0.54], ["0,142,150", 0.26, 0.52], ["170,60,120", 0.13, 0.4], ["36,92,206", 0.16, 0.44], ["88,70,206", 0.13, 0.36]] },
+  light: { base: "#e6ebf6", mix: "source-over", blobs: [["150,186,252", 0.8, 0.62], ["202,182,250", 0.7, 0.56], ["158,226,214", 0.65, 0.5], ["250,204,220", 0.5, 0.42], ["250,224,192", 0.45, 0.4], ["178,200,250", 0.5, 0.38]] },
 } as const;
-const HOME = [[0.2, 0.12], [0.86, 0.2], [0.42, 0.95], [0.97, 0.86], [0.04, 0.7], [0.62, 0.48]];
+const HOME = [[0.22, 0.36], [1.11, 0.28], [0.28, 1], [0.8, 0.76], [0.25, 0.51], [0.67, 0.36]];
 export function Aurora() {
   const ref = useRef<HTMLCanvasElement>(null);
   const [host] = useState(() => (typeof document !== "undefined" ? document.querySelector(".aurora") : null));
   useEffect(() => {
     const cv = ref.current, ctx = cv?.getContext("2d", { alpha: false });
     if (!cv || !ctx) return;
-    let frame = 0, n = 0, w = 0, h = 0;
-    const size = () => { w = cv.width = Math.max(48, Math.ceil(window.innerWidth / 12)); h = cv.height = Math.max(32, Math.ceil(window.innerHeight / 12)); };
-    const draw = (ms: number) => {
-      const f = document.documentElement.dataset.theme === "light" ? FIELD.light : FIELD.dark, t = ms / 1000, d = Math.max(w, h);
-      ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = f.base; ctx.fillRect(0, 0, w, h);
+    const paint = () => {
+      const w = cv.width = Math.max(48, Math.ceil(window.innerWidth / 12)), h = cv.height = Math.max(32, Math.ceil(window.innerHeight / 12));
+      const f = document.documentElement.dataset.theme === "light" ? FIELD.light : FIELD.dark;
+      ctx.fillStyle = f.base; ctx.fillRect(0, 0, w, h);
       ctx.globalCompositeOperation = f.mix;
       f.blobs.forEach(([rgb, alpha, radius], i) => {
-        // each blob wanders on its own slow loop and breathes a little, so the field never repeats visibly
-        const a = t / (23 + i * 5.3) + i * 1.9, b = t / (31 + i * 4.1) + i * 0.7;
-        const x = (HOME[i][0] + 0.2 * Math.sin(a) + 0.07 * Math.sin(b * 2.3)) * w, y = (HOME[i][1] + 0.18 * Math.cos(b) + 0.06 * Math.cos(a * 1.9)) * h;
-        const r = radius * d * (1 + 0.14 * Math.sin(a * 1.3 + i));
-        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        const x = HOME[i][0] * w, y = HOME[i][1] * h, g = ctx.createRadialGradient(x, y, 0, x, y, radius * Math.max(w, h));
         g.addColorStop(0, `rgba(${rgb},${alpha})`); g.addColorStop(0.45, `rgba(${rgb},${alpha * 0.5})`); g.addColorStop(1, `rgba(${rgb},0)`);
         ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
       });
     };
-    const still = reducedMotion();
-    const loop = (ms: number) => { frame = requestAnimationFrame(loop); if (n++ % 2 === 0) draw(ms); };
-    const start = () => { cancelAnimationFrame(frame); if (still || document.hidden) draw(performance.now()); else frame = requestAnimationFrame(loop); };
-    const resize = () => { size(); draw(performance.now()); };
-    size(); start();
-    const themed = new MutationObserver(() => draw(performance.now()));
+    paint();
+    const themed = new MutationObserver(paint);
     themed.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    window.addEventListener("resize", resize); document.addEventListener("visibilitychange", start);
-    return () => { cancelAnimationFrame(frame); themed.disconnect(); window.removeEventListener("resize", resize); document.removeEventListener("visibilitychange", start); };
+    window.addEventListener("resize", paint);
+    return () => { themed.disconnect(); window.removeEventListener("resize", paint); };
   }, []);
   return host ? createPortal(<canvas ref={ref} className="aurora-canvas" aria-hidden="true" />, host) : null;
 }
 
 /* One pointermove listener for the whole app. It writes the pointer position, relative to each glass surface
    under it, into --mx / --my; the stylesheet uses them for the light that follows the pointer. */
-const LIT = ".glass, .item, .btn";
+const LIT = ".glass, .topbar";
 let pointerUsers = 0, stopPointer: (() => void) | null = null;
 export function usePointerLight() {
   useEffect(() => {
@@ -103,12 +99,16 @@ export function usePointerLight() {
     return () => { if (--pointerUsers === 0) { stopPointer?.(); stopPointer = null; } };
   }, []);
 }
-export function trackPointer(_e: React.PointerEvent<HTMLElement>) { /* kept for older callers; usePointerLight does this for every surface */ }
 
-export function Glass({ children, className = "", pad = true, lift = false, style, onClick, as, level }: { children: ReactNode; className?: string; pad?: boolean; lift?: boolean; style?: React.CSSProperties; onClick?: () => void; as?: "section" | "div" | "aside"; level?: 0 | 1 | 2 | 3 }) {
-  const Tag: any = as || "section";
-  return <Tag className={`glass ${pad ? "pad" : ""} ${lift ? "lift" : ""} ${level != null && level !== 1 ? `e${level}` : ""} ${className}`} style={style} onClick={onClick}>{children}</Tag>;
+export function Glass({ children, className = "", pad = true, style, as, level, label }: { children: ReactNode; className?: string; pad?: boolean; style?: React.CSSProperties; as?: "section" | "div" | "aside"; level?: 0 | 1 | 2 | 3; label?: string }) {
+  const Tag: any = as || (label ? "section" : "div");
+  return <Tag className={`glass ${pad ? "pad" : ""} ${level != null && level !== 1 ? `e${level}` : ""} ${className}`} style={style} aria-label={label}>{children}</Tag>;
 }
+/* The head of a pane: what it is, one line on how to read it, and what stands to the right. */
+export const Head = ({ title, children, aside, level = 2 }: { title: ReactNode; children?: ReactNode; aside?: ReactNode; level?: 2 | 3 }) => {
+  const H = level === 2 ? "h2" : "h3";
+  return <header className="pane-head"><div className="grow"><H>{title}</H>{children && <p>{children}</p>}</div>{aside != null && <div className="aside">{aside}</div>}</header>;
+};
 
 /* A number that counts up to its value when it appears or changes. Text around the number ("70%", "12 / 14",
    "1,204 units") is kept. Anything that is not a number is shown as it is. */
@@ -133,140 +133,227 @@ export function CountUp({ value, duration = 900 }: { value: ReactNode; duration?
   }, [target, ok, duration]);
   if (!ok || !m) return <>{value}</>;
   const decimals = (m[2].split(".")[1] || "").length, grouped = m[2].includes(",") || typeof value === "number";
-  const text = grouped ? shown.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) : shown.toFixed(decimals);
+  const text = grouped ? shown.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) : shown.toFixed(decimals);
   return <span className="count-up" aria-label={typeof value === "string" ? value : String(value)}>{m[1]}{text}{m[3]}</span>;
 }
 
-export function Button({ children, kind = "", size, icon, onClick, disabled, type = "button", title }: { children?: ReactNode; kind?: "" | "primary" | "good" | "danger" | "ghost"; size?: "sm"; icon?: string; onClick?: () => void; disabled?: boolean; type?: "button" | "submit"; title?: string }) {
-  return (
-    <button type={type} className={`btn ${kind} ${size || ""}`} onClick={onClick} disabled={disabled} title={title} aria-label={children ? undefined : title}>
-      {icon && <Icon name={icon} />}{children && <span>{children}</span>}
-    </button>
-  );
+type ButtonProps = { children?: ReactNode; kind?: "" | "primary" | "good" | "danger" | "ghost"; size?: "sm"; icon?: string; onClick?: () => void; disabled?: boolean; type?: "button" | "submit"; title?: string; to?: string; pressed?: boolean; keys?: string; expanded?: boolean };
+export function Button({ children, kind = "", size, icon, onClick, disabled, type = "button", title, to, pressed, keys, expanded }: ButtonProps) {
+  const inside = <>{icon && <Icon name={icon} />}{children != null && <span>{children}</span>}{keys && <kbd aria-hidden="true">{keys}</kbd>}</>;
+  const shared = { className: `btn ${kind} ${size || ""}`, title, "aria-label": children != null ? undefined : title };
+  return to ? <Link to={to} {...shared}>{inside}</Link>
+    : <button type={type} {...shared} onClick={onClick} disabled={disabled} aria-pressed={pressed} aria-expanded={expanded} aria-keyshortcuts={keys}>{inside}</button>;
 }
 
 export function Switch({ on, onChange, disabled, label, danger }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string; danger?: boolean }) {
   return <button type="button" role="switch" aria-checked={on} aria-label={label} title={label} disabled={disabled} className={`switch ${danger ? "danger" : ""}`} onClick={() => onChange(!on)} />;
 }
 
-export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; label: string }) {
+/* One choice out of a few, in a trough. `tabs` when each choice shows another panel (use <Panel> for it), otherwise a
+   set of radio buttons. Either way Tab reaches it once and the arrow keys move the choice. */
+export function Segmented<T extends string>({ value, options, onChange, label, tabs }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; label: string; tabs?: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [blob, setBlob] = useState<{ l: number; r: number } | null>(null);
+  const [blob, setBlob] = useState<{ l: number; w: number } | null>(null);
   useLayoutEffect(() => {
-    const box = ref.current, el = box?.querySelector<HTMLButtonElement>('button[aria-selected="true"]');
+    const box = ref.current, el = box?.querySelector<HTMLButtonElement>("button.on");
     if (!box || !el) return;
-    const place = () => setBlob({ l: el.offsetLeft - 4, r: Math.max(0, box.clientWidth - 4 - el.offsetLeft - el.offsetWidth) });
+    const place = () => setBlob({ l: el.offsetLeft, w: el.offsetWidth });
     place();
+    if (box.scrollWidth > box.clientWidth) box.scrollLeft = el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2;      // a narrow window: the choice made is in view
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(place) : null;
     ro?.observe(box);
     return () => ro?.disconnect();
-  }, [value, options.length]);
+  }, [value, options.map((o) => o.value).join()]);      // eslint-disable-line react-hooks/exhaustive-deps
+  const move = (e: React.KeyboardEvent) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], n = options.length, at = options.findIndex((o) => o.value === value);
+    const next = step ? (at + step + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+    if (next < 0) return;
+    e.preventDefault(); e.stopPropagation(); onChange(options[next].value);
+    requestAnimationFrame(() => ref.current?.querySelectorAll<HTMLButtonElement>("button")[next]?.focus());
+  };
   return (
-    <div className="seg" role="tablist" aria-label={label} ref={ref}>
-      <span className="seg-blob" aria-hidden="true" style={{ clipPath: blob ? `inset(0 ${blob.r}px 0 ${blob.l}px round 10px)` : "inset(0 100% 0 0 round 10px)" }} />
-      {options.map((o) => <button key={o.value} role="tab" aria-selected={o.value === value} onClick={() => onChange(o.value)}>{o.label}</button>)}
+    <div className="seg" role={tabs ? "tablist" : "radiogroup"} aria-label={label} ref={ref} onKeyDown={move}>
+      <span className="seg-blob" aria-hidden="true" style={{ left: blob?.l ?? 0, width: blob?.w ?? 0 }} />
+      {options.map((o) => { const on = o.value === value; return (
+        <button key={o.value} type="button" className={on ? "on" : ""} tabIndex={on ? 0 : -1} onClick={() => onChange(o.value)}
+          {...(tabs ? { role: "tab", "aria-selected": on, id: `${tabs}-${o.value}`, "aria-controls": on ? `${tabs}-panel` : undefined } : { role: "radio", "aria-checked": on })}>{o.label}</button>); })}
     </div>
   );
 }
+export const Panel = ({ tabs, value, children }: { tabs: string; value: string; children: ReactNode }) => <div role="tabpanel" id={`${tabs}-panel`} aria-labelledby={`${tabs}-${value}`} tabIndex={0} className="panel">{children}</div>;
 
-export function Chip({ children, tone = "", color, icon }: { children: ReactNode; tone?: "" | "good" | "warning" | "serious" | "critical" | "accent"; color?: string; icon?: string }) {
-  return <span className={`chip ${tone}`} style={color ? ({ "--c": color } as any) : undefined}>{color && <i className="dot" />}{icon && <Icon name={icon} />}{children}</span>;
+export function Chip({ children, tone = "", color, icon, title }: { children: ReactNode; tone?: "" | "good" | "warning" | "serious" | "critical" | "accent"; color?: string; icon?: string; title?: string }) {
+  return <span className={`chip ${tone}`} title={title} style={color ? ({ "--c": color } as any) : undefined}>{color && <i className="dot" />}{icon && <Icon name={icon} />}<span>{children}</span></span>;
 }
-export function VerdictChip({ verdict, sub }: { verdict?: string | null; sub?: string | null }) {
-  if (!verdict) return <Chip>Under investigation</Chip>;
-  const v = VERDICTS[verdict] || VERDICTS.unresolved;
-  return <Chip color={v.color}>{v.label}{sub ? ` · ${words(sub)}` : ""}</Chip>;
-}
-const STATE_TONE: Record<string, any> = { awaiting_approval: "warning", check_at_target: "warning", approved: "accent", handed_off: "good", watching: "good", confirmed: "good", rejected: "critical", reverted: "serious", failed: "critical", review: "warning", learn: "good", close: "good",
-  notified: "accent", acknowledged: "good", awaiting_signoff: "warning", corrected: "", passed: "good", skipped: "" };
-const STATE_ICON: Record<string, string> = { good: "check", warning: "warn", critical: "x", serious: "warn", accent: "info" };
-export function StateChip({ state, label }: { state?: string | null; label?: string }) {
+export const VerdictChip = ({ verdict, sub, withheld }: { verdict?: string | null; sub?: string | null; withheld?: string | null }) =>
+  withheld ? <Chip icon="hidden" title="Too few people asked about this for its outcome to be shown">Withheld: a small group</Chip>
+    : verdict ? <Chip color={verdictColor(verdict)} title={say("verdict_says", verdict)}>{verdictLine(verdict, sub)}</Chip> : <Chip>No verdict yet</Chip>;
+type Tone = "" | "good" | "warning" | "serious" | "critical" | "accent";
+const STATE_TONE: Record<string, Tone> = {
+  awaiting_approval: "warning", check_at_target: "serious", held: "accent", approved: "accent", sending: "accent", handed_off: "good", watching: "accent", confirmed: "good", rejected: "", reverted: "serious", failed: "critical",
+  review: "warning", learn: "good", close: "good", settled: "", notified: "accent", acknowledged: "good", awaiting_signoff: "warning", corrected: "good", withdrawn: "",
+  passed: "good", inconclusive: "warning", helped: "good", harmed: "critical", waiting: "warning", applied: "good", expired: "", stale: "", proposed: "warning",
+};
+const STATE_ICON: Record<string, string> = { good: "check", warning: "clock", critical: "x", serious: "warn", accent: "info" };
+/** The state of anything, in words. `kind` names the list the code is from. */
+export function StateChip({ kind = "case_state", state, label }: { kind?: string; state?: string | null; label?: string }) {
   const tone = STATE_TONE[state || ""] || "";
-  return <Chip tone={tone} icon={STATE_ICON[tone]}>{label || words(state) || "–"}</Chip>;
+  return <Chip tone={tone} icon={STATE_ICON[tone]}>{label || say(kind, state) || "Not known"}</Chip>;
 }
+/** A time as people say it, with the exact one on hover. */
+export const When = ({ iso, exact }: { iso?: string | null; exact?: boolean }) => (iso ? <time dateTime={iso} title={stamp(iso)}>{exact ? clock(iso) : when(iso)}</time> : <span>–</span>);
 
-export function Stat({ label, value, sub, color, icon, children, still }: { label: string; value: ReactNode; sub?: ReactNode; color?: string; icon?: string; children?: ReactNode; still?: boolean }) {
+export function Stat({ label, value, sub, color, icon, children, still, to }: { label: string; value: ReactNode; sub?: ReactNode; color?: string; icon?: string; children?: ReactNode; still?: boolean; to?: string }) {
   return (
-    <Glass className="stat" lift style={{ "--c": color } as any}>
-      <i className="orb" aria-hidden="true" />
-      <div className="label">{icon && <Icon name={icon} size={16} />}{label}</div>
+    <Glass className={`stat ${to ? "goes" : ""}`} style={{ "--c": color } as any}>
+      <div className="label">{icon && <Icon name={icon} size={16} />}{to ? <Link to={to} className="cover">{label}</Link> : label}</div>
       <div className="row between" style={{ alignItems: "flex-end" }}>
-        <div><div className="value num">{still ? value : <CountUp value={value} />}</div>{sub && <div className="sub">{sub}</div>}</div>
+        <div className="grow"><div className="value num">{still ? value : <CountUp value={value} />}</div>{sub && <div className="sub">{sub}</div>}</div>
         {children}
       </div>
     </Glass>
   );
 }
 
-export function Banner({ tone = "info", children, icon }: { tone?: "info" | "warning" | "critical"; children: ReactNode; icon?: string }) {
-  return <div className={`banner ${tone}`} role={tone === "critical" ? "alert" : "status"}><Icon name={icon || (tone === "info" ? "info" : "warn")} /><div className="grow">{children}</div></div>;
+export function Banner({ tone = "info", children, icon, live }: { tone?: "info" | "good" | "warning" | "critical"; children: ReactNode; icon?: string; live?: boolean }) {
+  return <div className={`banner ${tone}`} role={live ? (tone === "critical" ? "alert" : "status") : undefined}><Icon name={icon || (tone === "info" ? "info" : tone === "good" ? "check" : "warn")} /><div className="grow">{children}</div></div>;
 }
-export const Empty = ({ children }: { children: ReactNode }) => <div className="empty">{children}</div>;
+export const Empty = ({ children, icon }: { children: ReactNode; icon?: string }) => <div className="empty">{icon && <Icon name={icon} size={22} />}<div>{children}</div></div>;
 export function Loading({ rows = 3 }: { rows?: number }) {
-  return <div className="grid" aria-busy="true" aria-label="Loading">{Array.from({ length: rows }).map((_, i) => <div key={i} className="skeleton" style={{ animationDelay: `${i * 0.12}s` }} />)}</div>;
+  return <div className="grid" role="status" aria-busy="true" aria-label="Loading">{Array.from({ length: rows }).map((_, i) => <div key={i} className="skeleton" style={{ animationDelay: `${i * 0.12}s` }} />)}</div>;
 }
-export function Problem({ error, retry }: { error: string; retry?: () => void }) {
-  return <Banner tone="critical"><b>That did not load.</b> {error} {retry && <button className="chip" style={{ marginLeft: 8 }} onClick={retry}>Try again</button>}</Banner>;
+export function Problem({ error, retry, status }: { error: string; retry?: () => void; status?: number }) {
+  return <Banner tone={status === 403 || status === 404 ? "info" : "critical"} icon={status === 403 ? "lock" : undefined} live><b>{status === 403 ? "This is not open to your role." : status === 404 ? "There is nothing here that you may see." : "That did not load."}</b> {error}{retry && status !== 403 && status !== 404 && <> <button type="button" className="link" onClick={retry}>Try again</button></>}</Banner>;
 }
-export function Pips({ value, max = 3, color }: { value: number; max?: number; color?: string }) {
-  return <span className="pips" style={{ "--c": color } as any} role="img" aria-label={`${value} of ${max}`}>{Array.from({ length: max }).map((_, i) => <i key={i} className={i < value ? "on" : ""} />)}</span>;
+/** A screen that breaks says so and leaves the menu and every other screen working. It is made anew with each address. */
+export class Holds extends Component<{ children: ReactNode }, { broke: boolean }> {
+  state = { broke: false };
+  static getDerivedStateFromError() { return { broke: true }; }
+  render() { return this.state.broke ? <div className="page"><h1>This screen broke</h1><Banner tone="critical" live><b>Nothing was changed.</b> What the server sent could not be shown. The other screens still work. <button type="button" className="link" onClick={() => window.location.reload()}>Load it again</button></Banner></div> : this.props.children; }
 }
-export function Meter({ value, color, label }: { value: number; color?: string; label?: string }) {
-  return <div className="meter" role="img" aria-label={label || `${Math.round(value * 100)}%`} style={{ "--c": color } as any}><i style={{ width: `${Math.max(0, Math.min(1, value)) * 100}%` }} /></div>;
+/** What a page shows before it has its data, or null when the page can go on. */
+export const pending = (r: { data: any; error: string | null; status?: number; reload: () => void }, rows = 3): ReactNode => (r.data ? null : r.error ? <Problem error={r.error} status={r.status} retry={r.reload} /> : <Loading rows={rows} />);
+
+/** A sentence in which the names of tables, metrics and columns are set in the fixed-width face, so that they read as names. */
+export const Coded = ({ children }: { children?: string | null }) => <>{(children || "").split(/(\b[a-z][\w-]*(?:[.:][a-z]\w*)*_\w+(?:\.\w+)*|\b[a-z]\w*(?:\.[a-z]\w*){2,})/).map((p, i) => (i % 2 ? <span key={i} className="mono">{p}</span> : p))}</>;
+
+export function Pips({ value, max = 3, color }: { value: number | null | undefined; max?: number; color?: string }) {
+  return <span className="pips" style={{ "--c": color } as any} role="img" aria-label={value == null ? "not known" : `${value} of ${max}`}>{Array.from({ length: max }).map((_, i) => <i key={i} className={i < (value || 0) ? "on" : ""} />)}</span>;
+}
+export function Meter({ value, color, label }: { value: number | null | undefined; color?: string; label?: string }) {
+  return <div className="meter" role="img" aria-label={label || pct(value)} style={{ "--c": color } as any}><i style={{ width: `${Math.max(0, Math.min(1, value || 0)) * 100}%` }} /></div>;
 }
 
-export function Modal({ title, children, onClose, footer }: { title: string; children: ReactNode; onClose: () => void; footer?: ReactNode }) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
+/* ---------- dialogs: the browser's own, so that focus stays inside, Escape closes and the rest of the page is
+   out of reach. Focus goes back to where it was. ---------- */
+export function Sheet({ label, labelledby, className = "", onClose, locked, children }: { label?: string; labelledby?: string; className?: string; onClose: () => void; locked?: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const d = ref.current!, back = document.activeElement as HTMLElement | null;
+    d.showModal();
+    return () => { if (d.open) d.close(); if (back?.isConnected && back !== document.body) back.focus(); else document.querySelector<HTMLElement>("main")?.focus(); };
+  }, []);
+  const close = () => { if (!locked) onClose(); };
+  /* A browser may close a dialog by itself at the second Escape: the page is told, or the dialog is shown again. */
+  return createPortal(
+    <dialog ref={ref} className={className} aria-label={label} aria-labelledby={labelledby} aria-busy={locked || undefined} onKeyDown={(e) => { if (locked && e.key === "Escape") e.preventDefault(); }} onCancel={(e) => { e.preventDefault(); close(); }}
+      onClose={(e) => { if (e.target !== e.currentTarget || !ref.current?.isConnected) return; locked ? ref.current.showModal() : onClose(); }} onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>{children}</dialog>, document.body);
+}
+export function Modal({ title, children, onClose, footer, wide, locked }: { title: ReactNode; children: ReactNode; onClose: () => void; footer?: ReactNode; wide?: boolean; locked?: boolean }) {
+  const id = useId();
   return (
-    <div className="veil" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="glass pad modal" role="dialog" aria-modal="true" aria-label={title}>
-        <div className="row between" style={{ marginBottom: 14 }}><h2>{title}</h2><Button kind="ghost" size="sm" icon="x" onClick={onClose} title="Close" /></div>
-        <div className="stack" style={{ gap: 14 }}>{children}</div>
-        {footer && <div className="row" style={{ justifyContent: "flex-end", marginTop: 18 }}>{footer}</div>}
+    <Sheet className={`glass modal ${wide ? "wide" : ""}`} labelledby={id} onClose={onClose} locked={locked}>
+      <div className="modal-in">
+        <header><h2 id={id}>{title}</h2><Button kind="ghost" size="sm" icon="x" onClick={onClose} disabled={locked} title="Close" /></header>
+        <div className="modal-body">{children}</div>
+        {footer && <footer>{footer}</footer>}
       </div>
-    </div>
+    </Sheet>
   );
 }
 
-/* ---------- toasts ---------- */
+/* Text somebody has started stays when they close the dialog or look at something else, until it is sent. It is kept
+   in this page's memory only: nothing is written to the browser's storage. */
+const started = new Map<string, any>();
+export function useKept<T>(key: string, first: T): [T, (v: T) => void, () => void] {
+  const [v, setV] = useState<T>(() => (started.has(key) ? started.get(key) : first));
+  const was = useRef(key);
+  if (was.current !== key) { was.current = key; const next = started.has(key) ? started.get(key) : first; if (next !== v) setV(next); }
+  return [v, (n: T) => { started.set(key, n); setV(n); }, () => { started.delete(key); setV(first); }];
+}
+
+export const MIN_REASON = 10;
+export function Field({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
+  return <label className="field"><span className="field-label">{label}{hint && <small>{hint}</small>}</span>{children}</label>;
+}
+/* A written reason, shared by every decision: how much is missing is said while typing. */
+export function Reason({ value, onChange, label = "Your reason", placeholder, optional, rows = 3 }: { value: string; onChange: (v: string) => void; label?: string; placeholder?: string; optional?: boolean; rows?: number }) {
+  const left = Math.max(0, MIN_REASON - value.trim().length);
+  return (
+    <Field label={label} hint={optional ? "Not required" : left ? `At least ${left} more character${left === 1 ? "" : "s"}` : `${num(value.length)} of 4,000`}>
+      <textarea className="textarea" value={value} rows={rows} maxLength={4000} required={!optional} onChange={(e) => onChange(e.target.value)} placeholder={placeholder || "What you checked, and why you decide this. It is kept on the record under your name."} />
+    </Field>
+  );
+}
+
+/* The one dialog behind every decision: what will happen, the fields, a reason when one is needed, and the server's
+   answer in the dialog itself when it says no. Ctrl or Cmd + Enter sends. Once it is sent it cannot be called back, so the
+   dialog stays until the answer is there; if its page is gone by then, the answer is said beside the next one. `refused`
+   is called when the server said no: what stands behind the dialog may be out of date. */
+export function Ask({ title, children, go, kind = "primary", icon = "check", reason = true, reasonLabel, placeholder, keep, ready = true, send, refused, onClose, wide }: {
+  title: ReactNode; children?: ReactNode; go: string; kind?: ButtonProps["kind"]; icon?: string; reason?: boolean | "optional"; reasonLabel?: string; placeholder?: string; keep: string; ready?: boolean;
+  send: (reason: string) => Promise<string | { text: string; tone: Toast["tone"] } | void>; refused?: () => void; onClose: () => void; wide?: boolean;
+}) {
+  const [why, setWhy, forget] = useKept("ask:" + keep, "");
+  const [busy, setBusy] = useState(false), [failed, setFailed] = useState<string | null>(null);
+  const toast = useToast(), form = useId(), here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  const may = ready && !busy && (reason !== true || why.trim().length >= MIN_REASON);
+  const submit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!may) return;
+    setBusy(true); setFailed(null);
+    try { const said = await send(why.trim()); forget(); if (said) typeof said === "string" ? toast(said) : toast(said.text, said.tone); if (here.current) onClose(); }
+    catch (x: any) {
+      if (here.current) { setFailed(x.message); setBusy(false); } else toast(`Not done: ${x.message}`, "critical");
+      refused?.();
+    }
+  };
+  return (
+    <Modal title={title} onClose={onClose} wide={wide} locked={busy} footer={<>{busy && <p className="small faint grow" role="status">On its way. It cannot be called back.</p>}<Button onClick={onClose} disabled={busy}>Cancel</Button><button type="submit" form={form} className={`btn ${kind}`} disabled={!may}><Icon name={icon} /><span>{busy ? "Working…" : go}</span></button></>}>
+      <form id={form} className="stack" onSubmit={submit} onKeyDown={(e) => (e.ctrlKey || e.metaKey) && e.key === "Enter" && submit()}>
+        {children}
+        {reason && <Reason value={why} onChange={setWhy} label={reasonLabel} placeholder={placeholder} optional={reason === "optional"} />}
+        {failed && <Banner tone="critical" live><b>Not done.</b> {failed}</Banner>}
+      </form>
+    </Modal>
+  );
+}
+
+/* ---------- toasts. In the top layer, so that they are seen above a dialog. ---------- */
 type Toast = { id: number; text: string; tone: "good" | "critical" | "info" };
 const ToastCtx = createContext<(text: string, tone?: Toast["tone"]) => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
 export function Toasts({ children }: { children: ReactNode }) {
   const [list, setList] = useState<Toast[]>([]);
+  const box = useRef<HTMLDivElement>(null);
   usePointerLight();
   const push = useCallback((text: string, tone: Toast["tone"] = "good") => {
     const id = Date.now() + Math.random();
-    setList((l) => [...l, { id, text, tone }]);
-    setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), tone === "critical" ? 7000 : 4200);
+    setList((l) => [...l.slice(-3), { id, text, tone }]);
+    setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), tone === "critical" ? 9000 : 5500);
   }, []);
+  useLayoutEffect(() => { const b = box.current as any; if (!b?.showPopover) return; if (b.matches(":popover-open")) b.hidePopover(); if (list.length) b.showPopover(); }, [list]);
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div className="toasts" aria-live="polite">
+      <div className="toasts" ref={box} role="status" aria-live="polite" {...({ popover: "manual" } as any)}>
         {list.map((t) => (
-          <div key={t.id} className="glass toast" style={{ borderColor: t.tone === "critical" ? "var(--critical)" : t.tone === "good" ? "var(--good)" : "var(--stroke-strong)" }}>
-            <span style={{ color: t.tone === "critical" ? "var(--critical-ink)" : t.tone === "good" ? "var(--good-ink)" : "var(--accent)" }}><Icon name={t.tone === "critical" ? "warn" : t.tone === "good" ? "check" : "info"} /></span>
-            <span>{t.text}</span>
-          </div>
+          <div key={t.id} className={`glass toast ${t.tone}`}><Icon name={t.tone === "critical" ? "warn" : t.tone === "good" ? "check" : "info"} /><span className="grow">{t.text}</span>
+            <button type="button" className="toast-x" aria-label="Dismiss" onClick={() => setList((l) => l.filter((x) => x.id !== t.id))}><Icon name="x" size={14} /></button></div>
         ))}
       </div>
     </ToastCtx.Provider>
-  );
-}
-
-/* A reason box that every approval and review shares: a written reason is required. */
-export function ReasonBox({ value, onChange, label = "Written reason", min = 10, placeholder }: { value: string; onChange: (v: string) => void; label?: string; min?: number; placeholder?: string }) {
-  const left = Math.max(0, min - value.trim().length);
-  return (
-    <div className="field">
-      <label>{label} <span className="faint">(required{left ? `, ${left} more character${left === 1 ? "" : "s"}` : ""})</span></label>
-      <textarea className="textarea" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder || "What you checked and why you decided this. It is kept in the approval record."} />
-    </div>
   );
 }
 
@@ -312,12 +399,22 @@ export function LiquidBar({ value, color, label, reading, height = 18 }: { value
   );
 }
 
-export function Pager({ page, pages, total, size, onPage, noun = "case" }: { page: number; pages: number; total: number; size: number; onPage: (p: number) => void; noun?: string }) {
+/** The page an address names: a whole number from 1. Anything else is the first page. */
+export const pageOf = (q: URLSearchParams) => Math.max(1, Math.floor(Number(q.get("page"))) || 1);
+/** A list can become shorter while somebody pages through it, and an old address can name a page that is no longer there.
+    Then the last page is opened instead. True until that is done: an empty page is not an empty list. */
+export function usePast(d: { page: number; pages: number } | null | undefined, go: (page: number) => void) {
+  const last = Math.max(1, d?.pages || 1), past = !!d && d.page > last;
+  useEffect(() => { if (past) go(last); }, [past, last]);      // eslint-disable-line react-hooks/exhaustive-deps
+  return past;
+}
+export function Pager({ page, pages, total, size, onPage, noun = "case", nouns, order }: { page: number; pages: number; total: number; size: number; onPage: (p: number) => void; noun?: string; nouns?: string; order?: string }) {
   const from = total ? (page - 1) * size + 1 : 0, to = Math.min(total, page * size);
   return (
-    <div className="pager">
-      <span className="num">{from.toLocaleString()} to {to.toLocaleString()} of {total.toLocaleString()} {noun}{total === 1 ? "" : "s"}, highest priority first</span>
-      <span className="row"><Button size="sm" icon="back" disabled={page <= 1} onClick={() => onPage(page - 1)} title="Previous page" /><span className="num">Page {page} of {pages}</span><Button size="sm" icon="arrow" disabled={page >= pages} onClick={() => onPage(page + 1)} title="Next page" /></span>
-    </div>
+    <nav className="pager" aria-label={`Pages of ${nouns || noun + "s"}`}>
+      <span className="num" role="status">{num(from)} to {num(to)} of {num(total)} {total === 1 ? noun : nouns || noun + "s"}{order ? `, ${order}` : ""}</span>
+      {pages > 1 && <span className="row"><Button size="sm" icon="back" disabled={page <= 1} onClick={() => onPage(page - 1)} title="Previous page" /><span className="num">Page {num(page)} of {num(pages)}</span><Button size="sm" icon="arrow" disabled={page >= pages} onClick={() => onPage(page + 1)} title="Next page" /></span>}
+    </nav>
   );
 }
+export { says };
