@@ -75,3 +75,12 @@ def fill(s, cases: int, rng: random.Random, turns_per_case: int = 2, days: int =
         for j in range(0, len(rows), 2000):
             s.insert(table, rows[j:j + 2000])
     return out
+
+
+def confirmed(w):
+    """The same world after a reviewer has read every held case and confirmed what the rules said: only then is a fix drafted for it."""
+    from core import review
+    for c in w.store.select("cases", {"state": "review"}):
+        if (w.verdict(c["case_id"]) or {}).get("verdict") not in (None, "unresolved"):
+            review.review(w.store, w.cfg, w.platform, c["case_id"], "reviewer@example.invalid", "confirmed", "Read the evidence, and it holds.")
+    return w

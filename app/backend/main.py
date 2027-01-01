@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response  # noqa: 
 from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
-from app.backend import agents_view, views  # noqa: E402
+from app.backend import agents_view, records, views  # noqa: E402
 from app.backend import enterprise  # noqa: E402  (incidents, the audit trail and search)
 from app.backend import product  # noqa: E402  (names and lists the screens read)
 from app.backend.auth import current_user, need  # noqa: E402
@@ -76,6 +76,7 @@ def demo_seed() -> None:
         import logging
         history.play(STORE, BASE, days=days, log=logging.getLogger("arbiter.demo").warning)
         _loadtest_record()
+        _housekeeping()
         return
     from fixtures.generate import seed
     seed(STORE, BASE)
@@ -94,6 +95,13 @@ def demo_seed() -> None:
     from core import evals
     evals.nightly(STORE, cfg())
     _loadtest_record()
+    _housekeeping()
+
+
+def _housekeeping() -> None:
+    """The jobs that run every hour beside the others: do the tables agree, and is the log sealed."""
+    for name in ("reconcile", "seal"):
+        run_job(name, STORE, BASE)
 
 
 def _loadtest_record() -> None:
@@ -512,6 +520,13 @@ def ops(user=Depends(current_user)):
     return out
 
 
+@app.get("/api/ops/records")
+def ops_records(user=Depends(current_user)):
+    """Whether the records agree, what of the log is sealed, and what is still being watched."""
+    need(user, *STAFF)
+    return records.governed(STORE)
+
+
 @app.post("/api/ops/stop")
 def stop(body: Stop, response: Response, user=Depends(current_user)):
     """Anyone on staff may press the stop switch, at once and without a reason. Releasing it takes two admins."""
@@ -589,10 +604,10 @@ def erase(body: Erase, response: Response, user=Depends(current_user)):
 @app.post("/api/ops/jobs/{name}")
 def run_one(name: str, user=Depends(current_user)):
     need(user, "admin")
-    if name not in ("intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "retention", "pulse", "all"):
+    if name not in (*views.JOBS, "pulse", "all"):
         raise HTTPException(404, "No such job.")
-    if not BASE.sim and name in ("intake", "investigate", "retention", "benchmark", "all"):
-        # These read the restricted tier or run for minutes. They belong to the job identities, not to the app.
+    if not BASE.sim and name in ("intake", "investigate", "retention", "benchmark", "reconcile", "seal", "verify_audit", "all"):
+        # These read the restricted tier, hold a key the app may not have, or run for minutes. They belong to the job identities, not to the app.
         raise HTTPException(409, "Run this job from the workspace's Jobs screen. The app's own identity is not allowed to do this work.")
     activity(STORE, user["email"], "job.started", name, {})
     return {"job": name, "result": run_job(name, STORE, BASE)}

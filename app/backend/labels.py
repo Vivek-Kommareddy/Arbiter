@@ -3,7 +3,7 @@
 tests/product/test_labels.py fails when a verdict, cause, claim, state, type of fix or log action has no words here."""
 from __future__ import annotations
 
-from core.dossier import CAUSE, FIX_TYPE, GAP_PART, SQL_PART, VERDICT
+from core.dossier import CAUSE, FIX_STATE, FIX_TYPE, GAP_PART, SQL_PART, VERDICT
 
 CLAIM = {
     "answer_incorrect": "The answer does not match the certified figure", "answer_correct": "The answer matches the certified figure", "answer_unverifiable": "The answer could not be checked",
@@ -21,8 +21,6 @@ CLAIM = {
     "fix_conflict": "The fix contradicts something certified", "blast_radius": "What the fix would touch"}
 CASE_STATE = {"open": "Waiting to be looked at", "enrich": "Collecting the facts", "investigate": "Being investigated", "verdict": "The rules decide", "review": "Waiting for a reviewer", "act": "Drafting the fix",
               "prove": "Testing or waiting for a decision", "close": "Closed", "learn": "Closed and learned from", "settled": "Settled"}
-FIX_STATE = {"drafted": "Draft", "proving": "Being tested", "awaiting_approval": "Waiting for a decision", "held": "Held", "approved": "Approved, not sent", "sending": "Being sent",
-             "check_at_target": "Sent, no answer from the target", "rejected": "Refused", "handed_off": "Sent", "watching": "Sent, being watched", "confirmed": "Sent, watch ended", "reverted": "Rolled back", "failed": "Could not be sent"}
 ACTION = {
     "agent.run": "An agent ran", "agent.suspended": "An agent was suspended", "agent.reinstated": "An agent was reinstated", "alerts.seen": "Alerts were marked as seen",
     "approval.mode_set": "The approval mode was changed", "approval.auto_suspended": "Auto mode was suspended for a type of fix", "approval.rollback_rehearsed": "A rollback was rehearsed",

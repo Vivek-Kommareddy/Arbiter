@@ -555,6 +555,7 @@
   "all": "Run everything",
   "reconcile": "Check the records",
   "seal": "Seal the log",
+  "verify_audit": "Check the log against its seals",
   "backup": "Make a backup"
  },
  "flag": {

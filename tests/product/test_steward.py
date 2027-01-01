@@ -6,7 +6,7 @@ from agents.base import Ctx
 from agents.steward import agent as steward
 from board.schema import SUB_CAUSES
 from core import intents, truth
-from product import by_hand
+from product import by_hand, stores
 
 AT = "2026-12-01T10:00:00.000Z"
 PARTS = {"wrong_source": "source", "wrong_metric_definition": "measure", "wrong_time_window": "window", "wrong_filter": "filter", "wrong_aggregation": "aggregate", "wrong_join_grain": "join",
@@ -68,9 +68,9 @@ def test_no_metric_no_patch():
         assert (steward.patch_for(cause, Route("net_revenue")) or {}).get("part") == PARTS.get(cause)
 
 
-def test_a_patch_is_typed_and_a_guess_is_never_one(stage3):
+def test_a_patch_is_typed_and_a_guess_is_never_one(make_world):
     seen = Counter()
-    for f in stage3.store.select("fixes"):
+    for f in stores.confirmed(make_world(reruns=True, investigate=True)).store.select("fixes"):      # most causes are held for a person first
         p = f["patch"]
         if p is None:
             assert f["type"] in truth.TELLING or f["cause"] not in PARTS or "No exact change is attached" in f["draft"], f["cause"]
@@ -213,7 +213,7 @@ def test_a_definition_page_never_calls_the_certified_table_the_wrong_one(make_wo
 
 
 def test_a_table_is_never_called_the_agent(make_world):
-    w = make_world(investigate=True)
+    w = stores.confirmed(make_world(investigate=True))
     s = w.store
     case = next(c for c, e, v in w.labelled() if v and v["sub_cause"] == "wrong_agent")
     base, cid = w.verdict(case["case_id"]), case["case_id"]

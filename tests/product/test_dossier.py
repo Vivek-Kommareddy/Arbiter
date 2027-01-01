@@ -67,7 +67,9 @@ def test_every_cause_of_a_verdict_is_on_the_page_with_its_fix(stage3):
         fixes = stage3.store.select("fixes", {"case_id": case["case_id"]})
         for c in page["causes"]:
             name = c["cause"].split(":")[-1]
-            if name not in ("unresolved", "belief_wrong"):
+            if case["state"] == "review":           # nothing is drafted until a person has confirmed the verdict
+                assert c["fix_id"] is None and not [f for f in fixes if f["type"] not in truth.TELLING]
+            elif name not in ("unresolved", "belief_wrong"):
                 assert any(f["fix_id"] == c["fix_id"] and (f["cause"] or name) == name for f in fixes), (case["case_id"], c)
             assert c["sentence"].endswith(".") and "_" not in c["sentence"].replace(c["asset"] or "", "")
         seen += len(named) > 1

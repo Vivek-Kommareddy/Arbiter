@@ -456,6 +456,9 @@ def _escapes(e: dict) -> dict:
     return {**e, "sentence": said}
 
 
+JOBS = ("intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "reconcile", "seal", "verify_audit", "retention")
+
+
 def ops(store, cfg, platform) -> dict:
     audit = auditor.report(store, cfg)
     since = util.ago(days=14)
@@ -474,4 +477,4 @@ def ops(store, cfg, platform) -> dict:
             "alerts": approvals.alerts(store, 100), "activity": log[:80], "value": living.value(store, cfg),
             "patterns": setting(store, "memory.patterns", []) or [], "benchmark": {"active": store.count("benchmark", {"state": "active"}), "retired": store.count("benchmark", {"state": "retired"})},
             "stop_switch": setting(store, "stop_switch", {"on": False}), "safe_mode": setting(store, "safe_mode", {"on": False}),
-            "jobs": ["intake", "benchmark", "investigate", "sentinel", "ledger", "watch", "librarian", "auditor", "retention"]}
+            "jobs": list(JOBS)}
