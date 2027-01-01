@@ -422,7 +422,7 @@ def _compare(store, cfg, case, belief, findings, settled, decided: dict | None =
     top, p = belief.ranked()[0]
     hold = []
     if settled or _agrees(cfg, belief, v):
-        messages.post(store, case["case_id"], NAME, "rules", "consensus", {"verdict": v["verdict"], "sub_cause": v["sub_cause"], "rule": v["rule"], "p": round(belief.p[reasoning.hypothesis_of(v["verdict"], v["sub_cause"])], 3)})
+        messages.post(store, case["case_id"], NAME, "rules", "consensus", {"verdict": v["verdict"], "sub_cause": v["sub_cause"], "rule": v["rule"], "p": round(belief.p.get(reasoning.hypothesis_of(v["verdict"], v["sub_cause"]), 0.0), 3)})
     else:
         messages.post(store, case["case_id"], NAME, "reviewer", "dissent", {"rules": said, "belief": top, "p": round(p, 3), "rule": v["rule"]})
         hold.append("belief_disagrees_with_rules")
