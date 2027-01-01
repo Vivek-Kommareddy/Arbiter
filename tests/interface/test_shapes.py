@@ -84,6 +84,10 @@ def test_one_wrong_part_is_named_and_the_rest_stands(tmp_path):
             for name, v in {"s": "text", "n": 7, "b": True, "list": ["wrong"], "object": {"wrong": {}}}.items() if at else ():
                 if name != kind:
                     asked.append([route, _with(good, at, v)]), want.append((route, at, s, good))
+        for k, x in shape.items():          # and a part that did not come at all: named too, where it had to come
+            if k != "*" and k and len(good) > 2:
+                name = k.removesuffix("?")
+                asked.append([route, {n: v for n, v in good.items() if n != name}]), want.append((route, () if name != k else (name,), None, {n: v for n, v in good.items() if name == k or n != name}))
     (tmp_path / "in.json").write_text(json.dumps(asked))
     run = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", str(tmp_path / "run.mjs"), str(tmp_path / "in.json")], capture_output=True, text=True)
     if "bad option" in run.stderr:
@@ -98,4 +102,4 @@ def test_one_wrong_part_is_named_and_the_rest_stands(tmp_path):
             for k in at:
                 here = here[k]
             assert here is None, (route, at, here)
-    print(f"\n{len(want)} answers, {len(want) - len(KNOWN)} of them wrong in one place")
+    print(f"\n{len(want)} answers, {sum(bool(w[1]) for w in want)} of them wrong in one place")
