@@ -186,17 +186,18 @@ def test_a_group_that_fails_or_never_ends_makes_the_run_red(repo, capsys):
 def test_a_break_meets_the_tests_that_run_its_line_and_a_test_that_fails_anyway_has_noticed_nothing(repo, monkeypatch):
     where, rec = repo
     monkeypatch.setattr(mutate, "ROOT", where)
-    (where / "tests" / "test_thing.py").write_text(TESTS + "\n\ndef test_always_red():\n    assert thing.double(1) == 99\n")
-    rec.data["tests"].append(["tests/test_thing.py::test_always_red", 0.0, 0, []])
+    (where / "tests" / "test_thing.py").write_text(TESTS + "\n\ndef test_always_red():\n    assert thing.double(1) == 99\n\n\nSEEN = []\n\n\ndef test_zero_first():\n    SEEN.append(1)\n\n\n"
+                                                           "def test_zero_only_alone():\n    assert not SEEN\n")
+    rec.data["tests"] += [[f"tests/test_thing.py::{t}", 0.0, 0, []] for t in ("test_always_red", "test_zero_first", "test_zero_only_alone")]
     rec = suite.Record(rec.data)
-    rec.data["sets"] = [s + [len(rec.ids) - 1] if s else s for s in rec.data["sets"]]
+    rec.data["sets"] = [s + [len(rec.ids) - k for k in (3, 2, 1)] if s else s for s in rec.data["sets"]]
     places = [b | {"file": "core/thing.py", "name": f"{b['line']}", "source": "random", "about": b["new"]} for b in mutate.breakable(CODE)]
     broken = {(b["line"], b["new"]): r for b, r in zip(places, mutate.by_chance(places, rec, 2, 60, say=lambda *a, **k: None))}
     assert broken[line("        return x * 2"), "3"]["result"] == "killed" and "test_high" in broken[line("        return x * 2"), "3"]["why"]
     assert broken[line("    return 7"), "8"] | {"seconds": 0} == {"name": str(line("    return 7")), "source": "random", "about": "8", "kind": "number", "known_by": "line", "tests_that_run_it": 0, "result": "survived",
                                                                  "why": "", "fails_anyway": [], "tests_tried": 0, "seconds": 0}
     same = broken[line("    if x > LIMIT:"), "(x >= LIMIT)"]
-    assert same["result"] == "survived" and same["fails_anyway"] == ["tests/test_thing.py::test_always_red"], "no test asks about three itself"
+    assert same["result"] == "survived" and same["fails_anyway"] == ["tests/test_thing.py::test_always_red", "tests/test_thing.py::test_zero_only_alone"], "no test asks about three itself"
 
 
 def test_the_record_of_this_repository_is_there_and_covers_most_of_it():

@@ -186,15 +186,20 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
             try:
                 whole = (copy / m["file"]).read_text()
                 (copy / m["file"]).write_text(planted(whole, m))
+                met = lambda ids: _pytest(str(copy), sorted({t.split("::")[0] for t in ids}), 300 + 20 * sum(rec.cpu[t] for t in ids), ids)  # noqa: E731
                 result, why, tried, never = "green", "", 0, set()
                 for ids in steps:
                     while ids := [t for t in ids if t not in never]:
-                        result, why = _pytest(str(copy), sorted({t.split("::")[0] for t in ids}), 300 + 20 * sum(rec.cpu[t] for t in ids), ids)
+                        result, why = met(ids)
                         if result != "killed":
                             break
-                        (copy / m["file"]).write_text(whole)               # the same test without the break: one that fails there as well has noticed nothing
                         by = max((t for t in ids if why.startswith(f"FAILED {t}")), key=len, default=None)
-                        if by is None or _pytest(str(copy), [by.split("::")[0]], 600, [by])[0] == "green":
+                        if by is None:
+                            break
+                        alone = lambda: _pytest(str(copy), [by.split("::")[0]], 600, [by])[0]  # noqa: E731
+                        red = alone() != "green"
+                        (copy / m["file"]).write_text(whole)               # without the break: a test that fails there as well, by itself or after the others, has noticed nothing
+                        if (alone() if red else met(ids)[0]) == "green":
                             break
                         never.add(by)
                         result = "green"
