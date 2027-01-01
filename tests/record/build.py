@@ -165,11 +165,16 @@ def read_out() -> dict:
     import dataclasses
 
     from agents.verifier import reading
-    from core import answer, sqldiff, sqlshape
-    from core import periods
+    from core import answer, periods, privacy, sqldiff, sqlshape, util
     from core.platform import CertifiedRoute, Interval
+    from tests.record import words
     from tests.reading import generator, golden, test_answer, test_golden, test_periods, test_rewrites
-    out: dict = {"statements": {}, "sentences": {}, "generated": {}, "dates": {}}
+    out: dict = {"statements": {}, "sentences": {}, "generated": {}, "dates": {}, "texts": {}, "windows": {}}
+    for text in words.TEXTS:
+        out["texts"][text] = [privacy.redact(text), privacy.redact(text, tags=True), privacy.leftovers(text), util.pattern_key(text), privacy.key(text)]
+    for name in words.WINDOWS:
+        for at in ("2026-12-15T10:00:00Z", "2024-02-29T23:30:00Z", "2026-01-01T00:30:00Z"):
+            out["windows"][f"{name} at {at}"] = [str(periods.window(name, at, fiscal, tz)) for fiscal in (None, 1, 2, 7) for tz in ("UTC", "America/New_York")]
     plain = lambda x: dataclasses.asdict(x) if dataclasses.is_dataclass(x) else x  # noqa: E731
     for _, segment, sql in golden.statements():
         shape = sqlshape.read(sql, test_golden.AT, "UTC", 1)
