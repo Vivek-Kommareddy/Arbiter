@@ -89,7 +89,9 @@ def test_sentinel_reruns_the_benchmark_when_something_changes(make_world):
     assert w.store.select("activity_log", {"action": "sentinel.change"})
     assert sentinel.run(w.store, w.base, w.platform)["changes"] == 0        # watermark: nothing new
     off = make_world(investigate=True)
-    assert sentinel.run(off.store, off.base, off.platform)["checked"] == 0   # reruns off: checks are noted as pending
+    assert sentinel.run(off.store, off.base, off.platform)["pending"] > 0   # reruns off: checks are written down and none is made
+    pipeline.run(off.store, off.base, off.platform)
+    assert off.store.count("activity_log", {"action": "sentinel.check"}) == 0
 
 
 def test_failure_forecast_and_value_accounting(stage3):
