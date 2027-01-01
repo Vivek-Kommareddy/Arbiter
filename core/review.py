@@ -20,7 +20,7 @@ def _judge(store, current: dict, reviewer: str, outcome: str, note: str) -> str:
     here = {"verdict_id": current["verdict_id"], "superseded": False, "review_outcome": current["review_outcome"], "review_reason": current["review_reason"]}
     if not store.claim("verdicts", here, {"reviewer": reviewer, "review_outcome": outcome, "review_reason": note, "reviewed_at": at}, "review_reason"):
         now = store.get("verdicts", current["verdict_id"]) or {}
-        raise duties.Moved(f"this verdict was already judged by {now.get('reviewer') or 'somebody else'}: {now.get('review_outcome') or 'it was replaced'}")
+        raise duties.Moved(f"This verdict was already judged by {now.get('reviewer') or 'somebody else'}: {now.get('review_outcome') or 'it was replaced'}")
     return at
 
 
@@ -153,3 +153,20 @@ def second_look(store, cfg, case_id: str, reviewer: str, agrees: bool, reason: s
             approvals.nudge(store, case_id)
     learning.absorb(store, cfg, case_id)
     learning.propose(store, cfg)
+
+
+def rule_on_definition(store, cfg, case_id: str, by: str, decision: str, reason: str) -> str:
+    """Data governance settles a contested definition, and later cases are bound by it. Returns the precedent's id.
+
+    The log hears of it first, as of every decision: cut short after that, the ruling is taken again by the same click, and no
+    ruling is ever in force that the log does not name."""
+    from rules import precedents
+    _written_reason(decision)
+    _written_reason(reason)
+    case = store.get("cases", case_id)
+    if not case or case["cause"] != "org_disagrees":
+        raise ValueError("there is no contested definition under that case")
+    duties.check(store, "case.rule", case_id, by, cfg)
+    said = privacy.staff_text(store, case_id, by, decision)
+    activity(store, by, "governance.decided", case_id, {"decision": said, "reason": privacy.staff_text(store, case_id, by, reason)})
+    return precedents.record(store, case, {"verdict": "org_disagrees", "sub_cause": None}, said, binding=True, actor=by)

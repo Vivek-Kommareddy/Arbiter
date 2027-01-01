@@ -274,6 +274,20 @@ resources:
       environments:
         - environment_key: arbiter
           spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0", "sqlglot==30.41.0"]}
+    arbiter_accept_evidence:   # started by hand, never scheduled: keeps the new reading of stored turns that an admin asked for in the app (the nightly job does it too)
+      name: "[${var.environment}] Arbiter accept evidence"
+      max_concurrent_runs: 1
+      run_as: {service_principal_name: "${var.intake_sp}"}
+      email_notifications: {on_failure: ["${var.notify}"]}
+      tasks:
+        - task_key: accept_evidence
+          environment_key: arbiter
+          spark_python_task:
+            python_file: jobs/run.py
+            parameters: [accept_evidence, "ARBITER_MODE=databricks", "ARBITER_SECRET_SCOPE=${var.hash_salt_scope}", "ARBITER_VERIFIER_JOB_ID=${var.verifier_job_id}", "ARBITER_CLOUD=${var.cloud}", "ARBITER_REGION=${var.region}", "ARBITER_ENVIRONMENT=${var.environment}", "ARBITER_CATALOG=${var.catalog}", "DATABRICKS_WAREHOUSE_ID=${var.warehouse_id}", "ARBITER_RUN_SECONDS=480"]
+      environments:
+        - environment_key: arbiter
+          spec: {client: "2", dependencies: ["PyYAML==6.0.3", "databricks-sdk==0.40.0", "databricks-sql-connector==3.7.0", "sqlglot==30.41.0"]}
     # The verifier job (the Genie Code task) is NOT in this bundle. That task type can only be made in the Jobs
     # screen, and a bundle deploy would overwrite a hand-edited job. Create it by hand once: docs/genie-code-task.md.
 

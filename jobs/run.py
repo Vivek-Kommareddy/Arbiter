@@ -3,6 +3,7 @@
     python -m jobs.run intake | investigate | sentinel | ledger | librarian | auditor | benchmark | watch | reconcile | retention | backup | setup | gate | all
     python -m jobs.run seal | verify_audit                     # under the identity that seals the activity log, and no other
     python -m jobs.run erasure                                 # removes the records of people whose erasure two admins approved
+    python -m jobs.run accept_evidence                         # keeps the new reading of the stored turns that an admin asked for in the app
     python -m jobs.run restore                                 # lists the copies that can be put back and changes nothing
     python -m jobs.run restore ARBITER_BACKUP_ID=<id>          # by hand only: puts a copy back and stops Arbiter until an admin has checked
 
@@ -79,6 +80,9 @@ def failed(name: str, result: dict) -> str | None:
     """Why a job that ran to the end should still show red in the Jobs screen, so its failure notice goes out."""
     if name == "gate" and result.get("passed") is False:
         return "the compliance gate is not passed"
+    refused = result if name == "accept_evidence" else result.get("accepted") if name == "evals" else None
+    if isinstance(refused, dict) and refused.get("accepted") is None and refused.get("why") != NOBODY:
+        return f"the new reading of the evidence was not accepted: {refused.get('why')}"
     if name == "evals" and result.get("passed") is False:
         return "the nightly evaluation did not pass: " + "; ".join(result.get("reasons") or [])
     if name == "health" and result.get("breached"):
@@ -107,6 +111,32 @@ def failed(name: str, result: dict) -> str | None:
     if name == "intake" and result.get("directory_error"):
         return "the directory table could not be read, so every team reads as unknown"
     return None
+
+
+ACCEPT = "evals.accept_asked"       # a setting the app writes for an admin: {"by": who, "reason": the note's id, "at": when}
+
+NOBODY = "no admin has asked for it in the app"
+
+
+def accept_evidence(store, cfg, platform) -> dict:
+    """Keep the agents' new reading of the stored turns as what later runs are compared with, when an admin asked for it.
+
+    The reading runs over every labelled turn, which is too long for a click. So the click leaves who asked and why, and a job
+    does the work. Without a request nothing is accepted: whoever may start a job is not by that an admin of Arbiter."""
+    from core import evals, util
+    from core.log import setting
+    asked = setting(store, ACCEPT, None) or {}
+    if not asked.get("by"):
+        return {"accepted": None, "why": NOBODY}
+    if (asked.get("at") or "") < util.ago(days=2):
+        said = {"accepted": None, "why": "the request is older than two days: ask again after another look at the difference"}
+    else:
+        try:
+            said = {"accepted": evals.accept_evidence(store, cfg, platform, asked["by"], asked["reason"])}
+        except ValueError as exc:
+            said = {"accepted": None, "why": str(exc)}
+    store.update_setting(ACCEPT, lambda now: {} if (now or {}) == asked else now, "evals")       # one asked for meanwhile stays
+    return said
 
 
 def _seconds(cfg) -> float:
@@ -169,9 +199,12 @@ def job(name: str, store, cfg) -> dict:
     if name == "health":
         from core import health
         return health.check(store, eff)
+    if name == "accept_evidence":
+        return accept_evidence(store, eff, platform)
     if name == "evals":
         from core import evals
-        return evals.nightly(store, eff, platform)
+        took = accept_evidence(store, eff, platform)        # before the comparison: what an admin accepted is no regression tonight
+        return {**evals.nightly(store, eff, platform), **({"accepted": took} if took.get("why") != NOBODY else {})}
     if name == "learning":
         from core import judge, learning
         out = learning.sweep(store, eff)

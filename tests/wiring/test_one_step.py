@@ -16,21 +16,21 @@ def cut_short(store, monkeypatch, step, finish, most=40):
     for n in range(most):
         db = store.__class__(":memory:")
         store._db.backup(db._db)
-        real, count = db._write, [0]
+        real, count = db._run, [0]
 
         def write(sql, params, n=n, count=count, real=real):
-            count[0] += 1
+            count[0] += not sql.lstrip().upper().startswith(("SELECT", "PRAGMA"))
             if count[0] > n:                # and every one after it, as when a process dies
                 raise StoreUnavailable("injected", maybe_applied=False)
             return real(sql, params)
         db.WAITS = (0, 0)
-        db._write = write
+        db._run = write
         try:
             step(db)
             failed = False
         except StoreUnavailable:
             failed = True
-        db._write = real
+        db._run = real
         if not failed and count[0] <= n:
             assert n > 1, "no write failed, so this proves nothing"
             return
@@ -248,3 +248,25 @@ def test_a_note_handed_over_twice_is_the_same_words(store):
     other = privacy.staff_text(store, "case_1", WHO, "Something else was meant.")
     assert [privacy.same_words(store, note, x) for x in (note, other, WHY, f"  {WHY} ", "Something else was meant.", None)] == [True, False, True, True, False, False]
     assert not privacy.same_words(store, None, WHY)
+
+
+def test_no_ruling_is_in_force_that_the_log_does_not_name(bare, cfg, monkeypatch):
+    """Governance settles a definition. The row used to come first, and a stop between the two lost who decided, and why."""
+    from core import review
+    bare.update("cases", {}, {"cause": "org_disagrees"})
+    rule = lambda s: review.rule_on_definition(s, cfg, "case_1", WHO, "Net revenue excludes refunds.", WHY)  # noqa: E731
+    cuts = 0
+    for n, s in cut_short(bare, monkeypatch, rule, lambda s: None):
+        cuts += 1
+        assert s.count("precedents", {"binding": True}) <= logged(s, "governance.decided")
+        rule(s)                         # the person presses again
+        assert s.count("precedents", {"binding": True, "state": "active"}) == 1
+    assert cuts >= 4
+    pid = rule(bare)
+    said = bare.select("activity_log", {"action": "governance.decided"})[0]
+    assert said["actor"] == WHO and bare.get("precedents", pid)["decision"] == said["detail"]["decision"]
+    assert [bare.get("staff_notes", said["detail"][k])["text"] for k in ("decision", "reason")] == ["Net revenue excludes refunds.", WHY]
+    bare.update("cases", {}, {"cause": "ai_wrong"})
+    for case_id in ("case_1", "nobody"):
+        with pytest.raises(ValueError, match="no contested definition"):
+            review.rule_on_definition(bare, cfg, case_id, WHO, "Net revenue excludes refunds.", WHY)

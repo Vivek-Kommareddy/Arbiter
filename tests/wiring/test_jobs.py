@@ -101,3 +101,36 @@ def test_the_nightly_evaluation_is_given_the_platform(monkeypatch, make_world):
     monkeypatch.setattr(evals, "nightly", lambda store, cfg, platform=None: got.append(platform) or {"passed": True})
     jobs.job("evals", w.store, w.base)
     assert got[0] is not None
+
+
+def test_the_job_accepts_a_new_reading_only_when_an_admin_asked(monkeypatch, make_world):
+    """By hand or in the nightly run. Whoever may start a job is not by that an admin: with no request nothing is accepted."""
+    from core import evals, util
+    from core.log import set_setting, setting
+    w, took = make_world(), []
+    monkeypatch.setattr(evals, "nightly", lambda *a: {"passed": True})
+    monkeypatch.setattr(evals, "accept_evidence", lambda store, cfg, platform, by, reason: took.append((by, reason)) or 3)
+    ask = lambda days=0: set_setting(w.store, jobs.ACCEPT, {"by": "admin@example.invalid", "reason": "note_1", "at": util.ago(days=days)}, "admin@example.invalid")  # noqa: E731
+    for job in ("accept_evidence", "evals"):
+        out = jobs.job(job, w.store, w.base)
+        assert not took and jobs.failed(job, out) is None and "accepted" not in (out if job == "evals" else {})
+        ask()
+        out = jobs.job(job, w.store, w.base)
+        assert took == [("admin@example.invalid", "note_1")] and (out if job == "accept_evidence" else out["accepted"]) == {"accepted": 3} and jobs.failed(job, out) is None
+        jobs.job(job, w.store, w.base)
+        assert len(took) == 1 and setting(w.store, jobs.ACCEPT) == {}, "one request is carried out once"
+        ask(days=3)
+        assert "older than two days" in jobs.failed(job, jobs.job(job, w.store, w.base)) and len(took) == 1
+        took.clear()
+
+    def refuses(*a):
+        raise ValueError("nothing was accepted, because an agent could not finish its reading: reader on 1 turn(s)")
+    monkeypatch.setattr(evals, "accept_evidence", refuses)
+    ask()
+    assert "reader on 1 turn" in jobs.failed("accept_evidence", jobs.job("accept_evidence", w.store, w.base))
+
+
+def test_jobs_started_by_hand_have_no_schedule():
+    b = BUNDLE["resources"]["jobs"]
+    assert {n for n, j in b.items() if "schedule" not in j} == {"arbiter_setup", "arbiter_restore", "arbiter_accept_evidence"}
+    assert all(j["schedule"]["pause_status"] == "PAUSED" for j in b.values() if "schedule" in j)
