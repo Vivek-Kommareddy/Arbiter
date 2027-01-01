@@ -94,7 +94,7 @@ BOARDS = {
     "a statement read only in part": ([WRONG, diff("unclear", "partial"), part("window"), cause("wrong_agent", asset="agent:b")], {"compound_cause"}),
     "another table, asked for the period by its label": (SOURCE + [BY_LABEL], {"compound_cause"}),      # nobody knows which days that label stands for there
     "the same, and the period is a cause of its own, proven": (SOURCE + [BY_LABEL, cause("wrong_time_window", "window_match", basis="experiment")], set()),
-    "the same, and the period only fits by chance": (SOURCE + [BY_LABEL, cause("wrong_time_window", "window_match")], {"compound_cause", "cause_by_coincidence"}),
+    "the same, and the period only fits by chance": (SOURCE + [BY_LABEL, cause("wrong_time_window", "window_match", 0.7)], {"compound_cause"}),
     "a wrong period on a bad table, both proven": (WINDOW + [sick("yes")], {"check_conflict"}),      # the causes are clear, and the checked figure came from that table
     "the same, and the table that feeds it is the bad one": (KNOWN + [sick("yes", asset="main.land.feed", cited=T, depth=1)], {"check_conflict"}),
     "the same, and the bad table is a copy the check never read": (KNOWN + [sick("yes", asset=RAW)], set()),
