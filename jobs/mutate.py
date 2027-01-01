@@ -3,7 +3,7 @@
     python -m jobs.mutate --jobs 4 --out mutants.json
     python -m jobs.mutate --only quality_check_removed --full
     python -m jobs.mutate --random 120 --seed 3 --jobs 4
-    python -m jobs.mutate --every --within core/seal.py --by tests/behaviour/test_seal.py
+    python -m jobs.mutate --every --within core/seal.py --by tests/behaviour/test_seals.py
 
 Takes the faults of tests/mutants.yaml one at a time. Each is put into a fresh copy of the code outside the repository,
 and the tests run there and stop at the first failure: the scenario tests, and the test files the fault names. With
@@ -225,7 +225,7 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
 
         def one(m):
             steps, could, how = meets(m, rec, each)
-            out, began, copy = {k: m.get(k) for k in ("name", "source", "about", "start")} | {"kind": m.get("kind"), "known_by": how, "tests_that_run_it": could}, time.time(), spare.get()
+            out, began, copy = {k: m.get(k) for k in ("name", "source", "about")} | {"kind": m.get("kind"), "known_by": how, "tests_that_run_it": could}, time.time(), spare.get()
             try:
                 whole = (copy / m["file"]).read_text()
                 (copy / m["file"]).write_text(planted(whole, m))
@@ -330,7 +330,7 @@ def main(argv=None) -> int:
         if o.left:
             left = {(r["name"], r["start"], r["about"]) for r in json.loads(Path(o.left).read_text())["results"] if r["result"] not in CAUGHT}
             places = [p for p in places if (p["name"], p["start"], p["about"]) in left]
-        results = by_chance(places, rec, o.jobs, o.each, also=o.also, sure=not o.by)
+        results = [{**r, "start": p["start"]} for p, r in zip(places, by_chance(places, rec, o.jobs, o.each, also=o.also, sure=not o.by))]
         rep = {"measured": date.today().isoformat(), "record": rec.data["made"], "places": "every" if o.every else f"random, seed {o.seed}", "within": o.within, "by": o.by, "each": o.each, **summary(results), "results": results}
         print(json.dumps({k: v for k, v in rep.items() if k != "results"}))
         if o.out:
