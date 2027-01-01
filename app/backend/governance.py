@@ -39,6 +39,7 @@ def metrics(store, cfg, platform, some_withheld: bool = False) -> dict:
         named = c["metric"] or next(((f["value"] or {}).get("metric") for f in reversed(board[c["case_id"]]) if f["claim"] == "dual_definition"), None)
         groups[("metric", named) if named else ("question", c["pattern_key"] or c["case_id"])].append(c)
     asked = views._questions(store, {rows[0]["turn_id"] for rows in groups.values()})
+    settled = {p["pattern_key"]: p for some in views._some({c["pattern_key"] for c in cases if c["pattern_key"]}) for p in store.select("precedents", {"pattern_key": ("in", some), "state": "active"}, order="decided_at asc") if p["binding"]}
     waiting = {p["target"]: p for p in store.select("proposals", {"kind": "metric_ruling", "state": "proposed"})}
     out = []
     for (kind, name), rows in groups.items():
@@ -55,6 +56,8 @@ def metrics(store, cfg, platform, some_withheld: bool = False) -> dict:
                     "case_count": len(rows), "open_cases": len(opened), "definitions": definitions, "definitions_sentence": _count(counted) + (" Which they are is not on record here." if counted > len(definitions) else ""), "teams": teams, "teams_sentence": _teams(teams, bool(raters), floor),
                     "last_seen": max(c["updated_at"] or c["opened_at"] or "" for c in rows) or None,
                     "ruling": ruled and {k: ruled[k] for k in ("precedent_id", "decision", "domain", "effective_from", "expires_at", "decided_at")},
+                    # A ruling on one exact question leaves the metric open. Without this, whoever made it would find no trace of it.
+                    "questions_settled": [{"case_id": c["case_id"], "decision": settled[k]["decision"], "decided_at": settled[k]["decided_at"]} for k, c in {c["pattern_key"]: c for c in rows}.items() if k in settled and not (ruled and ruled["precedent_id"] == settled[k]["precedent_id"])],
                     "waiting": held and {"proposal_id": held["proposal_id"], "decision": (held["change"] or {}).get("decision"), "proposed_by": held["proposed_by"], "created_at": held["created_at"]},
                     "ruling_scope": scope(metric, domain, rows, opened)})
     out.sort(key=lambda m: (-m["open_cases"], -m["case_count"], m["label"]))

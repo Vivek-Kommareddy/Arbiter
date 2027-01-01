@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 
 from agents.friday import agent as friday
 from app.backend import exchange, learned
+from app.backend.labels import LABELS
 from board import messages
 from core import dossier, llm, reasoning
 from core.log import setting
@@ -179,7 +180,7 @@ def proposal_sentence(p: dict) -> str:
     if p["kind"] == "threshold":
         return f"Send a verdict to a person when its confidence is below {c.get('to')}, instead of {c.get('from')}."
     if p["kind"] == "rule_review":
-        return f"Send every verdict of the rule {dossier.W(p['target'])} to a person."
+        return f"Send every verdict of the rule \"{LABELS['rule'].get(p['target'], dossier.W(p['target']))}\" to a person."
     return f"Change {dossier.W(p['target'])}."
 
 

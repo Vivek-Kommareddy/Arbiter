@@ -278,7 +278,7 @@ def trial(v: dict) -> str:
     if name == "clause_repair" and about in GAP_PART:
         part = GAP_PART[about].lower()
         if out == "supports":
-            return f"With only the {part} put right the figure changes" + (f", to {num(value, beside)}." if value is not None else ". The new figure is not on record.")
+            return f"With only the {part} put right the figure changes" + (f", to {num(value, beside)}." if value is not None else ". Which figure it then gives is not known.")
         return f"Putting the {part} right does not change the figure." if out == "refutes" else f"Whether putting the {part} right changes the figure could not be told."
     if name == "clause_repair":     # the whole certified query, or the statement's own measure on the certified table
         what = "The measure the statement used, on the certified table," if v.get("points_to") == "missing_knowledge" else "The certified query, run as it is written,"

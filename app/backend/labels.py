@@ -66,5 +66,6 @@ LABELS = {
     "recall_state": {"awaiting_signoff": "Waiting for a decision", "notified": "The person was told", "acknowledged": "Read by the person", "corrected": "Recorded, nobody told", "withdrawn": "Withdrawn"},
     "recall_reason": {"corrected": "The figure was corrected", "source_was_stale": "The table was out of date", "unknown": "No corrected figure is known"},
     "sql_part": SQL_PART, "sql_outcome": {"same": "Same", "different": "Different", "cannot_tell": "Not read"}, "gap_part": GAP_PART, "feedback": FEEDBACK, "still_wrong": STILL_WRONG,
+    "rule": {"ai_wrong_failed_turn": "The answer never arrived, so the AI is wrong", "ai_wrong": "The figure is wrong and its cause is known", "data_wrong": "The figure is right for a table that was not", "org_disagrees": "Teams use two definitions", "belief_wrong": "The figure and its table are right, and another was expected", "human_review": "A person decided", "known_pattern": "A pattern confirmed before", "none": "No rule fitted, so a person reads it"},
     "proposal": {"rule_set": "Another set of rules", "metric_ruling": "A ruling on a metric", "threshold": "Another threshold", "rule_review": "A rule whose verdicts a person always reads"},
     "run_kind": {"current": "The rules in use", "what_if": "A trial", "proposal": "A proposed change", "evidence": "The agents, read again"}, "action": ACTION}
