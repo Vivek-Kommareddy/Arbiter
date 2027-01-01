@@ -55,7 +55,8 @@ def read(text, question=Q, metric="net_revenue", unit="usd", segment=None, dates
     ("Net revenue fell by $5,000 last month. This month it is $6,000.", Q, None),
     ("Last month refunds were $40. This month net revenue is $6,000.", Q, None),
     ("Against last month, it was $6,000 this month and $5,000 then.", Q, None),
-    ("We stand at $6,000, last month it was $5,000, this month is not over.", Q, None),
+    ("Net revenue is $6,000, last month it was $5,000, this month is not over.", Q, None), ("Last month aside, net revenue was $6,000 this month and $5,000 before.", Q, None),
+    ("I could not find that. This month net revenue is $6,000.", Q, None),
     ("Between last month and this month net revenue went from $5,000 to $6,000.", Q, None), ("Against last month, net revenue this month was $6,000.", Q, None),
     ("In 2026, looking at net revenue last month, the figure is $5,000.", Q, 5000),
     # a day is when something was read, and no period
