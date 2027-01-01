@@ -3,9 +3,9 @@ import { Link, useSearchParams } from "react-router-dom";
 import { post, useApi } from "../api";
 import { can, useMe } from "../App";
 import { BeliefChart, GainBars, hypName } from "../charts";
-import { clock, count, dec, num, pct, units } from "../format";
-import { Coded, Ask, Banner, Button, Chip, Empty, Glass, Head, Icon, Panel, pending, Pips, Segmented, Stat, VerdictChip, When } from "../ui";
-import { agent, say, says } from "../words";
+import { clock, count, dec, long, num, pct, units } from "../format";
+import { Coded, Ask, Banner, Button, Chip, Empty, Glass, Head, Icon, Meter, Panel, pending, Pips, Segmented, Stat, VerdictChip, When } from "../ui";
+import { agent, say, says, words } from "../words";
 import { PageHead, shortId, Table } from "./common";
 
 const ICON: Record<string, string> = { plan: "target", dispatch: "send", report: "check", belief: "pulse", skip: "skip", objection: "scale", answer: "undo", challenge: "scale", rebuttal: "undo", escalate: "up", consensus: "check", dissent: "warn", guard: "friday", learn: "learn", handoff: "arrow" };
@@ -32,7 +32,35 @@ function Message({ m, showCase }: { m: any; showCase?: boolean }) {
   );
 }
 
-/* One case as FRIDAY ran it: why it was held, how the belief moved, the deep dive, and the conversation. */
+const ENDED: Record<string, { tone: any; icon: string; text: (x: any) => string }> = {
+  conceded: { tone: "accent", icon: "undo", text: (x) => `${agent(x.to)} gave way` }, upheld: { tone: "good", icon: "check", text: (x) => `${agent(x.to)} stood by it` }, refuted: { tone: "good", icon: "check", text: () => "The doubt was answered" },
+  open: { tone: "warning", icon: "info", text: () => "Not settled" }, stands: { tone: "warning", icon: "info", text: () => "The doubt stands" }, untestable: { tone: "warning", icon: "info", text: () => "Could not be tested" }, unanswered: { tone: "warning", icon: "info", text: () => "No answer" },
+};
+/** One question and its answer, and who gave way. */
+function Exchange({ x }: { x: any }) {
+  const e = ENDED[x.outcome] || ENDED.unanswered;
+  return (
+    <li className="exchange">
+      <div className="row between wrap"><span className="small"><b className="strong">{agent(x.from)}</b> <span className="faint">{x.kind === "challenge" ? "doubts it, and asks" : "objects to"}</span> <b className="strong">{agent(x.to)}</b></span><Chip tone={e.tone} icon={e.icon}>{e.text(x)}</Chip></div>
+      <p className="ask"><Coded>{x.asks}</Coded></p>
+      {x.answers && <p className="reply"><Coded>{x.answers}</Coded></p>}
+    </li>
+  );
+}
+/** What one agent found, and what that did to the belief. */
+const Turn = ({ t }: { t: any }) => (
+  <li className="turn">
+    <div className="face" aria-hidden="true">{initials(t.agent)}</div>
+    <div className="grow stack tight">
+      <div className="row between wrap"><b className="strong">{agent(t.agent)}</b>{t.changed && <Chip tone="accent" icon="pulse">Changed the lead</Chip>}</div>
+      {t.found.map((s: string, i: number) => <p key={i}><Coded>{s}</Coded></p>)}
+      {t.trials.length > 0 && <ul className="tests">{t.trials.map((x: any, i: number) => <li key={i}><Coded>{x.sentence}</Coded></li>)}</ul>}
+      {t.sentence && <p className="small faint">{t.sentence}</p>}
+    </div>
+  </li>
+);
+
+/* One case as FRIDAY ran it: why it was held, what turned it, who questioned whom, what each agent brought, and every message. */
 export function Investigation({ caseId, compact }: { caseId: string; compact?: boolean }) {
   const r = useApi(`/cases/${caseId}/investigation`, [], true), data = r.data;
   const [shown, setShown] = useState<number | null>(null);          // null: everything; a number: a replay is running
@@ -46,20 +74,37 @@ export function Investigation({ caseId, compact }: { caseId: string; compact?: b
   };
   // A case investigated again has a note for each run; the latest of each kind belongs to what is on the board.
   const notes: any[] = Object.values(Object.fromEntries((data.notes || []).filter((n: any) => n.narrative).map((n: any) => [n.agent + n.purpose, n])));
+  const s = data.story || { turns: [], exchanges: [], turning: [], quiet: [] }, spoke = s.turns.filter((t: any) => !t.quiet), quiet = s.turns.filter((t: any) => t.quiet), gave = s.exchanges.filter((x: any) => x.outcome === "conceded").length, left = s.exchanges.filter((x: any) => !x.gave_way).length;
   const visible = shown == null ? data.messages : data.messages.slice(0, shown), steps = shown == null ? undefined : 1 + visible.filter((m: any) => m.kind === "belief").length;
   return (
     <div className="stack loose">
       {data.hold.length ? <Banner tone="warning"><b>FRIDAY held this case for a person:</b> {heldFor(data.hold)}. The fixed rules still wrote the verdict; a reviewer confirms or corrects it.</Banner> : null}
-      <section><Head level={3} title="How the belief moved">The belief decides which test comes next. It never gives the verdict.</Head><BeliefChart steps={data.beliefs} lead={data.lead} upto={steps} height={compact ? 220 : 250} /></section>
+      <section><Head level={3} title="How the belief moved">The belief decides which test comes next. It never gives the verdict.</Head><BeliefChart steps={data.beliefs} lead={data.lead} upto={steps} height={compact ? 220 : 250} />
+        {s.turning.length > 0 ? <ol className="turns">{s.turning.map((t: any, i: number) => <li key={i}><b className="strong">{agent(t.agent)}.</b> <Coded>{t.evidence.join(" ")}</Coded> <span className="muted">{t.sentence}</span></li>)}</ol> : <p className="small faint" style={{ marginTop: 8 }}>The explanation that was likeliest at the start stayed in front throughout.</p>}</section>
+      {s.exchanges.length > 0 && <section><Head level={3} title="Who questioned whom" aside={`${count(s.exchanges.length, "question")}, ${num(gave)} gave way${left ? `, ${num(left)} left open` : ""}`}>An agent that gives way does not delete its finding: both stay on record for the person who reads the case.</Head><ul className="exchanges">{s.exchanges.map((x: any) => <Exchange key={x.message_id} x={x} />)}</ul></section>}
+      {spoke.length > 0 && <section><Head level={3} title="What each agent brought" /><ol className="brought">{spoke.map((t: any) => <Turn key={t.message_id} t={t} />)}</ol>
+        {quiet.length > 0 && <details style={{ marginTop: 8 }}><summary>{count(quiet.length, "more agent")} looked and changed nothing</summary><ul className="stack tight">{quiet.map((t: any) => <li key={t.message_id} className="small"><b className="strong">{agent(t.agent)}.</b> <Coded>{t.found[0] || t.trials[0]?.sentence || "It had nothing to report."}</Coded></li>)}</ul></details>}</section>}
       {data.deep_dive.length > 0 && <section><Head level={3} title="Deep dive">Anyone, a hosted model included, may propose a cause. Only the outcome of a fixed, read-only test counts as evidence.</Head>
         <Table label="Deep dive" head={["Possible cause", "Test that was run", "Outcome", "Proposed by"]}>{data.deep_dive.map((d: any, i: number) => (
           <tr key={i}><td>{hypName(d.hypothesis)}</td><td>{say("experiment", d.probe)}</td><td>{d.outcome === "supports" ? <Chip tone="good" icon="check">Speaks for it</Chip> : d.outcome === "refutes" ? <Chip icon="x">Speaks against it</Chip> : <Chip tone="warning" icon="info">Not settled</Chip>}</td><td className="faint">{d.model === "none" ? "FRIDAY's own belief" : <span className="mono">{d.model}</span>}</td></tr>))}</Table></section>}
       {notes.length > 0 && <section><Head level={3} title="Notes a model wrote">Written by a model hosted on Databricks, for reviewers only. No agent reads them and they are not evidence.</Head>
         <ul className="list">{notes.map((n: any, i: number) => <li key={i} className="item" style={{ paddingInline: 0 }}><div className="meta"><b>{agent(n.agent)}</b><span className="mono">{n.model}</span></div><p>{n.narrative}</p></li>)}</ul></section>}
       {data.guard.length > 0 && <section><Head level={3} title="Where a guardrail stepped in" /><ul className="list">{data.guard.map((g: any) => <li key={g.event_id} className="row between wrap"><span><b className="strong">{agent(g.agent)}</b>: {says("guard", g.rule)}</span><Chip tone={g.severity === "strike" ? "critical" : "warning"} icon="friday">{g.severity === "strike" ? "Counts as a strike" : "Noted"}</Chip></li>)}</ul></section>}
-      <section><Head level={3} title="The conversation" aside={<><span className="num">{count(data.messages.length, "message")}</span><Button size="sm" icon="play" onClick={replay} disabled={shown != null}>{shown != null ? `Playing ${shown} of ${data.messages.length}` : "Play it again"}</Button></>} />
-        <ol className="thread">{visible.map((m: any) => <Message key={m.message_id} m={m} />)}</ol></section>
+      <details><summary>Every message, in order ({num(data.messages.length)})</summary><div className="row end" style={{ marginBottom: 10 }}><Button size="sm" icon="play" onClick={replay} disabled={shown != null}>{shown != null ? `Playing ${shown} of ${data.messages.length}` : "Play it again"}</Button></div>
+        <ol className="thread">{visible.map((m: any) => <Message key={m.message_id} m={m} />)}</ol></details>
     </div>
+  );
+}
+
+/* What is being investigated at this moment: the agents that are done with each case, and what the last of them found. */
+function Now({ live }: { live: any }) {
+  const usual = live.usual_ms == null ? "" : live.usual_ms < 1000 ? " One usually takes less than a second." : ` One usually takes ${long(live.usual_ms / 1000)}.`;
+  const behind = live.waiting ? ` ${count(live.waiting, "case")} ${live.waiting === 1 ? "waits" : "wait"} for ${live.waiting === 1 ? "its" : "their"} turn.` : "", stuck = live.held_up ? ` ${count(live.held_up, "case")} ${live.held_up === 1 ? "waits" : "wait"} for something that does not answer.` : "";
+  if (!live.now.length) return <p className="now-line"><Icon name="pulse" size={15} /><span><b>Nothing is being investigated at this moment.</b>{behind}{stuck}{usual}</span></p>;
+  return (
+    <Glass label="Being investigated now"><Head title="Being investigated now" aside={`${num(live.now.length)} at work`}>{`What is found so far. The conversation is written when an investigation ends.${behind}${stuck}${usual}`}</Head>
+      <ul className="list">{live.now.map((c: any) => <li key={c.case_id} style={{ padding: "10px 0" }}><div className="row between wrap"><Link className="link" to={`/cases/${c.case_id}`}>Case <span className="mono">{shortId(c.case_id)}</span></Link><span className="small faint">{c.domain ? words(c.domain) : "No subject area"}, begun <When iso={c.since} /></span></div>
+        <div className="row wrap" style={{ gap: 6, margin: "6px 0" }}>{c.agents.map((a: string) => <Chip key={a} icon="check">{agent(a)}</Chip>)}{!c.agents.length && <span className="small faint">The first agent is at work.</span>}</div>{c.last && <p className="small muted"><Coded>{c.last}</Coded></p>}</li>)}</ul></Glass>
   );
 }
 
@@ -72,10 +117,11 @@ export function AgentBoard() {
   const pick = q.get("case") || threads[0]?.case_id;
   const head = <PageHead title="Agent board" under={data && <><Chip icon="board">{count(data.totals.messages, "message")}</Chip><Chip icon="cases">{count(data.totals.investigations, "investigation")}</Chip></>}
     actions={data && <><Segmented label="View" tabs="board" value={view} onChange={(v) => setQ(v === "all" ? { view: "all" } : {})} options={[{ value: "threads", label: "By case" }, { value: "all", label: "Everything, newest first" }]} /><Button size="sm" icon={live ? "stop" : "play"} pressed={live} onClick={() => setLive(!live)}>{live ? "Following" : "Follow live"}</Button></>}>
-    What the agents say to each other. FRIDAY plans, sends, questions and guards; the agents report typed findings and object to each other's. Every message is data printed as a sentence: no agent can hand free text to another.</PageHead>;
+    What the agents say to each other. FRIDAY plans, sends, questions and guards; the agents report typed findings and object to each other's. Every message is typed data, written out here as a sentence: no agent can hand free text to another.</PageHead>;
   if (!data) return <div className="page">{head}{pending(r)}</div>;
   return (
     <div className="page">{head}
+      {data.live && <Now live={data.live} />}
       {!data.messages.length ? <Glass><Empty icon="board">Nothing has been investigated yet. The board fills as FRIDAY works through cases.</Empty></Glass> : <Panel tabs="board" value={view}>{view === "all"
         ? <Glass label="Everything"><ol className="thread">{[...data.messages].reverse().slice(0, 80).map((m: any) => <Message key={m.message_id} m={m} showCase />)}</ol></Glass>
         : <div className="desk">
@@ -99,6 +145,7 @@ function Card({ a, limit, admin, act }: { a: any; limit: number; admin: boolean;
       {a.state !== "active" && a.reason && <Banner tone="critical">{a.reason}</Banner>}
       <dl className="kv small">
         {a.built !== false && <><dt>Record</dt><dd>{a.calibration?.n ? `Right ${pct(a.calibration.hit_rate)} of ${count(a.calibration.n, "time")} a person checked` : <span className="faint">Nobody has checked it yet</span>}</dd>
+        {a.contribution && <><dt>Brought</dt><dd>{a.contribution.used ? <>What <b>{num(a.contribution.used)}</b> of {count(a.contribution.cases, "verdict")} rest on</> : `None of ${count(a.contribution.cases, "verdict")} rests on it`}{a.contribution.turned ? `. Put the final cause in front ${count(a.contribution.turned, "time")}` : ""}</dd></>}
         <dt>Runs</dt><dd className="num">{num(a.runs)}{a.spent ? `, for ${units(a.spent)}` : ", at no cost"}</dd></>}
         <dt>Limit</dt><dd className="num">{a.max_cost ? `${units(a.max_cost)} for a case` : "It may spend nothing"}</dd>
         <dt>Strikes</dt><dd className="row" style={{ gap: 8 }}><Pips value={a.strikes} max={limit} color="var(--critical)" />{a.strikes} of {limit}</dd>
@@ -108,6 +155,18 @@ function Card({ a, limit, admin, act }: { a: any; limit: number; admin: boolean;
       <details><summary>{a.claims.length ? `May post ${count(a.claims.length, "kind")} of finding` : "May post no finding"}</summary>{a.claims.length > 0 ? <ul className="ticks small">{a.claims.map((c: string) => <li key={c}><Icon name="check" />{say("claim", c)}</li>)}</ul> : <p className="small faint">It works on what the others found.</p>}</details>
       {admin && a.agent !== "friday" && a.built !== false && <div className="row end" style={{ marginTop: "auto" }}>{a.state === "active" ? <Button size="sm" kind="ghost" icon="stop" onClick={() => act(a.agent, "suspend")}>Suspend</Button> : <Button size="sm" kind="primary" icon="play" onClick={() => act(a.agent, "reinstate")}>Reinstate</Button>}</div>}
     </Glass>
+  );
+}
+
+/* What the verdicts rest on, agent by agent. */
+function Brought({ roster }: { roster: any[] }) {
+  const all = roster.filter((a) => a.contribution).sort((a, b) => b.contribution.used - a.contribution.used || b.contribution.turned - a.contribution.turned), most = Math.max(1, ...all.map((a) => a.contribution.used));
+  if (!all.length) return null;
+  return (
+    <Glass label="What each agent brought"><Head title="What each agent brought">Counted on the verdicts that stand. A verdict rests on the findings its rule read. The Hunter and the Tracer serve how far a failure reaches, the Repairer what is proposed, and the Sceptic the doubt: these seldom carry a verdict.</Head>
+      <Table label="What each agent brought" stacks head={["Agent", "Verdicts that rest on it", { name: "Put the final cause in front", r: true }, { name: "Spoke against the verdict", r: true }, "With what"]}>{all.map((a) => { const c = a.contribution; return (
+        <tr key={a.agent}><td><b className="strong">{agent(a.agent)}</b></td><td data-of="Rest on it" className="wide"><span className="row"><span style={{ flex: 1, minWidth: 60 }}><Meter value={c.used / most} label={`${num(c.used)} of ${num(c.cases)}`} /></span><span className="num nowrap">{num(c.used)} of {num(c.cases)}</span></span></td><td data-of="In front" className="r num">{num(c.turned)}</td><td data-of="Against" className="r num">{num(c.against)}</td>
+          <td data-of="With what" className="small">{c.claims.length ? c.claims.map((x: any) => `${say("claim", x.claim)} (${num(x.verdicts)})`).join(", ") : <span className="faint">Nothing a verdict rested on</span>}</td></tr>); })}</Table></Glass>
   );
 }
 
@@ -127,6 +186,7 @@ export function Friday() {
       </div>
       <Head title={`${count(specialists, "specialist")} and FRIDAY`}>Each may post only the findings its charter lists, spend up to its limit, and speak only as surely as its record allows.</Head>
       <div className="grid cols-auto roster">{data.roster.map((a: any) => <Card key={a.agent} a={a} limit={data.strikes_to_suspend} admin={can(me, "admin")} act={(x, what) => setAct({ agent: x, what })} />)}</div>
+      <Brought roster={data.roster} />
       <div className="grid cols-2">
         <Glass label="Worth of each test"><Head title="What each test is worth">The average doubt removed when an agent reports, as measured. Some score low on purpose: the Hunter maps how far a failure reaches once the cause is known.</Head><GainBars data={data.gain} /></Glass>
         <Glass label="Held and skipped" className="stack loose">

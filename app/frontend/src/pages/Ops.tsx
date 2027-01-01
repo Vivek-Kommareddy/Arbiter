@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { change, post, useApi } from "../api";
 import { can, useMe } from "../App";
 import { DayBars, LiquidGauge } from "../charts";
-import { clock, count, num, pct, person, units } from "../format";
+import { clock, count, hours, num, pct, person, units } from "../format";
 import { Ask, Banner, Button, Chip, Empty, Glass, Head, Icon, pending, Stat, useToast, When } from "../ui";
 import { agent, codes, say, verdictLine, words } from "../words";
 import { PageHead, Table } from "./common";
@@ -15,22 +15,47 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /* What a job did, as its own counts. */
 const did = (r: any): string => (r == null ? "Finished." : typeof r !== "object" ? String(r) : Object.entries(r).filter(([, v]) => typeof v === "number" || typeof v === "boolean" || typeof v === "string").map(([k, v]) => `${cap(words(k))}: ${typeof v === "number" ? num(v) : v === true ? "yes" : v === false ? "no" : v}`).join(". ") || "Finished. There was nothing to do.");
 
-export function Seals({ s }: { s: any }) {
-  if (!s) return <p className="small faint">The state of the seals is not reported yet.</p>;
-  const bad = s.ok === false || s.intact === false;
-  return <div className="stack tight"><div><Chip tone={bad ? "critical" : s.last || s.sealed_to ? "good" : ""} icon={bad ? "x" : "check"}>{bad ? "The log does not match its seals" : s.last || s.sealed_to ? "The log matches its seals" : "Nothing is sealed yet"}</Chip></div>{s.sentence && <p className="small muted">{s.sentence}</p>}{(s.last || s.sealed_to) && <p className="small faint">Last sealed <When iso={s.last || s.sealed_to} /></p>}</div>;
+/* The app holds no key to the seals, so it cannot say that they are right: it says what is sealed, and what the daily check found. */
+const SEALED: Record<string, [any, string, string]> = { sealed: ["good", "check", "Sealed up to now"], behind: ["warning", "clock", "Sealing is behind"], broken: ["critical", "x", "The log does not match its seals"], none: ["", "info", "Nothing is sealed yet"] };
+function Seals({ s }: { s: any }) {
+  const [tone, icon, text] = SEALED[s.state] || SEALED.none;
+  return <div className="stack tight"><div><Chip tone={tone} icon={icon}>{text}</Chip></div><p className="small muted">{s.sentence}</p>
+    {s.seals > 0 && <p className="small faint">{count(s.seals, "seal")} over {count(s.rows, "line")}, the last <When iso={s.last} />.{s.not_sealed ? ` ${count(s.not_sealed, "newer line")} wait for the next one.` : ""}</p>}{s.alert && <Banner tone="critical">{s.alert.message}</Banner>}</div>;
+}
+
+/* What the records say about themselves, and what waits for somebody or something. */
+function Records({ rec, health }: { rec: any; health: any }) {
+  const d = rec.data, r = d?.reconciler, broken = Object.entries(r?.broken || {}) as [string, string[]][], repairs = Object.values(r?.repaired || {}).reduce((s: number, n: any) => s + n, 0) as number;
+  const w = d?.watches, q = health?.queue, c = health?.checks, none = <p className="small faint">Nothing.</p>;
+  return (
+    <div className="grid cols-4">
+      {!d ? <div style={{ gridColumn: "1 / -1" }}>{pending(rec, 1)}</div> : <>
+        <Glass label="Do the records agree?"><Head title="Do the records agree?" />
+          {r.last_run ? <><Chip tone={broken.length ? "critical" : r.overdue ? "warning" : "good"} icon={broken.length ? "x" : r.overdue ? "clock" : "check"}>{broken.length ? `${count(broken.length, "rule")} not kept` : r.overdue ? "The check is overdue" : "They agree"}</Chip>
+            <p className="small muted" style={{ marginTop: 8 }}>{broken.length ? `${broken.map(([k, ids]) => `${say("invariant", k)}: ${count(ids.length, "record")}`).join(". ")}. A person has to settle it.` : "Every hour the tables are compared with each other, and what can be repaired is repaired."}</p><p className="small faint">Checked <When iso={r.last_run} />, {repairs ? count(repairs, "repair") : "nothing to repair"}.</p></> : <p className="small muted">The hourly check has not run here yet. An admin can run it below.</p>}</Glass>
+        <Glass label="Is the log unchanged?"><Head title="Is the log unchanged?" /><Seals s={d.seals} /></Glass>
+        <Glass label="Watches"><Head title="What was sent, and is watched" />
+          <Chip tone={w.ended_not_read ? "warning" : w.running ? "accent" : ""} icon={w.ended_not_read ? "clock" : "eye"}>{w.ended_not_read ? `${count(w.ended_not_read, "watch", "watches")} ended and not read` : `${num(w.running)} running`}</Chip>
+          <p className="small muted" style={{ marginTop: 8 }}>{w.next_ends ? <>The next one ends <When iso={w.next_ends} />. </> : null}{w.helped + w.did_not_help ? `${num(w.helped)} ended with a fix that helped, ${num(w.did_not_help)} with one that did not.` : "None has ended with an answer yet."}</p><p className="small"><Link className="link" to="/desk?list=decided">On the approval desk</Link></p></Glass></>}
+      <Glass label="Waiting and set aside"><Head title="Waiting and set aside" />
+        {!health ? none : <dl className="kv small"><dt>Cases set aside</dt><dd>{q.cases_set_aside ? <Link className="link" to="/health">{count(q.cases_set_aside, "case")} failed every try</Link> : "None"}</dd>
+          <dt>Checks owed</dt><dd>{c?.owed ? <>{count(c.owed, "benchmark question")}, the oldest for {hours(c.oldest_hours)}{c.waiting_on ? <><br /><span className={c.waiting_on === "no_checker" ? "bad" : "faint"}>{say("check_waits", c.waiting_on)}.</span></> : <><br /><span className="faint">They run with the next jobs.</span></>}</> : "None"}</dd>
+          <dt>Checks set aside</dt><dd>{c?.set_aside ? `${count(c.set_aside, "check")} failed every try` : "None"}</dd>
+          {health.check_at_target ? <><dt>To look up</dt><dd><Link className="link" to="/desk?list=check_at_target">{count(health.check_at_target, "send")} at the target</Link></dd></> : null}</dl>}</Glass>
+    </div>
+  );
 }
 
 export function Ops() {
-  const me = useMe(), toast = useToast(), r = useApi("/ops"), health = useApi("/health?hours=24").data, d = r.data, admin = can(me, "admin");
+  const me = useMe(), toast = useToast(), r = useApi("/ops"), health = useApi("/health?hours=24").data, records = useApi("/ops/records"), d = r.data, admin = can(me, "admin");
   const [stop, setStop] = useState<boolean | null>(null), [running, setRunning] = useState<string | null>(null), [result, setResult] = useState<{ job: string; text: string } | null>(null);
   const head = <PageHead title="Operations" actions={d && <Button kind={d.pulse.stopped ? "good" : "danger"} icon={d.pulse.stopped ? "play" : "stop"} disabled={d.pulse.stopped && !admin} onClick={() => setStop(!d.pulse.stopped)}>{d.pulse.stopped ? "Release the stop switch" : "Stop everything"}</Button>}>The pulse of Arbiter, what it spends, how often it is wrong, and what it did.</PageHead>;
   if (!d) return <div className="page">{head}{pending(r, 4)}</div>;
   const p = d.pulse, a = d.audit, checks = Object.entries(p.checks) as [string, any][], failing = checks.filter(([, c]) => !c.ok), unseen = d.alerts.filter((x: any) => !x.seen);
-  const run = async (name: string) => { setRunning(name); try { const x = await post(`/ops/jobs/${name}`); setResult({ job: name, text: did(x.result) }); toast(`${say("job", name)}: finished.`); r.reload(); } catch (e: any) { toast(e.message, "critical"); } finally { setRunning(null); } };
+  const run = async (name: string) => { setRunning(name); try { const x = await post(`/ops/jobs/${name}`); setResult({ job: name, text: did(x.result) }); toast(`${say("job", name)}: finished.`); r.reload(); records.reload(); } catch (e: any) { toast(e.message, "critical"); } finally { setRunning(null); } };
   const compare = async () => { setRunning("compare"); try { setResult({ job: "compare", text: did(await post("/ops/challenger")) }); } catch (e: any) { toast(e.message, "critical"); } finally { setRunning(null); } };
   const seen = async () => { try { await post("/ops/alerts/seen"); r.reload(); } catch (e: any) { toast(e.message, "critical"); } };
-  const jobs = [...new Set([...d.jobs, "all"])] as string[], rec = health?.reconciler, away: any[] = health?.dependencies || [];
+  const jobs = [...new Set([...d.jobs, "all"])] as string[], away: any[] = health?.dependencies || [];
   return (
     <div className="page">{head}
       {p.stopped && <Banner tone="critical" icon="stop"><b>Stopped.</b> No case is investigated and nothing leaves Arbiter. Feedback is still read. Releasing the switch takes two admins.{d.stop_switch?.reason ? ` ${person(d.stop_switch.by)}: ${d.stop_switch.reason}` : ""}</Banner>}
@@ -46,17 +71,13 @@ export function Ops() {
           {a.escape_alarm && <div style={{ marginBottom: 12 }}><Banner tone="critical">More wrong verdicts slip through than the target allows. Raise the bar for a review.</Banner></div>}<Escapes e={a.escapes} /></Glass>
         <Glass label="Alerts"><Head title="Alerts" aside={admin && unseen.length > 0 && <Button size="sm" icon="check" onClick={seen}>Mark all as seen</Button>}>{unseen.length ? `${num(unseen.length)} not seen yet. ` : ""}<Link className="link" to="/incidents">Work on them as incidents</Link></Head>{unseen.length ? <ul className="list scroller short" tabIndex={0} aria-label="Alerts not seen">{unseen.map((x: any) => <li key={x.id} style={{ padding: "9px 0" }}><div className="row between top"><b className="strong">{say("alert", x.kind)}</b><span className="small faint nowrap"><When iso={x.time} /></span></div><p className="small muted">{x.message}</p></li>)}</ul> : <Empty icon="check">Every alert was seen.</Empty>}</Glass>
       </div>
-      <div className="grid cols-3">
+      <Records rec={records} health={health} />
+      <div className="grid cols-2">
         <Glass label="Dependencies"><Head title="What it depends on" aside={<Link className="link" to="/health">System health</Link>} />
           {away.length > 0 && <Banner tone="critical">{away.map((x) => `${x.label || say("dependency", x.name)}: ${count(x.cases_waiting, "case")} waiting`).join(". ")}</Banner>}
           <ul className="ticks">{[...failing, ...checks.filter(([, c]) => c.ok)].map(([n, c]) => <li key={n} className={c.ok ? "yes" : c.critical ? "no" : "open"}><Icon name={c.ok ? "check" : "x"} /><span>{CHECK[n] || cap(words(n.split(".").pop()!))}<small>{c.ok ? "" : "Failing. "}{cap(c.detail || "")}</small></span></li>)}</ul></Glass>
-        <Glass label="Integrity" className="stack loose">
-          <section><Head title="Do the records agree?" />{rec?.last_run ? <><Chip tone={Object.keys(rec.broken).length ? "critical" : rec.overdue ? "warning" : "good"} icon={Object.keys(rec.broken).length ? "x" : "check"}>{Object.keys(rec.broken).length ? `${count(Object.keys(rec.broken).length, "rule")} not kept` : rec.overdue ? "The check is overdue" : "They agree"}</Chip><p className="small faint" style={{ marginTop: 6 }}>Checked <When iso={rec.last_run} />, {count(Object.values(rec.repaired).reduce((s: number, n: any) => s + n, 0) as number, "repair")}</p></> : <p className="small faint">The hourly check has not run here yet.</p>}</section>
-          <section><Head level={3} title="Is the log unchanged?">The activity log is sealed, so that a changed line would show.</Head><Seals s={d.seals || health?.seals} /></section>
-          <section><Head level={3} title="Set aside" />{health?.queue.set_aside ? <Link className="link" to="/health">{count(health.queue.set_aside, "case")} failed every try</Link> : <p className="small faint">No case is set aside.</p>}{health?.check_at_target ? <p><Link className="link" to="/desk?list=check_at_target">{count(health.check_at_target, "send")} to look up at the target</Link></p> : null}</section>
-        </Glass>
         <Glass label="Spend"><Head title="Spent each day">Units for reruns and independent checks, the last 14 days.</Head><DayBars data={d.cost} label={`Spent each day, ${units(d.cost.reduce((s: number, x: any) => s + x.cost, 0))} in 14 days`} height={190} />
-          <dl className="kv small" style={{ marginTop: 14 }}><dt>Benchmark</dt><dd>{count(d.benchmark.active, "question")} in use, {num(d.benchmark.retired)} retired</dd><dt>Watches</dt><dd>{d.watches ? d.watches.sentence || `${num(d.watches.running)} running` : <Link className="link" to="/desk?list=decided">On the approval desk</Link>}</dd></dl></Glass>
+          <dl className="kv small" style={{ marginTop: 14 }}><dt>Benchmark</dt><dd>{count(d.benchmark.active, "question")} in use, {num(d.benchmark.retired)} retired</dd></dl></Glass>
       </div>
       <div className="grid cols-2">
         <Glass label="Jobs"><Head title="Jobs">They run on a schedule in the workspace.{admin ? " You can run one now." : ""}</Head>

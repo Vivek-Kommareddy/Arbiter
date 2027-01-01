@@ -84,18 +84,17 @@ function Together({ items, decision, onClose, done }: { items: any[]; decision: 
 /* ---------- the open fix ---------- */
 const BLOCK: Record<string, string> = { source: "Table", metric: "Metric", window: "Period", filter: "Filter" };
 type Way = { step: (by: 1 | -1) => void; back: boolean; on: boolean; known: boolean };
-function Item({ id, lists, go, way, changed, plain }: { id: string; lists: any; go: (id: string | null) => void; way: Way; changed: () => void; plain: boolean }) {
-  const me = useMe(), r = useApi(`/desk/items/${id}`, [], true), d = r.data;
+function Item({ id, lists, go, way, changed, within }: { id: string; lists: any; go: (id: string | null) => void; way: Way; changed: () => void; within: string }) {
+  const me = useMe(), r = useApi(`/desk/items/${id}?${within}`), d = r.data?.item?.fix_id === id ? r.data : null;
   const [verb, setVerb] = useState<Verb | null>(null), top = useRef<HTMLHeadingElement>(null), opened = useRef<Set<string>>(new Set()), pane = useRef<HTMLDivElement>(null);
   useEffect(() => { opened.current = new Set(); setVerb(null); }, [id]);
   useEffect(() => { if (d) { document.title = `${d.item.title} · Approval desk · Arbiter`; top.current?.focus({ preventScroll: false }); } }, [d?.item?.fix_id]);      // eslint-disable-line react-hooks/exhaustive-deps
   const wait = d?.item.state === "awaiting_approval", may = !!d?.may_decide, decides = can(me, "approver", "admin"), sent = ["handed_off", "watching", "confirmed"].includes(d?.item.state);
-  /* Whether a sent fix can be taken back is a setting of its kind. Until it is known, nothing is offered. */
-  const modes = useApi(sent && decides ? "/approval-modes" : null).data, undoable = d?.item.policy?.undoable ?? modes?.types?.find((x: any) => x.type === d?.item.type)?.undoable;
+  const undoable = d?.item.policy?.undoable;        // whether a sent fix can be taken back is a setting of its kind
   /* The fix before and after it in the list as it is filtered and ordered. Opened from elsewhere, it may stand on another
-     page of the list: then the server's own order is used, which is that of the whole queue and of nothing else. */
-  const before = way.known ? way.back : plain && !!d?.before_id, next = way.known ? way.on : plain && !!d?.next_id;
-  const step = (by: 1 | -1) => { if (way.known) way.step(by); else if (plain && d) { const to = by > 0 ? d.next_id : d.before_id; if (to) go(to); } };
+     page than the one on the screen: then the server says which two stand beside it in that same list. */
+  const before = way.known ? way.back : !!d?.before_id, next = way.known ? way.on : !!d?.next_id;
+  const step = (by: 1 | -1) => { if (way.known) way.step(by); else if (d) { const to = by > 0 ? d.next_id : d.before_id; if (to) go(to); } };
   /* The keys work while the focus is in this pane or in the list, never while somebody types and never over a dialog. */
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -107,7 +106,7 @@ function Item({ id, lists, go, way, changed, plain }: { id: string; lists: any; 
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   });
-  if (!d) return <div className="desk-item">{r.status === 404 ? <Glass><Empty icon="search"><b className="strong">This fix is not on your desk.</b><br />It is gone, or it belongs to a small group whose outcome is not shown. <button type="button" className="link" onClick={() => go(null)}>Back to the list</button></Empty></Glass> : pending(r, 4)}</div>;
+  if (!d) return <div className="desk-item">{r.status === 404 ? <Glass><Empty icon="search"><b className="strong">This fix is not on your desk.</b><br />It is gone, or it belongs to a small group whose outcome is not shown. <button type="button" className="link" onClick={() => go(null)}>Back to the list</button></Empty></Glass> : pending({ ...r, data: null }, 4)}</div>;
   const f = d.item, saw = (what: string) => (e: any) => { if (e.currentTarget.open) opened.current.add(what); };
   const done = (decided: boolean) => { changed(); if (decided && next) step(1); else r.reload(); };
   const patch = f.patch ? Object.entries(f.patch).filter(([, v]) => v != null && typeof v !== "object") : [];
@@ -115,7 +114,7 @@ function Item({ id, lists, go, way, changed, plain }: { id: string; lists: any; 
     <div className="desk-item" ref={pane} key={id}>
       <Glass label="The fix">
         <div className="row between wrap" style={{ marginBottom: 10 }}>
-          <div className="row"><Button size="sm" icon="back" kind="ghost" onClick={() => go(null)} title="Close and show the list" /><Button size="sm" kind="ghost" disabled={!before} onClick={() => step(-1)} keys="k">Previous</Button><Button size="sm" kind="ghost" disabled={!next} onClick={() => step(1)} keys="j">Next</Button>{!way.known && !plain && <span className="small faint">Not in the list as it is filtered</span>}</div>
+          <div className="row"><Button size="sm" icon="back" kind="ghost" onClick={() => go(null)} title="Close and show the list" /><Button size="sm" kind="ghost" disabled={!before} onClick={() => step(-1)} keys="k">Previous</Button><Button size="sm" kind="ghost" disabled={!next} onClick={() => step(1)} keys="j">Next</Button>{d.place?.at ? <span className="small faint num">{num(d.place.at)} of {num(d.place.of)}</span> : <span className="small faint">Not in this list</span>}</div>
           <div className="row wrap"><StateChip kind="fix_state" state={f.state} />{wait && f.due_at && <Chip tone={f.overdue ? "critical" : ""} icon="clock">{cap(due(f.due_at))}</Chip>}</div>
         </div>
         <h2 className="big-title" ref={top} tabIndex={-1}><Coded>{f.title}</Coded></h2>
@@ -253,9 +252,10 @@ export function Desk() {
   const way = useWay(id, d, r.from === path ? at : null, (to, on) => go(to, on), r.reload);
   const wrap = (children: ReactNode) => <div className="page"><PageHead title="Approval desk" under={d && <>{d.halted && <Chip tone="warning" icon="lock" title="Approved fixes wait under Approved, held">Nothing is sent: {d.halted}</Chip>}{!may && <Chip icon="lock">You can read the desk. Approvers decide.</Chip>}{d.some_withheld && <Chip icon="hidden" title="Fixes of cases that too few people asked about">Some are withheld: small groups</Chip>}</>}>Drafted fixes, one at a time: what each would change, whether it works, and what happens next.</PageHead>{children}</div>;
   if (!d) return wrap(pending(r, 4));
+  const within = new URLSearchParams([["list", list], ...[...q].filter(([k]) => k !== "list" && k !== "page")]).toString();
   const filtered = [...DROPS, "assignee", "overdue", "asset"].some((k) => q.get(k)), alike = group ? d.items.filter((x: any) => x.group === group) : [];
   return wrap(
-    <div className={`desk ${id ? "one" : ""}`}>
+    <div className={`desk ${id ? "one" : "resting"}`}>
       <Glass pad={false} className="desk-list" label="Fixes">
         <div className="stack" style={{ padding: "14px 14px 12px" }}>
           <Segmented label="Which fixes" value={list} onChange={(v) => { set("list", v === "waiting" ? "" : v); if (id) nav(`/desk${v === "waiting" ? "" : `?list=${v}`}`); }} options={LISTS.filter(([v]) => v !== "check_at_target" || d.counts.check_at_target || list === v).map(([v, l]) => ({ value: v, label: `${l} ${num(d.counts[v])}` }))} />
@@ -284,7 +284,7 @@ export function Desk() {
           : past ? <div className="pad"><Loading rows={2} /></div> : <Empty icon="desk">{filtered ? "Nothing matches these filters." : list === "waiting" ? "Nothing waits for a decision." : list === "held" ? "Nothing is held." : list === "check_at_target" ? "Every send had an answer." : "Nothing is decided yet."}</Empty>}
         <div style={{ padding: "12px 14px" }}><Pager page={d.page} pages={d.pages} total={d.total} size={d.page_size} onPage={(p) => set("page", p > 1 ? String(p) : "")} noun="fix" nouns="fixes" /></div>
       </Glass>
-      {id ? <Item id={id} lists={d} go={go} way={way} plain={list === "waiting" && !filtered && !q.get("order")} changed={changed} /> : <Resting d={d} go={go} set={set} />}
+      {id ? <Item id={id} lists={d} go={go} way={way} within={within} changed={changed} /> : <Resting d={d} go={go} set={set} />}
       {together && chosen.length > 1 && <Together items={chosen} decision={together} onClose={() => setTogether(null)} done={(no) => { setRefused(no); changed(); if (id) r.reload(); }} />}
     </div>);
 }

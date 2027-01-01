@@ -32,8 +32,8 @@ export function sentences(r: any, p?: any): string[] {
 export function Changes() {
   const me = useMe(), [q, setQ] = useSearchParams(), view = (q.get("show") as "waiting" | "all") || "waiting";
   const r = useApi(view === "waiting" ? "/changes?state=waiting" : "/changes"), d = r.data, admin = can(me, "admin");
-  /* Nobody agrees to what they cannot read: a proposal is looked up, and without it there is nothing to approve. */
-  const learned = useApi(d?.requests.some((x: any) => x.action === "proposal") ? "/learning" : null), of = (x: any) => (x.action === "proposal" ? learned.data?.proposals.find((p: any) => p.proposal_id === x.subject) : null), dark = (x: any) => x.action === "proposal" && !of(x);
+  /* Nobody agrees to what they cannot read: the request carries the proposal behind it, and without one there is nothing to approve. */
+  const of = (x: any) => (x.action === "proposal" ? x.proposal : null), dark = (x: any) => x.action === "proposal" && !x.proposal;
   const [pick, setPick] = useState<{ x: any; decision: "approved" | "rejected" } | null>(null);
   const done = () => { r.reload(); me.refresh?.(); };
   return (
@@ -45,9 +45,9 @@ export function Changes() {
         : <div className="grid">{d.requests.map((x: any) => (
           <Glass key={x.request_id} label={say("change", x.action)}>
             <Head title={say("change", x.action)} aside={<StateChip kind="change_state" state={x.state} />}>Asked by {x.yours ? "you" : person(x.requested_by)}, <When iso={x.created_at} />{x.state === "waiting" && x.expires_at ? <>. Lapses <When iso={x.expires_at} /></> : null}</Head>
-            <ul className="stack tight strong">{dark(x) && learned.loading ? <li className="faint" aria-busy="true">Reading the proposal…</li> : sentences(x, of(x)).map((s, i) => <li key={i}>{s}</li>)}</ul>
+            <ul className="stack tight strong">{sentences(x, of(x)).map((s, i) => <li key={i}>{s}</li>)}</ul>
             {of(x) && <div className="stack" style={{ marginTop: 12 }}><Shown p={of(x)} /><p><Link className="link" to="/learning">The proposal on the learning page</Link></p></div>}
-            {dark(x) && !learned.loading && <Banner tone="warning" live>{learned.error || "The proposal is not among those you may see."} It cannot be approved without it. <button type="button" className="link" onClick={learned.reload}>Try again</button></Banner>}
+            {dark(x) && <Banner tone="warning" live>The proposal is not among those you may see, and the change cannot be approved without it.</Banner>}
             <blockquote className="well quote"><span className="lab">The reason given</span><p>{x.reason || "None was needed."}</p></blockquote>
             {x.decided_at && <p className="small faint" style={{ marginTop: 10 }}>{say("change_state", x.state)} by {x.decided_by ? person(x.decided_by) : "Arbiter"}, <When iso={x.decided_at} />{x.decision_reason ? `: ${x.decision_reason}` : ""}</p>}
             {x.state === "waiting" && <div className="row between wrap" style={{ marginTop: 14 }}>

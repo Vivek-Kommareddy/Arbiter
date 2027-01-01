@@ -26,6 +26,8 @@ MAPS = ("/board.cases", ".kinds", ".posterior", ".by_case", ".priors[].counts", 
     "action", "case_state", "cause", "claim", "feedback", "fix_state", "fix_type", "gap_part", "proof", "proposal", "recall_reason", "recall_state", "run_kind", "sent_back", "sql_outcome", "sql_part", "still_wrong", "verdict", "watch")))
 # Parts that carry something of another form for every kind of row: only that there is an object is checked.
 ANY = (".detail", ".mapping", ".findings[].value", ".payload", ".patch", ".undo", ".outcomes", ".loadtest", ".verdicts[].support", ".benchmark", ".value.*", ".restricted", ".labels.*")
+# What a value is that no answer happened to hold.
+NAMES = {"s": ("_at", "_by", "_on", "_until", "_from", "_for", "_run", "_hours_ago", ".owner", ".assignee", ".decision", ".asset", ".metric", ".since", ".until", ".last", ".alert", ".reason", ".reply_to", "_note"), "n": (".rate", ".confidence", ".hidden_small_groups"), "b": (".cleared", ".suspended", ".helped")}
 
 
 class Node:
@@ -64,6 +66,8 @@ class Node:
         return self
 
     def shape(self, at: str):
+        if not self.kinds:                  # nothing but null was seen: the name says what it is when it is there
+            return next((kind for kind, names in NAMES.items() if at.endswith(names)), "x")
         if len(self.kinds) != 1:
             return "x"
         kind = next(iter(self.kinds))

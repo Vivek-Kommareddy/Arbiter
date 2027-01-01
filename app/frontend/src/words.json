@@ -536,6 +536,13 @@
   "table_health": "Table health and lineage",
   "warehouse": "The SQL warehouse"
  },
+ "check_waits": {
+  "stopped": "Everything is stopped",
+  "flag_off": "Reruns are switched off",
+  "quiet_hours": "They run at night only",
+  "budget": "The limit for today is spent",
+  "no_checker": "Reruns may run and no checker may. An admin has to switch one on"
+ },
  "breaker": {
   "closed": "Answering",
   "open": "Not answering",
