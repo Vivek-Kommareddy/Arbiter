@@ -10,7 +10,7 @@ from collections import defaultdict
 
 from agents.friday import crossexam
 from core import dossier, util
-from core.dossier import GAP_PART, W, agent_name, called, many
+from core.dossier import GAP_PART, W, called, many, the
 
 STILL = 0.03            # a step that moved less than this share of the belief changed nothing worth a line of its own
 ROUTINE = ("resolved_request", "no_expectation", "visibility_unknown", "skipped", "source_healthy")       # found and on record, and no news by itself
@@ -64,13 +64,13 @@ def says(m: dict) -> str:
     p, k = m.get("payload") or {}, m["kind"]
     if k == "plan":
         why = {"playbook": "what settled earlier cases like this one comes first", "precedent": "a ruling covers this case, so only what the record needs is run", "known_pattern": "a fix for this was sent before, so only what the record needs is run"}
-        return f"{many(len(p.get('steps') or []), 'agent')} in the plan, {agent_name((p.get('steps') or ['nobody'])[0])} first: {why.get(p.get('reason'), 'the test that should settle most for its cost comes first')}. At the start {_q(p.get('top'))} is the likeliest, with {_pc(p.get('p'))}."
+        return f"{many(len(p.get('steps') or []), 'agent')} in the plan, {the((p.get('steps') or ['nobody'])[0])} first: {why.get(p.get('reason'), 'the test that should settle most for its cost comes first')}. At the start {_q(p.get('top'))} is the likeliest, with {_pc(p.get('p'))}."
     if k == "dispatch":
-        return f"Goes to the {agent_name(m['recipient'])}. " + ("No change to the explanation in front is expected from it, and the record needs what it finds." if (p.get("gain") or 0) < 0.005 else "Its test should remove some of the doubt.")
+        return f"Goes to {the(m['recipient'])}. " + ("No change to the explanation in front is expected from it, and the record needs what it finds." if (p.get("gain") or 0) < 0.005 else "Its test should remove some of the doubt.")
     if k == "belief":
         return f"In front: {_q(p.get('top'))} with {_pc(p.get('p'))}, then {_q(p.get('runner_up'))} with {_pc(p.get('p2'))}."
     if k == "skip":
-        return f"The {agent_name(p.get('agent'))} is not sent: " + {"cannot_change_the_outcome": "nothing it could find would change the outcome.", "agent_suspended": "it is suspended.", "case_budget_reached": "the budget for this case is spent.",
+        return f"{the(p.get('agent'), True)} is not sent: " + {"cannot_change_the_outcome": "nothing it could find would change the outcome.", "agent_suspended": "it is suspended.", "case_budget_reached": "the budget for this case is spent.",
                                                                       "nothing_to_map": "the answer was not found wrong, so there is no reach to map.", "cause_already_settled": "the cause is settled.", "stop_switch_on": "everything is stopped.",
                                                                       "no_model_or_genie_code": "it has neither a model nor a checker to work with."}.get(p.get("reason"), f"{W(p.get('reason'))}.")
     if k == "objection":
@@ -81,7 +81,7 @@ def says(m: dict) -> str:
         return f"If it were {_q(p.get('alternative'))} and not {_q(p.get('against'))}, one would expect that {_seen(p.get('would_show'))}. Is that so?"
     if k == "rebuttal":
         return {"refuted": f"No: {_seen(p.get('by'))}. That speaks against {_q(p.get('alternative'))}.", "stands": f"Nothing on the board tells the two apart. {_q(p.get('alternative'))} stays possible.",
-                "untestable": f"The {agent_name(p['needs']) if p.get('needs') else 'agent that could tell'} has not settled it, so {_q(p.get('alternative'))} stays possible."}.get(p.get("outcome"), "No answer came.")
+                "untestable": f"{the(p['needs'], True) if p.get('needs') else 'The agent that could tell'} has not settled it, so {_q(p.get('alternative'))} stays possible."}.get(p.get("outcome"), "No answer came.")
     if k == "escalate":
         return "To a person: " + ("a verdict like this one was corrected before. The cause then was " + _q(p["truth_then"]) + "." if p.get("truth_then") else f"{W(p.get('reason'))}.")
     if k == "consensus":
@@ -89,7 +89,7 @@ def says(m: dict) -> str:
     if k == "dissent":
         return f"The rules say {_q(p.get('rules'))} and the belief says {_q(p.get('belief'))}, with {_pc(p.get('p'))}. A person decides."
     if k == "guard":
-        return f"The {agent_name(p.get('agent'))} was held to its charter: " + {"confidence_above_record": "it was surer than its record allows, so its confidence was lowered.", "out_of_charter_claim": "it posted a kind of finding it may not post, and that was removed.",
+        return f"{the(p.get('agent'), True)} was held to its charter: " + {"confidence_above_record": "it was surer than its record allows, so its confidence was lowered.", "out_of_charter_claim": "it posted a kind of finding it may not post, and that was removed.",
                                                                                   "evidence_points_nowhere": "its evidence points at nothing that exists, so the finding was removed.", "over_budget": "it spent more than it may on one case, which was noted.", "crashed": "it failed during the run, and what it wrote was removed.",
                                                                                   "contradiction": "two findings contradict each other, so a person reads the case."}.get(p.get("rule"), f"{W(p.get('rule'))}.")
     if k == "learn":
@@ -160,11 +160,11 @@ def _moved(t: dict) -> str | None:
 
 
 def _ended(m: dict, outcome: str) -> str:
-    to, by = f"The {agent_name(m['recipient'])}", f"the {agent_name(m['sender'])}"
+    to, by = f"{the(m['recipient'], True)}", f"{the(m['sender'])}"
     if m["kind"] == "challenge":
         other = _q((m["payload"] or {}).get("alternative"))
         return {"refuted": f"The doubt was answered: {other} is ruled out.", "stands": f"The doubt stands: {other} is still possible.", "untestable": f"The doubt stands: nothing that ran could rule out {other}."}.get(outcome, "Nobody answered.")
-    return {"conceded": f"{to} gave way.", "upheld": f"{to} stood by it and showed why.", "open": f"It stayed open. Nothing on the board settles it between {to.lower()} and {by}."}.get(outcome, "Nobody answered.").replace("the the", "the")
+    return {"conceded": f"{to} gave way.", "upheld": f"{to} stood by it and showed why.", "open": f"It stayed open. Nothing on the board settles it between {the(m['recipient'])} and {by}."}.get(outcome, "Nobody answered.")
 
 
 # ---- what is going on now ------------------------------------------------------------------------------------------------

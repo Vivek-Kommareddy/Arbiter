@@ -82,7 +82,13 @@ def spoken(payload: dict) -> dict:
 
 
 def agent_name(name: str | None) -> str:
-    return W(name).title()
+    return "FRIDAY" if name == "friday" else W(name).title()
+
+
+def the(name: str | None, start: bool = False) -> str:
+    """An agent in the middle of a sentence: "the Verifier", "the Lineage agent", and FRIDAY, which is a name."""
+    said = agent_name(name) if name == "friday" else f"the {agent_name(name)}" + (" agent" if name in ("lineage", "forensic") else "")
+    return said[:1].upper() + said[1:] if start else said
 
 
 def called(cause: str | None) -> str:
@@ -490,11 +496,11 @@ def build(store, cfg, case: dict, findings: list[dict], verdicts: list[dict], fi
 
     debate = [{k: x[k] for k in ("sender", "recipient", "outcome")} | {"asks": crossexam.objection(spoken({"point": x["point"], **x["values"]})),
                "answers": crossexam.answer({**spoken(x["values"]), "outcome": x["outcome"], "because": x["because"]})} for x in crossexam.examine(findings)]
-    gaps = [f"The question of the {agent_name(x['sender'])} to the {agent_name(x['recipient'])} stayed open: {x['asks']}" for x in debate if x["outcome"] == "open"]
+    gaps = [f"The question of {the(x['sender'])} to {the(x['recipient'])} stayed open: {x['asks']}" for x in debate if x["outcome"] == "open"]
     # An agent that has no work yet, or none on this case, is not a gap in this case.
     skipped = {f["agent"]: (f["value"] or {}).get("reason") for f in by.get("skipped", []) if (f["value"] or {}).get("reason") not in ("not_built", "not_applicable")}
     for agent, why in skipped.items():
-        gaps.append(f"The {agent_name(agent)} did not run: {IDLE.get(why, W(why))}.")
+        gaps.append(f"{the(agent, True)} did not run: {IDLE.get(why, W(why))}.")
     if by.get("answer_unverifiable"):
         gaps.append(describe(by["answer_unverifiable"][-1]))
     if by.get("sql_unavailable"):

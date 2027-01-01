@@ -58,7 +58,8 @@ def test_every_code_has_words(kind):
 def test_every_agent_and_every_job_has_a_name():
     from agents.friday import agent as friday
     assert set(friday.ROSTER) | {"friday", "steward", "sentinel", "librarian", "auditor"} <= set(WORDS["agent"])
-    jobs = set(re.findall(r"""name not in \(([^)]*)\)""", (ROOT / "app/backend/main.py").read_text())[0].replace('"', "").replace(" ", "").split(","))
+    from app.backend import views           # the list the route checks a job against
+    jobs = {*views.JOBS, "pulse", "all"}
     assert len(jobs) >= 10 and jobs <= set(WORDS["job"])
 
 

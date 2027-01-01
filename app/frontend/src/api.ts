@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { fit } from "./shapes";
 export { clock, day, dec, due, fig, long, num, pct, units, when } from "./format";
 export { words } from "./words";
 
@@ -27,7 +28,13 @@ export async function call(path: string, init?: { method?: string; body?: any })
   if (!res.ok) throw new ApiError(sentence(body?.detail) || res.statusText || `The request failed (${res.status}).`, res.status);
   return { status: res.status, body, headers: res.headers };
 }
-export const api = async <T = any>(path: string, init?: { method?: string; body?: any }): Promise<T> => (await call(path, init)).body;
+/* Whatever is read is held against the shape the page expects (shapes.ts). `lost` names the parts that could not be read. */
+async function read(path: string): Promise<{ data: any; lost: string[] }> {
+  const body = (await call(path)).body, r = fit(path, body);
+  if (!r) throw new ApiError("Arbiter answered, but in a form this page does not know, so nothing of it is shown. The app and the server may be of different versions.", 0);
+  return r;
+}
+export const api = async <T = any>(path: string, init?: { method?: string; body?: any }): Promise<T> => (init?.method && init.method !== "GET" ? (await call(path, init)).body : (await read(path)).data);
 export const post = <T = any>(path: string, body?: any) => api<T>(path, { method: "POST", body });
 
 /** A change that may need a second admin. Says in one sentence what happened. */
@@ -35,6 +42,15 @@ export async function change(path: string, method: "PUT" | "POST", body: any, do
   const r = await call(path, { method, body }), b = r.body || {}, waiting = r.status === 202 || b.state === "waiting";
   const part = waiting && Object.keys(b.applied || {}).length > 0;
   return { body: b, waiting, text: !waiting ? done : `${part ? "Part of it is done. The rest is" : "Asked for. It is"} waiting for a second admin, under Changes.` };
+}
+
+/* What the page on the screen could not read, by address. One banner says it (App.tsx), so that no page has to. */
+const unread = new Map<string, string[]>(), told = new Set<() => void>();
+const note = (path: string, lost: string[]) => { if (!lost.length && !unread.has(path)) return; lost.length ? unread.set(path, lost) : unread.delete(path); told.forEach((f) => f()); };
+export function useUnread(): string[] {
+  const [, again] = useState(0);
+  useEffect(() => { const f = () => again((n) => n + 1); told.add(f); return () => { told.delete(f); }; }, []);
+  return [...new Set([...unread.values()].flat())];
 }
 
 /** Read one address. `data` stays on screen while the next page of a list loads; with `own` it is dropped, because
@@ -49,8 +65,8 @@ export function useApi<T = any>(path: string | null, deps: any[] = [], own = fal
     if (!path) { setLoading(false); return; }
     setLoading(true);
     try {
-      const data = await api<T>(path);
-      if (mine === seq.current) { setGot({ path, data }); setFailed(null); }
+      const { data, lost } = await read(path);
+      if (mine === seq.current) { setGot({ path, data }); setFailed(null); note(path, lost); }
     } catch (e: any) {
       if (mine === seq.current) setFailed({ path, error: e });
     } finally {
@@ -59,6 +75,7 @@ export function useApi<T = any>(path: string | null, deps: any[] = [], own = fal
   }, [path]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { reload(); }, [reload, ...deps]);
+  useEffect(() => () => { if (path) note(path, []); }, [path]);
   useEffect(() => () => { seq.current++; }, []);      // an answer that arrives after the page is gone is nobody's
   const error = failed?.path === path ? failed.error : null, data = got && (got.path === path || (!own && !error)) ? got.data : null;      // a page that cannot be read does not go on showing the page before it
   return { data, from: got?.path, error: error ? error.message : null, status: error ? error.status : 0, loading: loading || (!!path && !data && !error), reload };

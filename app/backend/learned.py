@@ -9,11 +9,16 @@ from __future__ import annotations
 from collections import defaultdict
 
 from core import learning, reasoning
-from core.dossier import W, agent_name, called, many
+from core.dossier import W, called, many, the
 
 
 def _after(times: list[str], at: str | None) -> int:
     return sum((t or "") > (at or "") for t in times)
+
+
+def _kind(key: str) -> str:
+    domain, trigger, *_ = key.split("|")
+    return f" ({W(trigger)}, {'any subject area' if domain == '*' else W(domain)})"
 
 
 def rows(store, most: int = 40) -> dict:
@@ -43,7 +48,7 @@ def rows(store, most: int = 40) -> dict:
         if book:
             kind = "|".join(book[0].split("|")[:2])
             n = _after(led.get(kind, []), at)
-            taught.append(f"In a case of this kind, the {agent_name(book[1])} removed most of the doubt.")
+            taught.append(f"In a case of this kind{_kind(book[0])}, {the(book[1])} removed most of the doubt.")
             since.append(f"{many(n, 'later investigation')} of this kind began with the test that had settled the earlier ones." if n else "No later investigation has begun with it yet.")
         out.append({"case_id": case_id, "at": at, "truth": v["truth"], "domain": v.get("domain"), "corrected": bool(lesson), "said": lesson[2] if lesson else None, "taught": taught, "since": since,
                     "sentence": (f"The rules said \"{called(lesson[2])}\", and a person ruled \"{called(v['truth'])}\"." if lesson else f"A person confirmed \"{called(v['truth'])}\".")})

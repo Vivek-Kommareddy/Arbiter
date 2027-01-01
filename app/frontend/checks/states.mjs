@@ -1,8 +1,7 @@
 /* Every screen when the server does not give what it usually gives. For each address each of its answers is, in turn:
-   refused with 500, refused with 403, cut off, emptied (every list), of a shape nobody expects, and unsure (every number that may be missing
-   is null). A screen may say that something is missing. It may not go blank or print `undefined`, `NaN` or a code, and
-   it may break under one fault only: an answer of a shape nobody expects. Then it has to say "This screen broke" with the
-   menu still there. How many do is counted and printed, not passed over.
+   refused with 500, refused with 403, cut off, emptied (every list), of a shape nobody expects, wrong in every other part (twice, so
+   that each part is wrong once), and unsure (every number that may be missing is null). A screen may say that something is
+   missing. It may not go blank, print `undefined`, `NaN` or a code, or break. When a part is wrong it has to say which.
    Each fault is put into every read of the address except who is signed in, so all of a screen's panes meet it. */
 import { BASE, browser, finish, person, save, settled } from "./lib.mjs";
 import { routes } from "./routes.mjs";
@@ -10,23 +9,26 @@ import { routes } from "./routes.mjs";
 const walk = (v, f) => (Array.isArray(v) ? f("list", v.map((x) => walk(x, f))) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, f)])) : f("leaf", v));
 const SURE = /page|total|size|count/;
 const unsure = (v, k = "") => (Array.isArray(v) ? v.map((x) => unsure(x, k)) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([q, x]) => [q, unsure(x, q)])) : typeof v === "number" && !SURE.test(k) ? null : v);
+/* Every other part of an answer becomes something else: an object where there was a list or a text, a text where there was an object. */
+const half = (odd) => async (r) => { const a = await r.fetch(), b = await a.json(); return r.fulfill({ response: a, json: b && typeof b === "object" && !Array.isArray(b) ? Object.fromEntries(Object.entries(b).map(([k, x], i) => [k, i % 2 === odd ? (x && typeof x === "object" && !Array.isArray(x) ? "surprise" : { surprise: 1 }) : x])) : b }); };
 const FAULTS = {
   "500": (r) => r.fulfill({ status: 500, json: { detail: "Arbiter could not finish this. The number for support is e1b2c3.", error_id: "e1b2c3" } }), "403": (r) => r.fulfill({ status: 403, json: { detail: "This page is for approvers." } }), "cut off": (r) => r.abort("connectionreset"),
-  emptied: async (r) => { const a = await r.fetch(); return r.fulfill({ response: a, json: walk(await a.json(), (k, v) => (k === "list" ? [] : v)) }); }, misshapen: (r) => r.fulfill({ json: { surprise: 1 } }), unsure: async (r) => { const a = await r.fetch(); return r.fulfill({ response: a, json: unsure(await a.json()) }); },
+  emptied: async (r) => { const a = await r.fetch(); return r.fulfill({ response: a, json: walk(await a.json(), (k, v) => (k === "list" ? [] : v)) }); }, misshapen: (r) => r.fulfill({ json: { surprise: 1 } }), "wrong in part": half(0), "wrong in the other part": half(1), unsure: async (r) => { const a = await r.fetch(); return r.fulfill({ response: a, json: unsure(await a.json()) }); },
 };
-const only = process.env.ONLY?.split(","), list = (await routes()).filter((x) => x !== "/nowhere" && (!only || only.includes(x))), b = await browser(), problems = [], seen = [], fell = []; let views = 0;
+const only = process.env.ONLY?.split(","), list = (await routes()).filter((x) => x !== "/nowhere" && (!only || only.includes(x))), b = await browser(), problems = [], seen = [], fell = [], said = []; let views = 0;
 for (const [fault, act] of Object.entries(FAULTS)) {
   const page = await person(b, { role: "admin", user: `state.${fault.replace(" ", "")}@example.invalid`, still: true });
   await page.route(/\/api\/(?!me\b|meta\b)/, (r) => (r.request().method() === "GET" ? act(r).catch(() => {}) : r.continue()));
   for (const route of list) {
     page.faults.length = 0; await page.goto(BASE + route); await settled(page); views++;
     const s = await page.evaluate(() => ({ text: document.querySelector("main")?.innerText || "", nav: document.querySelectorAll("nav a").length, h1: document.querySelectorAll("h1").length })), at = `${route} (${fault})`;
-    if (!s.nav) problems.push(`${at}: the whole app is gone`); else if (/This screen broke/.test(s.text)) { fell.push(at); if (fault !== "misshapen") problems.push(`${at}: the screen broke. ${page.faults.find((f) => /Error/.test(f)) || ""}`); }
+    if (!s.nav) problems.push(`${at}: the whole app is gone`); else if (/This screen broke/.test(s.text)) { fell.push(at); problems.push(`${at}: the screen broke. ${page.faults.find((f) => /Error/.test(f)) || ""}`); }
+    if (/wrong in/.test(fault) && /could not be read/.test(s.text)) said.push(at);
     if (s.text.replace(/\s/g, "").length < 40) problems.push(`${at}: the screen is blank`);
     const odd = s.text.match(/.{0,40}\b(undefined|NaN|Infinity|\[object Object\]|null)\b.{0,30}/); if (odd) problems.push(`${at}: prints "${odd[0]}"`);
-    if (fault !== "misshapen") for (const f of page.faults) if (/TypeError|ReferenceError|Minified React/.test(f)) problems.push(`${at}: ${f.slice(0, 200)}`);
+    for (const f of page.faults) if (/TypeError|ReferenceError|Minified React/.test(f)) problems.push(`${at}: ${f.slice(0, 200)}`);
     seen.push({ at, text: s.text.slice(0, 300) });
   }
   await page.context().close();
 }
-await b.close(); save("states.json", { seen, fell, problems }); finish([...new Set(problems)], `${views} views: ${list.length} addresses x ${Object.keys(FAULTS).length} faults. ${fell.length} say "This screen broke", with the menu still there: ${fell.filter((x) => /misshapen/.test(x)).length} of ${list.length} for an answer of an unknown shape, ${fell.filter((x) => !/misshapen/.test(x)).length} for the other faults`);
+await b.close(); save("states.json", { seen, fell, problems }); finish([...new Set(problems)], `${views} views: ${list.length} addresses x ${Object.keys(FAULTS).length} faults. ${fell.length} say "This screen broke". ${said.length} of ${list.length * 2} views with a wrong part name the part`);
