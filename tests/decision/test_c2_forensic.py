@@ -86,6 +86,13 @@ def test_a_label_is_the_period_only_when_it_alone_sets_it(where, same):
     assert (next(p for p in found if p.part == "window").outcome == "same") is same and (not same or quality == "exact")
 
 
+def test_a_label_counts_on_the_table_that_is_counted_and_on_no_other():
+    """`COUNT(*)` over a join names no table: the label is on one of the two that may be counted. On a table that is only looked up it says nothing."""
+    sql = "SELECT {} AS v FROM main.sales.orders AS o JOIN main.sales.accounts AS a ON a.account_id = o.account_id WHERE {}.period = 'last_30_days'"
+    for what, where, named in (("COUNT(*)", "o", True), ("SUM(o.amount)", "o", True), ("SUM(o.amount)", "a", False)):
+        assert sqldiff.names_period(sqlshape.read(sql.format(what, where), AT, "UTC", 2), "last_30_days") is named, (what, where)
+
+
 @pytest.mark.parametrize("faults,kind", [((), "none"), ((("window", "previous"),), "window"), ((("filter", "other_segment"),), "segment")])
 def test_a_plain_total_is_no_breakdown_so_a_clean_statement_can_be_called_clean(faults, kind):
     s = Scenario.from_json({"faults": [list(f) for f in faults], "segment": "region"})

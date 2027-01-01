@@ -67,7 +67,7 @@ class Value:
     dated_by: object = None                             # the row source whose column the period is on
     dated_on: str | None = None                         # the column of the figure's own rows that the period is on
     dated_as: str | None = None                         # the calendar's column, when the period is on a calendar joined to that one
-    label: str | None = None                            # the name the period goes by (`period = 'last_30_days'`), when that alone sets it
+    label: tuple | None = None                          # (row source, name) the period goes by (`period = 'last_30_days'`), when that alone sets it
     loose: list = field(default_factory=list)           # conditions that hold in one branch of an OR only
     divisor: object = 1                                 # what the total was divided by before it was shown
     keys: list = field(default_factory=list)            # what the figure is still split by
@@ -1276,7 +1276,7 @@ def _value(rel: Rel, owner, main: tuple, func, arg: tuple, only: tuple, lost: di
         else:
             lost.setdefault("join", "join_condition")
     found = Conditions(ck)
-    v.label = _label(kept, owner)
+    v.label = _label(kept)
     cases = found.cases(("and", *kept) if kept else TRUE)
     when, v.filters, v.mixed, more = found.merge(cases)
     for f, why in more.items():
@@ -1340,13 +1340,13 @@ def _side(e: tuple) -> tuple | None:
     return (x[1], x[2].lower(), True) if x[0] == "col" else (cols[0][1], cols[0][2].lower(), False) if len(cols) == 1 and not unknown(e) else None
 
 
-def _label(conditions: list, owner) -> str | None:
-    """The name of the period, when one plain `period = 'last_30_days'` on the figure's own rows is all that is said of any time."""
+def _label(conditions: list) -> tuple | None:
+    """(the row source, the name of the period), when one plain `period = 'last_30_days'` is all that is said of any time."""
     timed = [c for c in conditions if unknown(c) or any(periods.role(x[2]) for x in columns(c))]
     if len(timed) != 1 or timed[0][:2] != ("cmp", "="):
         return None
     x, y = sorted(timed[0][2:4], key=lambda e: e[0] != "col")
-    return y[1] if x[0] == "col" and x[1] == owner and periods.role(x[2]) == "period" and y[0] == "lit" and isinstance(y[1], str) else None
+    return (x[1], y[1]) if x[0] == "col" and not isinstance(x[1], tuple) and periods.role(x[2]) == "period" and y[0] == "lit" and isinstance(y[1], str) else None
 
 
 def _single(c: tuple, ck) -> list[Filter]:

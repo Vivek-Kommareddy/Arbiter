@@ -72,8 +72,8 @@ def compare(shape: QueryShape, route: CertifiedRoute | None, agent: str | None =
 
 def names_period(shape: QueryShape, asked: str | None) -> bool:
     """Does the statement ask for the very period that was asked for, by the label its table keeps (`period = 'last_fiscal_quarter'`), and by nothing else?"""
-    labels = [v.label for alts in shape.values for v in alts]
-    return bool(asked and labels) and all(lit and periods.named(lit) and periods.spell(lit) == periods.spell(asked) for lit in labels)
+    named = lambda v: v.label and periods.named(v.label[1]) and periods.spell(v.label[1]) == periods.spell(asked)  # noqa: E731
+    return bool(asked and shape.values) and all(all(map(named, alts)) and any(v.label[0] == v.owner for v in alts) for alts in shape.values)      # COUNT(*) over a join: either table may be the one that is counted
 
 
 def by_name(shape: QueryShape, parts: list[Part], asked: str | None) -> str:
