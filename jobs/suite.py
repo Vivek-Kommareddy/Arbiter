@@ -267,7 +267,7 @@ def run(groups: list[list[str]], jobs: int, record: bool = False, env: dict | No
             e = {**os.environ, "ARBITER_MODE": "sim", "PYTHONPATH": str(where), **(env or {}), "ARBITER_ONLY": str(only), **({"ARBITER_TOUCHED": str(touched)} if record else {})}
             files = sorted({t.split("::")[0] for t in groups[k]})
             try:
-                r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "jobs.touched", "--tb=short", *files], cwd=where, env=e, capture_output=True, text=True, timeout=seconds)
+                r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "jobs.touched", "--tb=short", "--show-capture=no", *files], cwd=where, env=e, capture_output=True, text=True, timeout=seconds)
             except subprocess.TimeoutExpired:
                 return False, [f"no end after {seconds:.0f}s: {', '.join(files)}"], None
             tail = r.stdout.strip().splitlines()

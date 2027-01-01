@@ -512,3 +512,50 @@ def test_closing_the_store_closes_its_connection_once_and_never_fails(cfg, monke
         store._conn = types.SimpleNamespace(close=close)
     store.close()
     assert closed == [1] and store._conn is None
+
+
+def test_a_model_reply_that_was_refused_is_a_strike_against_the_agent(monkeypatch):
+    from agents.friday import agent as friday
+    from conftest import World
+    w, analyst = World(reruns=True), friday.ROSTER["analyst"]
+    real, asked = analyst.execute, []
+
+    def answers(ctx):
+        out = real(ctx)
+        analyst.last_call = {"status": ("injection", "ok", "unparsed", "off_schema")[len(asked) % 4], "model": "invented"}
+        asked.append(analyst.last_call["status"])
+        return out
+    monkeypatch.setattr(analyst, "execute", answers)
+    monkeypatch.setattr(analyst, "last_call", {})
+    w.investigate()
+    struck = [g["rule"] for g in w.store.select("guard_events", {"agent": "analyst"}) if g["rule"].startswith("model_output_")]
+    assert len(asked) >= 3 and sorted(struck) == sorted("model_output_" + s for s in asked if s != "ok")
+
+
+def test_who_suspended_an_agent_and_why_is_on_the_log(store):
+    from agents.friday import agent as friday
+    with pytest.raises(ValueError):
+        friday.suspend(store, "analyst", ADMIN, "odd")
+    friday.suspend(store, "analyst", ADMIN, " Its findings look odd today. ")
+    (row,) = store.select("activity_log", {"action": "agent.suspended"})
+    assert (row["actor"], row["subject"], row["detail"]) == (ADMIN, "analyst", {"reason": "Its findings look odd today."}) and friday.health(store, "analyst")["state"] == "suspended"
+
+
+def test_a_restore_brings_back_who_may_work_only_where_nobody_has_said_since(world):
+    from core import backup
+    w = world
+    for agent, why in (("analyst", "then"), ("tracer", "then")):
+        w.store.delete("agent_health", {"agent": agent})
+        w.store.insert("agent_health", {"agent": agent, "state": "suspended", "reason": why, "updated_at": util.iso()})
+    made = backup.backup(w.store, w.base)["backup_id"]
+    w.store.delete("agent_health", {"agent": "analyst"})
+    w.store.update("agent_health", {"agent": "tracer"}, {"state": "active", "reason": "now"})
+    backup.restore(w.store, w.base, made, by=ADMIN)
+    assert {r["agent"]: (r["state"], r["reason"]) for r in w.store.select("agent_health") if r["agent"] in ("analyst", "tracer")} == {"analyst": ("suspended", "then"), "tracer": ("active", "now")}
+
+
+@pytest.mark.parametrize("worse,unclear,said", [(0, 0, "Of 12 benchmark questions, 0 got worse."), (2, 0, "Of 12 benchmark questions, 2 got worse."), (1, 3, "Of 12 benchmark questions, 1 got worse and 3 could not be judged.")])
+def test_the_desk_says_how_many_questions_a_fix_made_worse(worse, unclear, said):
+    from app.backend import desk
+    shown = desk.proof({"status": "failed", "failing": {"runs": {"before": [1, 10], "after": [9, 10]}}, "benchmark": {"total": 12, "regressions": worse, "unclear": unclear}})
+    assert shown["sentence"] == "The fix did not pass its test: 9 of 10 runs were right with it, 1 of 10 without it. " + said and shown["benchmark"]["regressions"] == worse and shown["benchmark"]["unclear"] == unclear

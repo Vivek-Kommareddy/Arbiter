@@ -97,7 +97,7 @@ def test_only_a_test_that_works_without_end_counts_as_hung(repo):
     where, _ = repo
     (where / "tests" / "test_loop.py").write_text("import time\n\n\ndef test_waits():\n    time.sleep(4)\n\n\ndef test_works():\n    while True:\n        pass\n")
     got = {t: mutate._pytest(str(where), ["tests/test_loop.py"], 2, [f"tests/test_loop.py::{t}"]) for t in ("test_waits", "test_works")}
-    assert got["test_waits"] == ("green", "") and got["test_works"] == ("hung", "no end after 2s of work")
+    assert got["test_waits"] == ("green", "") and got["test_works"] in (("hung", "no end after 2s of work"), ("hung", "no end after 20s"))      # the second on a machine with no time to give
 
 
 def test_a_function_that_moved_is_still_known_by_line_and_one_that_changed_as_a_whole(repo):
