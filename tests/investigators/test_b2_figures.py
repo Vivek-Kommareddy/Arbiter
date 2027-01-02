@@ -271,6 +271,7 @@ def test_a_rate_over_a_condition_turned_round_is_made_of_counts(store, cfg, monk
     bench = figures.Bench(ctx := scene(store, cfg, SHARE.format("paid").replace("o.region = 'north'", "o.region <> 'north'"), want, route=PAID), figures.read(ctx), 1.0)
     assert figures.settle_share(bench) is True and bench.r.changed() == ["filter"]
     assert bench.value(bench.r.used) == pytest.approx(want, abs=1e-3) and bench.value(bench.mix()) == pytest.approx(share("paid"), abs=1e-3)
+    assert figures.kin(ctx, bench.r) == "same"
 
 
 def test_what_cannot_be_put_in_the_closed_form_is_not_known_and_nothing_is_asked(store, cfg):

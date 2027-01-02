@@ -477,12 +477,13 @@ def kin(ctx, r: Reading) -> str | None:
     """What the statement added up, when that has a name: `same` for what the certified figure adds up, `certified` for another
     certified definition of the metric, `neighbour` for another metric. By the words only: on another table they prove nothing."""
     col, how = r.used.get("measure"), r.used.get("aggregate")
-    col = col.column if isinstance(col, Share) else col
-    ours, by, source = r.certified.get("measure"), r.certified.get("aggregate"), r.certified.get("source")
+    mine, theirs = col, r.certified.get("measure")
+    col, ours = (x.column if isinstance(x, Share) else x for x in (mine, theirs))
+    by, source = r.certified.get("aggregate"), r.certified.get("source")
     if not col or not how:
         return None
     if ours and col.lower() == ours.lower() and by in (None, how):
-        if not isinstance(r.used["measure"], Share):
+        if not isinstance(mine, Share) or mine == theirs:
             return "same"
         if "measure" not in r.differ():
             return None                 # which value of the column is counted is open
