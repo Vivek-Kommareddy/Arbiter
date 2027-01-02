@@ -48,7 +48,7 @@ def test_every_pair_of_causes_gets_a_draft_each(make_world):
         assert [r["cause"] for r in rows] == [a, b, None] and rows[-1]["type"] == "reply" and len({r["draft"] for r in rows}) == 3
         for r in rows[:-1]:
             assert (r["patch"] or {}).get("part") in (PARTS.get(r["cause"]), None) and "None" not in r["draft"]
-            assert ("No exact change is attached" in r["draft"]) == (r["patch"] is None and r["cause"] in PARTS), r["cause"]
+            assert ("No exact change is attached" in r["draft"] or r["type"] == "data_incident") == (r["patch"] is None and r["cause"] in (*PARTS, "data_wrong", "tool_error")), r["cause"]
             unknown += r["patch"] is None and r["cause"] in PARTS
         s.update("verdicts", {"verdict_id": base["verdict_id"]}, {k: verdict[k] for k in ("verdict", "sub_cause", "contributing")})
         s.update("fixes", {"case_id": case["case_id"], "type": ("!=", "reply")}, {"state": "handed_off", "handed_off_at": AT})
@@ -202,16 +202,20 @@ def test_a_definition_page_never_calls_the_certified_table_the_wrong_one(make_wo
             s.delete("fixes", {"case_id": cid})
             row = steward.draft(Ctx(s, w.cfg, w.platform, s.get("cases", cid)), {**base, "contributing": others})[0]
             text, patch = row["draft"], row["patch"]
-            assert row["cause"] == "wrong_source" and f"must be answered from `{GOOD}`" in text
-            rest = text.split(f"must be answered from `{GOOD}`")[1]
-            assert f"{GOOD}`, which" not in rest and "`revenue_certified`, which" not in rest and f"and `{GOOD}`" not in rest and AGENT not in text, text
             known = kind not in ("none", "the certified one") or any(x["asset"] == "main.x.second" for x in others)
             wrong = [t for t in cited if t in (BAD, "main.x.one", "main.x.two")]
+            contradicted = not known and not wrong and (bool([t for t in cited if t != AGENT]) or kind == "the certified one")
+            assert row["cause"] == "wrong_source" and (row["type"] == "data_incident") == contradicted
+            n += 1
+            if contradicted:        # a page that names what was read already would change nothing: somebody has to find out why
+                assert patch is None and f"came from `{GOOD}` already" in text and "would change nothing" in text and "must be answered from" not in text and row["target"] == "The platform team", text
+                continue
+            assert f"must be answered from `{GOOD}`" in text and "already" not in text and patch["to"] == GOOD
+            rest = text.split(f"must be answered from `{GOOD}`")[1]
+            assert f"{GOOD}`, which" not in rest and "`revenue_certified`, which" not in rest and f"and `{GOOD}`" not in rest and AGENT not in text, text
             assert ("The answer read `" in text) == known and ("The answer cites" in text) == (not known and bool(wrong)), (kind, cited, text)
             assert not wrong or known or f"The answer cites {' and '.join(f'`{t}`' for t in wrong)}, which {'is' if len(wrong) == 1 else 'are'} not certified for this metric." in text, (kind, cited, text)
-            contradicted = not known and not wrong and (bool([t for t in cited if t != AGENT]) or kind == "the certified one")
-            assert (patch is None) == contradicted == ("No exact change is attached" in text) == ("already" in text) and (patch is None or patch["to"] == GOOD), (kind, cited, text)
-            n += 1
+            assert "No exact change is attached" not in text, (kind, cited, text)
     print(f"\n{n} pages from {len(causes)} kinds of evidence")
 
 

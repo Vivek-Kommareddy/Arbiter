@@ -18,9 +18,10 @@ variables:
   verifier_job_id: {description: "Id of the hand-made verifier job (docs/genie-code-task.md). Empty until that job exists.", default: ""}
   app_sp: {description: "Application id of the app's own service principal. Databricks creates it with the app: deploy once, read it from the app's page, deploy again.", default: ""}
   seal_sp: {description: "Application id of the service principal that seals the activity log (arbiter-seal). No default: whoever writes the log must not be the one who vouches for it."}
-  seal_scope: {description: "Secret scope with the sealing key (ARBITER_SEAL_KEY) and nothing else. Only the seal service principal may read it", default: arbiter-seal}
+  seal_scope: {description: "Secret scope with the sealing key (ARBITER_SEAL_KEY), the key that explanations are checked with (ARBITER_EXPLAIN_KEY) and nothing else. Only the seal service principal may read it", default: arbiter-seal}
   seal_heads: {description: "Folder the seal service principal alone may write, such as /Volumes/<catalog>/<schema>/<volume>/heads. Without it, removing the newest seals cannot be shown", default: ""}
   erasure_sp: {description: "Application id of the service principal that removes a person's records after two admins agreed (arbiter-erasure)"}
+  explain_scope: {description: "Secret scope with the key the app signs explanations of the log with (key explain_key) and nothing else. No job's identity may read it; the seal scope holds the same value as ARBITER_EXPLAIN_KEY", default: arbiter-explain}
   hash_salt_scope: {description: "Secret scope with the hashing salt (key hash_salt, and ARBITER_HASH_SALT for jobs) and any connector addresses", default: arbiter}
   notify: {description: "Address that receives job failure mail. No default: until notices are wired, this mail is the only push channel."}
   # Given at install. Sources and models can also be changed later in the app (Admin). Roles follow the deploy.
@@ -309,11 +310,14 @@ resources:
           - {name: ARBITER_ENVIRONMENT, value: "${var.environment}"}
           - {name: DATABRICKS_WAREHOUSE_ID, valueFrom: sql-warehouse}
           - {name: ARBITER_HASH_SALT, valueFrom: hash-salt}
+          - {name: ARBITER_EXPLAIN_KEY, valueFrom: explain-key}
       resources:
         - name: sql-warehouse
           sql_warehouse: {id: "${var.warehouse_id}", permission: CAN_USE}
         - name: hash-salt
           secret: {scope: "${var.hash_salt_scope}", key: hash_salt, permission: READ}
+        - name: explain-key
+          secret: {scope: "${var.explain_scope}", key: explain_key, permission: READ}
 
   dashboards:
     arbiter_overview:

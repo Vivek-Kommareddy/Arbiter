@@ -25,5 +25,9 @@ export const says = (kind: Kind, code?: string | null) => { const s = say(kind, 
 export const cause = (h?: string | null) => (h ? served.cause?.[h] ?? say("cause", h.replace(/^ai_wrong:/, "")) : "");
 /** The verdict and what made it so, in one line. */
 export const verdictLine = (v?: string | null, sub?: string | null) => (v ? say("verdict", v) + (sub ? ": " + says("cause", sub) : "") : "Under investigation");
+/** What the verdict means, said for its cause: a run that stopped is no misuse of sound data. */
+export const verdictSays = (v?: string | null, sub?: string | null) => (v === "ai_wrong" && sub && named("cause_says", sub) ? say("cause_says", sub) : say("verdict_says", v));
+/** What a verdict rests on: `answer_incorrect`, or a claim and what about it counted, as `context_cause.status`. */
+export const evidence = (s: string) => (named("rests_on", s) ? say("rests_on", s) : say("claim", s.split(".")[0]));
 export const agent = (a?: string | null) => (a && a.includes("@") ? a.split("@")[0] : say("agent", a));
 export const codes = (kind: keyof typeof own) => Object.keys(own[kind]);

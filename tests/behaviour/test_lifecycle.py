@@ -248,6 +248,25 @@ def test_after_a_rollback_everything_is_drafted_anew(b, monkeypatch):
     assert asked_for == [False] and b.get(kept)["state"] == "drafted", "another fix for the cause is still on its way"
 
 
+def test_an_incident_that_comes_back_says_how_often_it_was_reported(b, monkeypatch):
+    """It changes nothing by itself, so it cannot have failed to hold."""
+    c = asked(b, "act", reopened=1)
+    b.verdict(c, "data_wrong", None)
+    days = []
+    for n in range(3):
+        for kind in ("data_incident",) if n else ("data_incident", "access_request"):
+            b.later(days=1).fix(c, kind, state="handed_off", handed_off_at=util.iso())
+        days.append(util.iso()[:10])
+    b.later(days=1).add("activity_log", action="case.reopened", subject=c["case_id"], actor="watcher", detail={})
+    b.store.update("cases", {"case_id": c["case_id"]}, {"reopened_at": util.iso()})
+    drafting(b, monkeypatch, c, {"type": "data_incident"}, {"type": "access_request"}, {"type": "ontology_page"})
+    step(b, c)
+    last = lambda kind: b.store.select("fixes", {"type": kind}, order="created_at desc")[0]["draft"]  # noqa: E731
+    assert last("data_incident").endswith(f"\n\nThis has been reported 3 times before, last on {days[-1]}, and the question came back.")
+    assert last("access_request").endswith("and the question came back.") and "reported once before" in last("access_request") and "before" not in last("ontology_page")
+    assert not any("did not hold" in f["draft"] for f in b.store.select("fixes"))
+
+
 @pytest.mark.parametrize("n, words", [(1, "1 earlier fix for this case"), (2, "2 earlier fixes for this case")])
 def test_the_approver_reads_what_was_tried_before(b, monkeypatch, n, words):
     c = asked(b, "act", reopened=1)

@@ -292,7 +292,7 @@ def dates(cfg, window: str | None, at: str | None) -> Interval | None:
     """The dates behind a window name, in the configured calendar, as of the time the question was asked."""
     if not window:
         return None
-    fiscal, zone = int(cfg.get("calendar.fiscal_year_start_month", 1) or 1), str(cfg.get("calendar.timezone") or "UTC")
+    fiscal, zone = int(cfg.nonzero("calendar.fiscal_year_start_month")), str(cfg.get("calendar.timezone") or "UTC")
     try:
         return periods.window(window, at or util.iso(), None if fiscal == 1 else fiscal, **({} if zone == "UTC" else {"tz": zone}))
     except TypeError:

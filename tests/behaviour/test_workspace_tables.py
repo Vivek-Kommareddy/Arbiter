@@ -345,7 +345,6 @@ def test_the_change_feed():
     assert asked[-1] == ("main.a.feed", None, None)
 
 
-@pytest.mark.xfail(strict=True, reason="core/databricks_platform.changes reads a missing time as now: a change without a time looks like one of this minute")
 def test_a_change_without_a_time_is_left_out():
     p = platform({"sources": {"table_changes": {"location": "main.a.feed", "mapping": {"asset": "tab", "time": "at"}}}})
     p.store = type("S", (), {"read_source": lambda self, *a: [{"tab": "a"}, {"tab": "b", "at": None}]})()

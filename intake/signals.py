@@ -170,8 +170,8 @@ def is_answering(turn: dict) -> bool:
 def conversation_signals(turns: list[dict], shares: list[str], cfg) -> dict[str, dict]:
     """Signals for every turn of one conversation. `turns` are ordered by time."""
     patterns = cfg.get("signals.tool_patterns", {})
-    window = cfg.get("signals.rephrase_window_minutes", 10) * 60
-    min_sim = cfg.get("signals.rephrase_similarity", 0.6)
+    window = cfg.setting("signals.rephrase_window_minutes") * 60
+    min_sim = cfg.setting("signals.rephrase_similarity")
     out = {t["turn_id"]: dict(rephrase=False, cancel=t.get("status") == "cancelled", abandon=False,
                               clarifying_question=False, stated_expectation=False, share=False, schedule=False,
                               artifact=False, notification=False, follow_ups=0) for t in turns}

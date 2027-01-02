@@ -1,7 +1,7 @@
 """reconciler: the smallest checks that it stays inside its job. Invented data only."""
 from board.findings import CLAIMS
 
-ALLOWED = {"dual_definition", "definition_match", "check_conflict", "reconciles", "does_not_reconcile", "could_not_check", "skipped"}
+ALLOWED = {"dual_definition", "certified_definition", "definition_match", "check_conflict", "reconciles", "does_not_reconcile", "could_not_check", "skipped"}
 
 
 def test_reconciler_writes_only_its_own_typed_claims_and_stays_within_its_budget(stage3):

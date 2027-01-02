@@ -91,6 +91,10 @@ def test_the_bundle_runs_them_under_their_own_identities():
         assert "ARBITER_SEAL_HEADS=${var.seal_heads}" in p and "ARBITER_SECRET_SCOPE=${var.seal_scope}" in p and len(b[name]["tasks"]) == 1
     others = [str(j) for n, j in b.items() if n not in ("arbiter_seal", "arbiter_verify_audit")]
     assert not any("seal_scope" in o or "SEAL_HEADS" in o for o in others)
+    assert not any("explain_scope" in str(j) for j in b.values()), "a job could explain what it changed itself"
+    app = BUNDLE["resources"]["apps"]["arbiter"]
+    held = {r["name"]: r["secret"]["scope"] for r in app["resources"] if "secret" in r}
+    assert held == {"hash-salt": "${var.hash_salt_scope}", "explain-key": "${var.explain_scope}"} and {"name": "ARBITER_EXPLAIN_KEY", "valueFrom": "explain-key"} in app["config"]["env"]
     given = " ".join(b["arbiter_setup"]["tasks"][0]["spark_python_task"]["parameters"])
     assert all(f"ARBITER_{w}_SP=${{var.{w.lower()}_sp}}" in given for w in ("INTAKE", "APP", "VERIFIER", "SEAL", "ERASURE"))
     used = set(re.findall(r"\$\{var\.(\w+)\}", (ROOT / "databricks.yml").read_text()))

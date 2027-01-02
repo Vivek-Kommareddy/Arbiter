@@ -39,7 +39,6 @@ router = APIRouter(prefix="/api")
 AUDITORS = ("governance", "admin")          # who may read and export the audit trail
 EXPORT_MAX = 50_000                         # rows one export may carry; more than this is cut, and the response says so
 EXPORT_CHUNK = 1000
-AUDIT_PAGE_MAX = 200
 FACET_SAMPLE = 5000                         # the filter lists are built from this many of the newest entries
 WITHHELD = "[withheld]"
 # The activity log is written with ids, counts, closed-list values and reasons typed by staff. No writer puts a raw
@@ -83,7 +82,7 @@ def incident_list(status: str | None = None, severity: str | None = None, page: 
     """Incidents derived from the board: what still holds first, worst first."""
     main = _main()
     need(user, *main.STAFF)
-    out = incidents.listing(main._seen(user), main.cfg(), status, severity, max(1, min(main.PAGE_MAX, page)), max(1, min(200, page_size)), max(1, min(365, days)))
+    out = incidents.listing(main._seen(user), main.cfg(), status, severity, page, page_size, days)
     out["can"] = {"acknowledge": "admin" in user["roles"], "roles": user["roles"]}
     return out
 
@@ -165,7 +164,7 @@ def incident_remedy(incident_id: str, name: str, body: Remedy, user=Depends(curr
         raise HTTPException(409, f"Nothing to do: {remedy['why_not'] or 'the condition no longer holds'}.")
     reason = body.reason.strip()
     if remedy["needs_reason"]:
-        privacy.reason_given(reason, incidents.MIN_REASON)
+        privacy.reason_given(reason)
     offered = [t["id"] for t in remedy["targets"]]
     if remedy["target_kind"]:
         if body.target is not None and body.target not in offered:
@@ -237,6 +236,13 @@ def _filters(actor, action, subject, since, until, q) -> dict:
             "since": _when(since, "since"), "until": _when(until, "until", end=True), "q": (q or "").strip()}
 
 
+def _said(store, user: dict, f: dict) -> dict:
+    """The filters of an export as the log keeps them. Nobody can take a line out of the log again, so what was typed goes where
+    everything goes that staff type: redacted, into `staff_notes`. Dates and the actions there are stay readable."""
+    known = f["action"] in LABELS["action"] or any(a.startswith(f["action"]) for a in LABELS["action"])
+    return {k: v if k in ("since", "until") or (k == "action" and known) else privacy.staff_text(store, "audit", user["email"], v) for k, v in f.items() if v}
+
+
 # Entries that name a case in their detail and something else as their subject.
 NAMING = ("precedent.", "approval.", "incident.", "recall.", "memory.", "duties.", "change.")
 
@@ -245,7 +251,7 @@ def _hidden(store, user) -> tuple[list[str], list[str]]:
     """What this person may not see entries about (core/privacy.py): the cases whose verdict is withheld and what was made
     for them, and single entries that name one of those. How many entries there are would tell the verdict: what was
     drafted, sent, recalled and watched follows from it."""
-    gate = privacy.Gate(store, user, views.FLOOR)
+    gate = privacy.gate_for(store, user, views.FLOOR)
     cases = sorted(gate.closed_cases())
     if not cases:
         return [], []
@@ -277,6 +283,8 @@ def _where(store, f: dict, params: list, before: str | None = None, hidden: tupl
         pieces.append(f"(subject IS NULL OR subject NOT IN ({listed(hidden[0])}){kept})")
     if hidden[1]:
         pieces.append(f"activity_id NOT IN ({listed(hidden[1])})")
+    if f["q"] and hidden[0]:          # nor may a count over every case be found by guessing it
+        pieces.append("action NOT IN (" + ", ".join(f"'{a}'" for a in privacy.COUNTED) + ")")
     if f["q"]:
         params.append("%" + json.dumps(like(f["q"]))[1:-1] + "%")
         pieces.append(f"detail LIKE {store._ph(len(params) - 1)}")
@@ -310,7 +318,7 @@ def audit(actor: str | None = None, action: str | None = None, subject: str | No
     main = _main()
     need(user, *AUDITORS)
     f = _filters(actor, action, subject, since, until, q)
-    page, page_size = max(1, min(main.PAGE_MAX, page)), max(1, min(AUDIT_PAGE_MAX, page_size))
+    page, page_size = main._page(page, page_size)
     hidden = _hidden(main.STORE, user)
     total = _count(main.STORE, f, None, hidden)
     rows = _read(main.STORE, f, page_size, (page - 1) * page_size, None, hidden)
@@ -351,9 +359,9 @@ def audit_export(format: str = "csv", actor: str | None = None, action: str | No
     hidden = _hidden(store, user)
     matched = _count(store, f, None, hidden)
     rows_out = min(matched, EXPORT_MAX)
-    activity(store, user["email"], "audit.exported", "", {"format": format, "filters": {k: v for k, v in f.items() if v}, "matched": matched,
+    activity(store, user["email"], "audit.exported", "", {"format": format, "filters": _said(store, user, f), "matched": matched,
                                                           "rows": rows_out, "truncated": matched > EXPORT_MAX, "cap": EXPORT_MAX})
-    gate = privacy.Gate(store, user, views.FLOOR)       # as on the screen, except that what staff typed stays in Arbiter: the file has the notes' ids
+    gate = privacy.gate_for(store, user, views.FLOOR)       # as on the screen, except that what staff typed stays in Arbiter: the file has the notes' ids
     before = util.iso()         # entries written after this moment are not in this file, so the pages do not shift under it
 
     def lines():

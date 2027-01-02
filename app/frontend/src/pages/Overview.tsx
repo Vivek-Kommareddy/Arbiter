@@ -51,7 +51,7 @@ export function Overview({ data }: { data: any }) {
             <dl className="kv"><dt>Trusted answers</dt><dd className="num">{num(v.trusted_answers)} of {num(v.turns)}</dd><dt>Cost of each</dt><dd className="num">{units(v.cost_per_trusted_answer)}</dd><dt>Settled without an analyst</dt><dd className="num">{num(v.settled_without_analyst)}</dd>
               {v.recall_notices_sent != null ? <><dt>Recall notices</dt><dd className="num">{num(v.recall_notices_sent)} sent, {num(v.recall_notices_read)} read</dd></> : null}
               {k.approved_by_person != null && <><dt>Fixes approved</dt><dd className="num">{num(k.approved_by_person)} by a person, {num(k.approved_auto)} in auto mode</dd></>}
-              <dt>Cases closed</dt><dd className="num">{num(k.closed)}{k.closed_ever != null ? `, ${num(k.closed_ever)} ever` : ""}</dd><dt>Spent on investigating</dt><dd className="num">{units(v.spend)}</dd></dl></Glass>
+              <dt>Cases closed</dt><dd className="num">{num(k.closed)}{k.closed_ever != null ? `, ${num(k.closed_ever)} ever` : ""}</dd><dt>Spent in all</dt><dd className="num">{units(v.spend)}</dd></dl></Glass>
           <Glass label="Switches"><Head title="Switches">{switched(d.controls)}</Head><ul className="list">{SWITCHES.map(([key, label]) => <li key={key} className="row between"><span>{label}</span><Chip tone={d.controls[key] ? "accent" : ""} icon={d.controls[key] ? "check" : "lock"}>{d.controls[key] ? "On" : "Off"}</Chip></li>)}</ul></Glass>
         </div>
       </div>

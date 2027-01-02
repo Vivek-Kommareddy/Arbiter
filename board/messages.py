@@ -43,7 +43,7 @@ def _check(name, v, depth=0):
     if v is None or isinstance(v, (bool, int, float)):
         return
     if isinstance(v, str):
-        if not _ID.match(v):
+        if not _ID.fullmatch(v):
             raise MessageError(f"{name}: free text is not allowed on the board")
         return
     if isinstance(v, (list, tuple)) and depth < 2:
@@ -65,7 +65,7 @@ def post(store, case_id: str | None, sender: str, recipient: str, kind: str, pay
     if kind not in KINDS:
         raise MessageError(f"unknown message kind {kind!r}")
     for who in (sender, recipient):
-        if not _ID.match(who or ""):
+        if not _ID.fullmatch(who or ""):
             raise MessageError("sender and recipient must be agent names")
     payload = payload or {}
     for k, v in payload.items():

@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, change, post, useApi } from "../api";
+import { change, post, useApi } from "../api";
 import { can, useMe } from "../App";
 import { clock, count, day, num, pct, person } from "../format";
 import { Ask, Banner, Button, Chip, Empty, Field, Glass, Head, Meter, Panel, pending, Segmented, Switch, useToast } from "../ui";
 import { codes, say, says, words, named } from "../words";
+import { erased } from "./Changes";
 import { PageHead, Table } from "./common";
 
 /* Every switch here says what it does before it is pressed. What loosens a guard needs a reason and, when there is a
@@ -32,7 +33,13 @@ function Source({ s, reload }: { s: any; reload: () => void }) {
   const [location, setLocation] = useState(s.location || ""), [mapping, setMapping] = useState<Record<string, string>>(s.mapping || {}), [cols, setCols] = useState<any[] | null>(null), [rows, setRows] = useState<number | null>(null), [coverage, setCoverage] = useState<any>(null), [busy, setBusy] = useState(false);
   const run = async (f: () => Promise<void>) => { setBusy(true); try { await f(); } catch (e: any) { toast(e.message, "critical"); } setBusy(false); };
   const inspect = () => run(async () => { const r = await post("/admin/sources/inspect", { kind: s.kind, location }); setCols(r.columns); setRows(r.rows); setMapping((m) => Object.fromEntries(s.fields.map((f: string) => [f, (s.location === location && m[f]) || r.suggested[f] || ""]))); toast(`Read the names of ${count(r.columns.length, "column")}. No row was read.`, "info"); });
-  const save = (loc: string) => run(async () => { const r = await api("/admin/sources", { method: "PUT", body: { kind: s.kind, location: loc, mapping } }); setCoverage(r.coverage); toast(loc ? `${k.title}: attached.` : `${k.title}: detached.`); if (!loc) { setLocation(""); setCols(null); } reload(); });
+  const [asked, setAsked] = useState(false), [waits, setWaits] = useState<string | null>(null);
+  const save = async (loc: string, reason = "") => {
+    const r = await change("/admin/sources", "PUT", { kind: s.kind, location: loc, mapping, ...(reason ? { reason } : {}) }, loc ? `${k.title}: attached.` : `${k.title}: detached.`), b = r.body;
+    setCoverage(b.coverage); if (!loc) { setLocation(""); setCols(null); }
+    setWaits(r.waiting ? `${b.people != null ? `In the ${count(b.rows_tried, "row")} that were tried, the column for the person names ${count(b.people, "different person", "different people")}. ` : ""}Nothing has changed yet: a second admin decides under Changes.` : null);
+    reload(); return { text: r.text + (!r.waiting && b.people != null ? ` The first ${count(b.rows_tried, "row")} name ${count(b.people, "different person", "different people")}.` : ""), tone: r.waiting ? "info" as const : "good" as const };
+  };
   const missing = s.required.filter((f: string) => !mapping[f]);
   return (
     <Glass label={k.title}>
@@ -43,7 +50,11 @@ function Source({ s, reload }: { s: any; reload: () => void }) {
         <datalist id={`${s.kind}-cols`}>{(cols || []).map((c) => <option key={c.name} value={c.name}>{c.type}</option>)}</datalist>
         <p className="small faint" style={{ marginTop: 10 }}>A field inside a struct or a JSON column is written with a dot, such as <span className="mono">request.question</span>.</p></details>}
       <div className="row between wrap" style={{ marginTop: 14 }}><span className="small faint">{s.watermark ? `Read up to ${clock(s.watermark)}` : "Nothing was read yet"}. Arbiter only reads this table.{missing.length && (cols || s.location) ? ` Still to map: ${missing.map((f: string) => FIELD[f] || words(f)).join(", ")}.` : ""}</span>
-        <div className="row">{s.location && <Button kind="ghost" disabled={busy} onClick={() => save("")}>Detach</Button>}<Button kind="primary" icon="db" disabled={busy || !location.trim() || missing.length > 0} onClick={() => save(location)}>{s.location ? "Save" : "Attach"}</Button></div></div>
+        <div className="row">{s.location && <Button kind="ghost" disabled={busy} onClick={() => run(async () => { const x = await save(""); toast(x.text, x.tone); })}>Detach</Button>}<Button kind="primary" icon="db" disabled={busy || !location.trim() || missing.length > 0} onClick={() => setAsked(true)}>{s.location ? "Save" : "Attach"}</Button></div></div>
+      {waits && <div style={{ marginTop: 12 }}><Banner tone="info" icon="clock" live>{waits}</Banner></div>}
+      {asked && <Ask title={s.location ? `Change where ${k.title} come from` : `Attach: ${k.title}`} go={s.location ? "Save" : "Attach"} icon="db" keep={`source:${s.kind}`} onClose={() => setAsked(false)} send={(reason) => save(location, reason)}>
+        <p>Arbiter would read <span className="mono">{location}</span>{mapping.person ? <>, and count people by the column <span className="mono">{mapping.person}</span></> : null}.</p>
+        <p className="small faint">The first table of a kind is attached at once. Reading another table later, or counting people or teams by another column, needs a second admin: every group that is too small to show is counted by it.</p></Ask>}
     </Glass>
   );
 }
@@ -121,9 +132,10 @@ function Gate() {
 
 /* ---------- privacy ---------- */
 function Privacy() {
-  const r = useApi("/admin/privacy"), d = r.data, me = useMe(), [open, setOpen] = useState<"hold" | "lift" | "erase" | null>(null), [who, setWho] = useState("");
+  const r = useApi("/admin/privacy"), d = r.data, me = useMe(), [open, setOpen] = useState<"hold" | "lift" | "erase" | null>(null), [who, setWho] = useState(""), [none, setNone] = useState(false), [sure, setSure] = useState(false);
   if (!d) return pending(r);
-  const T = { hold: "Place a hold", lift: "Lift a hold", erase: "Erase one person's records" }, close = () => { setOpen(null); setWho(""); };
+  const typed = (v: string) => { setWho(v); setNone(false); setSure(false); };
+  const T = { hold: "Place a hold", lift: "Lift a hold", erase: "Erase one person's records" }, close = () => { setOpen(null); typed(""); };
   return (
     <>
       <div className="grid cols-2">
@@ -133,9 +145,17 @@ function Privacy() {
         <Glass label="Erasure"><Head title="Erase one person's records" aside={d.to_erase ? <Chip icon="clock">{num(d.to_erase)} in progress</Chip> : undefined}>Removes the questions, answers and feedback of one person for good, also from what was learned. A second admin has to agree. The log keeps that it was done, not for whom.</Head><div className="row end" style={{ marginTop: 12 }}>{can(me, "admin") ? <Button kind="danger" icon="x" onClick={() => setOpen("erase")}>Ask for an erasure</Button> : <p className="small faint">Only an admin asks for one.</p>}</div></Glass>
       </div>
       {open && <Ask title={T[open]} go={{ hold: "Place it", lift: "Lift it", erase: "Ask for it" }[open]} kind={open === "erase" ? "danger" : "primary"} keep={`privacy:${open}`} ready={open !== "erase" || !!who.trim()} onClose={close}
-        send={async (reason) => { const x = open === "erase" ? await change("/admin/privacy/erase", "POST", { person: who.trim(), reason }, "Their records are being removed.") : await change("/admin/privacy/hold", "POST", { on: open === "hold", reason, ...(who.trim() ? { person: who.trim() } : {}) }, open === "hold" ? "The hold is in place." : "The hold is lifted."); r.reload(); me.refresh?.(); return x.text; }}>
+        send={async (reason) => {
+          const body = { reason, ...(who.trim() ? { person: who.trim() } : {}), ...(sure ? { confirm_none: true } : {}) };
+          try {
+            const x = open === "erase" ? await change("/admin/privacy/erase", "POST", body, "Their records are being removed.") : await change("/admin/privacy/hold", "POST", { ...body, on: open === "hold" }, open === "hold" ? "The hold is in place." : "The hold is lifted.");
+            r.reload(); me.refresh?.();
+            const on = x.body.questions != null ? ` On record for this address: ${count(x.body.questions, "question")} in ${count(x.body.cases || 0, "case")}.` : "";
+            return (open === "erase" && erased(x.body.result)) || x.text + on;
+          } catch (e: any) { if (e.status === 409 && open !== "lift" && who.trim() && /^Nothing is on record/.test(e.message)) setNone(true); throw e; } }}>
         {open === "erase" && <Banner tone="warning">This cannot be undone.</Banner>}
-        <Field label="Whose records" hint={open === "erase" ? "Their address. It is hashed at once and not kept." : "Their address. Leave it empty for everyone."}><input className="input" value={who} onChange={(e) => setWho(e.target.value)} placeholder="name@company.com" autoComplete="off" /></Field></Ask>}
+        <Field label="Whose records" hint={open === "erase" ? "Their address. It is hashed at once and not kept." : "Their address. Leave it empty for everyone."}><input className="input" value={who} onChange={(e) => typed(e.target.value)} placeholder="name@company.com" autoComplete="off" /></Field>
+        {none && <label className="row"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} />The address is right. Go on although nothing was found.</label>}</Ask>}
     </>
   );
 }

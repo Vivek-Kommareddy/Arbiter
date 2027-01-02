@@ -36,9 +36,10 @@ What to keep in mind:
 What each agent adds is measured in [agents.md](agents.md). The Verifier, the Diagnoser and the Lineage agent carry most
 of it. Without the Lineage agent wrong verdicts do get through. Some agents change no verdict: they say how far a failure reaches and who relied on it.
 
-**A better set of rules waits for an admin.** Version 2027.01-3 was no worse than the present rules in any kind of fault and
+**A better set of rules waits for an admin.** It is version 2027.01-4. The version before it was no worse than the present rules in any kind of fault and
 better where there is no checker or a metric has two certified definitions: 74.9% right instead of 70.2%, with no more
-cases for a person (the 18,000). It lets Arbiter name a cause without a checked figure, only when two certified queries show it. Nothing changes until an
+cases for a person (the 18,000). One rule has changed since: a unit that is missing counts as an error only where the rest of the query is as certified.
+In 1,800 new cases the present version let no wrong verdict through without a person. It was not run on the 18,000. It lets Arbiter name a cause without a checked figure, only when two certified queries show it. Nothing changes until an
 admin approves it.
 
 ## How the rest holds up
@@ -52,7 +53,7 @@ admin approves it.
 | **What people read** | A second reader, written apart from the product, judges every sentence sent or shown on the case, desk and my-feedback pages from the database alone. Over five played histories of 60 days, and cases of every kind of invented fault, it finds none untrue. On the way it found one that mattered: a person was told that a right answer was wrong. That is repaired. Of untruths planted to test the reader, it must notice at least 95% of every kind | `tests/product/eyes.py` |
 | **Screens** | 540 views (27 addresses, five roles, dark and light, 1480 and 390 pixels wide) without an accessibility violation or sideways scrolling; lowest contrast of text 4.6. Approve, send back, reject and review work by keyboard alone. When a part of an answer cannot be read, the page names that part and keeps the rest | `app/frontend/checks` |
 | **Cost** | At most 228 statements and 5.4 cost units for a case, reruns on. The limits are 260 and 8 | Before the last changes to the agents |
-| **Tests** | The bar for the tests themselves, 95%, is **not met**: of 130 breaks put into the code by chance, 98 were noticed (75%) | [test-honesty.md](test-honesty.md) |
+| **Tests** | The bar for the tests themselves, 95%, is **not met**: of 200 breaks put into the code by chance, 180 were noticed (90%) | [test-honesty.md](test-honesty.md) |
 
 **When a fix is taken back** and Arbiter could not undo it at its target, or nobody knows, the fix reads "Taken back here, may
 still be live" and an alert stays open. An approver looks at the target, undoes the change there and presses **I undid it by

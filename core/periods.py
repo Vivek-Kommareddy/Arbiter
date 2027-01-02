@@ -216,9 +216,9 @@ _CALENDAR = {"cal", "calendar", "fiscal", "fisc", "reporting"}
 _BUSINESS = {"order", "ordered", "sale", "sales", "sold", "service", "claim", "invoice", "invoiced", "billing", "billed", "bill", "post", "posting", "posted", "transaction", "trans", "txn", "event", "booking", "booked", "revenue", "purchase",
              "ship", "shipped", "shipping", "shipment", "deliver", "delivered", "delivery", "due", "paid", "payment", "settled", "settlement", "refund", "refunded", "return", "returned", "cancel", "canceled", "cancelled", "created", "creation",
              "submission", "submitted", "closed", "approved", "received", "report", "accounting", "gl", "effective", "start", "end"}
-_TIME_WORD = re.compile(r"(?:.*(?:month|year|quarter|week|period|date|yyyy|mth|qtr).*|yr|mo|mon|mnth|wk|day|days|dt|dte|ts|at|time|times|timeframe|window|prd|cycle|season|semester|term|epoch|fy|fp|fw|fisc|fiscal|cal|calendar|[wmqyh]td|ago|last|lst|prior|previous|prev|past|"
+_TIME_WORD = re.compile(r"(?:.*(?:month|year|quarter|week|period|date|yyyy|mth|qtr).*|yr|mo|mon|mnth|wk|day|days|dt|dte|ts|at|time|times|timeframe|window|prd|cycle|season|semester|term|epoch|fy|fp|fw|fisc|fiscal|cal|calendar|f?[wmqyh]td|ago|last|lst|prior|previous|prev|past|"
                         r"next|this|now|today|yesterday|current|curr|cur|recent|latest|closed|offset|rel|relative|lag|asof|as|lm|ly|lq|lw|pm|py|pq|cm|cy|cq|r12|t12m|ttm|ltm|snapshot|snap|as_of|vintage|bucket|horizon|range)")
-_TIME_VALUE = re.compile(r"(?:.*(?:19|20)\d\d.*|(?:fy|cy|q|h|p|m|w|wk)[ -]?\d{1,2}|.*\b(?:day|week|month|quarter|year|period|ytd|mtd|qtd|prior|previous|current|last|this|next|today|yesterday|recent|latest|closed)\w*\b.*"
+_TIME_VALUE = re.compile(r"(?:.*(?:19|20)\d\d.*|(?:fy|cy|q|h|p|m|w|wk)[ -]?\d{1,2}|.*\b(?:day|week|month|quarter|year|period|f?ytd|mtd|f?qtd|prior|previous|current|last|this|next|today|yesterday|recent|latest|closed)\w*\b.*"
                          r"|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b.*|lm|ly|lq|pm|py|cm|cy)")
 
 

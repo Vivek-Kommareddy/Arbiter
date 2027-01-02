@@ -28,7 +28,7 @@ from agents.librarian import agent as librarian
 from board.cases import priority
 from control.people import DEEP, Api, who
 from control.test_authorisation import POLICY
-from core import util
+from core import evals, util
 from core.config import Config
 from core.log import _refused
 from core.store import SqliteStore
@@ -163,6 +163,7 @@ class Org:
             if new:
                 s.insert(table, new)
         librarian.run(s, CFG)           # the morning digest and the patterns, made by the real job
+        evals.nightly(s, CFG)           # and the scores over the labelled cases
         return s
 
 

@@ -380,3 +380,70 @@ def test_a_log_that_could_not_be_read_to_its_end_cannot_be_explained(sealed, cfg
     from core.log import activity
     activity(sealed, ADMIN, seal.SETTLED, "audit", {"found": now["open"]["found"], "check_id": now["open"]["check_id"], "differences": 1, "reason": "note_1"})
     assert not seal.verify_audit(sealed, cfg)["settled"]
+
+
+def _by_hand(store, check, **other):
+    """What somebody who may write the log table, and is not the app, can put there: everything an explanation holds but its signature."""
+    from core.log import activity
+    activity(store, ADMIN, seal.SETTLED, "audit", {"at": util.iso(), "found": check["found"], "check_id": check["check_id"], "differences": check["differences"], "reason": "note_1", **other})
+
+
+def test_an_explanation_that_was_not_written_through_the_app_is_named_and_explains_nothing(sealed, cfg):
+    _spoil(sealed, 20)
+    _, now = _checked(sealed, cfg)
+    for more in ({}, {"signature": "guess"}):
+        _by_hand(sealed, now["open"], **more)
+        assert seal.standing(sealed)["open"] and seal.standing(sealed)["settled"] is None, "the page does not take it for one either"
+    out, now = _checked(sealed, cfg)
+    assert not out["settled"] and _unseen(sealed) == 1
+    assert [p["what"] for p in out["problems"]].count("explanation_not_from_the_app") == 2 and now["open"]["differences"] == 3
+    _explain(sealed)
+    out, now = _checked(sealed, cfg)
+    assert out["settled"] and now["open"] is None, "the admin has read of the forged ones as well, and explained all three"
+
+
+@pytest.mark.parametrize("what", ["found", "check_id", "differences", "reason", "actor", "at"])
+def test_an_explanation_cannot_be_turned_into_another(sealed, cfg, what):
+    """Its signature holds who said it, when, in which words and about what."""
+    _spoil(sealed, 20)
+    _checked(sealed, cfg)
+    _explain(sealed)
+    entry = sealed.select("activity_log", {"action": seal.SETTLED})[0]
+    if what == "actor":
+        entry["actor"] = "another@example.invalid"
+    else:
+        entry["detail"][what] = 7 if what == "differences" else "other"
+    sealed.insert("activity_log", {**entry, "activity_id": "act_copy", "time": util.iso()})
+    out, _ = _checked(sealed, cfg)
+    assert "explanation_not_from_the_app" in {p["what"] for p in out["problems"]} and not out["settled"]
+
+
+def test_a_forged_explanation_does_not_hide_the_real_one(sealed, cfg):
+    _spoil(sealed, 20)
+    _checked(sealed, cfg)
+    _explain(sealed)
+    word = seal.standing(sealed)["settled"]
+    _by_hand(sealed, {"found": "f", "check_id": "chk", "differences": 0})
+    assert seal.standing(sealed)["settled"] == word
+
+
+def test_without_the_key_nothing_is_explained_and_nothing_is_called_forged(sealed, cfg, monkeypatch):
+    """A workspace where the key was not set up: an admin is told so, and the check says that it could not tell."""
+    _spoil(sealed, 20)
+    _checked(sealed, cfg)
+    shown = seal.standing(sealed)["open"]
+    monkeypatch.setenv("ARBITER_MODE", "databricks")
+    monkeypatch.setenv("ARBITER_CATALOG", "main")
+    monkeypatch.delenv(seal.EXPLAIN_ENV, raising=False)
+    with pytest.raises(ValueError, match=seal.EXPLAIN_ENV):
+        seal.settle(sealed, ADMIN, HOW, shown["check_id"])
+    assert not sealed.count("activity_log", {"action": seal.SETTLED}) and not sealed.count("staff_notes")
+    _by_hand(sealed, shown)
+    out = seal.verify_audit(sealed, cfg)
+    assert not out["settled"] and out["problem_count"] == 1 and seal.EXPLAIN_ENV in out["covers"]
+    monkeypatch.setenv(seal.EXPLAIN_ENV, "a key the app and the seal identity hold")
+    assert "explanation_not_from_the_app" in {p["what"] for p in seal.verify_audit(sealed, cfg)["problems"]}
+    seal.settle(sealed, ADMIN, HOW, seal.standing(sealed)["open"]["check_id"])
+    assert seal.verify_audit(sealed, cfg)["settled"]
+    monkeypatch.setenv(seal.EXPLAIN_ENV, "another key")
+    assert not seal.verify_audit(sealed, cfg)["settled"]

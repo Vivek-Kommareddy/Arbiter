@@ -99,8 +99,9 @@ def _traffic(day_start, day_end, d: int, days: int, seed_value: int, rng) -> dic
 
 
 def _as_answered_then(batch: dict, fixed: set, team_of: dict, rng, keep=frozenset()) -> dict:
-    """Genie One answers with whatever has been fixed by now, and people stop complaining about what was fixed."""
-    drop = set()
+    """Genie One answers with whatever has been fixed by now, and people stop complaining about what was fixed. Some of those
+    who would have complained say that the answer is right: with nobody to say so, no fix could ever be shown to have helped."""
+    drop, glad = set(), set()
     for t in batch["traces"]:
         q = (t.get("request") or {}).get("question") or ""
         if t["trace_id"].endswith("r") or not q or t["trace_id"] in keep:
@@ -113,7 +114,9 @@ def _as_answered_then(batch: dict, fixed: set, team_of: dict, rng, keep=frozense
         t.update(response={"answer": a["text"]}, cited_assets=a.get("cited", []), status=a["status"], error=a.get("error"), agent=a.get("agent"), sql=a.get("sql"))
         if rng.random() > 0.02:
             drop.add(t["trace_id"])
-    batch["annotations"] = [a for a in batch["annotations"] if a["trace_id"] not in drop]
+            if rng.random() < 0.5:
+                glad.add(t["trace_id"])
+    batch["annotations"] = [{**a, "value": "thumbs_up"} if a["trace_id"] in glad else a for a in batch["annotations"] if a["trace_id"] not in drop or a["trace_id"] in glad]
     batch["traces"] = [t for t in batch["traces"] if not (t["trace_id"].endswith("r") and t["trace_id"][:-1] in drop)]
     return batch
 

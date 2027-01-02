@@ -17,7 +17,15 @@ import logging
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+def _here() -> str:
+    """This file. A `spark_python_task` runs the text of a file in a notebook process, where `__file__` may not be set: then the code
+    itself knows what it was compiled from, and the first argument is the path the task was started with."""
+    named = [globals().get("__file__"), sys._getframe().f_code.co_filename, sys.argv[0] if sys.argv else None]
+    return next((os.path.abspath(p) for p in named if p and os.path.isfile(p)), os.path.join(os.getcwd(), "jobs", "run.py"))
+
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(_here())))
 
 from agents.auditor import agent as auditor  # noqa: E402
 from agents.librarian import agent as librarian  # noqa: E402
@@ -52,7 +60,7 @@ def load_secrets(name: str = "") -> list[str]:
     allowed |= {str(cfg.get("privacy.hash_salt_env", "ARBITER_HASH_SALT")).upper()}
     allowed |= {str(v).upper() for v in (cfg.get("identities") or {}).values() if str(v).upper().startswith("ARBITER_SP_")}
     if name in ("seal", "verify_audit"):        # the sealing key reaches the two jobs that need it and no other
-        allowed.add("ARBITER_SEAL_KEY")
+        allowed |= {"ARBITER_SEAL_KEY", "ARBITER_EXPLAIN_KEY"}
     for item in client.secrets.list_secrets(scope=scope):
         if (item.key.upper() in allowed or item.key.upper().startswith("ARBITER_SP_")) and not os.environ.get(item.key.upper()):
             os.environ[item.key.upper()] = base64.b64decode(client.secrets.get_secret(scope=scope, key=item.key).value).decode()
@@ -148,7 +156,7 @@ def accept_evidence(store, cfg, platform) -> dict:
 
 def _seconds(cfg) -> float:
     """How long a worker may go on starting cases. The bundle sets it below the schedule, so runs do not skip each other."""
-    return float(os.environ.get("ARBITER_RUN_SECONDS") or cfg.get("queue.run_seconds", 600))
+    return float(os.environ.get("ARBITER_RUN_SECONDS") or cfg.setting("queue.run_seconds"))
 
 
 def job(name: str, store, cfg) -> dict:

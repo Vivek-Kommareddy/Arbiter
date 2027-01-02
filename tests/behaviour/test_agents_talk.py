@@ -262,5 +262,5 @@ def test_the_quality_page(monkeypatch):
     for k, subject in enumerate(("current", "what_if", "current", "evidence", "prop_1")):
         d.add("eval_runs", subject=subject, time=util.iso(START + timedelta(hours=k)), metrics={"n": k, "ids": ["x"], "was_right": ["x"]}, passed=bool(k), reasons=[], label="l", by="ann", candidate={})
     got = agents_view.quality(d.store, d.cfg)
-    assert got["set"]["labels"][0] == {"label": "data_wrong", "n": 2} and got["set"]["sources"][0] == {"source": "reviewer", "n": 2} and got["set"]["newest"] == util.iso(START + timedelta(days=2)) and got["current"]["metrics"] == {"n": 2} and [h["kind"] for h in got["history"]] == ["proposal", "evidence", "current", "what_if", "current"]
+    assert got["set"]["labels"][0] == {"label": "data_wrong", "n": 2} and got["set"]["sources"][0] == {"source": "reviewer", "n": 2} and got["set"]["newest"] == util.iso(START + timedelta(days=2)) and {k: v for k, v in got["current"]["metrics"].items() if v} == {"n": 2} and "needs_labels" in got["current"]["metrics"] and [h["kind"] for h in got["history"]] == ["proposal", "evidence", "current", "what_if", "current"]
     assert len(got["sweep"]) == 9 and [s["threshold"] for s in got["sweep"] if s["current"]] == [d.cfg.threshold("review_confidence", 0.7)]

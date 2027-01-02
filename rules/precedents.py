@@ -130,9 +130,10 @@ def starts(effective_from: str | None, expires_at: str | None) -> str:
 
 
 def record_ruling(store, metric: str, domain: str | None, decision: str, by: str, reason: str, effective_from: str | None = None, expires_at: str | None = None,
-                  question: dict | None = None) -> str:
+                  question: dict | None = None, seen=None) -> str:
     """A governance lead rules which definition of a metric stands, or which one answers the exact question of the case
-    `question`. It waits as a proposal of the kind `metric_ruling` and decides nothing until an admin approves it (core/learning.py)."""
+    `question`. It waits as a proposal of the kind `metric_ruling` and decides nothing until an admin approves it (core/learning.py).
+    `seen`: the store without the cases that not everybody may see. Only those are counted, or the count would tell of the others."""
     from core import learning
     start = starts(effective_from, expires_at)
     target = about_question(question["pattern_key"]) if question else metric + (f" in {domain}" if domain else "")
@@ -144,7 +145,7 @@ def record_ruling(store, metric: str, domain: str | None, decision: str, by: str
                                 "effective_from": start, "expires_at": expires_at})
     activity(store, by, "precedent.ruling", pid, {"metric": metric, "reason": reason, **({"case_id": question["case_id"]} if question else {})})
     learning._propose(store, "metric_ruling", target, {"precedent_id": pid, "case_id": question and question["case_id"], "metric": metric, "domain": domain, "decision": decision, "effective_from": start, "expires_at": expires_at},
-                      {"reason": reason}, {"cases": len(reached(store, store.get("precedents", pid)))}, by)
+                      {"reason": reason}, {"cases": len(reached(seen or store, store.get("precedents", pid)))}, by)
     return pid
 
 

@@ -156,6 +156,13 @@ def test_what_is_no_target():
     assert [t["ok"] for t in none].count(None) == 2 and [t["target"] for t in health.targets(settings(watch_overdue_hours=5), reading()) if t["name"].startswith("Longest a fix")] == [5]
 
 
+def test_a_share_of_a_few_investigations_is_no_finding():
+    """Two of three held is no fault of anybody: it raised an alert nearly every day."""
+    share = lambda n: next(t for t in health.targets(settings(), reading(cost__held_for_person_share=0.9, cost__investigations=n)) if t["unit"] == "share")  # noqa: E731
+    assert (share(19)["ok"], share(19)["actual"]) == (None, None) and "19 of the 20" in share(19)["note"]
+    assert share(20)["ok"] is False and share(20)["note"] is None and share(0)["note"] is None
+
+
 def test_why_checks_wait(owed):
     b = Ward()
     b.add("work", kind=sentinel.KIND, state="queued", waiting_on="checker")

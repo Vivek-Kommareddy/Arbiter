@@ -64,10 +64,11 @@ class Shop:
 
     `other_fix`: a second fix to the same questions ships that many days after this one (before it, when negative) and
     is the one that changes them; `same_case` says whose it is. `crowd`: (people, reactions each) behind each question on
-    each side of the fix, everybody having made up their mind once, in place of independent reactions."""
+    each side of the fix, everybody having made up their mind once, in place of independent reactions. `same_change`: the
+    second fix is this very change, sent again (or the first time), so what it does begins with the earlier of the two."""
 
     def __init__(self, seed: int, effect_of_fix, volume=None, react=None, silent_after=False, control=True, failing=None, others=None,
-                 other_fix: int | None = None, same_case=False, crowd: tuple[int, int] | None = None):
+                 other_fix: int | None = None, same_case=False, crowd: tuple[int, int] | None = None, same_change=False):
         self.store = store = SqliteStore(":memory:")
         store.ensure_schema()
         r = self.rng = random.Random(seed)
@@ -80,7 +81,7 @@ class Shop:
             self.how, self.by = "points", 0.0
         base = shifted(self.failing, self.how, self.by)
         self.fixed = min(0.98, max(0.0 if failing else 0.02, effect_of_fix(base)))
-        turns_good = other_fix or 0
+        turns_good = min(0, other_fix) if same_change else other_fix or 0
         mind: dict[tuple, bool] = {}
         self.silent = silent_after
         sent = NOW - timedelta(days=14)
@@ -111,12 +112,12 @@ class Shop:
         store.insert("scores", scores)
         store.insert("cases", {"case_id": "c", "turn_id": opener["turn_id"], "turn_ids": [opener["turn_id"]], "pattern_key": "own", "domain": "claims", "state": "learn", "reopened": 0, "planted": False})
         store.insert("findings", {"finding_id": "f", "case_id": "c", "agent": "hunter", "claim": "failure_region", "value": {"failing_keys": ["near"], "tested": 2, "failed": 2}, "confidence": 0.9})
-        store.insert("fixes", {"fix_id": "x", "case_id": "c", "type": "ontology_page", "state": "watching", "mode": "manual", "handed_off_at": self.sent, "watch_until": util.iso(NOW - timedelta(minutes=1))})
+        store.insert("fixes", {"fix_id": "x", "case_id": "c", "type": "ontology_page", "title": "Name the source: revenue", "state": "watching", "mode": "manual", "handed_off_at": self.sent, "watch_until": util.iso(NOW - timedelta(minutes=1))})
         if other_fix is not None:
             at = sent + timedelta(days=other_fix)
             if not same_case:
                 store.insert("cases", {"case_id": "c2", "turn_id": "elsewhere", "turn_ids": ["elsewhere"], "pattern_key": "own", "domain": "claims", "state": "learn", "reopened": 0, "planted": False})
-            store.insert("fixes", {"fix_id": "y", "case_id": "c" if same_case else "c2", "type": "agent_instruction", "state": "confirmed", "mode": "manual", "handed_off_at": util.iso(at)})
+            store.insert("fixes", {"fix_id": "y", "case_id": "c" if same_case else "c2", "type": "ontology_page" if same_change else "agent_instruction", "title": "Name the source: revenue", "state": "confirmed", "mode": "manual", "handed_off_at": util.iso(at)})
 
     def watch(self, cfg, monkeypatch) -> dict:
         """Run the real watch until it settles, moving the clock as the days would."""

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { verdictColor } from "./api";
 import { clock, num, pct, stamp, when } from "./format";
-import { say, says, verdictLine } from "./words";
+import { say, says, verdictLine, verdictSays } from "./words";
 
 /* ---------- icons: one small stroked set, no external assets ---------- */
 const P: Record<string, string> = {
@@ -193,7 +193,7 @@ export function Chip({ children, tone = "", color, icon, title }: { children: Re
 }
 export const VerdictChip = ({ verdict, sub, withheld }: { verdict?: string | null; sub?: string | null; withheld?: string | null }) =>
   withheld ? <Chip icon="hidden" title="Too few people asked about this for its outcome to be shown">Withheld: a small group</Chip>
-    : verdict ? <Chip color={verdictColor(verdict)} title={say("verdict_says", verdict)}>{verdictLine(verdict, sub)}</Chip> : <Chip>No verdict yet</Chip>;
+    : verdict ? <Chip color={verdictColor(verdict)} title={verdictSays(verdict, sub)}>{verdictLine(verdict, sub)}</Chip> : <Chip>No verdict yet</Chip>;
 type Tone = "" | "good" | "warning" | "serious" | "critical" | "accent";
 const STATE_TONE: Record<string, Tone> = {
   awaiting_approval: "warning", check_at_target: "serious", held: "accent", approved: "accent", sending: "accent", handed_off: "good", watching: "accent", confirmed: "good", rejected: "", reverted: "serious", failed: "critical",
@@ -257,12 +257,15 @@ export function Meter({ value, color, label }: { value: number | null | undefine
 
 /* ---------- dialogs: the browser's own, so that focus stays inside, Escape closes and the rest of the page is
    out of reach. Focus goes back to where it was. ---------- */
+/** When the last dialog closed. Somebody may still be typing into it: for a moment after, no letter is a command (Desk.tsx). */
+export const dialogClosed = { at: -1e9 };
 export function Sheet({ label, labelledby, className = "", onClose, locked, children }: { label?: string; labelledby?: string; className?: string; onClose: () => void; locked?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const d = ref.current!, back = document.activeElement as HTMLElement | null;
     d.showModal();
-    return () => { if (d.open) d.close(); if (back?.isConnected && back !== document.body) back.focus(); else document.querySelector<HTMLElement>("main")?.focus(); };
+    d.querySelector<HTMLElement>(".modal-body :is(input, select, textarea, .seg button.on):not(:disabled)")?.focus();        // where the work is, and not on Close: what is typed next goes there
+    return () => { dialogClosed.at = performance.now(); if (d.open) d.close(); if (back?.isConnected && back !== document.body) back.focus(); else document.querySelector<HTMLElement>("main")?.focus(); };
   }, []);
   const close = () => { if (!locked) onClose(); };
   /* A browser may close a dialog by itself at the second Escape: the page is told, or the dialog is shown again. */

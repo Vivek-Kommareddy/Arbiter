@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+LEAST_GROUP = 5         # the floor under the floor: no setting makes Arbiter speak about fewer people
 DEFAULT_PATH = ROOT / "config" / "arbiter.yaml"
 
 # Sections an admin may override at runtime (stored in the `settings` table).
@@ -65,6 +66,11 @@ class Config:
                 data.setdefault("models", {})[purpose] = os.environ[f"ARBITER_MODEL_{purpose.upper()}"].strip()
         if overrides:
             data = _merge(data, overrides)
+        floor = (data.get("privacy") or {}).get("min_group_size")
+        if floor is None and data.get("privacy"):           # a floor left blank is no floor of nothing: it is as if the line were not there
+            data = {**data, "privacy": {k: v for k, v in data["privacy"].items() if k != "min_group_size"}}
+        if floor is not None and (type(floor) is not int or floor < LEAST_GROUP):       # left out, the shipped number holds
+            raise ValueError(f"privacy.min_group_size must be a whole number of {LEAST_GROUP} or more: no figure may be about fewer people")
         return cls(data, p)
 
     def get(self, dotted: str, default: Any = None) -> Any:
@@ -91,12 +97,23 @@ class Config:
         """A switch is on only when its value is exactly true. The text "true", 1 or "false" switches nothing on."""
         return self.get(f"features.{name}", False) is True
 
-    def threshold(self, name: str, default: float = 0.0) -> float:
-        return self.get(f"thresholds.{name}", default)
+    def setting(self, dotted: str) -> Any:
+        """A setting, or what the file in the repository says where this configuration leaves it out. Left blank it is nothing, such as no limit. The code holds no second copy of a number."""
+        return self.get(dotted, SHIPPED.get(dotted))
+
+    def nonzero(self, dotted: str) -> Any:
+        """The same for a number that means nothing at zero, such as a number of days to keep a text."""
+        return self.get(dotted) or SHIPPED.get(dotted)
+
+    def threshold(self, name: str, default: float | None = None) -> float:
+        return self.get(f"thresholds.{name}", SHIPPED.get(f"thresholds.{name}", default))
 
     def compliance(self) -> dict:
         p = ROOT / "config" / f"compliance.{self.cloud}.yaml"
         return yaml.safe_load(p.read_text()) if p.exists() else {}
+
+
+SHIPPED = Config(yaml.safe_load(DEFAULT_PATH.read_text()))
 
 
 def effective(cfg: Config, store) -> Config:

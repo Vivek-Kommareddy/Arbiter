@@ -263,6 +263,23 @@ def test_what_retention_removes():
     assert pipeline.retention(b.store, b.cfg)["turns"] == 0
 
 
+def test_thumbs_scores_and_steps_go_with_what_they_were_about(monkeypatch):
+    from core import erasure
+    for hold, gone in ((None, {"old"}), ({"all": False, "turns": ["old"], "cases": ["old"]}, set())):
+        b = Board()
+        old_rows(b)
+        b.add("cases", case_id="open", state="review", opened_at=util.ago(days=91), turn_ids=[])
+        for name in ("old", "new"):
+            b.add("signals", turn_id=name, thumb="down"), b.add("scores", turn_id=name, satisfaction=0.5, scored_at=util.ago(days=91))
+        for case_id, days in (("old", 91), ("open", 91), ("c4", 89)):
+            b.add("beliefs", case_id=case_id, step=0, time=util.ago(days=days))
+        b.add("beliefs", case_id="c1", step=0, time=util.ago(days=91))
+        monkeypatch.setattr(erasure, "on_hold", lambda store, hold=hold: hold)
+        out = pipeline.retention(b.store, b.cfg)
+        left = lambda t, k: {r[k] for r in b.store.select(t)}  # noqa: E731
+        assert left("signals", "turn_id") == left("scores", "turn_id") == {"old", "new"} - gone and left("beliefs", "case_id") == {"old", "open", "c4"} - gone and (out["signals"], out["scores"], out["beliefs"]) == (len(gone), len(gone), 1 + len(gone))
+
+
 def test_what_a_legal_hold_keeps(monkeypatch):
     from core import erasure
     b = Board()

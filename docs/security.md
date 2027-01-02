@@ -125,10 +125,13 @@ What it does not show:
 - A decision that somebody writes into the log and into `approvals` together, before
   the row is sealed. It carries the name they chose. Reading the log finds it, no
   digest does.
-- **That an explanation was written by an admin.** The app lets nobody else do it, but the job reads only the log, and whoever may write
-  the table `activity_log` (the app, intake and erasure identities) can write such an entry by hand, under any name, once a check has found
-  the difference. The entry stays in the log and on the Operations page, with its name and words, and cannot be changed
-  unseen once it is sealed. So an explanation no admin remembers writing is an incident.
+- **Which person was behind an explanation, to somebody who controls the app itself.** The app signs each explanation with a key of its own
+  (`ARBITER_EXPLAIN_KEY`), after it has checked that an admin is asking. Who said it, when, in which words and about which check is in the
+  signature. The intake and erasure identities may write `activity_log` and do not hold that key. An entry they write by hand explains nothing:
+  the next check names it as a difference of its own (`explanation_not_from_the_app`). Whoever runs code as the app, or may read the
+  scope the key is in, can still sign as anybody. That cannot be closed with a table and a key: the app is the only one that sees who signed in.
+  An explanation no admin remembers writing is therefore still an incident. Where the key is not set, nobody can explain anything, and the
+  result of the check says so.
 - Anything, to somebody who holds the key and can write the tables. Keep the two
   apart.
 
@@ -148,7 +151,10 @@ JSON answer and the audit export pass there, for every route.
   tells as much as the word does. The case itself is listed as `settled`.
 - Beside such a case only the fields on one list are shown (`SHOWN`). A field that is
   added later is withheld until somebody puts it there.
-- It stays withheld when the question is gone, by retention or by an erasure.
+- It stays withheld when the question is gone, by retention or by an erasure. And it
+  does not become withheld by that: `staff_notes` keeps, for each subject, the hashes of the
+  first twenty people who asked and when (twice the smallest
+  group, where that is set above ten). This has no end date. An erasure removes the person from it.
 - The counts on the beliefs screen are rounded down to a multiple of five.
 
 Tested by building each invented organisation twice, the same in all but who
@@ -172,8 +178,12 @@ asked or what the verdict was, and comparing every answer
   thirty days. To somebody who knows exactly when each colleague asked, one more
   person crossing that line is news.
 - Figures about agents (calibration, uncertainty) and the scores of the nightly
-  evaluation are over all cases. They move a little with each one. The comparison above
-  does not run the nightly evaluation, so it says nothing about them.
+  evaluation are over all cases. They move a little with each one. The evaluation
+  page shows a viewer only figures worked out without the cases withheld from them. An
+  evaluation from before that was kept shows none. So do the figures under a proposal:
+  whoever may not see every case reads them worked out without those cases. The comparison above runs the nightly
+  evaluation in both of the two organisations. The calibration of the agents is still
+  over all cases, and is the one thing left open here.
 - A cell of the beliefs screen appears when a fifth mistaken person joins it. Whoever
   knows about the other four learns about the fifth. Measured on 200 invented organisations made to
   be crowded: exchanging one asker for another changed this screen in 27, and no other
@@ -190,6 +200,14 @@ a hold, and only governance lifts one. In a workspace the app may not remove raw
 questions, so `run` in `core/erasure.py` does it, as the daily job `arbiter_erasure`
 under an identity of its own. **It ships paused: until it is switched on, or started
 by hand, an approved erasure waits.**
+
+Nobody can see from a hash that an address was mistyped. So a hold or an erasure for
+an address with nothing on record is refused, until the person says that they want to
+go on all the same. The request shows the second admin how many questions and cases
+were on record. Where a hold on somebody else covers a case they share, that case is
+left as it is, the answer names it (`waiting_for_a_hold`), and the rest is removed. The
+erasure is then finished when the hold is lifted. A planted test that was asked in
+this person's words goes as well.
 
 A question is deleted when its retention ends and its case stays. So that the case is
 still found, `staff_notes` keeps for each question a case takes in: the case, the

@@ -176,4 +176,25 @@ def rule_on_definition(store, cfg, case_id: str, by: str, decision: str, reason:
     said = privacy.staff_text(store, case_id, by, decision)
     why = privacy.staff_text(store, case_id, by, reason)
     activity(store, by, "governance.decided", case_id, {"decision": said, "reason": why})
-    return precedents.record_ruling(store, case["metric"], case["domain"], said, by, why, expires_at=expires_at, question=case)
+    return precedents.record_ruling(store, case["metric"], case["domain"], said, by, why, expires_at=expires_at, question=case, seen=privacy.Gate(store, {}, cfg.setting("privacy.min_group_size")).view())
+
+
+def standing(store, cfg, case: dict, person: str) -> tuple[bool, str | None]:
+    """Whether this reviewer could rule on the verdict of a case now, and if not, the sentence that says why and what would bring it
+    back. The same questions as `review` asks, so a page never offers what would be refused."""
+    state, current = case["state"], approvals.current_verdict(store, case["case_id"])
+    if current is None:
+        return False, None              # the page says that there is no verdict yet
+    if state in ("act", "prove"):
+        way = "To bring the case back to a reviewer, an approver sends the draft back from the approval desk." if store.count("fixes", {"case_id": case["case_id"], "state": "awaiting_approval"}) else \
+            "The case opens again by itself when the question fails again after the fix."
+        return False, "The verdict is settled and its fix is under way. " + way
+    if state == "watch":
+        return False, "The fix has been sent and its effect is being watched. The case opens again by itself when the question fails again."
+    if state in ("close", "learn"):
+        return False, "This case is closed. It opens again when the person says under My feedback that the answer is still wrong, when the question fails again after its fix, or when a second look disagrees with the verdict."
+    if state != "review":
+        return False, "The agents are still at work on this case. It comes to a reviewer when the rules hold it for a person."
+    # Asked only while two people are needed: with that switched off the check itself is logged as an exception, and looking is none.
+    why = duties.conflict(store, "case.review", case["case_id"], person, cfg) if duties.two_person(cfg) else None
+    return why is None, why and why[0].upper() + why[1:] + "."

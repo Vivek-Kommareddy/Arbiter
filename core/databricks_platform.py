@@ -284,9 +284,9 @@ class DatabricksPlatform(Platform):
         `budget` caps the seconds all tries may take together. `resend=False` is for a request that must not happen
         twice: it is sent once, and the exception always says `maybe_applied`. That is False only when the target
         certainly did nothing: nobody was there to take it, or it said that it would not."""
-        tries = int(tries or self.cfg.get("endpoints.retries", 4)) if resend else 1
-        timeout = float(timeout or self.cfg.get("endpoints.timeout_seconds", 120))
-        wait, until = float(self.cfg.get("endpoints.retry_seconds", 1.0)), time.monotonic() + (budget if budget is not None else tries * (timeout + 60))
+        tries = int(tries or self.cfg.setting("endpoints.retries")) if resend else 1
+        timeout = float(timeout or self.cfg.setting("endpoints.timeout_seconds"))
+        wait, until = float(self.cfg.setting("endpoints.retry_seconds")), time.monotonic() + (budget if budget is not None else tries * (timeout + 60))
         opener = urllib.request.build_opener(_NoRedirect)
         for attempt in range(1, tries + 1):
             after, unclear, left = None, False, max(0.05, min(timeout, until - time.monotonic()))
@@ -367,7 +367,7 @@ class DatabricksPlatform(Platform):
             # UNTESTED proposal: a draft is not live until a person publishes it, so the
             # "after" rerun carries the draft as context. Settle this before relying on a proof.
             prompt = f"Use this draft guidance when answering.\n---\n{candidate_fix['draft']}\n---\n{question}"
-        cost = self.cfg.get("budget.cost_per_rerun", 0.05)
+        cost = self.cfg.setting("budget.cost_per_rerun")
         # Proof reruns go to a staging route when one is configured (docs/setup.md, "Staging for proofs"):
         # a copy of the Genie One setup where a draft can be published without touching what people use.
         path = (self.cfg.get("endpoints.staging_mcp_path") if candidate_fix else None) or self.cfg.get("endpoints.genie_one_mcp_path")
@@ -446,8 +446,8 @@ class DatabricksPlatform(Platform):
         the deadline is cancelled and the work is tried again later: a late figure is never read as this one."""
         # The Genie Code task exists in the Jobs screen only (docs/genie-code-task.md). It runs as the job's read-only
         # Run-as identity with a fixed prompt; only the question, its time and the name of a probe are passed.
-        cost, spent = self.cfg.get("budget.cost_per_verification", 0.1), 0.0
-        until, pause = time.monotonic() + self._job_timeout(), float(self.cfg.get("endpoints.poll_seconds", 10))
+        cost, spent = self.cfg.setting("budget.cost_per_verification"), 0.0
+        until, pause = time.monotonic() + self._job_timeout(), float(self.cfg.setting("endpoints.poll_seconds"))
         call = lambda *a, **k: self._call(*a, dependency="verifier", budget=max(0.1, until - time.monotonic()), **k)  # noqa: E731
         try:
             for _ in (1, 2):
@@ -493,8 +493,8 @@ class DatabricksPlatform(Platform):
     def _job_timeout(self) -> int:
         """How long to wait for the checker job. Always well inside the queue's lease, so a slow check cannot
         make the reaper hand the case to a second worker."""
-        lease = int(self.cfg.get("queue.lease_seconds", 1800))
-        return max(1, min(int(self.cfg.get("endpoints.verifier_timeout_seconds", 600)), lease // 2))
+        lease = int(self.cfg.setting("queue.lease_seconds"))
+        return max(1, min(int(self.cfg.setting("endpoints.verifier_timeout_seconds")), lease // 2))
 
     @staticmethod
     def _written(output: dict) -> str | None:
@@ -618,7 +618,7 @@ class DatabricksPlatform(Platform):
             return self._gap("model", e.reason)
         if raw is None:
             return self._gap("model", "not_configured")
-        controls.spend(self.store, float(self.cfg.get("budget.cost_per_model_call", 0.02)))
+        controls.spend(self.store, float(self.cfg.setting("budget.cost_per_model_call")))
         try:
             data = _json(raw[raw.index("{"): raw.rindex("}") + 1])
             variants = data.get("variants") or []
@@ -704,7 +704,7 @@ class DatabricksPlatform(Platform):
             sql, params = certified.build(spec, certified.sources(self.cfg), as_of, str(self.cfg.get("calendar.timezone", "UTC")))
         except certified.Refused:
             return none("no_route")
-        cost = float(self.cfg.get("budget.cost_per_recompute", 0.02))
+        cost = float(self.cfg.setting("budget.cost_per_recompute"))
         if controls.halted(self.store) or controls.spent_today(self.store) + cost > float(self.cfg.get("budget.rerun_spend_cap_per_day", 0)):
             return none("not_cleared")
         try:
@@ -749,7 +749,7 @@ class DatabricksPlatform(Platform):
         who, warehouse = self.cfg.get("identities.verifier"), os.environ.get(self.cfg.get("warehouse_id_env", "DATABRICKS_WAREHOUSE_ID"), "")
         if not who or not re.fullmatch(r"[A-Za-z0-9]{1,64}", warehouse):
             raise NotConfigured("no verifier identity or no warehouse")
-        seconds, pause = max(1, min(int(self.cfg.get("verify.recompute_seconds", 120)), 600)), float(self.cfg.get("endpoints.poll_seconds", 10)) / 5
+        seconds, pause = max(1, min(int(self.cfg.setting("verify.recompute_seconds")), 600)), float(self.cfg.setting("endpoints.poll_seconds")) / 5
         until, identity = time.monotonic() + seconds, {"name": who}
         call = lambda *a: self._call(*a, identity, dependency="warehouse", budget=max(1.0, until - time.monotonic()))  # noqa: E731
         out = call("POST", "/api/2.0/sql/statements", {"statement": sql, "parameters": params, "warehouse_id": warehouse, "row_limit": 10, "byte_limit": 1_000_000,
@@ -861,7 +861,7 @@ class DatabricksPlatform(Platform):
             return None
         end = util.parse_ts(until) if until else util.now()
         try:
-            commits, _ = self._commits(name, end - timedelta(days=float(self.cfg.get("lineage.history_days", 14))), end)
+            commits, _ = self._commits(name, end - timedelta(days=float(self.cfg.setting("lineage.history_days"))), end)
         except _NotTable:
             return None
         if not commits:
@@ -880,8 +880,8 @@ class DatabricksPlatform(Platform):
             return Health()
         turn = util.parse_ts(at) if at else util.now()
         owner = next((m.owner for m in certified.metrics(self.cfg).values() if m.source.lower() == name.lower() and m.owner), None)
-        limit = float((self.cfg.get("thresholds.expected_refresh_hours") or {}).get(asset, 24)) * self.cfg.threshold("freshness_grace", 1.5)
-        span = max(limit, 48.0, float(self.cfg.threshold("changed_just_before_hours", 24)))
+        limit = float((self.cfg.get("thresholds.expected_refresh_hours") or {}).get(asset, 24)) * self.cfg.threshold("freshness_grace")
+        span = max(limit, 48.0, float(self.cfg.threshold("changed_just_before_hours")))
         try:
             commits, whole = self._commits(name, turn - timedelta(hours=span), turn, lambda past: any(self._arrived(past)[0]))
         except _NotTable:
@@ -905,7 +905,7 @@ class DatabricksPlatform(Platform):
         broke = [c["at"] for c in commits if (c["raw"] in _BREAKING and not (rebuilt and c["raw"] in _REPLACES)) or c["operation"] == "restore"]
         changed = round(hours(max(broke)), 2) if at and broke and hours(max(broke)) <= span else None
         quality = self._quality(asset, turn, span)
-        known = fresh is not None or quality is not None or (changed is not None and changed <= self.cfg.threshold("changed_just_before_hours", 24))
+        known = fresh is not None or quality is not None or (changed is not None and changed <= self.cfg.threshold("changed_just_before_hours"))
         return Health(known, fresh, round(age, 1) if age is not None else None, quality, changed, "table", owner)
 
     def _quality(self, asset: str, turn, hours: float) -> bool | None:
@@ -931,8 +931,8 @@ class DatabricksPlatform(Platform):
             return None
         tables = check_location(self.cfg.get("lineage.table_location") or "system.access.table_lineage")
         columns = check_location(self.cfg.get("lineage.column_location") or "system.access.column_lineage")
-        depth = max(1, min(int(depth or 1), int(self.cfg.get("lineage.max_depth", 3))))
-        since, most = util.now() - timedelta(days=float(self.cfg.get("lineage.lookback_days", 90))), 500
+        depth = max(1, min(int(depth or 1), int(self.cfg.setting("lineage.max_depth"))))
+        since, most = util.now() - timedelta(days=float(self.cfg.setting("lineage.lookback_days"))), 500
 
         def step(source: str, targets: list[str], more: str = "") -> list[dict] | None:
             params = [self.store._enc("ts", since), *targets]
@@ -1034,9 +1034,11 @@ class DatabricksPlatform(Platform):
         out = []
         for r in self.store.read_source(where, column, since if column else None):
             r = mapped(r, fields)
+            if r.get("time") is None:
+                continue                # when it happened is not known: it is no change of this moment
             try:
                 r["time"] = util.iso(r["time"])
-            except (KeyError, TypeError, ValueError, OverflowError):
+            except (TypeError, ValueError, OverflowError):
                 continue                # one row without a readable time does not hide the others
             if r.get("asset") and (not since or r["time"] > since):
                 out.append(r)

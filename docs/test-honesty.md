@@ -2,8 +2,8 @@
 
 Measured on 1 and 2 January 2027, on invented data and the simulator. Nothing here has run on a real workspace.
 
-`python -m jobs.mutate --random 240 --seed 880217 --each 60` breaks the product in one place at a time and runs the tests
-that reach that place. A place is drawn by chance from 19,424 in all product Python: a comparison turned round, an
+`python -m jobs.mutate --random 200 --seed 271828 --each 60` breaks the product in one place at a time and runs the tests
+that reach that place. A place is drawn by chance from 19,792 in all product Python: a comparison turned round, an
 `and` made an `or`, a condition that never holds, a number that is one more, a step left out. Each break meets the tests
 that run its line, the quickest and the most pointed first, for at most 60 seconds of processor time, and then the kept
 record (`tests/record`). What several tests set up together is counted once in those 60 seconds.
@@ -25,10 +25,13 @@ is green without any break.
 | **Seed 14407** | `tests/behaviour` added | **208 of 240** | **87% (82% to 91%)** |
 | Seed 620931, drawn by an independent reviewer | the same tests, a little later | 141 of 160 | 88% (82% to 93%) |
 | **Seed 880217** | with what the reviewer asked for, and the tool put right | **209 of 240** | **87% (82% to 91%)** |
+| **Seed 271828** | numbers written in one place only, and tests for lines that no test ran | **180 of 200** | **90% (85% to 94%)** |
 
 **The bar is 95%. It is not met.** Every seed was new when it was used. The tests written for the survivors of a sample
-came after it was counted, and do not change its figure. The last three together: 558 of
-640, 87% (84% to 90%). In the modules where a silent break hurts most it is 316 of 349, 91% (87% to 93%), when seed 14408 below is counted as well.
+came after it was counted, and do not change its figure. The three before the last
+together: 558 of 640, 87% (84% to 90%). In the modules where a silent break hurts most it was 316 of 349, 91% (87% to 93%), when seed 14408 below is
+counted as well. In the last sample those modules had 59 of 61, 97% (89% to 99.6%). 200 places are too few to say that 90% is better than 87%: the two
+ranges overlap.
 
 | The new samples | Noticed | Share | Without the breaks that change nothing |
 | --- | --- | --- | --- |
@@ -38,7 +41,7 @@ came after it was counted, and do not change its figure. The last three together
 
 Where a silent break hurts most is `CRITICAL` in `jobs/mutate.py`: `rules/engine.py`, `agents/friday/holds.py`, `board/`, and in
 `core/` approvals, privacy, truth, pipeline, queue, recalls, seal, erasure, fixes, certified, sqldiff, sqlshape and answer. They hold 6,920
-of the 19,424 places. Which breaks change nothing was judged by the person who wrote the tests. Each has its reason below, so that somebody
+of the 19,424 places there were then. Which breaks change nothing was judged by the person who wrote the tests. Each has its reason below, so that somebody
 else can disagree.
 
 The seeds were new, but not every place was: whoever wrote the tests had already broken whole files place by place. At least 44 of the 240
@@ -81,14 +84,8 @@ What would help most now: run `--random` every night with a new seed (the workfl
 
 ## Faults of the product that came to light
 
-These tests are marked as expected failures that must be unmarked when the fault is gone (`xfail(strict=True)`).
-
-| Where | What is wrong |
-| --- | --- |
-| `app/backend/governance.py` | the figure of a contested definition is the one of the oldest case, not of the latest |
-| `core/databricks_platform.py` | a change whose time the feed does not give is taken for a change of this moment |
-| `app/backend/main.py` | the learning page withholds a lesson when a case of fewer than five people is among the first twenty it names, and shows the verdict of every case behind it: a lesson of more than twenty cases can give one away |
-| `core/erasure.py` | the reasons given for a legal hold are kept for ever once it was lifted |
+Writing these tests brought faults of the product to light: in the reading of SQL and of figures, in the list of contested definitions, in the feed of table
+changes, in the learning page and in the keeping of notes. Each was first a test marked as an expected failure. All are repaired, and the tests are plain tests now.
 
 ## The planted faults
 
@@ -131,7 +128,7 @@ the tests had seen these faults.
 | `core/dossier.py:543` | a probability is rounded to five digits | changes nothing: it is stored with four |
 | `core/effect.py:103` | without runs, one success is counted | changes nothing: without runs the next line returns |
 | `core/incidents.py:675` | two entries are read where one is used | changes nothing |
-| `core/recalls.py:53` | the question is not handed to the notice | changes nothing: the notice takes a question and does not use it |
+| `core/recalls.py:53` | the question is not handed to the notice | changed nothing: the notice took a question and did not use it. The question is no longer handed over |
 | `core/replay.py:73` | two changes to one finding are tried together | changes nothing: the second replaces the first, and each was tried alone |
 | `core/seal.py:71` | the log is read in pages of 5,001 | changes nothing |
 | `core/sqlshape.py:1124` | a last round over a single condition | changes nothing: there is no pair to compare |
@@ -191,3 +188,24 @@ they change anything, so there is no second rate for this sample.
 | `app/backend/auth.py:31`, `app/backend/guard.py:32`, `core/obs.py:121`, `128`, `core/periods.py:402`, `411`, `core/privacy.py:318`, `core/replay.py:24`, `core/databricks_platform.py:164`, `core/stats.py:132`, `core/sqldiff.py:160`, `core/answer.py:267`, `429`, `intake/pipeline.py:183`, `agents/diagnoser/agent.py:93`, `agents/repairer/agent.py:79`, `agents/friday/worth.py:44`, `agents/sceptic/agent.py:138`, `agents/steward/agent.py:353` | **open**, a number each. Some are a matter of taste (a pause, a page, a length); nobody has looked at every one |
 | `core/stats.py:230`, `core/fixes.py:168`, `core/effect.py:109`, `core/sqlshape.py:997`, `1287`, `agents/repairer/agent.py:89` | **open**, a limit or a tie each |
 | `agents/diagnoser/agent.py:285`, `core/sqlshape.py:1434` | **open**, a condition each |
+
+## What seed 271828 left
+
+Drawn on 2 January 2027 in a copy of the tree with the kept record and the map built again, on two processes. Noticed: conditions and steps left out 97
+of 103 (94%), comparisons 45 of 47 (96%), numbers 38 of 50 (76%). 8 of the 180 were noticed by the kept record alone. Before it, two things were done about numbers.
+About sixty default numbers that stood in the code beside the same number in `config/arbiter.yaml` are gone: a setting that is missing now gets the shipped
+number, from one place (`Config.setting`). And the code was run once with every line counted: 98 lines in 100 were run by a test, and most
+of the rest have one now (`test_seldom_reached.py`).
+
+| Place | What about it |
+| --- | --- |
+| `core/incidents.py:504` | a finding that was turned away would count as a suspended agent: gap, closed |
+| `core/learning.py:85` | a verdict with a reader and no ruling would count as ruled on: gap, closed |
+| `core/obs.py:64` | the step a failure names itself: gap, closed |
+| `core/store.py:166` | yes and no come back as 1 and 0: gap, closed |
+| `app/backend/main.py:61` | the demo is built only over an empty store: gap, closed |
+| `migrations/m0001_reopened_at.py:6`, `core/sqlshape.py:1144`, `agents/repairer/agent.py:89`, `core/databricks_platform.py:766` | changes nothing but the time it takes, as far as the code can be read |
+| `app/backend/main.py:74`, `94` | only the invented demo |
+| `jobs/run.py:63`, `core/store.py:888`, `core/privacy.py:355`, `core/ledger.py:122`, `app/backend/exchange.py:116`, `core/learning.py:418`, `core/databricks_platform.py:437` | **open**, a number each: a sample, a pause, a length, a rounding, a cost of nothing |
+| `agents/lineage/agent.py:249` | **open**, a load on the very day a period ends |
+| `agents/sentinel/agent.py:200` | **open**, the weight of a case that no person asked for |

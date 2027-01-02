@@ -335,12 +335,12 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     if not settled:      # a shipped fix that covers this case was made by people who saw its evidence
         hold += holds.reasons(findings, decided, approved, **_about(ctx))
     hold += _compare(store, cfg, case, belief, findings, settled, decided, plain)
-    _brief(store, cfg, platform, case_id, belief, findings, hold)
+    own = _brief(store, cfg, platform, case_id, belief, findings, hold)
     hold = list(dict.fromkeys(hold))
     if set(hold) - set(HOLD_REASONS):
         raise ValueError(f"unknown hold reason {sorted(set(hold) - set(HOLD_REASONS))[0]!r}")
     messages.post(store, case_id, NAME, "rules", "handoff", {"steps": step, "cost": round(total_cost, 3), "next": "a person reviews" if hold else "the rules decide", "hold": hold})
-    activity(store, NAME, "investigation.closed", case_id, {"steps": step, "hold": hold, "top": belief.ranked()[0][0], "entropy": round(belief.entropy(), 3)}, total_cost)
+    activity(store, NAME, "investigation.closed", case_id, {"steps": step, "hold": hold, "top": belief.ranked()[0][0], "entropy": round(belief.entropy(), 3), "cost_of_all": round(total_cost + own, 3)}, own)     # each agent has logged its own: this is FRIDAY's
     return {"settled": settled, "known": known, "steps": step, "cost": total_cost, "hold": hold}
 
 
@@ -506,14 +506,15 @@ def _compare(store, cfg, case, belief, findings, settled, decided: dict | None =
     return hold
 
 
-def _brief(store, cfg, platform, case_id, belief, findings, hold) -> None:
-    """A short brief for the person who reviews the case. Written by a hosted model, read only by people."""
+def _brief(store, cfg, platform, case_id, belief, findings, hold) -> float:
+    """A short brief for the person who reviews the case. Written by a hosted model, read only by people. Returns what the call cost."""
     if not cfg.flag("hosted_models"):
-        return
+        return 0.0
     facts = {"belief": [[h, round(p, 3)] for h, p in belief.ranked()[:4]], "claims": sorted({f["claim"] for f in findings}), "hold": hold, "entropy": round(belief.entropy(), 2)}
     _, info = llm.ask(store, cfg, platform, NAME, case_id, "brief", PROMPT.read_text(), facts, BRIEF_SCHEMA)
     if info["status"] in ("injection", "off_schema", "unparsed"):
         strike(store, case_id, NAME, "model_output_" + info["status"], "output_discarded", {"model": info["model"]}, severity="note")
+    return float(info.get("cost") or 0)
 
 
 def must_review(store, case_id: str) -> list[str]:

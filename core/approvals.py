@@ -36,7 +36,6 @@ UNSENT = ("drafted", "proving", "awaiting_approval", "approved")
 TELLING = ("follow_up", "recall_notice", "reply", "explanation")        # what is said to a person. The rest is about the cause
 WRONG = ("ai_wrong", "data_wrong")                                      # the verdicts under which an answer is taken back
 TERMINAL = DONE + ("rejected", "reverted", "failed")
-MIN_REASON = 10
 
 
 # Why a draft is sent back for another draft instead of being refused. Closed: the reason in words is written beside it.
@@ -223,7 +222,7 @@ def decide(store, cfg, platform, fix_id: str, approver: str, decision: str, reas
 
 def _reason(text) -> None:
     try:
-        privacy.reason_given(text, MIN_REASON)
+        privacy.reason_given(text)
     except ValueError as exc:
         raise ApprovalError(str(exc)) from None
 
@@ -395,7 +394,7 @@ def facts(store, fix: dict) -> dict:
 def _back_to_the_desk(store, fix: dict, state: str, why: str) -> dict:
     """An approved fix that may not leave. Its approval no longer counts: a person reads it again and decides again."""
     here = {"fix_id": fix["fix_id"], "state": state, "decision_token": fix["decision_token"]}
-    if store.claim("fixes", here, {"state": "awaiting_approval", "mode": "manual", "decision_token": None, "approver": None, "reason": None, "decided_at": None, "handoff_ref": None,
+    if store.claim("fixes", here, {"state": "awaiting_approval", "mode": "manual", "decision_token": None, "approver": None, "reason": None, "decided_at": None,
                                    "digest": digest(fix)}, "handoff_ref"):
         activity(store, "outbound", "fix.not_sent", fix["fix_id"], {"why": why, "digest": digest(fix)})
         alert(store, "approval_text_changed", f"An approved fix was not sent: {why}. It is back at the approval desk and needs a new decision.", fix["fix_id"])
@@ -421,9 +420,7 @@ def handoff(store, cfg, platform, fix_id: str) -> dict:
     """Send an approved fix to its target. Waits while outbound is off or the stop switch is on."""
     cfg = effective(cfg, store)
     fix = store.get("fixes", fix_id)
-    if fix["state"] != "approved":
-        return fix
-    if not cfg.flag("outbound") or controls.halted(store):
+    if fix["state"] != "approved" or not cfg.flag("outbound") or controls.halted(store):
         return fix    # approved and held: it leaves when outbound is switched on
     if _overtaken(store, fix):
         return store.get("fixes", fix_id)
@@ -517,7 +514,7 @@ def _sent(store, cfg, fix, sent) -> dict:
               "undo": {**(fix.get("undo") or {}), **(sent.get("undo") or {})}}
     if fix["type"] in PROVABLE:
         values["state"] = "watching"
-        values["watch_until"] = util.iso(util.now() + _days(cfg.threshold("watch_days", 14)))
+        values["watch_until"] = util.iso(util.now() + _days(cfg.threshold("watch_days")))
     for attempt in (1, 2, 3):
         try:
             store.update("fixes", {"fix_id": fix_id, "state": "sending"}, values)
@@ -785,7 +782,7 @@ def rehearse_rollback(store, cfg, platform, ftype: str, by: str) -> bool:
 def earned_autonomy(store, cfg) -> list[dict]:
     """Which fix types have a long clean record. A recommendation only: the admin decides."""
     cfg = effective(cfg, store)
-    need = int(cfg.threshold("earned_autonomy_clean_runs", 20))
+    need = int(cfg.threshold("earned_autonomy_clean_runs"))
     overturned = {v["case_id"] for v in store.select("verdicts", {"review_outcome": "overturned"})}
     out = []
     for ftype in cfg.get("approval.types") or {}:

@@ -269,7 +269,7 @@ def test_what_somebody_did_before_decides_what_they_may_do_now(store, cfg):
 
 GUARDED = [("PUT", "/admin/features", {"flags": {"outbound": True}}), ("PUT", "/admin/features", {"flags": {"auto_mode": True}}),
            ("PUT", "/approval-modes/ontology_page", {"mode": "auto"}), ("PUT", "/approval-modes/explanation", {"unlocked": True}), ("PUT", "/approval-modes/ontology_page", {"min_confidence": 0.6}),
-           ("POST", "/ops/stop", {"on": False}), ("POST", "/admin/privacy/erase", {"person": "p_0123456789abcdef"})]
+           ("POST", "/ops/stop", {"on": False}), ("POST", "/admin/privacy/erase", {"person": "p_0123456789abcdef", "confirm_none": True})]
 
 
 @pytest.mark.parametrize("n", range(len(GUARDED)))

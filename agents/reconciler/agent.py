@@ -21,7 +21,7 @@ from dataclasses import replace
 
 from agents.base import Agent, Ctx
 from agents.repairer import figures
-from board.findings import Finding
+from board.findings import Finding, is_name
 from core import certified, periods, util
 from core.platform import Interval, RecomputeSpec
 
@@ -47,6 +47,8 @@ class Reconciler(Agent):
                 out += self._definitions(ctx, figure, purse, ev)
             out += self._routes(ctx, figure, purse, ev)
             out += self._arithmetic(ctx, figure, purse, ev)
+            if out and out[0].claim == "dual_definition":
+                out += self._each(ctx, figure, purse, ev, {f.value["definition"]: f.value["value"] for f in out if f.claim == "definition_match"})
             spent = round(purse.spent, 4)
         out = out or [Finding(self.name, "skipped", {"reason": "not_applicable"})]       # one definition, one route, nothing declared: nothing to compare
         out[0].cost = spent
@@ -68,6 +70,24 @@ class Reconciler(Agent):
         return {"answer": ctx.figure(checked.unit if checked else None).value, "verified": checked.value if checked else None, "agree": False, "judged": False}
 
     # -- under each certified definition -----------------------------------------------
+    def _each(self, ctx: Ctx, figure: dict, purse: "_Purse", ev: list, known: dict) -> list[Finding]:
+        """What each certified definition is, and its figure for this question: what the people who rule on it have to see side by side."""
+        named, route, out = ctx.definitions(), ctx.route(), []
+        rows = route is not None and route.window and not {"window", "filters"} & set(route.unknown)
+        for k, d in enumerate(named if len(named) > 1 else []):
+            name, v = self._name(d, k), None
+            if rows and d.source and d.measure and d.aggregate:
+                same = (d.source, d.measure, d.aggregate) == (route.source, route.measure, route.aggregate)
+                v = known[name] if name in known else figure["verified"] if same and figure["judged"] else purse.run(RecomputeSpec(d.source, d.measure, d.aggregate, route.window, dict(route.filters))) if purse.can(1) else None
+            about = {f: getattr(d, f) for f in ("source", "measure", "aggregate", "owner") if is_name(getattr(d, f))}       # a board holds names, never free text
+            out.append(Finding(self.name, "certified_definition", {"definition": name, **about, "is_default": bool(d.is_default), **({} if v is None else {"value": v})}, ev, 0.9))
+        return out
+
+    @staticmethod
+    def _name(d, k: int) -> str:
+        name = "_".join(str(d.id).split())
+        return name if _NAME.fullmatch(name) else f"definition_{k + 1}"
+
     def _definitions(self, ctx: Ctx, figure: dict, purse: "_Purse", ev: list) -> list[Finding]:
         """One row per certified definition: what the figure is under it, and whether that is what the answer said."""
         named = [d for d in ctx.definitions() if d.source and d.measure and d.aggregate]
@@ -83,8 +103,7 @@ class Reconciler(Agent):
             v = purse.run(RecomputeSpec(d.source, d.measure, d.aggregate, route.window, dict(route.filters)))
             if v is None:
                 return [Finding(self.name, "could_not_check", {"what": "route", "reason": "not_configured"}, ev, 1.0)]
-            name = "_".join(str(d.id).split())
-            out.append(Finding(self.name, "definition_match", {"definition": name if _NAME.fullmatch(name) else f"definition_{k + 1}", "value": v,
+            out.append(Finding(self.name, "definition_match", {"definition": self._name(d, k), "value": v,
                                                                "matches": self._same(ctx, v, figure["answer"]), "is_default": bool(d.is_default)}, ev, 0.88))
         return out
 

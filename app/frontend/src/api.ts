@@ -31,7 +31,7 @@ export async function call(path: string, init?: { method?: string; body?: any })
 /* Whatever is read is held against the shape the page expects (shapes.ts). `lost` names the parts that could not be read. */
 async function read(path: string): Promise<{ data: any; lost: string[] }> {
   const body = (await call(path)).body, r = fit(path, body);
-  if (!r) throw new ApiError("Arbiter answered, but in a form this page does not know, so nothing of it is shown. The app and the server may be of different versions.", 0);
+  if (!r) throw new ApiError("Arbiter answered, but in a form this page does not know, so nothing of it is shown. Tell whoever runs Arbiter which page it was.", 0);
   return r;
 }
 export const api = async <T = any>(path: string, init?: { method?: string; body?: any }): Promise<T> => (init?.method && init.method !== "GET" ? (await call(path, init)).body : (await read(path)).data);

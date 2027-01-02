@@ -119,7 +119,7 @@ roles:
   governance: []
 
 privacy:
-  min_group_size: 5          # belief and disagreement reports hide smaller groups
+  min_group_size: 5          # no screen shows a smaller group. It may be higher; below 5 the app does not start
   # Redaction is pattern based. It removes emails, phone, card and account numbers, ids, dates of birth, names after a
   # title or role word, and two capitalised words in a row. It cannot recognise every name. Business terms written
   # like names are listed here so they are kept.
@@ -295,7 +295,8 @@ slo:
   intake_age_minutes: 45              # intake runs every 15 minutes; three missed runs is a miss
   oldest_queued_minutes: 20           # nothing waits in the queue longer than this
   set_aside_max: 0                    # cases that failed every retry; the same limit holds for checks of benchmark questions
-  held_for_person_share_max: 0.35     # share of investigations FRIDAY sends to a person
+  held_for_person_share_max: 0.70     # share of investigations FRIDAY sends to a person, judged from 20 a day on. It was 42% over the 60 days of the
+                                      # demo and 62% of the hard cases in README.md: set your own once you have measured it
   design_rate_per_hour: 500           # responses an hour this deployment is sized for
   decide_hours: 48                    # a fix waiting on the approval desk
   review_hours: 24                    # a verdict waiting for a reviewer

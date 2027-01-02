@@ -62,7 +62,6 @@ def test_definitions_side_by_side():
     assert len(set(said)) == 4 and "3" in said[3]
 
 
-@pytest.mark.xfail(strict=True, reason="the cases are read newest first and the last one read stays, so the page shows the figure of the oldest case")
 def test_the_figure_of_a_definition_is_the_latest_one():
     b = Board()
     for day, v in ((0, 9.0), (1, 1.0)):

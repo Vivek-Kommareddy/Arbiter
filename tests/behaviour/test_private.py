@@ -300,6 +300,80 @@ def test_a_case_whose_question_is_gone_keeps_its_subject():
     assert [g.small(x["case_id"]) for x in (c, late, none)] == [True, False, True] and set(g.closed_cases()) == {c["case_id"], none["case_id"]}
 
 
+@pytest.mark.parametrize("remembered", [True, False])
+def test_retention_changes_nothing_of_what_is_shown(remembered, monkeypatch):
+    """The moment the fifth person asked was worked out from the questions that are left, so each night it moved on and older
+    verdicts went dark, in subjects thirty people ask about."""
+    from datetime import timedelta
+    from core import erasure
+    from intake import pipeline
+    b = Board()
+    day = lambda n: util.iso(util.now() - timedelta(days=n))  # noqa: E731
+    for n in range(30):
+        b.add("turns_redacted", domain="hr", person_hash=f"p_{n}", time=day(200 - n), question="q")
+        b.add("turns_redacted", domain="hr", person_hash=f"p_{n}", time=day(n), question="q")
+    cases = [b.add("cases", case_id=f"case_{n}", domain="hr", opened_at=day(200 - n), state="learn", cause="ai_wrong", turn_id="x", turn_ids=[], planted=False) for n in range(0, 200, 3)]
+    shown = lambda: {c["case_id"] for c in cases} - set(privacy.Gate(b.store, {"roles": ["governance"]}).closed_cases())  # noqa: E731
+    before = shown()
+    assert len(before) == len(cases) - 2
+    if not remembered:
+        monkeypatch.setattr(privacy, "remember_first", lambda *_: 0)
+    pipeline.retention(b.store, b.cfg)
+    b.store._reached_floor = None
+    assert (shown() == before) is remembered and b.store.count("turns_redacted") == 30
+    if remembered:
+        assert privacy.remember_first(b.store) == 0 and b.store.count("staff_notes") == privacy.FIRSTS_KEPT, "who came later is not kept"
+        for n in range(3):
+            erasure.erase(b.store, b.cfg, f"p_{n}", "admin")
+        assert before - shown() == {"case_6"} and b.store.count("staff_notes") == privacy.FIRSTS_KEPT - 3, "the eighth person is the fifth now, a day after that case"
+
+
+def test_a_floor_above_twenty_survives_retention_too():
+    """Twenty first askers were remembered whatever the floor was: at a floor of 25 every verdict went dark with the first clean-up."""
+    from datetime import timedelta
+    from intake import pipeline
+    b = Board()
+    b.cfg = type(b.cfg)({**b.cfg.data, "privacy": {**b.cfg.data["privacy"], "min_group_size": 25}})
+    b.add("cases", case_id="case_1", domain="hr", opened_at=util.iso(util.now() - timedelta(days=100)), state="learn", cause="ai_wrong", turn_id="x", turn_ids=[], planted=False)
+    for n in range(40):
+        b.add("turns_redacted", domain="hr", person_hash=f"p_{n}", time=util.iso(util.now() - timedelta(days=200 - n)), question="q")
+    small = lambda: privacy.Gate(b.store, {"roles": []}, 25).small("case_1")  # noqa: E731
+    assert not small()
+    pipeline.retention(b.store, b.cfg)
+    b.store._reached_floor = None
+    assert b.store.count("turns_redacted") == 0 and not small()
+
+
+def test_an_earlier_question_moves_the_moment_back_and_never_on():
+    b = Board()
+    crowd(b, "hr", 5, start=10), crowd(b, None, 5)
+    assert privacy.remember_first(b.store) == 10
+    was = privacy.Gate(b.store, {})._reached()[0]
+    b.store.delete("turns_redacted", {"domain": "hr"})
+    crowd(b, "hr", 5, start=10, every=3)
+    assert privacy.remember_first(b.store) == 0 and privacy.Gate(b.store, {})._reached()[0] == was
+    crowd(b, "hr", 1, start=0)
+    assert privacy.remember_first(b.store) == 1 and privacy.Gate(b.store, {})._reached()[0]["hr"] < was["hr"]
+
+
+@pytest.mark.parametrize("many", [1000, 20000])
+def test_a_page_costs_the_same_however_many_old_cases_there_are(many):
+    """One statement was sent for each two hundred cases older than the day the newest subject reached five people."""
+    from datetime import timedelta
+    b = Board()
+    b.store.max_params, b.store.max_in = 240, 200
+    crowd(b, "hr", 6), crowd(b, "few", 3)
+    b.store.insert("cases", [{"case_id": f"case_old{n}", "domain": "hr", "opened_at": util.iso(util.now() - timedelta(hours=1)), "state": "learn", "cause": "ai_wrong", "turn_id": f"t{n}", "turn_ids": [], "planted": False} for n in range(many)])
+    small = asked(b, "few", 50)
+    for n in range(5):          # a new subject reaches five people today: its moment is later than every old case
+        b.add("turns_redacted", domain="new", person_hash=f"n{n}")
+    b.store._reached_floor, before = None, b.store.statements
+    g = privacy.Gate(b.store, {"roles": ["reviewer", "admin"]})
+    view = g.view()
+    assert set(g.closed_cases()) == {small["case_id"]} and view.count("cases", {"cause": "ai_wrong"}) == many and {r["cause"]: r["n"] for r in view.group("cases", ["cause"])} == {"ai_wrong": many, None: 1}
+    assert b.store.statements - before <= 22
+
+
 def test_the_count_behind_it_is_kept_ten_minutes_and_dropped_when_questions_come_in():
     b = Board()
     crowd(b, "hr", 4)
@@ -465,7 +539,7 @@ def test_the_answer_carries_notes_for_the_screen_and_not_for_a_file(seen):
     note = privacy.staff_text(seen.store, "s", WHO, "typed words")
     assert seen.apply({"n": str(note)}) == {"n": "typed words"} and seen.apply({"n": str(note)}, notes=False) == {"n": note}
     entry = {"action": "librarian.run", "detail": {"patterns": 4, "n": 1}}
-    assert seen.apply([entry]) == [{"action": "librarian.run", "detail": {"n": 1}}] and seen.apply([{**entry, "action": "x"}]) == [{**entry, "action": "x"}]
+    assert seen.apply([entry]) == [{"action": "librarian.run", "detail": {}}] and seen.apply([{**entry, "action": "x"}]) == [{**entry, "action": "x"}]
 
 
 @pytest.mark.parametrize("cohort, whole", [(None, True), (5, True), (4, False), (0, False)])

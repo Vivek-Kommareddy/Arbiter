@@ -69,7 +69,10 @@ STALE_ASSET = "main.claims.claims_daily"              # data wrong: stale for ni
 CHANGED_ASSET = "main.members.enrollment"             # data wrong: changed just before (member_churn)
 CHANGED_HOURS_AGO = 60
 BELIEF = {"avg_length_of_stay": ("too low", 6.2), "gross_revenue": ("too high", None)}
-CONTESTED = "campaign_roi"                            # two certified definitions
+CONTESTED = "campaign_roi"                            # two certified definitions: where each is read, what it adds up, and who keeps it
+TWO_WAYS = {"campaign_roi_all_sales": ("main.marketing.campaign_spend", "campaign_roi", "avg", "marketing"),
+            "campaign_roi_new_customers": ("main.marketing.campaign_spend", "campaign_roi_new_customers", "avg", "finance")}
+OTHER_WAY = 0.74                                      # what the second one gives, as a share of the first
 
 REWORDINGS = ["What was {m} {w}{s}?", "Show me {m} for {w}{s}", "How much was {m} {w}{s}?", "Give me the {m} figure {w}{s}", "{m} {w}{s} please"]
 

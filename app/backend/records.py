@@ -21,9 +21,9 @@ def seals(store) -> dict:
     rows = sorted(store.select("seals", {"table_name": "activity_log"}, columns=["last_id", "sealed_at", "row_count"]), key=lambda s: (s["last_id"] or "", s["sealed_at"] or ""))
     upto = str(rows[-1]["last_id"] or "").split(" ")[0] if rows else ""
     after = {"time": (">", upto)} if upto else {}
-    alert = next(iter(store.select("alerts", {"kind": BROKEN}, order="time desc", limit=1)), None)
+    alert = store.first("alerts", {"kind": BROKEN}, order="time desc")
     left = store.count("activity_log", after)
-    first = next(iter(store.select("activity_log", after or None, columns=["time"], order="time asc", limit=1)), None) if left else None
+    first = store.first("activity_log", after or None, columns=["time"], order="time asc") if left else None
     late = bool(first and first["time"] and first["time"] < util.ago(hours=LATE_HOURS))
     now = seal.standing(store)
     last, open_, word = now["last"], now["open"], now["settled"]

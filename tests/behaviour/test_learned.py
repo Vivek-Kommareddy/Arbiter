@@ -247,6 +247,9 @@ def proposals(b, kind):
 def test_a_rule_that_is_often_overturned_is_put_under_review(right, wrong, asked):
     b = Board()
     skipped(b, n=right, confidence=0.97), skipped(b, n=wrong, wrong=True, confidence=0.97), skipped(b, "other", 0.97, n=5), skipped(b, "human_review", 0.97, True, n=6), skipped(b, "r1", 0.97, True, n=3, skipped=False)
+    for n in range(5):          # enough people asked about the subject for everybody to see its cases
+        b.add("turns_redacted", person_hash=f"p{n}", question="q", time="2020-01-01T00:00:00.000Z")
+    b.store.update("turns_redacted", {}, {"domain": "sales"})
     n = learning.propose(b.store, b.cfg)
     got = proposals(b, "rule_review")
     assert n == len(got) == asked

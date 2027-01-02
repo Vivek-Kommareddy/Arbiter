@@ -52,8 +52,8 @@ class ServerOperationError(Exception):
 def _databricks(replies):
     """A DatabricksStore whose connection gives these replies in turn: an exception to raise, or rows."""
     s = DatabricksStore.__new__(DatabricksStore)
-    import threading
-    s.catalog, s.schemas, s._lock, s._conn, s.sent = "c", {"analytics": "a", "restricted": "r"}, threading.RLock(), None, []
+    s.catalog, s.schemas, s.sent = "c", {"analytics": "a", "restricted": "r"}, []
+    s._pool()
 
     class Cursor:
         description = None
@@ -75,7 +75,7 @@ def _databricks(replies):
         def fetchall(self):
             return [tuple(r.values()) for r in self.rows]
 
-    s._connect = lambda: types.SimpleNamespace(cursor=Cursor)
+    s._connect = lambda: types.SimpleNamespace(cursor=Cursor, close=lambda: None)
     s.WAITS = (0, 0)
     return s
 

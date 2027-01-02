@@ -76,7 +76,7 @@ def decide_group(body: Together, user=Depends(current_user)):
     main = _main()
     main.need(user, "approver", "admin")
     store = main.STORE
-    privacy.reason_given(body.reason, approvals.MIN_REASON)
+    privacy.reason_given(body.reason)
     digests = {x.fix_id: x.digest for x in body.items}
     if len(digests) != len(body.items) or not 2 <= len(digests) <= GROUP_MAX:
         raise HTTPException(400, f"Choose between 2 and {GROUP_MAX} different fixes.")
@@ -307,6 +307,7 @@ def propose_rules(body: Version, response: Response, user=Depends(current_user))
     if found is None:
         raise HTTPException(404, "No such rule set.")
     made = learning.propose_rule_set(main.STORE, main.cfg(), engine.load_rules(main.ROOT / "rules" / f"{found['file']}.yaml"), user["email"])
+    _first_of_two(main.STORE, user)
     response.status_code = 202
     return _proposed(made)
 
@@ -317,8 +318,15 @@ def propose_rules_back(response: Response, user=Depends(current_user)):
     main.need(user, "admin")
     from core import learning
     made = learning.propose_rollback(main.STORE, main.cfg(), user["email"])
+    _first_of_two(main.STORE, user)
     response.status_code = 202
     return _proposed(made)
+
+
+def _first_of_two(store, user: dict) -> None:
+    from core import duties
+    for p in store.select("proposals", {"kind": "rule_set", "state": "proposed", "proposed_by": user["email"]}):
+        duties.asked_by_admin(store, p["proposal_id"], user)
 
 
 def _proposed(made: int) -> dict:

@@ -387,6 +387,24 @@ class Store:
         kind = {**{b: cols.get(b, "str") for b in by}, "n": "int", **{k: "int" if fn == "distinct" else cols[c] for k, (fn, c) in (figures or {}).items()}}
         return [{k: self._dec(t, r.get(k)) for k, t in kind.items()} for r in self._ask(sql, params)]
 
+    def asked(self, since: str, by: list[str], answered_from: float = 0.7, at_stake: int = 2) -> list[dict]:
+        """What came of the questions asked since a moment, added up by the database: one row for each different `by` ("day" and
+        columns of turns_redacted). A month of questions is hundreds of thousands of rows, and a screen needs thirty."""
+        for table in ("turns_redacted", "scores", "signals"):
+            self._read(table)
+        cols, params = TABLES["turns_redacted"]["columns"], []
+        if any(b != "day" and b not in cols for b in by):
+            raise StoreError("the questions have no such column")
+        expr = {b: f"SUBSTR({self._text('t.time')}, 1, 10)" if b == "day" else f"t.{b}" for b in by}
+        yes = lambda cond: f"SUM(CASE WHEN {cond} THEN 1 ELSE 0 END)"       # noqa: E731
+        figures = {"scored": "COUNT(s.satisfaction)", "satisfaction": "SUM(s.satisfaction)", "up": yes("g.thumb = 'up'"), "down": yes("g.thumb = 'down'"),
+                   "trusted": yes(f"s.satisfaction >= {float(answered_from)}"), "valued": yes(f"g.thumb = 'up' AND g.impact_tier >= {int(at_stake)}"),
+                   "unanswered": yes("t.status <> 'ok' OR t.status IS NULL OR t.cited_assets IS NULL OR t.cited_assets IN ('[]', 'null', '')"), "people": "COUNT(DISTINCT t.person_hash)"}
+        where = self._where("turns_redacted", {"time": (">=", since)}, params).replace(" time ", " t.time ")
+        sql = (f"SELECT {', '.join([f'{e} AS {b}' for b, e in expr.items()] + ['COUNT(*) AS n'] + [f'{e} AS {k}' for k, e in figures.items()])} FROM {self._table('turns_redacted')} t "
+               f"LEFT JOIN {self._table('scores')} s ON s.turn_id = t.turn_id LEFT JOIN {self._table('signals')} g ON g.turn_id = t.turn_id{where}" + (f" GROUP BY {', '.join(expr.values())}" if by else ""))
+        return [{**{b: self._dec(cols.get(b, "str"), r.get(b)) for b in by}, "n": int(r["n"] or 0), **{k: float(r[k] or 0) if k == "satisfaction" else int(r[k] or 0) for k in figures}} for r in self._ask(sql, params)]
+
     def _group_pieces(self, table: str, by: list[str], figures: dict, pieces: list[dict]) -> list[dict]:
         """`group` for a list too long for one statement: one for each piece, added up here. How many are different cannot be
         added up, so for that the values themselves are read."""
@@ -440,6 +458,22 @@ class Store:
             sql += f" OFFSET {int(offset)}"
         return [{c: self._dec(cols[c], r.get(c)) for c in names} for r in self._ask(sql, params)]
 
+    def select_any(self, table: str, ways: list[dict], columns: list[str] | None = None) -> list[dict]:
+        """The rows that meet at least one of several conditions, each row once, in as few statements as the limit on
+        parameters allows. An empty list of conditions finds nothing."""
+        self._read(table)
+        cols, key = TABLES[table]["columns"], TABLES[table]["key"]
+        names, out = columns or list(cols), {}
+        ways = [_settled(w) for w in ways]
+        ways = [p for w in ways for p in (self._pieces(w, self._long(w)) if self._long(w) else [w])]
+        while ways:
+            params, parts = [], []
+            while ways and (not parts or len(params) + sum(len(c[1]) if isinstance(c, tuple) and c[0] == "in" else 1 for c in ways[0].values()) <= self.max_params):
+                parts.append("(" + (self._where(table, ways.pop(0), params).removeprefix(" WHERE ") or "1 = 1") + ")")
+            sql = f"SELECT {', '.join(dict.fromkeys([*names, key]))} FROM {self._table(table)} WHERE {' OR '.join(parts)}"
+            out.update({r[key]: {c: self._dec(cols[c], r.get(c)) for c in names} for r in self._ask(sql, params)})
+        return list(out.values())
+
     def _select_split(self, table, where, col, order, limit, names, offset) -> list[dict]:
         """A long IN list is read in pieces, then ordered and cut here: no statement outgrows its parameter limit."""
         values, out = list(dict.fromkeys(where[col][1])), []
@@ -466,11 +500,13 @@ class Store:
             hit = cache.get(key)
             if hit and time.time() - hit[0] < self.SETTINGS_TTL:
                 return copy.deepcopy(hit[1])
-            rows = self.select(table, {"key": key}, limit=1)
-            cache[key] = (time.time(), rows[0] if rows else None)
+            cache[key] = (time.time(), self.first(table, {"key": key}))
             return copy.deepcopy(cache[key][1])
-        rows = self.select(table, {TABLES[table]["key"]: key}, limit=1)
-        return rows[0] if rows else None
+        return self.first(table, {TABLES[table]["key"]: key})
+
+    def first(self, table: str, where: dict | None = None, order: str | None = None, columns: list[str] | None = None) -> dict | None:
+        """The first row of a selection, or None."""
+        return next(iter(self.select(table, where, order=order, limit=1, columns=columns)), None)
 
     GATHERED, GATHER = ("reruns", "spend"), 60      # tables that only record a call that was made, and how many rows may wait
     TOTAL_TTL = 20.0        # seconds a total of one of them may leave out what other workers have added
@@ -703,6 +739,20 @@ class Store:
         sql = f"DELETE FROM {self._table(table)}" + self._where(table, where, params)
         self._again(lambda _: self._run(sql, params))
 
+    def delete_left(self, table: str, parent: str, column: str = "turn_id") -> int:
+        """Remove the rows whose parent is gone. Returns how many there were. The database finds them: both tables can be large."""
+        for t in (table, parent):
+            self._touched(t) if t == table else self._read(t)
+            if column not in TABLES[t]["columns"]:
+                raise StoreError(f"{t} has no column {column}")
+        if TABLES[table].get("append_only"):
+            raise StoreError(f"{table} is append-only")
+        name, rest = self._table(table), f" WHERE {column} NOT IN (SELECT {column} FROM {self._table(parent)} WHERE {column} IS NOT NULL)"
+        n = int(self._ask(f"SELECT COUNT(*) AS n FROM {name}{rest}", [])[0]["n"])
+        if n:
+            self._again(lambda _: self._run(f"DELETE FROM {name}{rest}", []))
+        return n
+
     # -- sources: read-only ---------------------------------------------------
     def describe_source(self, location: str) -> list[dict]:
         raise NotImplementedError
@@ -713,11 +763,11 @@ class Store:
         params: list = []
         sql = f"SELECT * FROM {location}"
         if time_column and since:
-            if not _NAME.match(time_column):
+            if not _NAME.fullmatch(time_column):
                 raise StoreError("time column must be a top-level column")
             params.append(self._enc("ts", since))
             sql += f" WHERE {time_column} > {self._ph(0)}"
-        if time_column and _NAME.match(time_column):
+        if time_column and _NAME.fullmatch(time_column):
             sql += f" ORDER BY {time_column}"
         if limit:
             sql += f" LIMIT {int(limit)}"
@@ -735,6 +785,7 @@ def day_column(table: str) -> str | None:
 
 class SqliteStore(Store):
     dialect = "sqlite"
+    busy = False
 
     def __init__(self, path: str = ":memory:"):
         self.path = path
@@ -831,8 +882,22 @@ class DatabricksStore(Store):
         self.catalog = cfg.get("catalog")
         self.schemas = cfg.get("schemas")
         self._token = access_token
-        self._lock = threading.RLock()
-        self._conn = None
+        self._pool()
+
+    POOL = 8                # connections held at once: a warehouse answers them side by side, and one slow page must not hold up the others
+    SLOT_WAIT = 60.0        # seconds to wait for a free one
+
+    def _pool(self) -> None:
+        self._lock = threading.Lock()                   # held to count, or to take or return a connection; never while a statement runs
+        self._idle: list = []
+        self._slots = threading.BoundedSemaphore(self.POOL)
+
+    @property
+    def busy(self) -> bool:
+        """Whether every connection is at work at this moment."""
+        if free := self._slots.acquire(blocking=False):
+            self._slots.release()
+        return not free
 
     def with_token(self, access_token: str) -> "DatabricksStore":
         """A store that reads with the signed-in person's own rights (restricted tier)."""
@@ -840,12 +905,12 @@ class DatabricksStore(Store):
 
     def close(self) -> None:
         with self._lock:
-            conn, self._conn = self._conn, None
-        try:
-            if conn is not None:
+            idle, self._idle = self._idle, []
+        for conn in idle:
+            try:
                 conn.close()
-        except Exception:
-            pass
+            except Exception:
+                pass
 
     def __enter__(self):
         return self
@@ -870,21 +935,29 @@ class DatabricksStore(Store):
         self._ask(f"INSERT OVERWRITE {name} ({cols}) SELECT {cols} FROM {copy}")       # one commit: the table is never seen empty
 
     def _connect(self):
-        if self._conn is None:
-            from databricks import sql  # type: ignore
-            from databricks.sdk.core import Config as SdkConfig  # type: ignore
-            sdk = SdkConfig()
-            wid = os.environ.get(self.cfg.get("warehouse_id_env", "DATABRICKS_WAREHOUSE_ID"), "")
-            if not wid:
-                raise StoreError("no SQL warehouse id in the environment")
-            kw = {"server_hostname": sdk.host.replace("https://", ""), "http_path": f"/sql/1.0/warehouses/{wid}"}
-            if self._token:
-                kw["access_token"] = self._token
-            else:
-                kw["credentials_provider"] = lambda: sdk.authenticate
-            # The connector would go on trying one request for 15 minutes, half a worker's lease. The store tries again itself.
-            self._conn = sql.connect(**kw, _retry_stop_after_attempts_duration=60, _socket_timeout=300)
-        return self._conn
+        """A new connection."""
+        from databricks import sql  # type: ignore
+        from databricks.sdk.core import Config as SdkConfig  # type: ignore
+        sdk = SdkConfig()
+        wid = os.environ.get(self.cfg.get("warehouse_id_env", "DATABRICKS_WAREHOUSE_ID"), "")
+        if not wid:
+            raise StoreError("no SQL warehouse id in the environment")
+        kw = {"server_hostname": sdk.host.replace("https://", ""), "http_path": f"/sql/1.0/warehouses/{wid}"}
+        if self._token:
+            kw["access_token"] = self._token
+        else:
+            kw["credentials_provider"] = lambda: sdk.authenticate
+        # The connector would go on trying one request for 15 minutes, half a worker's lease. The store tries again itself.
+        return sql.connect(**kw, _retry_stop_after_attempts_duration=60, _socket_timeout=300)
+
+    @staticmethod
+    def _bound(params: list):
+        """The values as the connector takes them. Left to itself it sends a decimal number in single precision (0.7 arrives as
+        0.699999988), so a number with decimals says that it is a double."""
+        if not any(type(v) is float for v in params):
+            return {f"p{i}": v for i, v in enumerate(params)}
+        from databricks.sql.parameters import native  # type: ignore
+        return [(native.DoubleParameter if type(v) is float else native.dbsql_parameter_from_primitive)(value=v, name=f"p{i}") for i, v in enumerate(params)]
 
     def _table(self, table: str) -> str:
         return f"`{self.catalog}`.`{self.schemas[TABLES[table]['tier']]}`.`{table}`"
@@ -897,27 +970,45 @@ class DatabricksStore(Store):
 
     def _run(self, sql: str, params: list) -> list[dict]:
         reading = sql.lstrip()[:8].upper().startswith(("SELECT", "DESCRIBE", "SHOW"))
-        with self._lock:
-            self.statements += 1
+        if not self._slots.acquire(timeout=self.SLOT_WAIT):
+            raise StoreUnavailable("every connection is in use", maybe_applied=False)
+        conn, sent, keep = None, False, True
+        try:
+            with self._lock:
+                self.statements += 1
+                conn = self._idle.pop() if self._idle else None
             _mine.n = getattr(_mine, "n", 0) + 1
-            sent = False
-            try:
-                with self._connect().cursor() as cur:
-                    sent = True
-                    cur.execute(sql, {f"p{i}": v for i, v in enumerate(params)})
-                    if not cur.description:
-                        return []
-                    names = [d[0] for d in cur.description]
-                    return [dict(zip(names, [self._plain(v) for v in row])) for row in cur.fetchall()]
-            except Exception as exc:
-                if conflict(exc):       # the commit lost a race with another writer and was not applied
-                    raise WriteConflict(type(exc).__name__) from exc
-                if not _lost_connection(exc):
-                    raise
-                # The warehouse restarted, the session expired or the network failed: a new connection next time. Only
-                # the kind of error is passed on, because its text can quote the statement.
-                self._conn = None
-                raise StoreUnavailable(type(exc).__name__, maybe_applied=sent and not reading) from exc
+            bound = self._bound(params)
+            conn = conn or self._connect()
+            with conn.cursor() as cur:
+                sent = True
+                cur.execute(sql, bound)
+                if not cur.description:
+                    return []
+                names = [d[0] for d in cur.description]
+                return [dict(zip(names, [self._plain(v) for v in row])) for row in cur.fetchall()]
+        except Exception as exc:
+            if conflict(exc):       # the commit lost a race with another writer and was not applied
+                raise WriteConflict(type(exc).__name__) from exc
+            if not _lost_connection(exc):
+                raise
+            # The warehouse restarted, the session expired or the network failed. The idle connections are as old as this one:
+            # all of them are let go, and the next statement opens a new one. Only the kind of error is passed on, because its
+            # text can quote the statement.
+            keep = False
+            self.close()
+            raise StoreUnavailable(type(exc).__name__, maybe_applied=sent and not reading) from exc
+        finally:
+            if conn is not None:
+                if keep:
+                    with self._lock:
+                        self._idle.append(conn)
+                else:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+            self._slots.release()
 
     def _columns(self, table: str) -> list[str]:
         return self._described(self._table(table))

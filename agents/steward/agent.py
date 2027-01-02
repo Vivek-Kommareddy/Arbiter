@@ -14,12 +14,13 @@ from datetime import timedelta
 
 from agents.base import Ctx
 from board.findings import Finding
-from core import intents, privacy, truth, util
+from core import approvals, intents, privacy, truth, util
 from core.dossier import W
 
 NAME, VERSION = "steward", "2"
 PROVABLE = ("ontology_page", "agent_instruction", "clarification_rule")
 REPLY_TYPES = ("reply", "explanation", "follow_up")
+TRIES = 2       # the same change is not drafted again once it was sent this often and did not hold
 
 FIX_FOR = {  # sub-cause -> (fix type, target, title)
     "wrong_source": ("ontology_page", "Ontology Manager review queue", "Name the authoritative source"),
@@ -217,8 +218,11 @@ def _primary(ctx: Ctx, b: dict, told: dict, cause: str, assets: list[str], q: st
     else:
         names, only_right = assets, False
     if only_right:          # the evidence at hand and the cause contradict each other: a change to what is there already would change nothing
-        went, patch = f" As far as is on record, the answer came from {right or 'a certified source'} already.", None
+        went, patch = f"As far as is on record, the answer to {q} came from {right or 'a certified source'} already, and it was wrong.", None
     asset = names[0] if names else None
+    earlier = [f for f in approvals.did_not_hold(ctx.store, case["case_id"]) if ftype in PROVABLE and f["type"] == ftype and f["title"] == f"{title}: {W(metric) if metric else 'metric not known'}"]
+    if only_right or len(earlier) >= TRIES:
+        return _look_into(earlier, only_right, went, q, metric, _figures(wrong, "visibility_scoped" in b, truth.doubt(told)))
     figures, region = _figures(wrong, "visibility_scoped" in b, truth.doubt(told)), b.get("failure_region") or {}
     text = {
         "wrong_source": f"# Authoritative source: {name}\n\nQuestions like {q} must be answered from {right or 'the certified source for this metric'}.{went}{figures}",
@@ -237,8 +241,19 @@ def _primary(ctx: Ctx, b: dict, told: dict, cause: str, assets: list[str], q: st
     }[cause]
     text += f"\n\nReach: {region['failed'] or 0} of {region['tested']} question variants failed the same way." if region.get("tested") else "\n\nReach was not measured."
     if cause in PATCH_FOR and not patch:
-        text += "\n\nNo exact change is attached: " + ("it would change nothing." if only_right else "what it should be is not known to Arbiter. Say it in the page or instruction.")
+        text += "\n\nNo exact change is attached: what it should be is not known to Arbiter. Say it in the page or instruction."
     return ftype, (f"Owner of {asset} ({owner})" if asset else "The owner of the data") if cause == "access_gap" else target, f"Request access to {asset}" if cause == "access_gap" and asset else f"{title}: {W(metric) if metric else 'metric not known'}", text, patch
+
+
+def _look_into(earlier: list[dict], only_right: bool, went: str, q: str, metric: str | None, figures: str) -> tuple:
+    """What is drafted instead of a change that would alter nothing: one to what is in place already, or one that was sent
+    `TRIES` times while the question went on failing. Somebody must find out why, before anybody writes it again."""
+    if only_right:
+        why = f"{went} A page or instruction that names it would change nothing."
+    else:
+        why = f"The same change was sent {len(earlier)} times for this case, last on {max(f['handed_off_at'] for f in earlier)[:10]}, and {q} still fails. Sending it again would change nothing."
+    return ("data_incident", "The platform team", f"Find out why the answer stays wrong: {W(metric) if metric else 'metric not known'}",
+            f"{why}\n\nFind out what Genie One read when it answered: whether the page or instruction was in front of it, and what else it can read for this metric that says something different.{figures}", None)
 
 
 def _brief(ctx: Ctx, b: dict, told: dict, q: str) -> tuple:
@@ -249,9 +264,16 @@ def _brief(ctx: Ctx, b: dict, told: dict, q: str) -> tuple:
         said.append(f"The answer to {q} is rated up by some teams and down by others.")
     lines = [f"- Teams that accept the answer: {', '.join(_teams(ctx, split.get('teams_up')))}", f"- Teams that reject it: {', '.join(_teams(ctx, split.get('teams_down')))}"] if said else []
     others = [v for v in _every(told, "definition_match") if v.get("definition")]
+    formal, known = {v["definition"]: v for v in _every(told, "certified_definition") if v.get("definition")}, {v["definition"] for v in others}
+    others += [v for i, v in formal.items() if i not in known]
     count = dual.get("definitions") or len(others)
     lines += [f"- Certified definitions on record: {count}"] if count else []
-    lines += [f"- `{v['definition']}`" + (" (the default)" if v.get("is_default") else "") + (f" gives {truth.num(v['value'], figure)}" if v.get("value") is not None and "visibility_scoped" not in b and not truth.doubt(told) else "") for v in others]
+    formula = lambda v: ", ".join([*([f"{W(v['aggregate'])} of `{v['measure']}`"] if v.get("aggregate") and v.get("measure") else []), *([f"from `{v['source']}`"] if v.get("source") else [])])        # noqa: E731
+    gives = lambda v: truth.num(v["value"], figure) if v.get("value") is not None and "visibility_scoped" not in b and not truth.doubt(told) else None      # noqa: E731
+    for v in others:
+        about, given = formula(formal.get(v["definition"], {})), gives(v)
+        lines.append(f"- `{v['definition']}`" + (" (the default)" if v.get("is_default") else "") + (f": {about}." + (f" It gives {given}." if given else "") if about else f" gives {given}" if given else ""))
+    lines += [f"- Which they are could not be read. Look in the ontology for {W(metric) if metric else 'this figure'}: without them there is nothing to choose between."] if (count or 0) > 1 and not others else []
     broken = [v for v in _every(told, "source_unhealthy") if v.get("material") != "no" and v.get("asset")]
     how = lambda v: "gap" if v.get("material") == "yes" else "moved" if v.get("figure_before") is not None else "open"      # noqa: E731
     moved, shifted, open_ = (list(dict.fromkeys(v["asset"] for v in broken if how(v) == h)) for h in ("gap", "moved", "open"))
@@ -330,7 +352,7 @@ def draft_follow_up(ctx: Ctx) -> dict:
     return row
 
 
-def draft_recall_notice(store, case: dict, recall: dict, question: str) -> dict:
+def draft_recall_notice(store, case: dict, recall: dict) -> dict:
     """What somebody is told whose answer is taken back. The figure they were given is theirs; the corrected one is written
     only where it is established that everybody may see it."""
     row = _row(case, "recall_notice", "A person who used the answer", "Recall notice", "")

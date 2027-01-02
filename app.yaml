@@ -8,3 +8,5 @@ env:
     valueFrom: sql-warehouse
   - name: ARBITER_HASH_SALT
     valueFrom: hash-salt
+  - name: ARBITER_EXPLAIN_KEY
+    valueFrom: explain-key

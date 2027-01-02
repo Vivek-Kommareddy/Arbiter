@@ -25,7 +25,7 @@ def _unsound(cfg, platform, origin: dict, sick: dict) -> tuple:
     turn, hours, asset = util.parse_ts(origin["time"]), sick.get("age_hours"), sick.get("asset")
     since = turn if hours is None else turn - timedelta(hours=float(hours))
     if sick.get("check") == "freshness" and hours is not None:
-        allowed = float((cfg.get("thresholds.expected_refresh_hours") or {}).get(asset, 24)) * cfg.threshold("freshness_grace", 1.5)
+        allowed = float((cfg.get("thresholds.expected_refresh_hours") or {}).get(asset, 24)) * cfg.threshold("freshness_grace")
         since = min(turn, since + timedelta(hours=allowed))
     for e in platform.history(asset) or []:
         if e.at <= util.iso(turn) or e.operation not in ("data_load", "unknown") or (e.operation == "data_load" and e.rows == 0):
@@ -38,7 +38,7 @@ def _unsound(cfg, platform, origin: dict, sick: dict) -> tuple:
 
 def sweep(store, cfg, platform, case: dict) -> list[dict]:
     """Find past answers in the failing region, recheck each, and register the recalls."""
-    min_tier = int(cfg.threshold("recall_min_tier", 2))
+    min_tier = int(cfg.threshold("recall_min_tier"))
     board = {f["claim"]: f["value"] for f in store.select("findings", {"case_id": case["case_id"]}, order="created_at asc")}
     members = set(case["turn_ids"] or [])
     mine = store.select("recalls", {"case_id": case["case_id"]})
@@ -50,15 +50,14 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
     noticed = {(f.get("undo") or {}).get("recall_id") for f in store.select("fixes", {"case_id": case["case_id"], "type": "recall_notice"})}
     for r in store.select("recalls", {"case_id": case["case_id"], "state": "awaiting_signoff"}):
         if r["recall_id"] not in noticed:       # an earlier attempt died between the recall and its notice
-            turn = store.get("turns", r["turn_id"]) or {}
-            _notice(store, cfg, platform, case, r, turn.get("question") or "")
+            _notice(store, cfg, platform, case, r)
 
     if case["cause"] == "ai_wrong":
         keys = set((board.get("failure_region") or {}).get("failing_keys") or []) | {case["pattern_key"]}
         # What an earlier sweep of this case already rechecked is not paid for again: only questions new to the
         # region, and answers given since. An answer another case recalled with a corrected figure is settled too.
-        earlier = store.select("activity_log", {"action": "recall.sweep", "subject": case["case_id"]}, order="time desc", limit=1)
-        done, upto = set((earlier[0]["detail"] or {}).get("checked") or []) if earlier else set(), util.iso(util.parse_ts(earlier[0]["time"]) - timedelta(hours=6)) if earlier else ""
+        earlier = store.first("activity_log", {"action": "recall.sweep", "subject": case["case_id"]}, order="time desc")
+        done, upto = set((earlier["detail"] or {}).get("checked") or []) if earlier else set(), util.iso(util.parse_ts(earlier["time"]) - timedelta(hours=6)) if earlier else ""
         settled = {r["turn_id"] for r in store.select("recalls", {"state": ("!=", WITHDRAWN)}, columns=["turn_id", "corrected_value"]) if r["corrected_value"] is not None}
         checked = sorted(done | {_mark(k) for k in keys})
         figures: dict = {}          # the same question asked on the same day has one certified figure, and is paid for once
@@ -106,7 +105,7 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
         told.setdefault(r["turn_id"], []).append(r["corrected_value"])
     out = []
     for turn, wrong, corrected in candidates:
-        if turn["turn_id"] in told and (corrected is None or any(util.same_number(x, corrected, cfg.threshold("judge_tolerance", 0.02)) for x in told[turn["turn_id"]] if x is not None)):
+        if turn["turn_id"] in told and (corrected is None or any(util.same_number(x, corrected, cfg.threshold("judge_tolerance")) for x in told[turn["turn_id"]] if x is not None)):
             continue
         sig = signals.get(turn["turn_id"]) or {}
         if sig.get("thumb") == "down":
@@ -118,15 +117,15 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
         store.insert("recalls", recall)
         if tier >= min_tier:
             # A notice names the answer, what was wrong and the corrected figure. It waits for an owner's sign-off.
-            _notice(store, cfg, platform, case, recall, turn["question"])
+            _notice(store, cfg, platform, case, recall)
         out.append(recall)
     activity(store, "tracer", "recall.sweep", case["case_id"],
              {"found": len(out), "to_notify": sum(r["state"] == "awaiting_signoff" for r in out), "checked": checked}, cost)
     return out
 
 
-def _notice(store, cfg, platform, case, recall, question) -> None:
-    notice = steward.draft_recall_notice(store, case, recall, question)
+def _notice(store, cfg, platform, case, recall) -> None:
+    notice = steward.draft_recall_notice(store, case, recall)
     store.update("fixes", {"fix_id": notice["fix_id"]}, {"undo": {"recall_id": recall["recall_id"]}, "handoff_ref": None})
     approvals.submit(store, cfg, platform, notice["fix_id"])
 

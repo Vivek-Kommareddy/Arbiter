@@ -88,6 +88,7 @@ export function Investigation({ caseId, compact }: { caseId: string; compact?: b
       {data.deep_dive.length > 0 && <section><Head level={3} title="Deep dive">Anyone, a hosted model included, may propose a cause. Only the outcome of a fixed, read-only test counts as evidence.</Head>
         <Table label="Deep dive" head={["Possible cause", "Test that was run", "Outcome", "Proposed by"]}>{data.deep_dive.map((d: any, i: number) => (
           <tr key={i}><td>{hypName(d.hypothesis)}</td><td>{say("experiment", d.probe)}</td><td>{d.outcome === "supports" ? <Chip tone="good" icon="check">Speaks for it</Chip> : d.outcome === "refutes" ? <Chip icon="x">Speaks against it</Chip> : <Chip tone="warning" icon="info">Not settled</Chip>}</td><td className="faint">{d.model === "none" ? "FRIDAY's own belief" : <span className="mono">{d.model}</span>}</td></tr>))}</Table></section>}
+      {data.notes_missing && <Banner tone="warning" live>{data.notes_missing}</Banner>}
       {notes.length > 0 && <section><Head level={3} title="Notes a model wrote">Written by a model hosted on Databricks, for reviewers only. No agent reads them and they are not evidence.</Head>
         <ul className="list">{notes.map((n: any, i: number) => <li key={i} className="item" style={{ paddingInline: 0 }}><div className="meta"><b>{agent(n.agent)}</b><span className="mono">{n.model}</span></div><p>{n.narrative}</p></li>)}</ul></section>}
       {data.guard.length > 0 && <section><Head level={3} title="Where a guardrail stepped in" /><ul className="list">{data.guard.map((g: any) => <li key={g.event_id} className="row between wrap"><span><b className="strong">{agent(g.agent)}</b>: {says("guard", g.rule)}</span><Chip tone={g.severity === "strike" ? "critical" : "warning"} icon="friday">{g.severity === "strike" ? "Counts as a strike" : "Noted"}</Chip></li>)}</ul></section>}
@@ -179,9 +180,10 @@ export function Friday() {
   const [act, setAct] = useState<{ agent: string; what: "suspend" | "reinstate" } | null>(null);
   const head = <PageHead title="FRIDAY and the agents">FRIDAY plans every investigation, sends each specialist when its test is worth the cost, argues against its own best explanation and holds everyone to a written charter. It posts no finding and gives no verdict: fixed rules decide, and a person decides when FRIDAY and the rules disagree.</PageHead>;
   if (!data) return <div className="page">{head}{pending(r)}</div>;
-  const s = data.stats, m = data.models, specialists = data.roster.filter((a: any) => a.agent !== "friday").length;
+  const s = data.stats, m = data.models, over = data.measured, specialists = data.roster.filter((a: any) => a.agent !== "friday").length;
   return (
     <div className="page">{head}
+      {over && <p className="small faint">Every figure on this page is about the last {num(over.days)} days{over.investigations >= over.most ? `, and the averages about the newest ${num(over.most)} investigations in them` : ""}. How sure an agent may speak rests on every case it was ever checked on.</p>}
       <div className="grid cols-4">
         <Stat label="Investigations" value={s.investigations} sub={`${dec(s.avg_steps)} tests each on average`} icon="friday" />
         <Stat label="Held for a person" value={s.held} sub={`${count(s.dissent, "time")} FRIDAY disagreed with the rules`} icon="user" color="var(--warning)" />

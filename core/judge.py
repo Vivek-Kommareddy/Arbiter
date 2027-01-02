@@ -51,7 +51,7 @@ def calibrate(store, cfg, platform, sample: int = 40) -> dict:
     half = {k: max(sample // 2, sample - len(kinds["fail" if k == "pass" else "pass"])) for k in kinds}
     rows = [r for k, some in kinds.items() for r in some[:: max(1, len(some) // half[k])][:half[k]]]
     judged = {k: 0 for k in kinds}
-    tol = cfg.threshold("judge_tolerance", 0.02)
+    tol = cfg.threshold("judge_tolerance")
     agree = total = 0
     for r in rows:
         said = _ask(store, cfg, platform, None, r["answer"], r["expected_value"], tol)
@@ -60,7 +60,7 @@ def calibrate(store, cfg, platform, sample: int = 40) -> dict:
         total += 1
         judged[r["judge"]] += 1
         agree += said == r["judge"]
-    out = {"n": total, "agreement": round(agree / total, 3) if total else 0.0, "lower": round(stats.lower(agree, total), 3), "kinds": judged,
+    out = {"n": total, "agreement": util.share(agree, total) or 0.0, "lower": round(stats.lower(agree, total), 3), "kinds": judged,
            "at": util.iso(), "needed": {"n": MIN_SAMPLES, "agreement": MIN_AGREEMENT, "lower": MIN_LOWER, "each_kind": MIN_KIND}}
     out["earned"] = _enough(out)
     set_setting(store, "judge.calibration", out, "judge")

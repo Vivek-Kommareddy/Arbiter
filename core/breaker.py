@@ -75,8 +75,8 @@ def use(store, cfg=None) -> None:
     _last = _here.book = _of(store)
     if cfg is not None:
         b = _here.book
-        b.failures = int(cfg.get("breaker.failures", 5))
-        b.open_seconds, b.max_open_seconds = float(cfg.get("breaker.open_seconds", 60)), float(cfg.get("breaker.max_open_seconds", 900))
+        b.failures = int(cfg.setting("breaker.failures"))
+        b.open_seconds, b.max_open_seconds = float(cfg.setting("breaker.open_seconds")), float(cfg.setting("breaker.max_open_seconds"))
 
 
 def _of(store) -> _Book:

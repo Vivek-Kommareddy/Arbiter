@@ -29,9 +29,8 @@ def champion_challenger(store, challenger: dict, champion: dict | None = None) -
         out["challenger"]["agree"] += b == known
         if a != b:
             out["changed"].append({"case_id": case_id, "known": known, "champion": a, "challenger": b})
-    n = max(len(truth), 1)
-    out["champion"]["rate"] = round(out["champion"]["agree"] / n, 3)
-    out["challenger"]["rate"] = round(out["challenger"]["agree"] / n, 3)
+    for side in ("champion", "challenger"):
+        out[side]["rate"] = util.share(out[side]["agree"], len(truth)) or 0.0
     out["promote"] = len(truth) >= 10 and out["challenger"]["rate"] > out["champion"]["rate"]
     activity(store, "auditor", "challenger.run", str(challenger.get("version")), {k: out[k] for k in ("cases", "champion", "challenger", "promote")})
     return out
@@ -55,7 +54,7 @@ def forecast(store, cfg, platform) -> list[dict]:
         d["planned_changes"] += sum(1 for p in planned if p.get("asset") == r["asset"])
     out = []
     for d in by_domain.values():
-        d["trend"], d["trust"] = round(d["trend"] / d["assets"], 3), round(d["trust"] / d["assets"], 3)
+        d["trend"], d["trust"] = util.share(d["trend"], d["assets"]), util.share(d["trust"], d["assets"])
         risk = max(0.0, -d["trend"]) * 2.5 + (1 - d["trust"]) * 0.6 + 0.18 * d["recent_changes"] + 0.22 * d["planned_changes"]
         d["risk"] = round(min(1.0, risk), 3)
         d["level"] = "high" if d["risk"] >= 0.6 else "medium" if d["risk"] >= 0.35 else "low"
@@ -68,15 +67,14 @@ def value(store, cfg, days: int = 30) -> dict:
     """What Arbiter did for the people who ask, all of it over the same `days`. What is counted is what was really sent or
     settled: a notice that waits, a verdict a person still has to read and a planted case count for nothing."""
     since = util.ago(days=days)
-    times = {t["turn_id"] for t in store.select("turns_redacted", {"time": (">=", since)}, columns=["turn_id"])}
-    trusted = sum(1 for s in store.select("scores", {"satisfaction": (">=", 0.7)}, columns=["turn_id"]) if s["turn_id"] in times)
-    spend = sum(a["cost"] for a in store.select("activity_log", {"time": (">=", since), "cost": (">", 0)}, columns=["cost"]))
+    asked = store.asked(since, [])[0]
+    spend = store.total("activity_log", "cost", {"time": (">=", since), "cost": (">", 0)})
     notices = store.select("recalls", {"notified_at": (">=", since), "state": ("in", ["notified", "acknowledged"])}, columns=["state"])
-    settled = {c["case_id"] for c in store.select("cases", {"state": ("in", ["close", "learn"]), "planted": False}, columns=["case_id"])}
+    settled = {c["case_id"] for c in store.select("cases", {"state": ("in", ["close", "learn"]), "planted": False, "closed_at": (">=", since)}, columns=["case_id"])}
     verdicts = store.select("verdicts", {"superseded": False, "created_at": (">=", since), "reviewer": None, "verdict": ("!=", "unresolved")}, columns=["case_id"])
-    valued = sum(1 for s in store.select("signals", {"thumb": "up", "impact_tier": (">=", 2)}, columns=["turn_id"]) if s["turn_id"] in times)
+    trusted, valued = asked["trusted"], asked["valued"]
     read = sum(1 for r in notices if r["state"] == "acknowledged")
-    return {"days": days, "turns": len(times), "trusted_answers": trusted, "spend": round(spend, 2),
+    return {"days": days, "turns": asked["n"], "trusted_answers": trusted, "spend": round(spend, 2),
             "cost_per_trusted_answer": round(spend / trusted, 4) if trusted else None,
             "recall_notices_sent": len(notices), "recall_notices_read": read,
             "decisions_protected": len(notices),        # the old name of the same figure
@@ -103,8 +101,8 @@ def pulse(store, cfg, platform) -> dict:
             checks[f"platform.{name}"] = {**c, "critical": False}
     except Exception as e:
         checks["platform"] = {"ok": False, "detail": type(e).__name__, "critical": False}
-    last = store.select("activity_log", {"action": "intake.run"}, order="time desc", limit=1)
-    age = (util.now() - util.parse_ts(last[0]["time"])).total_seconds() / 3600 if last else None
+    last = store.first("activity_log", {"action": "intake.run"}, order="time desc")
+    age = (util.now() - util.parse_ts(last["time"])).total_seconds() / 3600 if last else None
     checks["intake.fresh"] = {"ok": age is not None and age < 26, "detail": "never run" if age is None else f"last run {age:.1f} hours ago", "critical": False}
     broken = [k for k, c in checks.items() if c.get("critical") and not c["ok"]]
     was = controls.safe_mode(store)
@@ -129,12 +127,14 @@ def known_issue(store, cfg, question: str) -> dict:
     if exact:
         best, score = max(exact, key=lambda c: c["updated_at"] or ""), 1.0
     else:
-        for c in store.select("cases", {"planted": False, "cause": ("in", list(ISSUE))}, columns=["case_id", "pattern_key", "cause", "state"]):
+        recent, columns = {"planted": False, "updated_at": (">=", util.ago(days=ALIKE_DAYS))}, ["case_id", "pattern_key", "cause", "state"]
+        alike = store.select("cases", {**recent, "cause": "ai_wrong", "state": ("!=", "learn")}, columns=columns) + store.select("cases", {**recent, "cause": ("in", [c for c in ISSUE if c != "ai_wrong"])}, columns=columns)
+        for c in alike:
             if _is_issue(c) and c["pattern_key"]:
                 s = util.similarity(c["pattern_key"], key)
                 if s > score:
                     best, score = c, s
-    found = bool(best) and score >= cfg.threshold("region_similarity", 0.6) + 0.15
+    found = bool(best) and score >= cfg.threshold("region_similarity") + 0.15
     activity(store, "known_issue", "known_issue.lookup", "", {"matched": found})
     if not found:
         return {"known_issue": False}
@@ -143,6 +143,7 @@ def known_issue(store, cfg, question: str) -> dict:
     return {"known_issue": True, "kind": best["cause"], "case_id": best["case_id"], "match": round(score, 2), "advice": ADVICE[best["cause"]] + (told if sent else "")}
 
 
+ALIKE_DAYS = 180        # a question that is only alike is compared with the problems of half a year; the same question with all there are
 # cause -> (the types of fix that make the second sentence true, that sentence)
 ISSUE = {"ai_wrong": (("ontology_page", "agent_instruction", "clarification_rule"), " A correction has been sent."), "data_wrong": (("data_incident",), " Its owner has been told."), "org_disagrees": ((), "")}
 ADVICE = {"ai_wrong": "Something went wrong with the answer to a question like this. Check the figure before you use it.",

@@ -85,10 +85,12 @@ export function EvidenceDossier({ ev, statement }: { ev: any; statement?: string
   if (!ev) return <Empty icon="search">Nothing has been found yet. The agents have not worked on this case.</Empty>;
   const d = ev.decision, spent = (ev.cost?.findings || 0) + (ev.cost?.rerun_cost || 0), statements: any[] = ev.statements || [], told = gathered(statements);
   const kinds = ev.sql_parts?.length ? [...new Set<string>(ev.sql_parts.filter((p: any) => p.outcome === "different").map((p: any) => says("sql_part", p.part)))] : ev.sql && ev.sql.kind !== "none" ? [says("sql_part", ev.sql.kind)] : [];
+  /* A check against a table that was wrong itself shows only that the answer was read from it. */
+  const sick = (ev.sources || []).filter((s: any) => !s.healthy && s.material !== "no").map((s: any) => s.check || "other")[0] as string | undefined;
   return (
     <div className="ev">
       {ev.visibility && ev.visibility.state !== "full" && <Banner tone="info" icon="hidden">{ev.visibility.sentence}</Banner>}
-      {(ev.recompute || ev.gap) && <Section title="Was the answer wrong?" aside={ev.recompute ? (ev.recompute.agrees ? "The figure is right" : "The figure is wrong") : undefined}><Figure r={ev.recompute} gap={ev.gap} /></Section>}
+      {(ev.recompute || ev.gap) && <Section title="Was the answer wrong?" aside={ev.recompute ? (!ev.recompute.agrees ? "The figure is wrong" : sick ? "It matches what the table held" : "The figure is right") : undefined}><Figure r={ev.recompute} gap={ev.gap} />{ev.recompute?.agrees && sick && <p className="muted" style={{ marginTop: 12 }}>It matches what the table held. The table was {sick === "freshness" ? "out of date" : "not sound"}, so this does not show that the figure is right.</p>}</Section>}
       {(ev.sql || ev.sql_parts?.length > 0) && <Section title="What did the SQL do?" aside={kinds.length ? `Departs in: ${kinds.join(", ")}` : "No difference was found"}><Statement parts={ev.sql_parts} sql={ev.sql} statement={statement} /></Section>}
       {ev.experiments?.length > 0 && <Section title="What was tried" aside={count(ev.experiments.length, "test")}>
         <ol className="trials">{ev.experiments.map((e: any, i: number) => { const o = { ...(TRIAL[e.outcome] || TRIAL.inconclusive), ...(e.name === "baseline" ? AGAIN[e.outcome] : null) }; return (

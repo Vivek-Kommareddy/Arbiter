@@ -29,7 +29,7 @@ These three block a deployment. Only people can settle them.
 | U37 | The grants as printed, with your real principals (`board/grants.py`) | Run the printed statements, then U55 | |
 | U52 | Append-only protection on tables that already exist | Run setup, then try an `UPDATE` on `approvals`: it must be refused. Find out who may switch the protection off | A change is still found by the seals, not prevented |
 | U47 | The seal key is out of reach of the app and the workers | As the app's identity, try to read it | Keep the seal jobs paused |
-| U53 | The result of every check of the log is kept (`audit_checks`), written by the seal identity's job, signed, and read by the app | Run `arbiter_verify_audit` once, see Operations, "Is the log unchanged?" As the app, add a row to the table: the next check must name it (`check_changed`). Changing or removing a row must be refused | The page cannot say whether a broken log was explained |
+| U53 | The result of every check of the log is kept (`audit_checks`), written by the seal identity's job, signed, and read by the app | Run `arbiter_verify_audit` once, see Operations, "Is the log unchanged?" As the app, add a row to the table: the next check must name it (`check_changed`). Changing or removing a row must be refused. Explain a difference as an admin and run the check again: it must be green. As the intake identity, add an `audit.settled` row to `activity_log`: the next check must name it (`explanation_not_from_the_app`) | The page cannot say whether a broken log was explained |
 | U39 | Workers, health and watch still run when intake failed (`run_if: ALL_DONE`) | Make the intake task fail on purpose | |
 | U10 | The dashboard file opens | Open the deployed dashboard | The app shows the same figures |
 | U48 | Backup and restore with Delta copies (`core/backup.py`) | `docs/runbook.md`, "Put a backup back", into an empty schema | Take your own copies |
@@ -53,6 +53,8 @@ These three block a deployment. Only people can settle them.
 | U55 | The app's own rights on every page. A test refuses the tables the app may not read; no real grant was tried | Open every page as each role | |
 | U11 | Restricted evidence is read with the reviewer's own rights | Open one case as a reviewer and as somebody else | The evidence stays hidden |
 | U56 | How fast the desk and the overview are on a warehouse. Timed on a local database only | Time both with 20,000 cases | |
+| U64 | A job started in a workspace knows where its own code lies. A notebook process may not set `__file__`; that was copied here by taking it away, not seen in a workspace | Run `arbiter_setup` once; a failure names the folder | Nothing runs until it is right |
+| U65 | The pool of connections (up to 8) and figures sent as doubles. The connector itself was used, against a stand-in for the warehouse | Open the overview with five people at once; compare one certified figure with the same query in the SQL editor | |
 | U57 | The screens with a workspace's real answers. A part that cannot be read is named and the rest is shown | Open every page once; look for "could not be read" | |
 | U58 | Do people understand the replies and the states of their feedback? They were checked for truth, not for clarity | Ask ten people who gave feedback what they think happens next | |
 | U36 | Arbiter connects again after the warehouse restarted or the session ended (the match is on words in the error) | Restart the warehouse while the app is open | |
@@ -128,4 +130,4 @@ was replaced by the test in `core/stats.py`, [statistics.md](statistics.md)), U1
 - **The exchange between the agents** is stored when an investigation ends. While one runs, the board shows which agents have worked, not what they said.
 - **No metric arithmetic is declared.** Checks such as "net is gross less returns" do nothing until an admin writes them down.
 - **Real reviewers, how often they agree, and the real mix of faults:** nothing stands in for these.
-- **The tests miss one break in four** that is put into the code by chance ([test-honesty.md](test-honesty.md)).
+- **The tests miss one break in ten** that is put into the code by chance (20 of 200) ([test-honesty.md](test-honesty.md)).

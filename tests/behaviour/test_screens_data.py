@@ -77,8 +77,8 @@ def test_what_the_first_screen_counts():
             b.add("scores", turn_id=tid, satisfaction=score)
     made = [case(b, s, s, **kw) for s, kw in (("open", {}), ("review", {"opened_at": util.ago(days=7)}), ("act", {"trigger": "silent_failure"}), ("prove", {"trigger": "silent_failure", "opened_at": util.ago(days=31)}), ("close", {"closed_at": util.ago(days=30), "opened_at": util.ago(days=60)}), ("learn", {"closed_at": util.ago(days=31), "opened_at": util.ago(days=60)}), ("learn", {"closed_at": util.iso(), "planted": True}))]
     for c, v in zip(made, ("ai_wrong", "ai_wrong", "data_wrong", None, "belief_wrong", "unresolved", "ai_wrong")):
-        if v:
-            b.verdict(c, v)
+        if v:       # a case carries the verdict that stands
+            b.verdict(c, v), b.store.update("cases", {"case_id": c["case_id"]}, {"cause": v})
     b.fix(made[2], state="awaiting_approval"), b.fix(made[2], state="approved"), b.add("recalls", state="awaiting_signoff"), b.add("recalls", state="notified"), b.add("proposals", state="proposed"), b.add("proposals", state="rejected")
     for mode, decision, days in (("manual", "approved", 1), ("manual", "approved", 31), ("manual", "rejected", 1), ("auto", "approved", 1), ("auto", "approved", 2)):
         b.add("approvals", mode=mode, decision=decision, time=util.ago(days=days))

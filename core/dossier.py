@@ -118,7 +118,7 @@ def num(v, beside=None) -> str:
 # What a sentence cannot be said without. An older or half-filled finding is named as one instead of read out with holes in it.
 NEEDS = {"stated_expectation": ["direction"], "answer_unverifiable": ["reason"], "context_cause": ["sub_cause"], "no_context_cause": ["experiments"], "intermittent": ["passes", "runs"], "experiment": ["name"],
          "answer_incorrect": ["verified_value", "answer_value"], "answer_correct": ["verified_value", "answer_value"],
-         "source_unhealthy": ["asset"], "source_healthy": ["assets"], "source_changed": ["asset"], "source_unknown": ["asset"], "dual_definition": ["metric", "definitions"], "definition_match": ["definition"],
+         "source_unhealthy": ["asset"], "source_healthy": ["assets"], "source_changed": ["asset"], "source_unknown": ["asset"], "dual_definition": ["metric", "definitions"], "certified_definition": ["definition"], "definition_match": ["definition"],
          "visibility_scoped": ["asset"], "minimal_repair": ["clause", "value", "target"], "no_single_repair": ["tried"], "gap_part": ["part"], "failure_region": ["tested", "failed", "rounds"],
          "impact": ["tier", "follow_ups", "similar_turns"], "rating_split": ["ratings"], "deep_dive": ["hypothesis", "outcome", "rank"], "sql_diff": ["kind"], "fix_conflict": ["asset", "with_definition"], "skipped": ["reason"]}
 
@@ -135,7 +135,7 @@ def told_share(share: float) -> str:
 
 ABOUT = {"stated_expectation": "what the person expected", "answer_unverifiable": "the check of the figure", "answer_incorrect": "the check of the figure", "answer_correct": "the check of the figure", "context_cause": "the cause",
          "no_context_cause": "the cause", "experiment": "a trial", "deep_dive": "a trial", "intermittent": "how steady the answer is", "source_unhealthy": "a table", "source_healthy": "the tables", "source_changed": "a table", "source_unknown": "a table",
-         "dual_definition": "the definitions", "definition_match": "the definitions", "fix_conflict": "the definitions", "visibility_scoped": "who may see the figure", "minimal_repair": "changes to the query", "no_single_repair": "changes to the query",
+         "dual_definition": "the definitions", "definition_match": "the definitions", "certified_definition": "the definitions", "fix_conflict": "the definitions", "visibility_scoped": "who may see the figure", "minimal_repair": "changes to the query", "no_single_repair": "changes to the query",
          "gap_part": "the gap", "failure_region": "related questions", "impact": "who relied on the answer", "rating_split": "the ratings", "sql_diff": "the SQL", "skipped": "an agent that did not run"}
 
 
@@ -177,6 +177,8 @@ def describe(f: dict, among=()) -> str:
         return {"no_sql": "The trace holds no SQL for this turn.", "no_definition": "No certified route exists to compare the SQL with.", "unparsed": "The SQL could not be read.",
                 "unknown_syntax": "The SQL uses syntax that could not be read, so it was not compared.", "bound_parameter": "The SQL holds a parameter whose value is not in the trace.",
                 "dynamic_table": "The SQL picks its table while it runs, so the table is not known.", "not_a_query": "The statement is not a query.", "too_large": "The SQL is too long to be read."}.get(v.get("reason"), "No SQL to read.")
+    if c == "context_cause" and (v["sub_cause"], v.get("basis")) == ("presentation_error", "experiment"):       # no part of the query and no table is at fault
+        return f"{called(v['sub_cause'])}. The answer gives the digits its query comes to, in another unit or scale: comparing the figures shows it."
     if c == "context_cause":
         how = {"coincidence": "Hinted at by", "elimination": "Left over after"}.get(v.get("basis"), "Shown by")
         return called(v.get("sub_cause")) + (f": {v['asset']}" if v.get("asset") else "") + f". {how} the trial \"{EXPERIMENT.get(v.get('experiment'), (W(v.get('experiment') or 'not named'),))[0]}\"."
@@ -212,12 +214,17 @@ def describe(f: dict, among=()) -> str:
     if c == "dual_definition":
         return f"{W(v.get('metric')).capitalize()} has {many(v['definitions'], 'certified definition')}."
     if c == "unit_or_scale_mismatch":
-        return f"The figure is right and its unit or scale is {'not stated' if v.get('stated') == 'missing' else 'wrong'}" + (f": off by a factor of {num(v['factor'])}." if v.get("factor") is not None else ".")
+        off, known = v.get("factor") or 1, (f": the figure is {'a percentage' if v['unit'] == 'percent' else 'in ' + v['unit'].upper()}" if v.get("unit") else "")      # a factor of one: the unit alone
+        return f"The figure is right and its unit or scale is {'not stated' if v.get('stated') == 'missing' else 'wrong'}" + \
+            (f": the right figure is {num(off)} times the number in the answer." if off > 1 else f": the number in the answer is {num(1 / off)} times the right figure." if off < 1 else f"{known}.")
     if c == "reconciles":
         return f"The figure agrees with its own parts ({IDENTITY.get(v.get('identity'), 'the declared check')})."
     if c == "does_not_reconcile":
         side = {"answer": "The answer does", "verified": "The certified figure does"}.get(v.get("side"), "One of the two figures does")
         return f"{side} not agree with its own parts ({IDENTITY.get(v.get('identity'), 'the declared check')})."
+    if c == "certified_definition":
+        how = ", ".join([*([f"{W(v['aggregate'])} of {v['measure']}"] if v.get("aggregate") and v.get("measure") else []), *([f"from {v['source']}"] if v.get("source") else [])])
+        return f"{'The default' if v.get('is_default') else 'A'} certified definition is {v.get('definition')}" + (f": {how}." if how else ".") + (f" It gives {num(v['value'])}." if v.get("value") is not None else "")
     if c == "definition_match":
         which = f"the {'default ' if v.get('is_default') else ''}definition {v.get('definition')}"
         return f"Under {which} the figure is {num(v['value'])}: the answer {'matches' if v.get('matches') else 'does not match'} it." if v.get("value") is not None else f"No figure could be worked out under {which}."
@@ -263,7 +270,7 @@ def describe(f: dict, among=()) -> str:
         return f"Could not check {THING.get(v.get('what'), 'the source')}: " + {"unreachable": "no answer came back", "no_access": "Arbiter may not read it", "not_configured": "that is not set up",
                                                                                 "malformed": "what came back could not be read"}.get(v.get("reason"), "no reason given") + "."
     if c == "identity_differs":
-        return f"The failure does not repeat under {'the service identity ' + v['identity'] if v.get('identity') else 'a service identity'}: the person's own access or context matters."
+        return f"Asked again under {'the service identity ' + v['identity'] if v.get('identity') else 'a service identity'}, it came right. The person's access, chance, or a change since then may explain that."
     if c == "experiment":
         return trial(v)
     if c == "failure_region":
@@ -327,7 +334,11 @@ def trial(v: dict) -> str:
         part = GAP_PART[about].lower()
         if out == "supports":
             return f"With only the {part} put right the figure changes" + (f", to {num(value, beside)}." if value is not None else ". Which figure it then gives is not known.")
-        return f"Putting the {part} right does not change the figure." if out == "refutes" else f"Whether putting the {part} right changes the figure could not be told."
+        if out == "refutes":            # it may have been as certified all along: this does not say that it was wrong
+            return f"Putting the certified {part} in its place does not change the figure, so this is not the cause."
+        if None not in (value, beside):
+            return f"With only the {part} put right the figure is {num(value, beside)}, against the certified {num(beside, value)}. That does not show whether this is the cause."
+        return f"Whether putting the {part} right changes the figure could not be told."
     if name == "clause_repair":     # the whole certified query, or the statement's own measure on the certified table
         what = "The measure the statement used, on the certified table," if v.get("points_to") == "missing_knowledge" else "The certified query, run as it is written,"
         if value is None:
@@ -544,8 +555,8 @@ def build(store, cfg, case: dict, findings: list[dict], verdicts: list[dict], fi
                  "variants": [{"question": privacy.redact(q), "kind": v["kind"], "runs": v["runs"], "failed": v["failed"], "fails": v["failed"] * 2 > v["runs"],
                                "answer": v["answer"], "expected": v["expected"]} for q, v in shown]}
 
-    sources = [{"asset": f["value"].get("asset"), "healthy": False, "check": f["value"].get("check"), "age_hours": f["value"].get("age_hours")} for f in by.get("source_unhealthy", [])]
-    sources += [{"asset": a, "healthy": True, "check": None, "age_hours": None} for f in by.get("source_healthy", []) for a in f["value"].get("assets") or []]
+    sources = [{"asset": f["value"].get("asset"), "healthy": False, "check": f["value"].get("check"), "age_hours": f["value"].get("age_hours"), "material": f["value"].get("material")} for f in by.get("source_unhealthy", [])]
+    sources += [{"asset": a, "healthy": True, "check": None, "age_hours": None, "material": None} for f in by.get("source_healthy", []) for a in f["value"].get("assets") or []]
 
     beliefs = store.select("beliefs", {"case_id": case["case_id"]}, order="step asc")
     final = (beliefs[-1]["posterior"] if beliefs else {}) or {}
@@ -584,7 +595,7 @@ def build(store, cfg, case: dict, findings: list[dict], verdicts: list[dict], fi
     cfg = effective(cfg, store)
     change, why = None, None
     if verdict:
-        change, why = replay.shortest(findings, verdict, engine.active_rules(store), precedents.for_case(store, case), cfg.threshold("review_confidence", 0.7))
+        change, why = replay.shortest(findings, verdict, engine.active_rules(store), precedents.for_case(store, case), cfg.threshold("review_confidence"))
         if change:
             change = {**{k: v for k, v in change.items() if k != "edits"}, "sentence": f"{change['sentence']}, the verdict would be: {called(change['sub_cause'] or change['verdict']).lower()}" + (", and a person would read it." if change["review"] else ".")}
     return {"causes": every_cause(verdict, fixes), "sql_parts": sql_parts([f["value"] or {} for f in by.get("sql_part", [])]), "gap": gap(check, [f["value"] or {} for f in by.get("gap_part", [])]),

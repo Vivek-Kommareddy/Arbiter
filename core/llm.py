@@ -120,7 +120,7 @@ def ask(store, cfg, platform, agent: str, case_id: str | None, purpose: str, ins
     except Exception:
         raw = None
     if raw is not None:         # a call that was refused did no work
-        info["cost"] = float(cfg.get("budget.cost_per_model_call", 0.02))
+        info["cost"] = float(cfg.setting("budget.cost_per_model_call"))
         controls.spend(store, info["cost"])
     typed, narrative, status, screened = None, "", "ok", ""
     if not raw:

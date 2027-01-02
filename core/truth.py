@@ -233,8 +233,8 @@ def _every_table(f, sent: list[dict]) -> bool:
 
 
 def _told(f, team: bool) -> list[dict]:
-    """The incident went out. One for a tool that stopped goes to the platform team, every other one to the owner of the data."""
-    tool = lambda x: str(x.get("cause") or "").split(":")[-1] == "tool_error" or (not x.get("cause") and _verdict(f).get("sub_cause") == "tool_error")      # noqa: E731
+    """The incident went out. One about the data goes to the owner of the data, and one about a tool that stopped, or a change that had no effect, to the platform team."""
+    tool = lambda x: str(x.get("cause") or "").split(":")[-1] not in ("", "data_wrong") or (not x.get("cause") and _verdict(f).get("sub_cause") == "tool_error")      # noqa: E731
     sent = [x for x in _sent(f, "data_incident") if tool(x) == team]
     return _yes(sent and (team or _every_table(f, sent)))
 
@@ -247,6 +247,12 @@ def _proved(f) -> list[dict]:
 def _earlier(f) -> list[dict]:
     days = [x["handed_off_at"][:10] for x in _sent(f, *CORRECTIONS, "access_request", "data_incident", rows="earlier")]
     return [{"d": max(days)}] if days else []
+
+
+def _before(f, one: bool) -> list[dict]:
+    """How many were sent before for the same case, and when the last one was."""
+    rows = [x for x in _need(f, "before") if x.get("handed_off_at")]
+    return [{"n": len(rows), "d": max(x["handed_off_at"] for x in rows)[:10]}] if rows and (len(rows) == 1) is one else []
 
 
 def _corrected(f) -> list[dict]:
@@ -283,6 +289,11 @@ CLAIMS: dict[str, Claim] = {
     "platform_told": Claim("The team that runs the platform has been told.", lambda f: _told(f, True), "The incident for the platform team has not been sent, or was taken back."),
     "proved": Claim("In a test, the questions that had failed went right more often with it than without it.", _proved, "No proof that passed is on record for what was sent."),
     "sent_before": Claim("The same problem was reported before, and what was found was passed on on {d}.", _earlier, "Nothing was sent on this date for the earlier case."),
+    # what an approver reads under a draft, when a case has come back (`before`: what was sent for it)
+    "tried_once": Claim("Tried before: 1 earlier fix for this case, the last sent on {d}, did not hold.", lambda f: _before(f, True), "No earlier fix is on record for this case."),
+    "tried_often": Claim("Tried before: {n} earlier fixes for this case, the last sent on {d}, did not hold.", lambda f: _before(f, False), "This is not how many earlier fixes are on record."),
+    "reported_once": Claim("This has been reported once before, on {d}, and the question came back.", lambda f: _before(f, True), "No earlier report is on record for this case."),
+    "reported_often": Claim("This has been reported {n} times before, last on {d}, and the question came back.", lambda f: _before(f, False), "This is not how many earlier reports are on record."),
     # the data was wrong
     "data_was_wrong": Claim("The data behind the answer was not right.", lambda f: _yes("data_wrong" in causes(_verdict(f))), "The verdict does not say that the data was wrong."),
     "answer_matched_table": Claim("The answer matched what the table held.", lambda f: _yes(_says(f, "data_wrong") and _found(f, "answer_correct") and not _found(f, "answer_incorrect")), "No check found that the answer matched the table."),

@@ -27,7 +27,7 @@ def test_a_reason_is_ten_characters_of_the_persons_own():
 
 def test_a_job_takes_from_the_secret_scope_only_what_the_configuration_names(monkeypatch):
     from jobs import run
-    held = {"ARBITER_HASH_SALT": "salt", "arbiter_sp_reader": "id", "ARBITER_MODE": "sim", "ARBITER_CATALOG": "elsewhere", "ARBITER_SEAL_KEY": "k", "TRUE": "x"}
+    held = {"ARBITER_HASH_SALT": "salt", "arbiter_sp_reader": "id", "ARBITER_MODE": "sim", "ARBITER_CATALOG": "elsewhere", "ARBITER_SEAL_KEY": "k", "ARBITER_EXPLAIN_KEY": "e", "TRUE": "x"}
     asked = []
 
     class Secrets:
@@ -49,8 +49,8 @@ def test_a_job_takes_from_the_secret_scope_only_what_the_configuration_names(mon
     monkeypatch.setenv("ARBITER_SECRET_SCOPE", "scope")
     monkeypatch.setenv("ARBITER_HASH_SALT", "set by hand")
     assert set(run.load_secrets("queue")) == {"ARBITER_SP_READER", "ARBITER_SOMEWHERE"} and set(asked) == {"arbiter_sp_reader", "ARBITER_SOMEWHERE"}
-    assert run.load_secrets("seal") == ["ARBITER_SEAL_KEY"]
-    for name in ("ARBITER_SP_READER", "ARBITER_SEAL_KEY", "ARBITER_SOMEWHERE"):
+    assert run.load_secrets("seal") == ["ARBITER_SEAL_KEY", "ARBITER_EXPLAIN_KEY"]
+    for name in ("ARBITER_SP_READER", "ARBITER_SEAL_KEY", "ARBITER_EXPLAIN_KEY", "ARBITER_SOMEWHERE"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -410,7 +410,7 @@ def test_the_note_on_earlier_tries_says_which_of_them_were_taken_back(make_world
     fix = w.store.select("fixes", {"state": "awaiting_approval", "type": "agent_instruction"}, order="fix_id asc")[0]
     w.store.update("fixes", {"case_id": fix["case_id"]}, {"state": "drafted"})
     w.store.update("cases", {"case_id": fix["case_id"]}, {"state": "act", "reopened": 1})
-    monkeypatch.setattr(approvals, "did_not_hold", lambda store, case_id: [{"fix_id": str(n), "state": s, "handed_off_at": f"2026-12-0{n + 1}T10:00:00Z"} for n, s in enumerate(states)])
+    monkeypatch.setattr(approvals, "did_not_hold", lambda store, case_id: [{"fix_id": str(n), "type": "ontology_page", "title": "another", "state": s, "handed_off_at": f"2026-12-0{n + 1}T10:00:00Z"} for n, s in enumerate(states)])
     pipeline._act(w.store, w.cfg, w.platform, w.store.get("cases", fix["case_id"]))
     assert w.store.get("fixes", fix["fix_id"])["draft"].endswith(f"the last sent on 2026-12-0{len(states)}, {said}")
 
@@ -490,12 +490,13 @@ def test_a_statement_that_fails_says_whether_the_warehouse_may_have_it(cfg, monk
 
     def fails(*a):
         raise error
-    monkeypatch.setattr(store, "_connect", fails if at == "connect" else lambda: types.SimpleNamespace(cursor=lambda: nullcontext(types.SimpleNamespace(execute=fails))))
-    store._conn = "open"
+    conn = types.SimpleNamespace(cursor=lambda: nullcontext(types.SimpleNamespace(execute=fails)), close=lambda: None)
+    monkeypatch.setattr(store, "_connect", fails)
+    store._idle = [] if at == "connect" else [types.SimpleNamespace(close=lambda: None), conn]
     with pytest.raises(Exception) as e:
         store._run(sql, [])
     assert type(e.value).__name__ == raised and getattr(e.value, "maybe_applied", None) in ((applied,) if applied is not None else (None, False))
-    assert store._conn == (None if raised == "StoreUnavailable" else "open")
+    assert len(store._idle) == (0 if raised == "StoreUnavailable" else 2) and not store.busy, "connections as old as one that was lost are all let go"
 
 
 def test_a_question_that_was_withheld_or_names_somebody_opens_no_cluster(store):
@@ -549,9 +550,9 @@ def test_closing_the_store_closes_its_connection_once_and_never_fails(cfg, monke
         if fails:
             raise OSError("already gone")
     with DatabricksStore(cfg) as store:
-        store._conn = types.SimpleNamespace(close=close)
+        store._idle = [types.SimpleNamespace(close=close)]
     store.close()
-    assert closed == [1] and store._conn is None
+    assert closed == [1] and store._idle == []
 
 
 def test_a_model_reply_that_was_refused_is_a_strike_against_the_agent(monkeypatch):
@@ -984,7 +985,7 @@ def test_a_note_on_an_earlier_try_stands_in_a_fix_and_never_in_a_reply(make_worl
     w.store.update("fixes", {"case_id": case["case_id"]}, {"state": "drafted"})
     w.store.insert("fixes", {**fix, "fix_id": "a_reply", "type": "reply", "state": "drafted", "draft": "It is being put right.", "created_at": util.iso()})
     w.store.update("cases", {"case_id": case["case_id"]}, {"state": "act", "reopened": 1})
-    monkeypatch.setattr(approvals, "did_not_hold", lambda store, case_id: [{"fix_id": "old", "state": "confirmed", "handed_off_at": "2026-12-01T10:00:00Z"}])
+    monkeypatch.setattr(approvals, "did_not_hold", lambda store, case_id: [{"fix_id": "old", "type": "ontology_page", "title": "another", "state": "confirmed", "handed_off_at": "2026-12-01T10:00:00Z"}])
     pipeline._act(w.store, w.cfg, w.platform, w.store.get("cases", case["case_id"]))
     texts = {f["fix_id"]: f["draft"] for f in w.store.select("fixes", {"case_id": case["case_id"]})}
     assert "Tried before: 1 earlier fix for this case, the last sent on 2026-12-01" in texts[fix["fix_id"]] and texts["a_reply"] == "It is being put right."

@@ -15,6 +15,7 @@ import os
 import re
 import sys
 from collections import Counter
+from itertools import chain
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -192,10 +193,25 @@ def worlds():
     w = conftest.World(reruns=True, outbound=True, investigate=True)        # and one in which everything may run and was sent
     made.everything_ran(w)
     yield w.store
+    two_people(w.store)                             # the same workspace, where two people asked everything: what came of it is withheld on every page
+    yield w.store
     for cases in (5, 150):                          # so few that one person asked about a subject, and what came of it is withheld; and many
         s = made.empty()
         made.fill(s, cases, random.Random(7))
         yield s
+
+
+def two_people(s):
+    """Nobody else ever asked. A learned number, an evaluation and a pattern then stand on the page without what they say."""
+    from core import privacy, util
+    for i, t in enumerate(s.select("turns_redacted", columns=["turn_id"])):
+        s.update("turns_redacted", {"turn_id": t["turn_id"]}, {"person_hash": f"p_two{i % 2}"})
+    s.delete("staff_notes", {"note_id": ("like", privacy.FIRST + "%")})
+    s.__dict__.pop("_reached_floor", None)
+    from core import learning
+    learning._put(s, "prior", "*", {"data_wrong": 3, "ai_wrong:wrong_source": 2})
+    last = s.select("eval_runs", {"subject": "current"}, order="time desc", limit=1)[0]
+    s.insert("eval_runs", {**last, "run_id": "evr_unsaid", "time": util.iso(), "metrics": {k: v for k, v in last["metrics"].items() if k != "openly"}})      # one from before a run kept what everybody may see
 
 
 def half_way(s):
@@ -209,6 +225,6 @@ def half_way(s):
 if __name__ == "__main__":
     from core.store import SqliteStore
     os.environ.setdefault("ARBITER_MODE", "sim")
-    found = learn([*worlds(), *(SqliteStore(p) for p in sys.argv[1:])])
+    found = learn(chain(worlds(), (SqliteStore(p) for p in sys.argv[1:])))       # one at a time: a list would give every store in its last state
     FILE.write_text("{\n" + ",\n".join(f"{json.dumps(r)}: {json.dumps(s, separators=(',', ':'))}" for r, s in found.items()) + "\n}\n")
     print(len(found), "addresses,", FILE.stat().st_size, "bytes")

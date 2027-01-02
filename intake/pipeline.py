@@ -10,7 +10,7 @@ import hashlib
 from datetime import timedelta
 
 from board.cases import domain_of, open_case
-from board.schema import TABLES as SCHEMA
+from board.schema import CASE_STATES, TABLES as SCHEMA
 from core import privacy, util
 from core.config import effective
 from core.log import activity, set_setting, setting
@@ -38,12 +38,12 @@ def _read(store, cfg, kind):
     # Rows land late: a trace stamped 10:02 can arrive after one stamped 10:05 was read. Reading strictly after
     # the checkpoint would lose it for good. So each run re-reads a window behind the checkpoint, and everything
     # downstream ignores what it has already taken (turns by id, thumbs by latest value, shares as a set).
-    back = float(cfg.get("intake.lookback_minutes", 30) or 0)
+    back = float(cfg.setting("intake.lookback_minutes") or 0)
     mark = util.iso(util.parse_ts(saved) - timedelta(minutes=back)) if saved and back else saved
     if not mark:
         # The first run never reads the whole history of a large table: it starts a fixed number of days back.
         # The invented company on the simulator has a month of history; a real first run is kept short on purpose.
-        mark = util.ago(days=45.0 if cfg.sim else float(cfg.get("intake.first_run_days", 3) or 3))
+        mark = util.ago(days=45.0 if cfg.sim else float(cfg.nonzero("intake.first_run_days")))
     rows = store.read_source(location, time_col, mark)
     out = [mapped(r, mapping) for r in rows]
     if mark and not time_col:      # nested time column: filter here
@@ -197,7 +197,7 @@ def run(store, cfg) -> dict:
             score = satisfaction(s, t["status"])
             score_rows.append({"turn_id": t["turn_id"], **score, "scored_at": util.iso()})
             newly_down = s["thumb"] == "down" and prev.get("thumb") != "down"
-            silent = (s["thumb"] is None and score["satisfaction"] < cfg.threshold("silent_failure_score", 0.25)
+            silent = (s["thumb"] is None and score["satisfaction"] < cfg.threshold("silent_failure_score")
                       and (not prev or t["turn_id"] in fresh_ids))
             if newly_down or silent:
                 opened.append((t, "thumbs_down" if newly_down else "silent_failure", s))
@@ -241,13 +241,15 @@ def retention(store, cfg) -> dict:
     hold covers stays (core/erasure.py)."""
     from core import backup, erasure
     cfg = effective(cfg, store)
-    days = cfg.get("privacy.retention_days", 90)
+    days = cfg.setting("privacy.retention_days")
     cutoff = util.ago(days=days)
     removed, hold = {}, erasure.on_hold(store)
     if hold and hold["all"]:
         removed["copies"] = backup.clear(store, cfg)
         activity(store, ACTOR, "retention.run", "", {"cutoff": cutoff, "removed": removed, "held": "everything"})
         return removed
+
+    privacy.remember_first(store, cfg.setting("privacy.min_group_size"))           # before the questions that say it go
 
     def drop(table, cond):
         """Remove what is old, less what a hold names."""
@@ -264,6 +266,14 @@ def retention(store, cfg) -> dict:
     for table, col in (("turns", "time"), ("turns_redacted", "time"), ("findings", "created_at"), ("reruns", "created_at"), ("deliberations", "time"),
                        ("spans", "started_at")):
         drop(table, {col: ("<", cutoff)})
+    # What was said about a question goes with it: a thumb or a score of nothing tells nobody anything, and only slows the pages.
+    for table in ("signals", "scores"):
+        removed[table] = store.delete_left(table, "turns_redacted")
+    # The steps of an investigation go as its findings did, once the case is closed.
+    working = {c["case_id"] for c in store.select("cases", {"state": ("in", [s for s in CASE_STATES if s not in ("learn", "close")])}, columns=["case_id"])}
+    steps = store.select("beliefs", {"time": ("<", cutoff)}, columns=["belief_id", "case_id"])
+    kept = working | set((hold or {}).get("cases") or [])
+    drop("beliefs", {"belief_id": ("in", [s["belief_id"] for s in steps if s["case_id"] not in kept])})
     # Operational history that only grows: attempts, read alerts, the spend ledger, finished agent threads, steps that
     # were carried out, measurements and the shares behind old signals.
     for table, col, where in (("work_runs", "finished_at", {}), ("alerts", "time", {"seen": True}), ("spend", "time", {}), ("messages", "time", {}),

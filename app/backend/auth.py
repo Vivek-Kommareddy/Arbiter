@@ -58,7 +58,7 @@ def identity(token: str) -> dict:
 
 
 def current_user(request: Request) -> dict:
-    from app.backend.guard import RATES
+    from app.backend.guard import RATES, SAFE
     cfg = request.app.state.cfg()
     if cfg.sim:
         email = request.headers.get("x-arbiter-dev-user") or "finance.01@example.invalid"
@@ -79,6 +79,9 @@ def current_user(request: Request) -> dict:
             roles.append("admin")
         user = {"email": who["email"], "name": who["email"].split("@")[0], "roles": roles, "token": token, "sim": False}
     user["person_hash"] = privacy.hash_person(user["email"], cfg)
+    user["floor"] = int(cfg.nonzero("privacy.min_group_size"))
+    if request.method in SAFE:          # one privacy gate for the whole request (core/privacy.py gate_for)
+        user["gate"] = {}
     request.state.user = user
     RATES.take(user["email"], request.method)
     return user

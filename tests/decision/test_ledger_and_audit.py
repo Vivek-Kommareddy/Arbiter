@@ -173,7 +173,7 @@ def test_silence_is_no_fall():
 def _stored(store, days_ago, assets, bad, n, tag, domain="claims"):
     ids = [f"{tag}{i}" for i in range(n)]
     store.insert("turns_redacted", [{"turn_id": t, "time": util.ago(days=days_ago), "domain": domain, "cited_assets": assets, "status": "ok", "pattern_key": "k"} for t in ids])
-    store.insert("scores", [{"turn_id": t, "satisfaction": 0.1 if i < bad else 0.9, "basis": ["thumb_down" if i < bad else "thumb_up"]} for i, t in enumerate(ids)])
+    store.insert("scores", [{"turn_id": t, "scored_at": util.ago(days=days_ago), "satisfaction": 0.1 if i < bad else 0.9, "basis": ["thumb_down" if i < bad else "thumb_up"]} for i, t in enumerate(ids)])
 
 
 def test_the_ledger_reports_both_kinds_apart_and_each_fall_once(store, cfg):

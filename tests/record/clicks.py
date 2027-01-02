@@ -2,6 +2,7 @@
 from tests.control.people import A1, A2, APP, GOV, REV, REV2, WHY
 from core import approvals, privacy
 from core.log import set_setting, setting
+from rules import engine
 
 BAD = ({"reason": ""}, {"reason": "too short"}, {"reason": 7}, {})
 
@@ -101,7 +102,7 @@ def clicks(store, cfg):
         yield GOV, "governance", "POST", "/quality/what-if", {"review_confidence": value}
     for path, body in (("quality/run", None), ("quality/rule-set", {"version": "0"}), ("quality/rule-set/back", None), ("quality/accept-evidence", {"reason": WHY}), ("learning/sweep", None), ("ops/challenger", None), ("ops/alerts/seen", None), ("ops/alerts/seen", None), ("health/work/missing/retry", None), ("ops/jobs/nothing", None), ("ops/jobs/health", None), ("ops/jobs/ledger", None)):
         yield A1, "admin", "POST", f"/{path}", body
-    yield A1, "admin", "POST", "/quality/rule-set", {"version": "2027.01-3"}
+    yield A1, "admin", "POST", "/quality/rule-set", {"version": engine.load_rules(engine.RULES_PATH.with_name("challenger.yaml"))["version"]}
     for p in store.select("proposals", order="proposal_id asc")[:4]:
         for decision in ("maybe", "rejected", "approved"):
             yield A2, "admin", "POST", f"/learning/proposals/{p['proposal_id']}/decide", {"decision": decision, "reason": WHY}

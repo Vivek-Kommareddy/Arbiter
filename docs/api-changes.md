@@ -15,7 +15,7 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - Desk rows have `waiting_since`: when the fix came to the desk. `due_at` is counted from it. `assignee=me` includes the work of
     people who delegated to this person. `halted` is a sentence or null.
   - `item.proof.runs` is the number of runs with the fix. `low` and `high` belong to `after`; `gain_low` and `gain_high` to `gain`.
-  - `POST /api/quality/rule-set` takes the `version` as `rule_sets` gives it (for example `2027.01-3`) and answers 202, as does `/back`.
+  - `POST /api/quality/rule-set` takes the `version` as `rule_sets` gives it (for example `2027.01-4`) and answers 202, as does `/back`.
     Offer the way back only when `may_go_back`. In a workspace `accept-evidence` answers 202 and a job does it (below).
   - Governance items have `domains` (every subject area). `metric` is null where it is not known; `label` is then the question.
     A ruling on a metric nobody disputes is 404.
@@ -70,7 +70,8 @@ changes that take two people, privacy) follows it and still holds. A later chang
     full check, null before the first), `settled` `{"time", "by", "differences", "note"}` or null, `open` `{"check_id", "time", "differences", "earlier"}` or null (the check
     nobody has explained, and how many others before it found something else), and `may_settle`: true when that check read the log to its end.
   - New: `POST /api/ops/records/settle` (admin) `{"reason": "...", "check_id": "..."}`, with the `open.check_id` the person had before them when they began to write: answers what
-    `GET /api/ops/records` does. 409 when there is nothing to explain, when a later check found something else, and when the check could not read the whole log. No line of the log changes.
+    `GET /api/ops/records` does. 409 when there is nothing to explain, when a later check found something else, when the check could not read the whole log, and in a
+    workspace when the app was not given the key it signs explanations with (docs/setup.md). No line of the log changes.
   - `corrected_value` of a recall in `GET /api/recalls` and `GET /api/cases/{id}` is null while the certified figure is in doubt, for every role. In the register
     `sentence` says why. `reason` is still `corrected`: null alone does not mean that no figure is known.
   - `evidence.next` of a case: when a fix may still be live at its target and something else waits for a person, `sentence` says both, and `to` leads to what waits.
@@ -80,6 +81,26 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - `PUT /api/admin/sources` answers 400 with a sentence when the table cannot be read. It was 500.
   - A certified figure is left out of every reply, recall and notice, and of the page a person reads, when two checks of it gave different figures or a table it is worked out from was
     wrong at the time. The sentence says which. That holds after a person agreed with the verdict as well.
+- 2027-01-02, fifth wave:
+  - `GET /api/cases/{id}`: `case.may_review` is true only when this person's ruling would be taken now. Otherwise `case.review_note` is the sentence that
+    says why not and what would bring the case back, or null. Show the review button only with `may_review`. Beside `restricted` there may be
+    `restricted_missing`: which right this person lacks to read the original question. The rest of the page stands (it was a 500). In the same way
+    `GET /api/cases/{id}/investigation` may have `notes_missing`. `evidence.sources[].material`: whether a problem of that table changes the figure
+    (`yes`, `no`, `unknown`).
+  - `PUT /api/admin/sources`: a later change of the table, or of the column for the person or the team, answers **202** and waits for a second admin.
+    The body takes `reason`. The answer has `rows_tried` and `people`: how many different people the column names in those rows. 400 when the column for
+    the person holds the same as an id of the row.
+  - `POST /api/admin/privacy/hold` and `/erase`: 409 when nothing is on record for the address; `confirm_none: true` goes on all the same. The answer has
+    `questions` and `cases`: what is on record. Lifting a hold that is not there is 409. Once an erasure has been approved, `request.result` of
+    `POST /api/changes/{id}/decide` is `{"state", "questions", "cases", "waiting_for_a_hold"}`. `state` is `erased`, `waits` (a hold on somebody else covers the
+    cases in `waiting_for_a_hold`) or `queued` (the erasure job does it). `cases_nobody_can_place` stands there only when there are some.
+  - `GET /api/governance/metrics`: `definitions[]` are what the catalog says now, else what the agents wrote down, each with its `value`. `ready` is false, and
+    `look_in` a sentence, when fewer than two could be read: then do not present a ruling as ready.
+  - `GET /api/friday` is about a window: `measured` `{"days", "investigations", "most"}`.
+  - `watch_result.sent_together`: how many cases the same change was sent for. They are judged as one.
+  - `GET /api/health`: `targets[].note` says why a target has no reading, such as too few investigations. `GET /api/livez` answers ok while every
+    connection to the warehouse is busy: busy is not down.
+  - `GET /api/quality`: `current.metrics` is null where the last evaluation has no figures this viewer may see.
 
 # Second wave: the screens
 

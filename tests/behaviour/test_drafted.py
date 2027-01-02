@@ -34,7 +34,8 @@ SICK = lambda asset=TABLE, **kw: ("lineage", "source_unhealthy", {"asset": asset
 # ---- one draft for each cause -----------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("sub", steward.FIX_FOR)
 def test_who_gets_what(sub):
-    row = one(sub=sub, findings=[WRONG])
+    # the answer went somewhere else than it should: one that came from the right place already needs no page to say so
+    row = one(sub=sub, cited=(OTHER,), findings=[WRONG, *([WHERE(sub, "agent:other")] if sub == "wrong_agent" else [])])
     ftype, target, title = steward.FIX_FOR[sub]
     assert row["type"] == ftype and row["cause"] == sub and row["state"] == "drafted" and row["created_at"] and (row["target"] == target or sub == "access_gap") and "What was net revenue last month?" in row["draft"] and row["fix_id"] in [f["fix_id"] for f in made.ctx.store.select("fixes")]
     log = made.ctx.store.select("activity_log", {"action": "steward.drafted"})[0]["detail"]
@@ -152,8 +153,17 @@ def test_other_verdicts(verdict, types):
 
 @pytest.mark.parametrize("turn, types", [("sentinel_1", ["ontology_page"]), ("planted_1", ["ontology_page"]), ("t1", ["ontology_page", "reply"])])
 def test_nobody_is_written_to_when_nobody_asked(turn, types):
-    c = desk(known=KNOWN, path=route(), case={"domain": "sales", "turn_id": turn, "opened_at": "2026-04-15T10:00:00Z"})
+    c = desk(known=KNOWN, path=route(), cited=(OTHER,), case={"domain": "sales", "turn_id": turn, "opened_at": "2026-04-15T10:00:00Z"})
     assert [r["type"] for r in steward.draft(c, {"verdict": "ai_wrong", "sub_cause": "wrong_source", "contributing": []})] == types
+
+
+def test_a_brief_says_what_each_definition_is():
+    said = lambda n, default, v, **kw: ("reconciler", "certified_definition", {"definition": n, "source": "s.sales.orders", "measure": f"{n}_amount", "aggregate": "sum", "is_default": default, "value": v, **kw})  # noqa: E731
+    dual = ("reconciler", "dual_definition", {"metric": "net_revenue", "definitions": 2})
+    text = one("org_disagrees", findings=[dual, said("net", True, 1000.0), said("gross", False, 1500.0)])["draft"]
+    assert "- `net` (the default): sum of `net_amount`, from `s.sales.orders`. It gives 1,000" in text and "- `gross`: sum of `gross_amount`, from `s.sales.orders`. It gives 1,500" in text
+    dark = one("org_disagrees", findings=[dual])["draft"]
+    assert "could not be read" in dark and "ontology" in dark and "could not be read" not in text
 
 
 def test_a_brief_for_data_governance():

@@ -24,6 +24,10 @@ export function Beliefs() {
   );
 }
 
+const SUMMED: Record<string, string> = { sum: "the sum", avg: "the average", count: "the count", max: "the highest", min: "the lowest", count_distinct: "the number of different values" };
+/** One certified definition as the sentence of a ruling. */
+const written = (m: any, x: any) => `${cap(m.metric ? m.label || words(m.metric) : "This figure")} means ${x.id}${x.measure ? `: ${x.aggregate ? `${SUMMED[x.aggregate] || words(x.aggregate)} of ` : ""}${x.measure}` : ""}${x.source ? ` from ${x.source}` : ""}.`;
+
 /* A ruling: which definition holds. It decides nothing before it is approved. */
 function Rule({ m, onClose, done }: { m: any; onClose: () => void; done: () => void }) {
   const [text, setText, forget] = useKept(`rule:${m.metric || m.cases[0]}`, ""), [wide, setWide] = useState(false), [from, setFrom] = useState(""), [until, setUntil] = useState("");
@@ -34,6 +38,9 @@ function Rule({ m, onClose, done }: { m: any; onClose: () => void; done: () => v
         const r = only ? (await call(`/contested/${m.cases[0]}/decide`, { method: "POST", body: { decision: text.trim(), reason, expires_at: iso(until) } })).body : await post("/governance/rulings", { metric: m.metric, domain: wide ? null : m.domain, decision: text.trim(), reason, effective_from: iso(from), expires_at: iso(until) });
         forget(); done(); return r?.sentence || "Recorded. It decides nothing before it is approved."; }}>
       {m.ruling_scope?.sentence && <Banner tone={only ? "warning" : "info"}>{only && <b>Only this exact question is settled. </b>}{m.ruling_scope.sentence}</Banner>}
+      {m.definitions.length > 1 && <fieldset className="choices"><legend>Choose one, or write your own below</legend>{m.definitions.map((x: any) => { const said = written(m, x); return (
+        <label key={x.id}><input type="radio" name="definition" checked={text === said} onChange={() => setText(said)} /><span><b className="strong">{x.id}</b>{x.value != null ? <>, gives <b className="num">{fig(x.value)}</b></> : null}<br /><small className="muted">{[x.measure && `${x.aggregate ? `${SUMMED[x.aggregate] || words(x.aggregate)} of ` : ""}${x.measure}`, x.source && `from ${x.source}`].filter(Boolean).join(", ")}</small></span></label>); })}</fieldset>}
+      {m.look_in && <Banner tone="warning" icon="search">{m.look_in}</Banner>}
       <Field label="The definition that holds from now on"><textarea className="textarea" value={text} onChange={(e) => setText(e.target.value)} placeholder="For example: net revenue is after refunds, from the certified table." rows={3} maxLength={4000} /></Field>
       <div className="grid cols-2" style={{ gap: 12 }}>{!only && <Field label="Holds from" hint="Empty: at once"><input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>}<Field label="Holds until" hint="Empty: until replaced"><input className="input" type="date" value={until} onChange={(e) => setUntil(e.target.value)} /></Field></div>
         {!only && m.domain && <label className="row"><input type="checkbox" checked={wide} onChange={(e) => setWide(e.target.checked)} />For every subject area, not only {words(m.domain)}</label>}
@@ -63,11 +70,12 @@ export function Metrics() {
           {m.waiting && <Banner tone="warning" icon="clock"><b>{m.waiting.decision}</b> Proposed by {person(m.waiting.proposed_by)}, <When iso={m.waiting.created_at} />. <Link className="link" to="/learning">An admin decides on the learning page</Link></Banner>}
           <div className="grid cols-21" style={{ alignItems: "start" }}>
             <div><h3 style={{ marginBottom: 8 }}>{m.definitions_sentence || "The definitions"}</h3>
-              {m.definitions.length > 0 && <Table label="Certified definitions" head={["Table", "Worked out as", "Owner", { name: "Gives", r: true }]}>{m.definitions.map((x: any) => <tr key={x.id}><td className="mono">{x.source}</td><td>{[x.aggregate, words(x.measure)].filter(Boolean).join(" of ")}{x.is_default && <div><Chip tone="accent">Used unless told otherwise</Chip></div>}</td><td>{x.owner ? words(x.owner) : <span className="faint">Nobody named</span>}</td><td className="r num">{fig(x.value)}</td></tr>)}</Table>}</div>
+              {m.definitions.length > 0 && <Table label="Certified definitions" head={["The definition, and how it is worked out", { name: "Gives", r: true }, "Owner"]}>{m.definitions.map((x: any) => <tr key={x.id}><td style={{ overflowWrap: "anywhere" }}><b className="strong mono">{x.id}</b><div>{x.measure ? <>{x.aggregate ? `${cap(SUMMED[x.aggregate] || words(x.aggregate))} of ` : ""}<span className="mono">{x.measure}</span></> : <span className="faint">How it is worked out is not written down</span>}</div><div className="small faint">{x.source ? <>From <span className="mono">{x.source}</span></> : "Its table is not written down"}</div>{x.is_default && <div><Chip tone="accent">Used unless told otherwise</Chip></div>}</td><td className="r num">{x.value == null ? <span className="faint">Not worked out</span> : fig(x.value)}</td><td>{x.owner ? words(x.owner) : <span className="faint">Nobody named</span>}</td></tr>)}</Table>}</div>
             <div><h3 style={{ marginBottom: 8 }}>How teams rated it</h3>{m.teams.length > 0 && <ul className="list">{m.teams.map((t: any) => <li key={t.team} className="row between"><span>{cap(words(t.team))}</span><Chip tone={t.accepts && t.rejects ? "warning" : t.accepts ? "good" : "serious"}>{t.accepts && t.rejects ? "Both ways" : t.accepts ? "Accepts it" : "Rejects it"}</Chip></li>)}</ul>}<p className="small faint" style={{ marginTop: 6 }}>{m.teams_sentence}</p></div>
           </div>
+          {m.look_in && !m.ruling && <Banner tone="warning" icon="search">{m.look_in}</Banner>}
           <div className="row between wrap"><details><summary>{count(m.case_count, "case")} about it</summary><p className="row wrap">{m.cases.map((c: string) => <Link key={c} className="link mono small" to={`/cases/${c}`}>{shortId(c)}</Link>)}{m.case_count > m.cases.length && <span className="small faint">and {num(m.case_count - m.cases.length)} more</span>}</p></details>
-            {can(me, "governance", "admin") && !m.waiting && <Button kind={m.ruling ? "" : "primary"} icon="scale" onClick={() => setPick(m)}>{m.ruling ? "Rule again" : "Rule on it"}</Button>}</div>
+            {can(me, "governance", "admin") && !m.waiting && <Button kind={m.ruling || !m.ready ? "" : "primary"} icon="scale" onClick={() => setPick(m)}>{m.ruling ? "Rule again" : m.ready ? "Rule on it" : "Rule without them"}</Button>}</div>
         </Glass>)) : <Glass><Empty icon="scale">{show === "open" ? "Every metric with two definitions is settled." : "No metric has two definitions."}</Empty></Glass>}
       <p className="small faint">Teams with fewer than {d.floor} raters are not named.{d.some_withheld ? " Some metrics are left out: too few people asked." : ""}</p>
       {over && <End id={over} onClose={() => setOver("")} done={r.reload} />}

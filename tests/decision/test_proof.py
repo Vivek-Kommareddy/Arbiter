@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.config import Config
 from core import controls, effect, fixes, stats
 from tests.decision.worlds import at_least, at_most, note, size
 
@@ -23,7 +24,7 @@ class Bench:
         self.odds = {f"q{i}": p for i, p in enumerate(failing)} | {f"b{i}": p for i, p in enumerate(bench)}
         self.failing, self.bench = [f"q{i}" for i in range(len(failing))], [f"b{i}" for i in range(len(bench))]
         self.store, self.case = self, {"case_id": "c", "pattern_key": "q0", "assets": []}
-        self.cfg = SimpleNamespace(get=lambda k, d=None: {"stats.min_effect": 0.1}.get(k, d), flag=lambda k: False)
+        self.cfg = Config({"stats": {"min_effect": 0.1}})
         self.platform = SimpleNamespace(verify=lambda *a: SimpleNamespace(value=1.0, cost=0.0))
 
     def asked(self):
