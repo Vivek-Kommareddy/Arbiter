@@ -96,8 +96,9 @@ class Config:
         return self.get(f"features.{name}", False) is True
 
     def setting(self, dotted: str) -> Any:
-        """A setting, or what the file in the repository says where this configuration leaves it out. The code holds no second copy of a number."""
-        return self.get(dotted, SHIPPED.get(dotted))
+        """A setting, or what the file in the repository says where this configuration leaves it out or blank. The code holds no second copy of a number."""
+        value = self.get(dotted)
+        return SHIPPED.get(dotted) if value is None else value
 
     def nonzero(self, dotted: str) -> Any:
         """The same for a number that means nothing at zero, such as a number of days to keep a text."""

@@ -13,6 +13,11 @@ def test_no_file_makes_the_floor_lower_than_five(floor):
         Config.load(overrides={"privacy": {"min_group_size": floor}})
 
 
+def test_a_line_left_blank_in_the_file_is_the_shipped_number():
+    """`min_group_size:` with nothing behind it loaded well, and then every page that asks for the floor failed."""
+    assert Config.load(overrides={"privacy": {"min_group_size": None}}).setting("privacy.min_group_size") == privacy.FLOOR
+
+
 @pytest.mark.parametrize("floor", [5, 6, 50])
 def test_it_may_be_higher(floor):
     assert Config.load(overrides={"privacy": {"min_group_size": floor}}).setting("privacy.min_group_size") == floor >= LEAST_GROUP == privacy.FLOOR
