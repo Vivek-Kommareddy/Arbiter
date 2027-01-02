@@ -447,9 +447,6 @@ def _filters(v: Value, route: CertifiedRoute) -> tuple[list[Part], list[Filter]]
             out.append(Part("filter", outcome, relation, column, column, why=is_segment or "value" if outcome == "different" else None if outcome == "same" else "may_change_nothing" if f.op == "not in" else "spelling"))
     if segment and not any(_same(segment, x) for value in (route.filters or {}).values() for x in (value if isinstance(value, (list, tuple, set, frozenset)) else [value])):
         tried = [(f, *_held(f, [segment])) for f in left if f.op in ("in", "not in")]
-        tried.sort(key=lambda t: t[2] != "wider" or not any(_same(x, segment) for x in t[0].values))
-        if tried and tried[0][2] == "wider" and any(_same(x, segment) for x in tried[0][0].values):
-            tried[0] = (tried[0][0], "different", "wider")
         best = next((t for want in (("same",), ("different", "negated"), ("cannot_tell",)) for t in tried if t[1:1 + len(want)] == want), None)
         texts = [t for t in tried if t[0].op == "in" and all(isinstance(x, str) for x in t[0].values) and not periods.timely(t[0].column, t[0].values)]
         if best is None and len(texts) == 1:      # one other value where the segment should be

@@ -556,11 +556,11 @@ class Reader:
                 return ("unk", "time_zone", go(node.this))
             return self.dated(lambda: ("fn", "trunc", periods.unit_name(node.args["unit"].name), go(node.this)), go(node.this))
         if t is exp.AddMonths:
-            return self.shift("month", go(node.expression), go(node.this))
+            return ("fn", "add", "month", go(node.expression), go(node.this))
         if t in (exp.TsOrDsAdd, exp.DateAdd, exp.TimestampAdd, exp.DateSub):
             n = go(node.expression)
             n = ("fn", "neg", n) if t is exp.DateSub else n
-            return self.dated(lambda: self.shift(periods.unit_name(node.args["unit"].name if node.args.get("unit") else "day"), n, go(node.this)), go(node.this))
+            return self.dated(lambda: ("fn", "add", periods.unit_name(node.args["unit"].name if node.args.get("unit") else "day"), n, go(node.this)), go(node.this))
         if t is exp.LastDay:
             return ("fn", "last_day", go(node.this)) if not _set(node, "this") else ("unk", "unknown_syntax", go(node.this))
         if t is exp.DateDiff:
@@ -631,14 +631,6 @@ class Reader:
             e = e[2]
         return e
 
-    @staticmethod
-    def shift(unit: str, n: tuple, x: tuple) -> tuple:
-        if n[0] == "fn" and n[1] == "neg" and n[2][0] == "lit" and type(n[2][1]) is int:
-            n = ("lit", -n[2][1])
-        if n[0] == "fn" and n[1] == "*" and n[2][0] == n[3][0] == "lit":
-            n = ("lit", n[2][1] * n[3][1])
-        return ("fn", "add", unit, n, x)
-
     def part(self, unit: str, x: tuple) -> tuple:
         name = {"dow": "", "yearofweek": "", "days": "day"}.get(unit.lower(), unit.lower())
         name = {"years": "year", "months": "month", "quarters": "quarter", "doy": "dayofyear"}.get(name, name)
@@ -683,7 +675,7 @@ class Reader:
                 n = ("lit", int(n[1])) if n[0] == "lit" and str(n[1]).lstrip("-").isdigit() else n
                 if n[0] != "lit" or type(n[1]) is not int or s.args.get("unit") is None:
                     return ("unk", "unknown_unit", a)
-                a = self.dated(lambda: self.shift(periods.unit_name(s.args["unit"].name), ("lit", sign * n[1]), a), a)  # noqa: B023
+                a = self.dated(lambda: ("fn", "add", periods.unit_name(s.args["unit"].name), ("lit", sign * n[1]), a), a)  # noqa: B023
             return a
         b = go(right)
         if a[0] == b[0] == "lit" and type(a[1]) in (int, float) and type(b[1]) in (int, float):
@@ -1537,7 +1529,6 @@ def _joined(parts: list[Value]) -> Value:
             whole = periods.union(whole, p.period[0])
         out.period = (whole,)
     elif same_period:
-        split = [[f for f in p.filters if (_unsourced([f])) not in {_unsourced([g]) for g in a.filters} or p is a] for p in parts]
         common = [f for f in a.filters if all(_unsourced([f]) in {_unsourced([g]) for g in p.filters} for p in parts)]
         split = [[f for f in p.filters if _unsourced([f]) not in {_unsourced([g]) for g in common}] for p in parts]
         if not all(split):      # one branch keeps every row the others keep a part of: that part is there twice
