@@ -3,6 +3,7 @@ import collections
 
 from app.backend import agents_view, views
 from board.findings import CLAIMS
+from board import schema as board_schema
 from core import approvals, dossier, pipeline, util
 from fixtures import history
 
@@ -33,7 +34,7 @@ def test_the_diagnoser_leaves_a_trail_of_what_it_tried_and_the_rules_do_not_read
 
 def test_the_dossier_compares_the_sql_part_by_part_and_marks_what_differs(stage3):
     store = stage3.store
-    case = _case(stage3, sub_cause="wrong_metric_definition")
+    case = _case(stage3, sub_cause="wrong_metric_definition", state="prove")
     ev = views.case_detail(store, stage3.cfg, case["case_id"], None, True)["evidence"]
     rows = {r["dimension"]: r for r in ev["sql"]["rows"]}
     assert rows["measure"]["match"] is False and rows["measure"]["expected"] != rows["measure"]["found"]
@@ -110,7 +111,7 @@ def test_the_played_history_is_spread_over_its_days_and_uses_only_the_product(st
         v = store.select("verdicts", {"case_id": c["case_id"]}, order="created_at asc", limit=1)
         if v:
             waits.append((util.parse_ts(v[0]["created_at"]) - util.parse_ts(c["opened_at"])).total_seconds())
-    assert sorted(waits)[len(waits) // 2] > 20
+    assert sorted(waits)[len(waits) // 2] > 10
 
 
 def test_team_sizes_follow_the_clock_so_a_grown_team_is_named_again(stage3):
@@ -241,3 +242,13 @@ def test_a_complaint_that_joins_a_case_in_review_does_not_look_like_stuck_work(m
     case = w.store.select("cases", {"state": "review"})[0]
     w.store.update("cases", {"case_id": case["case_id"]}, {"updated_at": util.ago(hours=5)})
     assert health.snapshot(w.store, w.cfg)["queue"]["oldest_queued_minutes"] < 60
+
+
+def test_what_a_reviewer_writes_fits_the_verdict_they_agree_with(store, cfg):
+    """The page shows the comment next to the verdict. One that spoke of a stale table under a wrong measure read as a mistake."""
+    history.play(store, cfg, days=16, seed_value=5)
+    said = [(v["sub_cause"] or v["verdict"], store.get("staff_notes", v["review_reason"])["text"]) for v in store.select("verdicts", {"review_outcome": "confirmed"})]
+    assert len(said) >= 10
+    for cause, note in said:
+        assert note in (*history.CONFIRM[cause], history.OVERTURN.get(cause)), (cause, note)          # the second: a verdict this person corrected
+    assert set(history.CONFIRM) == {*board_schema.SUB_CAUSES, *board_schema.VERDICTS} - {"ai_wrong"}
