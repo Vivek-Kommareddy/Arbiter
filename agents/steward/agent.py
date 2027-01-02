@@ -251,6 +251,12 @@ def _brief(ctx: Ctx, b: dict, told: dict, q: str) -> tuple:
     count = dual.get("definitions") or len(others)
     lines += [f"- Certified definitions on record: {count}"] if count else []
     lines += [f"- `{v['definition']}`" + (" (the default)" if v.get("is_default") else "") + (f" gives {truth.num(v['value'], figure)}" if v.get("value") is not None and "visibility_scoped" not in b and not truth.doubt(told) else "") for v in others]
+    broken = [v for v in _every(told, "source_unhealthy") if v.get("material") != "no" and v.get("asset")]
+    moved, open_ = (list(dict.fromkeys(v["asset"] for v in broken if (v.get("material") == "yes") is known)) for known in (True, False))
+    if moved:          # a ruling made on these figures would rest on a fault in the data
+        lines.append(f"\nBefore you rule: {_and(moved)} {'was' if len(moved) == 1 else 'were'} not sound when the answer was given, and that changed the figures. They say nothing about the definitions until the data is put right.")
+    if open_:
+        lines.append(f"\nBefore you rule: {_and(open_)} {'was' if len(open_) == 1 else 'were'} not sound when the answer was given. Whether that changed the figures is not known.")
     return ("decision_brief", "Data governance", f"Decision brief: {W(metric) if metric else 'metric not known'}",
             f"# Contested definition: {metric or 'this metric'}\n\n" + (" ".join(said) or f"The answer to {q} follows a definition that not everybody shares.") + ("\n\n" + "\n".join(lines) if lines else "")
             + (f"\n\nThe answer that was given: {truth.num(figure)}." if figure is not None else "")
