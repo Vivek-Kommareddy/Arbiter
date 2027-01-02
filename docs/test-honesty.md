@@ -8,7 +8,10 @@ that reach that place. A place is drawn by chance from 19,424 in all product Pyt
 that run its line, the quickest and the most pointed first, for at most 60 seconds of processor time, and then the kept
 record (`tests/record`). What several tests set up together is counted once in those 60 seconds.
 
-A break counts as noticed only when a test fails with it, fails again, and passes without it.
+A break counts as noticed only when a test fails with it, fails again, and passes without it. A test that waits for a known fault
+(`xfail(strict=True)`) goes red when a break hides that fault. Until 2 January 2027 this counted as noticed. It counts for nothing
+now, and the figures below are put right: it was one break, `core/sqlshape.py:1011` in seed 14408. The kept record counts only when it
+is green without any break.
 
 ## The rate
 
@@ -20,6 +23,7 @@ A break counts as noticed only when a test fails with it, fails again, and passe
 | Seed 7301 | third round | 100 of 130 | 77% |
 | Seed 9011 | fourth round | 98 of 130 | 75% (67% to 82%) |
 | **Seed 14407** | `tests/behaviour` added | **208 of 240** | **87% (82% to 91%)** |
+| Seed 620931, drawn by an independent reviewer | the same tests, a little later | 141 of 160 | 88% (82% to 93%) |
 
 **The bar is 95%. It is not met.** Every seed was new when it was used. The tests written for the survivors of a sample
 came after it was counted, and do not change its figure.
@@ -27,13 +31,17 @@ came after it was counted, and do not change its figure.
 | The new samples | Noticed | Share | Without the breaks that change nothing |
 | --- | --- | --- | --- |
 | All product Python, seed 14407 | 208 of 240 | 87% (82% to 91%) | 208 of 227 = 92% (87% to 95%) |
-| Where a silent break hurts most: a second sample drawn from there alone, seed 14408 | 117 of 130 | 90% (83% to 95%) | 117 of 127 = 92% (86% to 96%) |
-| The same modules, both samples together | 193 of 213 | 91% (86% to 94%) | 193 of 207 = 93% (89% to 96%) |
+| Where a silent break hurts most: a second sample drawn from there alone, seed 14408 | 116 of 130 | 89% (83% to 94%) | 116 of 127 = 91% (85% to 96%) |
+| The same modules, both samples together | 192 of 213 | 90% (85% to 94%) | 192 of 207 = 93% (88% to 96%) |
 
 Where a silent break hurts most is `CRITICAL` in `jobs/mutate.py`: `rules/engine.py`, `agents/friday/holds.py`, `board/`, and in
 `core/` approvals, privacy, truth, pipeline, queue, recalls, seal, erasure, fixes, certified, sqldiff, sqlshape and answer. They hold 6,920
-of the 19,424 places. Which breaks change nothing was judged by the person who wrote the tests. Each has its reason below, so that
-somebody else can disagree.
+of the 19,424 places. Which breaks change nothing was judged by the person who wrote the tests. Each has its reason below, so that somebody
+else can disagree.
+
+The seeds were new, but not every place was: whoever wrote the tests had already broken whole files place by place. At least 44 of the 240
+places and 51 of the 130 had been tried that way. Of the places never tried 169 of 196 (86%) and 69 of 79 (87%) were noticed. The overlap makes
+little difference to the whole product, and flatters the critical modules by about two points.
 
 | Of the 240 places | Noticed |
 | --- | --- |
@@ -48,11 +56,13 @@ somebody else can disagree.
 
 ## What moved it
 
-`tests/behaviour` holds about 4,400 small tests in 54 files and takes about a minute on one processor. Each file takes one promise of
+`tests/behaviour` holds about 4,500 small tests in 56 files and takes about a minute on one processor. Each file takes one promise of
 the product and tries it over whole tables of cases: both sides of every limit, ties, empty and missing input, an order that must not
 matter, a step cut short in the middle, two workers at once, a service that fails. Many compare the product with a second, slower way
 to the same answer: statements are run on a small database, reading through the privacy gate is compared with reading a store that
-never held the hidden rows, counts are made again by hand. None repeats the code it tests or the wording of a message. Alone,
+never held the hidden rows, counts are made again by hand. None repeats the code it tests. Most look
+at what a message must name and not at how it says it, but some do compare whole sentences (`test_troubles.py`, `test_sentences.py`, `test_desk.py`,
+`test_certified_side.py`): whoever rewords one of those has to change the test as well. Alone,
 before the last eight files were written, they noticed 72% of 600 places (seed 81551).
 
 ## Why it stops short of 95%
@@ -61,9 +71,9 @@ before the last eight files were written, they noticed 72% of 600 places (seed 8
   that any tests could reach. The fair goal is 95% of the rest. The interval of the critical modules now reaches it, the measured rate does not.
 - **Numbers are the weakest kind.** A page of 5,000 rows, a pause, the fifth digit of a rounded figure: a good part of them is a
   matter of taste, and a test that pinned them would be in the way of whoever has a reason to change one.
-- **60 seconds is a limit.** One of the 45 survivors is noticed by a test that was there and did not get its turn: more than
+- **60 seconds is a limit.** One of the 46 survivors is noticed by a test that was there and did not get its turn: more than
   1,500 tests run that line.
-- **19 were real gaps in the sample of 240, and 10 in the sample of 130.** 19 of those 29 are closed or had a test already. The others are marked open below.
+- **19 were real gaps in the sample of 240, and 11 in the sample of 130.** 20 of those 30 are closed or had a test already. The others are marked open below.
 
 What would help most now: run `--random` every night with a new seed (the workflow does) and read its survivors weekly.
 
@@ -78,6 +88,7 @@ These tests are marked as expected failures that must be unmarked when the fault
 | `core/answer.py` | "$5M (about €4.6M)" is taken for one amount; a metric that is called a loss is not known as one |
 | `core/sqlshape.py` | `upper(region) = 'WEST' GROUP BY region` can give two groups and is read as one; so can a group by a column of an optional table |
 | `core/sqlshape.py` | `lower(region) = 'west' AND upper(region) = 'WEST'` is taken for a condition no row meets |
+| `app/backend/main.py` | the learning page withholds a lesson when a case of fewer than five people is among the first twenty it names, and shows the verdict of every case behind it: a lesson of more than twenty cases can give one away |
 | `core/sqlshape.py` | a UNION ALL of a whole table and a part of it ends the reading; a name from WITH that only a condition uses is not followed to its table |
 
 ## The planted faults
@@ -141,6 +152,7 @@ the tests had seen these faults.
 | `core/answer.py:232` | "2026: net revenue was $5M" gives two figures | gap, closed |
 | `core/sqlshape.py:322` | a shared column is tied to one of two tables joined inside | gap, closed |
 | `core/sqlshape.py:1082` | `coalesce(region, 'none') IN (...)` is not followed | had a test, which was left out by the limit of 60 seconds |
+| `core/sqlshape.py:1011` | the ELSE of `CASE WHEN region IS NULL` is no longer read | gap, closed: it was counted as noticed by mistake |
 | `core/fixes.py:21` | 61 runs for a question in doubt, not 60 | **limit, open** |
 | `core/sqldiff.py:262` | a count over something that is no column is compared as if it were | **gap, open** |
 | `core/sqlshape.py:499` | a missing part of a statement is not refused there | **gap, open**: no statement is known that gets there |
@@ -148,3 +160,19 @@ the tests had seen these faults.
 | `core/erasure.py:134` | the keys of a person's questions are looked up once more | changes nothing: they are in the list already |
 | `core/privacy.py:809` | groups are counted row by row although nothing is hidden | changes nothing: slower, and `tests/behaviour` holds both ways to be equal |
 | `core/sqlshape.py:901` | the limit between million and billion is 1.77 million | changes nothing: only powers of ten come there |
+
+## What an independent reviewer found
+
+Seed 620931 left 19 survivors of 160. With a tool of his own he tried 130 breaks that `jobs.mutate` does not know (a filter dropped, the other arm of
+an `if`, a function that returns nothing): 122 were noticed, 94%. He also took out the role checks of the app one by one.
+
+| Place | The break | What about it |
+| --- | --- | --- |
+| `app/backend/main.py:588` | anybody may place or lift a legal hold: the answer was still 403, and the hold was placed | gap, closed: `test_refused.py` asks every route that writes as every role that may not, and compares the store before and after |
+| `app/backend/main.py:819` | the lessons that hold the verdict of a small group are shown | gap, closed. The fault of the product behind it is in the table above |
+| `app/backend/main.py:398`, `822` | the people of a case without a pattern are not counted; counts are withheld from everybody | gap, closed |
+| `jobs/run.py:246` | a deployment that names no roles takes everybody's role away | gap, closed |
+| `core/queue.py:135`, `core/health.py:124`, `agents/auditor/agent.py:82`, `agents/reconciler/agent.py:252`, `app/backend/agents_view.py:54`, `app/backend/exchange.py:45` | small answers and orders of lists | gap, closed |
+| `core/sqlshape.py:799`, `1222`, `agents/reconciler/agent.py:46`, `agents/diagnoser/agent.py:214`, `core/benchmark.py:44`, `core/review.py:72` | | **not looked into: open** |
+| `app/backend/views.py:185`, `core/store.py:100`, `jobs/run.py:72`, `app/backend/main.py:91` | a page of 501, one marker more in a statement, a fifth digit, one case more in the demo | **open**, a matter of taste |
+| `core/effect.py:86`, `117`, `core/queue.py:357`, `core/stats.py:200`, `203`, `core/sqlshape.py:901`, `app/backend/enterprise.py:365`, `434`, `core/erasure.py:80`, `core/periods.py:438` | | changes nothing, as far as the code can be read |
