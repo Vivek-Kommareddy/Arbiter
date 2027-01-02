@@ -17,7 +17,7 @@ CFG = Config.load()
 def logged(monkeypatch):
     """A log of two times: 30 lines from yesterday, 5 from just now."""
     s, real = stores.empty(), util.now()
-    monkeypatch.setattr(util, "now", lambda: real - timedelta(days=1) if s.count("activity_log") < 30 else real)
+    monkeypatch.setattr(util, "now", lambda: real - timedelta(days=1) if s.count("activity_log") < 30 else real + timedelta(seconds=s.count("audit_checks")))      # one check after the other
     for i in range(35):
         activity(s, "intake", "intake.run", f"r{i}", {})
     return s
@@ -103,3 +103,36 @@ def test_the_page_says_nothing_that_counts_the_lines_of_the_log(logged, monkeypa
     one = ask()
     activity(logged, "rules", "verdict", "case_x", {})
     assert ask() == one and one["newer_lines"] is True and "30" not in str(one.values()).replace(one["last"], "")
+
+
+def test_an_admin_writes_down_how_a_difference_came_about(logged, monkeypatch):
+    """Until then the page says broken. After it the page names who explained what, and no role but an admin can do it."""
+    monkeypatch.setattr(main, "STORE", logged)
+    monkeypatch.setattr(main.controls, "store", logged, raising=False)
+    api, url, why = TestClient(main.app), "/api/ops/records/settle", "A restore on Monday wrote this line a second time."
+    shown = lambda: (records.seals(logged)["open"] or {}).get("check_id", "")  # noqa: E731
+    send = lambda role, reason=why, **at: api.post(url, json={"reason": reason, "check_id": shown(), **at}, headers={"x-arbiter-dev-role": role})  # noqa: E731
+    seal.seal(logged, CFG)
+    assert send("admin").status_code == 409, "nothing to explain"
+    logged._run("DROP TRIGGER IF EXISTS activity_log_no_update", [])
+    logged._run("UPDATE activity_log SET actor = 'somebody' WHERE subject = 'r3'", [])
+    seal.verify_audit(logged, CFG)
+    now = records.seals(logged)
+    assert now["state"] == "broken" and now["may_settle"] and now["checked"]["differences"] == 1 and now["settled"] is None
+    assert [send(r).status_code for r in ("governance", "approver", "reviewer", "none")] == [403] * 4 and send("admin", "ok").status_code == 400
+    assert records.seals(logged)["state"] == "broken"
+    got = send("admin").json()["seals"]
+    assert got["state"] == "settled" and got["settled"]["note"] == why and got["settled"]["differences"] == 1 and not got["may_settle"]
+    seal.verify_audit(logged, CFG)
+    assert records.seals(logged)["state"] == "settled" and send("admin").status_code == 409
+    logged._run("UPDATE activity_log SET actor = 'nobody' WHERE subject = 'r3'", [])
+    seal.verify_audit(logged, CFG)
+    now = records.seals(logged)
+    assert now["state"] == "broken" and now["may_settle"], "the same line, changed once more"
+    logged._run("UPDATE activity_log SET actor = 'somebody' WHERE subject = 'r4'", [])
+    seal.verify_audit(logged, CFG)
+    for old in (now["open"]["check_id"], ""):       # the form was open since before the last check
+        r = send("admin", check_id=old)
+        assert r.status_code == 409 and "something else since you opened" in r.json()["detail"]
+    assert records.seals(logged)["state"] == "broken" and records.seals(logged)["open"]["differences"] == 2
+    assert approvals.alerts(logged, 10, unseen=True) and send("admin").json()["seals"]["state"] == "settled"

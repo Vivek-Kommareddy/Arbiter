@@ -3,11 +3,12 @@
    It sends nothing. */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { axe, BASE, browser, finish, get, OUT, person, save, settled, WIDTHS } from "./lib.mjs";
+import { axe, BASE, browser, finish, get, mayBeLive, OUT, person, save, settled, WIDTHS } from "./lib.mjs";
 import { contrast } from "./contrast.mjs";
 
 const desk = (await get("/desk/items?page_size=200", "admin")).body, cases = (await get("/cases?page_size=100", "admin")).body.cases, fix = desk.items[0].fix_id, alike = desk.items.find((f) => f.group_size > 1);
 const review = cases.find((c) => c.state === "review")?.case_id || cases[0].case_id;
+const gone = await mayBeLive("admin"), torn = (await get("/ops/records", "admin")).body.seals?.may_settle;
 const press = (name) => async (p) => p.getByRole("button", { name }).first().click();
 const LIST = [
   ["approve", `/desk/${fix}`, "approver", press(/^Approve$|^Approve /)], ["send back", `/desk/${fix}`, "approver", press(/^Send back/)], ["reject", `/desk/${fix}`, "approver", press(/^Reject/)], ["assign a fix", `/desk/${fix}`, "approver", press(/^(Assign|Change)$/)],
@@ -16,6 +17,7 @@ const LIST = [
   ["review, corrected", `/cases/${review}`, "reviewer", async (p) => { await press(/^Review the verdict/)(p); await p.locator("dialog").getByRole("radio").nth(1).click(); }],
   ["assign a case", `/cases/${review}`, "reviewer", press("Assign")], ["second look", "/second-looks", "reviewer", press("Say if it is right")], ["still wrong", "/my-feedback", "none", press(/still wrong|Answer it/)],
   ["stop", "/ops", "admin", press("Stop everything")], ["a switch", "/admin?tab=flags", "admin", async (p) => p.getByRole("switch").first().click()], ["a hold", "/admin?tab=privacy", "admin", press("Place a hold")], ["erase", "/admin?tab=privacy", "admin", press(/^Erase|^Ask for/)],
+  ...(gone ? [["undone by hand", `/desk/${gone.fix_id}`, "approver", press("I undid it by hand")]] : []), ...(torn ? [["explain the log", "/ops", "admin", press("Write down how it came about")]] : []),
   ["palette", "/", "admin", async (p) => { await p.keyboard.press("Control+k"); await p.keyboard.type("net"); await p.waitForTimeout(700); }], ["menu", "/", "admin", async (p) => p.locator(".menu-button button").click(), ["tablet", "phone"]],
   ["audit entry", "/audit", "admin", async (p) => p.locator(".cover-row").first().click()],
   ...["answer", "findings", "reports", "agents", "history"].map((t) => [`case, ${t}`, `/cases/${review}?tab=${t}`, "admin", null]), ...["sources", "modes", "gate", "privacy"].map((t) => [`admin, ${t}`, `/admin?tab=${t}`, "admin", null]),

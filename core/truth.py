@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
+from rules.engine import same_table
 
 SENT = ("handed_off", "watching", "confirmed")          # the states of a fix that has left and was not taken back
 TELLING = ("follow_up", "recall_notice", "reply", "explanation")
@@ -125,6 +126,20 @@ def _recall(f) -> dict:
 def sees_all(f) -> bool:
     """Whether it is established that no policy limits who sees the figure. Anything less, and no certified figure is written."""
     return bool(_found(f, "visibility_full")) and not _found(f, "visibility_scoped") and not _found(f, "visibility_unknown")
+
+
+DOUBTS = ("check_conflict", "source_unhealthy", "sql_diff")      # the findings `doubt` reads
+
+
+def doubt(f) -> str | None:
+    """Why the figure that was checked is not stated as the certified one, even where a person agreed with the verdict. `disputed`: two
+    checks gave two figures, and nobody has said which is the certified one. `unsound`: the certified table it was read from is shown to
+    have been wrong by an amount that moves it. A table nobody can name counts as the certified one."""
+    if _found(f, "check_conflict"):
+        return "disputed"
+    sources = {v.get("expected_source") for v in _found(f, "sql_diff")} - {None, ""}
+    bad = [v for v in _found(f, "source_unhealthy") if v.get("material") == "yes"]
+    return "unsound" if any(not sources or not (v.get("cited") or v.get("asset")) or any(same_table(v.get("cited") or v["asset"], s) for s in sources) for v in bad) else None
 
 
 def _sent(f, *types: str, rows: str = "fixes") -> list[dict]:
@@ -236,7 +251,13 @@ def _earlier(f) -> list[dict]:
 
 def _corrected(f) -> list[dict]:
     r = _recall(f)
-    return [{"n": n} for n in _figures([(r.get("corrected_value"), r.get("wrong_value"))])] if sees_all(f) else []
+    return [{"n": n} for n in _figures([(r.get("corrected_value"), r.get("wrong_value"))])] if sees_all(f) and not doubt(f) else []
+
+
+def _held_back(why: str) -> Callable:
+    """There is a figure, everybody may see it, and it is in doubt for this reason."""
+    return lambda f: _yes(sees_all(f) and doubt(f) == why and (_recall(f).get("corrected_value") is not None if f.get("recall") else
+                                                               any(v.get("verified_value") is not None for v in _found(f, "answer_incorrect"))))
 
 
 CLAIMS: dict[str, Claim] = {
@@ -250,10 +271,12 @@ CLAIMS: dict[str, Claim] = {
     **{"cause_" + s: Claim(text, _cause(s), "The verdict does not carry this cause, or the SQL was seen to have this part right.") for s, text in CAUSE_SAID.items()},
     "answer_said": Claim("It said {n}.", lambda f: [{"n": n} for n in _figures((v.get("answer_value"), v.get("verified_value")) for v in _found(f, "answer_incorrect"))], "No finding holds this figure as the answer that was given."),
     "certified_figure": Claim("The certified figure is {n}.", lambda f: [{"n": n} for n in _figures((v.get("verified_value"), v.get("answer_value")) for v in _found(f, "answer_incorrect" if _says(f, "ai_wrong") else "answer_correct"))]
-                              if sees_all(f) and not _says(f, "data_wrong") else [],
-                              "This is not the figure that was checked, or it is not established that everybody may see it."),
+                              if sees_all(f) and not doubt(f) and not _says(f, "data_wrong") else [],
+                              "This is not the figure that was checked, it is in doubt, or it is not established that everybody may see it."),
     "figure_withheld": Claim("The certified figure is not shown here, because it was not established that everybody may see it.",
                              lambda f: _yes(not sees_all(f) and any(v.get("verified_value") is not None for v in _found(f, "answer_incorrect"))), "The figure may be shown, or there is none."),
+    "figure_disputed": Claim("The certified figure is not shown here, because two checks of it gave different figures.", _held_back("disputed"), "The checks agree, or there is no figure to hold back."),
+    "figure_unsound": Claim("The certified figure is not shown here, because a table it is worked out from was not right when you asked.", _held_back("unsound"), "No check found the certified table wrong, or there is no figure to hold back."),
     # what was done about it
     **{"sent_" + t: Claim(text, lambda f, t=t: _yes(_sent(f, t)), why) for t, (text, why) in SENT_SAID.items()},
     "owner_told": Claim("The owner of the data has been told.", lambda f: _told(f, False), "The incident for the owner of the data has not been sent, or was taken back."),
@@ -284,10 +307,12 @@ CLAIMS: dict[str, Claim] = {
     "recall_data": Claim("An answer you received was read from data that was not right.", lambda f: _yes(_says(f, "data_wrong") and _recall(f)), "The verdict does not say that the data was wrong, or no recall belongs to this notice."),
     "recall_question": Claim("Your question: {q}.", lambda f: [{"q": quoted(_need(f, "question"))}] if _need(f, "question") else [], "This person asked something else."),
     "recall_said": Claim("The answer you received: {n}.", lambda f: [{"n": n} for n in _figures([(_recall(f).get("wrong_value"), _recall(f).get("corrected_value"))])], "The recall holds another figure."),
-    "recall_figure": Claim("Corrected figure: {n}.", _corrected, "The recall holds another figure, or it is not established that everybody may see it."),
+    "recall_figure": Claim("Corrected figure: {n}.", _corrected, "The recall holds another figure, it is in doubt, or it is not established that everybody may see it."),
     "recall_no_figure": Claim("Corrected figure: not known yet.", lambda f: _yes(_recall(f) and _recall(f).get("corrected_value") is None), "The recall holds a corrected figure."),
     "recall_figure_withheld": Claim("Corrected figure: not shown here, because it was not established that everybody may see it.",
                                     lambda f: _yes(_recall(f).get("corrected_value") is not None and not sees_all(f)), "The figure may be shown, or there is none."),
+    "recall_figure_disputed": Claim("Corrected figure: not shown here, because two checks gave different figures for a question like yours.", _held_back("disputed"), "The checks agree, or there is no figure to hold back."),
+    "recall_figure_unsound": Claim("Corrected figure: not shown here, because a table it is worked out from was found wrong when a question like yours was looked into.", _held_back("unsound"), "No check found the certified table wrong, or there is no figure to hold back."),
     # what went wrong is known of the question the case is about. This person's answer was found wrong, not examined
     **{"like_" + s: Claim(text, lambda f, s=s: _yes(_says(f, "ai_wrong") and s in causes(_verdict(f))), "The verdict does not carry this cause.") for s, text in LIKE_YOURS.items()},
     # the same recall under My feedback
@@ -297,7 +322,9 @@ CLAIMS: dict[str, Claim] = {
     "taken_back_unknown": Claim("Whether the figure itself was wrong is not known.", lambda f: _yes(_recall(f) and _recall(f).get("corrected_value") is None), "A corrected figure is on record."),
     "taken_back_withheld": Claim("The certified figure is not shown beside it, because it was not established that everybody may see it.",
                                  lambda f: _yes(_recall(f).get("corrected_value") is not None and not sees_all(f)), "The figure may be shown, or there is none."),
-    "taken_back_figure": Claim("The certified figure for it is {n}.", _corrected, "The recall holds another figure, or it is not established that everybody may see it."),
+    "taken_back_disputed": Claim("The certified figure is not shown beside it, because two checks gave different figures for a question like yours.", _held_back("disputed"), "The checks agree, or there is no figure to hold back."),
+    "taken_back_unsound": Claim("The certified figure is not shown beside it, because a table it is worked out from was found wrong when a question like yours was looked into.", _held_back("unsound"), "No check found the certified table wrong, or there is no figure to hold back."),
+    "taken_back_figure": Claim("The certified figure for it is {n}.", _corrected, "The recall holds another figure, it is in doubt, or it is not established that everybody may see it."),
     # advice: it states nothing about the case
     "may_repeat": Claim("Until it is in place, the same question can go wrong in the same way.", None),
     "ask_again_later": Claim("Ask the question again before you use the figure.", None),
@@ -370,4 +397,4 @@ def compose(names: list, f: dict, sep: str = " ") -> str:
     return sep.join(s for n in names if (s := next((x for one in ([n] if isinstance(n, str) else n) if (x := sentence(one, f))), None)))
 
 
-__all__ = ["CLAIMS", "about", "check", "compose", "facts", "hours", "num", "report", "sentence", "split"]
+__all__ = ["CLAIMS", "about", "check", "compose", "doubt", "facts", "hours", "num", "report", "sentence", "split"]

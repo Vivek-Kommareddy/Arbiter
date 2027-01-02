@@ -98,16 +98,6 @@ def difference(a: tuple[int, int], b: tuple[int, int], alpha: float = 0.05) -> t
     return max(-1.0, pb - pa - math.hypot(pb - lb, ua - pa)), min(1.0, pb - pa + math.hypot(ub - pb, pa - la))
 
 
-def beta_compare(a: tuple[int, int], b: tuple[int, int], min_effect: float = 0.1, alpha: float = 0.05) -> dict:
-    """Is rate `b` better (higher) than rate `a`? Each is (hits, n). verdict: better, worse or inconclusive.
-
-    A change is called only when the whole range lies on one side of zero and the measured change is at least `min_effect`."""
-    low, high = difference(a, b, alpha)
-    change = b[0] / b[1] - a[0] / a[1] if a[1] and b[1] else 0.0
-    verdict = "better" if low > 0 and change >= min_effect else "worse" if high < 0 and change <= -min_effect else INCONCLUSIVE
-    return {"verdict": verdict, "change": round(change, 4), "low": round(low, 4), "high": round(high, 4)}
-
-
 def _log_ways(good: int, bad: int, drawn: int) -> tuple[int, list[float]]:
     """(smallest, log of the number of ways) for how many good ones are among `drawn` from good + bad."""
     lo, hi = max(0, drawn - bad), min(drawn, good)

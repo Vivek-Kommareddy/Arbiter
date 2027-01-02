@@ -48,7 +48,7 @@ SEVERITY_RULES = {
                 f"or {MANY} or more cases or fixes are stuck for the same reason at once, or failed within one hour of each other (an outage, not one bad case).",
     "major": "Specific work has failed and will not recover by itself: a case set aside after every retry, a fix that could not be sent "
              "or whose send was interrupted, an agent suspended, the nightly evaluation worse than its reference, a service target missed, "
-             "records that disagree and cannot be repaired, a planted case missed or the overturn rate over its threshold.",
+             "records that disagree and cannot be repaired, a log that does not match its seals, a planted case missed or the overturn rate over its threshold.",
     "minor": "Arbiter has already put itself in a safe state or the signal is informational: an auto mode returned to manual, a send "
              "waiting for the next worker run, a service that does not answer (cases wait for it and lose nothing), traffic above the design rate, a drop in trust, any other alert nobody has read yet.",
 }
@@ -148,7 +148,8 @@ _ALERT_KINDS = {"work_dead": "set_aside", "handoff_failed": "send_failed", "hand
                 "safe_mode": "safe_mode", "eval_regression": "eval_regression", "service_target": "service_target", "auto_suspended": "auto_suspended",
                 "dependency_down": "dependency_down", "invariant_broken": "invariant_broken"}
 _MAJOR_ALERTS = {"planted_missed": "the quality of verdicts is in question", "overturn_rate": "the quality of verdicts is in question",
-                 "undo_by_hand": "a change that was found harmful may still be live"}
+                 "undo_by_hand": "a change that was found harmful may still be live", "audit_chain_broken": "a line in the record of who did what was changed, and nobody has said how"}
+_ALERT_TITLES = {"undo_by_hand": "A change taken back may still be live", "audit_chain_broken": "The activity log does not match its seals"}
 _ACTIONS = ["work.dead", "work.requeued", "work.retry", "work.lease_expired", "fix.handoff_failed", "fix.handoff_interrupted", "fix.handoff_retried",
             "fix.handed_off", "agent.suspended", "agent.reinstated", "stop_switch.on", "stop_switch.off", "eval.run", "intake.skipped",
             "approval.auto_suspended", "approval.mode_set", "alerts.seen", "job.started",
@@ -796,11 +797,14 @@ def _other_alerts(bucket, by_action, alerts) -> None:
             b.event(a["time"], "activity", a["actor"], a["action"], f"{a['actor']} marked {(a['detail'] or {}).get('count', 'the')} alerts as seen.", "", a["activity_id"], resolve=True)
     for b in bucket.of("alert"):
         n = sum(1 for e in b.events if e["source"] == "alert")
-        b.title = f"{_words(b.key).capitalize()}: {_plural(b.unseen, 'unread alert')}" if b.active else f"{_words(b.key).capitalize()}: {_plural(n, 'alert')}, all read"
+        name = _ALERT_TITLES.get(b.key) or _words(b.key).capitalize()
+        b.title = f"{name}: {_plural(b.unseen, 'unread alert')}" if b.active else f"{name}: {_plural(n, 'alert')}, all read"
         b.cause = {"planted_missed": "A planted bad case went through without being caught. The rules or the Verifier let a known-wrong answer pass.",
                    "overturn_rate": "People are overturning more reviewed verdicts than the threshold allows. The rules need tuning (Operations, Auditor shows which rule).",
-                   "undo_by_hand": "A fix was taken back, and Arbiter's connector did not undo it or nobody knows whether it did. Every page says that it was rolled back, and the change may still be live at its target. "
-                                   "Look there, undo it by hand, then mark the alert as seen.",
+                   "undo_by_hand": "A fix was taken back, and Arbiter's connector did not undo it or nobody knows whether it did. The change may still be live at its target. "
+                                   "Look there, undo it by hand, then say so on the page of the fix (I undid it by hand): that is what ends this.",
+                   "audit_chain_broken": "A full check read the log again, and a line is not what was sealed. Keep the output of that job: it names every line. On the Operations page, under "
+                                         "\"Is the log unchanged?\", an admin writes down how it came about. That ends this; another difference opens it again.",
                    "trust_drop": "Trust in an asset fell in the ledger, often after a table change. Open the Trust ledger for the asset."}.get(
                        b.key, "Arbiter raised an alert of this kind. It stays open until someone marks the alerts as seen.")
         b.severity, b.why = ("major", _MAJOR_ALERTS[b.key]) if b.key in _MAJOR_ALERTS else ("minor", "an alert nobody has read yet")

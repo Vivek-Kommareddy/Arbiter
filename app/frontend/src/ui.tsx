@@ -206,6 +206,11 @@ export function StateChip({ kind = "case_state", state, label }: { kind?: string
   const tone = STATE_TONE[state || ""] || "";
   return <Chip tone={tone} icon={STATE_ICON[tone]}>{label || say(kind, state) || "Not known"}</Chip>;
 }
+/** The state of a fix. One that was taken back here can still be live where it was sent, and then "Rolled back" alone would be wrong. */
+export function FixState({ f }: { f: any }) {
+  const live = f.state === "reverted" && f.taken_back ? f.taken_back.live : false;
+  return live === false ? <StateChip kind="fix_state" state={f.state} /> : <Chip tone="critical" icon="warn" title={f.taken_back.sentence}>{live ? "Taken back here, still live at its target" : "Taken back here, may still be live"}</Chip>;
+}
 /** A time as people say it, with the exact one on hover. */
 export const When = ({ iso, exact }: { iso?: string | null; exact?: boolean }) => (iso ? <time dateTime={iso} title={stamp(iso)}>{exact ? clock(iso) : when(iso)}</time> : <span>–</span>);
 

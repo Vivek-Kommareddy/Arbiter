@@ -115,6 +115,19 @@ class Rows:
     def for_all(self) -> bool:
         return self.any("visibility_full") and not self.claims("visibility_scoped", "visibility_unknown")
 
+    def conflicted(self) -> bool:
+        return self.any("check_conflict")
+
+    def rotten(self) -> bool:
+        """The certified table was wrong by an amount that moves the figure. Where nothing names the certified table, any table may be it."""
+        last = lambda t: str(t).split(".")[-1]      # noqa: E731
+        certified = {last(v["expected_source"]) for v in self.claims("sql_diff") if v.get("expected_source")}
+        return self.any("source_unhealthy", lambda v: v.get("material") == "yes" and (not certified or last(v.get("cited") or v.get("asset")) in certified))
+
+    def given(self) -> bool:
+        """A certified figure may be written: everybody may see it, and nothing found speaks against it."""
+        return self.for_all() and not self.conflicted() and not self.rotten()
+
     def sick(self, *checks) -> list[dict]:
         return [v for v in self.claims("source_unhealthy") if v.get("check") in checks and v.get("material") != "no"]
 
@@ -192,12 +205,16 @@ _is(r'(?:You asked|Your question:) "(.*)"\.', lambda r, m: quoted(r, m[1]))
 _is(r"The answer was wrong\.", lambda r, m: r.verdict == "ai_wrong" and r.v["sub_cause"] not in NO_ANSWER)
 _is(r"It said (.*)\.", lambda r, m: r.any("answer_incorrect", lambda v: near(m[1], v.get("answer_value"))) and said_so(r, m[1]))
 _is(r"The certified figure is not shown here, because it was not established that everybody may see it\.", lambda r, m: bool(r.claims("answer_incorrect")) and not r.for_all())
-_is(r"The certified figure is (?!not )(.*)\.", lambda r, m: r.for_all() and r.verdict != "data_wrong" and any(near(m[1], v.get("verified_value")) for v in r.claims("answer_incorrect", "answer_correct")))
+TWICE, BAD = "because two checks (of it )?gave different figures( for a question like yours)?", "because a table it is worked out from was (not right when you asked|found wrong when a question like yours was looked into)"
+_is(rf"The certified figure is not shown here, ({TWICE}|{BAD})\.", lambda r, m: r.for_all() and r.any("answer_incorrect", lambda v: v.get("verified_value") is not None) and (r.conflicted() if "two checks" in m[1] else r.rotten()))
+_is(rf"Corrected figure: not shown here, ({TWICE}|{BAD})\.", lambda r, m: bool(r.recall) and r.recall["corrected_value"] is not None and r.for_all() and (r.conflicted() if "two checks" in m[1] else r.rotten()))
+_is(r"The certified figure is not given here: (two checks of it gave different figures|a table it is worked out from was not right at that time)\.", lambda r, m: r.any("answer_incorrect", lambda v: v.get("verified_value") is not None) and (r.conflicted() if m[1][:3] == "two" else r.rotten()))
+_is(r"The certified figure is (?!not )(.*)\.", lambda r, m: r.given() and r.verdict != "data_wrong" and any(near(m[1], v.get("verified_value")) for v in r.claims("answer_incorrect", "answer_correct")))
 _is(r"The certified figure is not repeated here: a policy limits who may see it\.", lambda r, m: bool(r.claims("visibility_scoped")) and r.any("answer_incorrect", lambda v: v.get("verified_value") is not None))
 _is(r"The answer you received: (.*)\.", lambda r, m: bool(r.recall) and near(m[1], r.recall["wrong_value"]) and said_so(r, m[1]))
 _is(r"Corrected figure: not known yet\.", lambda r, m: bool(r.recall) and r.recall["corrected_value"] is None)
 _is(r"Corrected figure: not shown here, because it was not established that everybody may see it\.", lambda r, m: bool(r.recall) and r.recall["corrected_value"] is not None and not r.for_all())
-_is(r"Corrected figure: (?!not )(.*)\.", lambda r, m: bool(r.recall) and r.for_all() and near(m[1], r.recall["corrected_value"]))
+_is(r"Corrected figure: (?!not )(.*)\.", lambda r, m: bool(r.recall) and r.given() and near(m[1], r.recall["corrected_value"]))
 _is(r"An answer you received was wrong\.", lambda r, m: bool(r.recall) and r.recall["corrected_value"] is not None and not near(r.recall["wrong_value"], r.recall["corrected_value"]) and r.verdict in ("ai_wrong", "data_wrong"))
 _is(r"An answer you received was read from data that was not right\.", lambda r, m: bool(r.recall) and r.verdict == "data_wrong")
 _is(r"A correction to the (definition page has been sent to the people who keep it|instructions of the agent has been sent to its owner)\.", lambda r, m: bool(r.left("ontology_page" if m[1].startswith("def") else "agent_instruction")))
@@ -279,7 +296,7 @@ _is(r"Asset involved: `(.*)`\.", lambda r, m: m[1] in [v.get("asset") for v in r
 _is(r"Similar turns on record: (\d+)\.", lambda r, m: int(m[1]) <= r.similar() and r.any("impact", lambda v: v.get("similar_turns") == int(m[1])) or int(m[1]) == 1 and not r.claims("impact"))
 _is(r"Impact tier: (\d)\.", lambda r, m: int(m[1]) == int((r.claims("impact") or [{}])[-1].get("tier") or 0))
 _is(r"Answer given: (.*)\.", lambda r, m: any(near(m[1], v.get("answer_value")) for v in r.claims("answer_incorrect", "answer_correct")) and said_so(r, m[1]))
-_is(r"Certified figure: (.*)\.", lambda r, m: any(near(m[1], v.get("verified_value")) for v in r.claims("answer_incorrect")) and not r.claims("visibility_scoped"))
+_is(r"Certified figure: (.*)\.", lambda r, m: any(near(m[1], v.get("verified_value")) for v in r.claims("answer_incorrect")) and not r.claims("visibility_scoped") and not r.conflicted() and not r.rotten())
 _is(r"Reach: (\d+) of (\d+) question variants failed the same way\.", lambda r, m: (int(m[2]), int(m[1])) == r.variants() and m[1] != "")
 _is(r"Reach was not measured\.", lambda r, m: r.variants()[0] == 0)
 _is(r'The answer to "([^"]*)" rests on `([^`]*)`, and (.*)\.', lambda r, m: quoted(r, m[1]) and "data_wrong" in r.causes() and state_of(r, m[2], m[3]))
@@ -293,6 +310,7 @@ _is(r"- Certified definitions on record: (\d+)", lambda r, m: r.any("dual_defini
 _is(r"- `(.*?)`( \(the default\))?(?: gives (.*))?", lambda r, m: r.any("definition_match", lambda v: v.get("definition") == m[1] and bool(v.get("is_default")) == bool(m[2]) and (not m[3] or near(m[3], v.get("value")))))
 _is(r"The answer that was given: (.*)\.", lambda r, m: any(near(m[1], v.get("answer_value")) for v in r.claims("answer_correct", "answer_incorrect")))
 _is(r"Tried before: (\d+) earlier fix(?:es)? for this case, the last sent on (\S+), did not hold\.", lambda r, m: int(m[1]) == len(tried(r)) and m[2] == max(f["handed_off_at"] for f in tried(r))[:10])
+_is(r"(It was|All of them were|Of these, (\d+) (?:was|were)) taken back\.", lambda r, m: (n := sum(f["state"] == "reverted" for f in tried(r))) > 0 and (int(m[2]) == n < len(tried(r)) if m[2] else n == len(tried(r)) and (n == 1) == (m[1] == "It was")))
 _is(r"The same question failed again afterwards\.", lambda r, m: (r.case["reopened"] or 0) > 0)
 
 
@@ -350,7 +368,7 @@ def _open(r, *states) -> bool:
 _is(r"Thank you for telling us\.", lambda r, m: True)
 _is(r"Arbiter is looking into what went wrong\.", lambda r, m: _open(r, "open", "enrich", "investigate", "verdict"))
 _is(r"The case is open again, and Arbiter is looking into it once more\.", lambda r, m: _open(r, "open", "enrich", "investigate", "verdict") and r.case["reopened"] > 0)
-_is(r"A person is reading your case\.", lambda r, m: _open(r, "review"))
+_is(r"A person decides on your case next\.", lambda r, m: _open(r, "review"))
 _is(r"There is one question for you: which figure did you expect\?", lambda r, m: _open(r, "review") and any(f["type"] == "follow_up" and f["handed_off_at"] for f in r.fixes))
 _is(r"What went wrong has been looked into\. What to do about it is being decided\.", lambda r, m: _open(r, "act", "prove") and bool(r.v))
 _is(r"What was found has been sent to the people who can act on it\. (Arbiter is watching whether the question goes right|Whether it has helped is not known)\.", lambda r, m: _open(r, "close", "learn") and bool(corrections(r)) and (m[1][0] == "A") == any(f["state"] == "watching" for f in corrections(r)))
@@ -366,7 +384,8 @@ _is(r"What was found was sent to the people who can act on it, but it did not he
 _is(r"The case was opened again after this was sent, so it may no longer be the last word\.", lambda r, m: bool(r.case["reopened_at"]) and any(f["type"] in ("reply", "explanation") and f["handed_off_at"] and f["handed_off_at"] < r.case["reopened_at"] for f in r.fixes))
 _is(r"A reply to you was written and held back, because what it rested on had changed\. What stands now is shown here\.", lambda r, m: any(f["type"] in ("reply", "explanation") and f["state"] == "rejected" and str(f["reason"]).startswith("withdrawn") for f in r.fixes))
 _is(r"(The table behind this answer was out of date|This answer was read from data that was not right)\. Whether the figure itself was wrong is not known\. Ask the question again before you use the figure\.", lambda r, m: (r.recall["reason"] == "source_was_stale") == (m[1][:9] == "The table") and r.recall["corrected_value"] is None)
-_is(r"This answer was wrong\.( The certified figure for it is (.*)\.| The certified figure is not shown beside it, because it was not established that everybody may see it\.)", lambda r, m: r.recall["corrected_value"] is not None and not near(r.recall["wrong_value"], r.recall["corrected_value"]) and (near(m[2], r.recall["corrected_value"]) if m[2] else True) and bool(m[2]) == r.for_all())
+_is(r"This answer was wrong\.( The certified figure for it is (.*)\.| The certified figure is not shown beside it, because it was not established that everybody may see it\.)", lambda r, m: r.recall["corrected_value"] is not None and not near(r.recall["wrong_value"], r.recall["corrected_value"]) and (r.given() and near(m[2], r.recall["corrected_value"]) if m[2] else not r.for_all()))
+_is(rf"This answer was wrong\. The certified figure is not shown beside it, ({TWICE}|{BAD})\.", lambda r, m: r.recall["corrected_value"] is not None and not near(r.recall["wrong_value"], r.recall["corrected_value"]) and r.for_all() and (r.conflicted() if "two checks" in m[1] else r.rotten()))
 
 
 def corrections(r: Rows) -> list[dict]:
@@ -402,8 +421,8 @@ def _cause_and_fix(r: Rows, m):
 
 
 STEP = {"Looked into": lambda r: r.case["state"] not in ("open", "enrich", "investigate"), "Verdict": lambda r: bool(r.v), "Read by a person": lambda r: bool(r.v.get("reviewer")) and r.case["state"] != "review",
-        "Fix approved": lambda r: all(f["state"] in (*OUT, "approved", "failed", "check_at_target") for f in current(r) if f["type"] not in TO_PEOPLE and f["state"] != "rejected"),
-        "Fix sent": lambda r: all(f["state"] in OUT for f in current(r) if f["type"] not in TO_PEOPLE and f["state"] != "rejected"),
+        "Fix approved": lambda r: all(f["state"] in (*OUT, "reverted", "approved", "failed", "check_at_target") for f in current(r) if f["type"] not in TO_PEOPLE and f["state"] != "rejected"),
+        "Fix sent": lambda r: all(f["state"] in (*OUT, "reverted") for f in current(r) if f["type"] not in TO_PEOPLE and f["state"] != "rejected"),
         "Person told": lambda r: any(f["state"] in OUT for f in current(r) if f["type"] in ("reply", "explanation")), "Closed": lambda r: r.case["state"] in ("close", "learn")}
 
 
@@ -419,11 +438,18 @@ def step(r: Rows, name: str, done: bool) -> bool:
 _is(r"Nothing more is planned\. The case opens again if the same question goes wrong\.", lambda r, m: _open(r, "close", "learn") and not any(f["state"] in ("awaiting_approval", "approved", "watching", "check_at_target", "failed") for f in current(r)))
 _is(r"A reviewer reads the evidence and confirms the verdict or gives another one\.( One question to the person waits for approval first\.)?", lambda r, m: _open(r, "review") and bool(m[1]) == any(f["type"] == "follow_up" and f["state"] == "awaiting_approval" for f in current(r)))
 _is(r"The fix has been sent\. Arbiter watches whether the question goes right until (\S+)\.", lambda r, m: m[1] == max([(f["watch_until"] or "")[:10] for f in r.fixes if f["state"] == "watching"] or [""]))
+def loose(r):
+    """Taken back here, and nobody has said that it is gone where it went."""
+    return [f for f in r.fixes if f["state"] == "reverted" and (f["undo"] or {}).get("undone_at_target") is not True]
+
+
+_is(r"A fix that was taken back may still be live at its target: somebody has to look there\.", lambda r, m: bool(loose(r)))
+_is(r"A fix was taken back here and may still be live at its target\. Somebody has to look there, undo it by hand, and say so\.", lambda r, m: bool(loose(r)) and not _open(r, "review") and not waiting(r))
 _is(r"The (.*?) waits for a decision(?:, and (\d+) more)?\.", lambda r, m: m[1] in {TITLE[f["type"]] for f in waiting(r)} and len(waiting(r)) == 1 + int(m[2] or 0))
 _is(r"The (.*?) is approved and has not left(?:, because (everything is stopped|sending is switched off)\. An admin can change that|\. It is being sent)\.", lambda r, m: m[1] in {TITLE[f["type"]] for f in r.fixes if f["state"] == "approved"} and m[2] == r.halted())
 _is(r"Arbiter is drafting and testing what to send\.", lambda r, m: _open(r, "act", "prove") and not waiting(r))
 _is(r"Arbiter is looking into it again: what was sent before did not hold\.", lambda r, m: _open(r, "open", "enrich", "investigate", "verdict") and r.case["reopened"] > 0)
-_is(r"Arbiter is looking into it\. Nobody has to do anything yet\.", lambda r, m: _open(r, "open", "enrich", "investigate", "verdict"))
+_is(r"Arbiter is looking into it\.( Nobody has to do anything yet\.)?", lambda r, m: _open(r, "open", "enrich", "investigate", "verdict") and bool(m[1]) != bool(loose(r)))
 
 
 def waiting(r: Rows) -> list[dict]:
@@ -432,7 +458,8 @@ def waiting(r: Rows) -> list[dict]:
 
 _is(r"Whether a policy limits who sees this figure was not established\. A reply leaves the certified figure out\.", lambda r, m: not r.for_all() and not r.claims("visibility_scoped"))
 _is(r"A policy on (\S+) can limit what a person sees \((.*)\)\. Whether it limited this person is not known\.(?: A reply leaves the certified figure out\.)?", lambda r, m: r.any("visibility_scoped", lambda v: v.get("asset") == m[1] and plain(v.get("mechanism") or "mechanism not known") == plain(m[2])))
-_is(r"No policy limits who sees this figure, so a reply may give it\.", lambda r, m: r.for_all())
+_is(r"No policy limits who sees this figure, so a reply may give it\.", lambda r, m: r.given())
+_is(r"No policy limits who sees this figure\. A reply leaves it out all the same, because (two checks of it gave different figures|a table it is worked out from was not right)\.", lambda r, m: r.for_all() and (r.conflicted() if m[1][:3] == "two" else r.rotten()))
 _is(r"No person has reviewed this verdict\.", lambda r, m: bool(r.v) and not r.v.get("reviewer"))
 _is(r"No question was asked again: reruns were off or not needed, so reach is not measured\.", lambda r, m: not r.runs)
 _is(r"Reruns use a service identity, and here the failure did not repeat under it: the access experiments could not be read\.", lambda r, m: service(r))
@@ -719,7 +746,7 @@ def counted(r: Rows, right: int, runs: int) -> bool:
 GOES = {"reply": "the reply goes to the person who gave the feedback", "follow_up": "the question goes to the person who gave the feedback", "explanation": "the explanation goes to the person who gave the feedback", "recall_notice": "the notice goes to the person who used the answer"}
 _is(r"If you approve, (?:nothing leaves yet\. (Everything is stopped|Safe mode is on|Sending is switched off): once that changes, )?(.*?)\.( Arbiter then watches whether the question goes right\.)?( The reply to the person waits until every correction has been sent\.)?", lambda r, m:
     m[2] == GOES.get(r.to["type"], f"it goes to: {r.to['target']}") and bool(m[3]) == (r.to["type"] in ("ontology_page", "agent_instruction", "clarification_rule")) and (m[1] or "").lower() == (r.halted(True) or "") and bool(m[4]) == (not m[1] and r.to["type"] not in TO_PEOPLE))
-_is(r"(The questions that had failed went right more often with the fix|The fix did not pass its test|The test did not settle whether the fix works|The fix was not tested)(?:: (\d+) of (\d+) runs were right with it, (\d+) of (\d+) without it)?(?: \((.*)\))?\.(?: Of (\d+) benchmark questions, (\d+) got worse(?: and (\d+) could not be judged)?\.)?", lambda r, m: proven(r, m))
+_is(r"(The questions that had failed went right more often with the fix|The fix did not pass its test|The test did not settle whether the fix works|The fix was not tested)(?:: (\d+) of (\d+) runs were right with it, (\d+) of (\d+) without it)?(?: \((.*)\))?\.(?: Of (\d+) benchmark questions, (\d+) got worse(?: and (\d+) could not be judged)?\.(?: For (\d+) of them the answers vary so much that the runs did not settle whether (?:it|they) got worse\.)?)?", lambda r, m: proven(r, m))
 
 
 def proven(r: Rows, m) -> bool:
@@ -730,7 +757,7 @@ def proven(r: Rows, m) -> bool:
     seen = {k: [x["judge"] == "pass" for x in runs if x["phase"] == k and x["purpose"] != "benchmark"] for k in ("after", "before")}
     had, marks = (p.get("failing") or {}).get("runs") or {}, p.get("benchmark") or {}
     return (not m[3] or [[int(m[2]), int(m[3])], [int(m[4]), int(m[5])]] == [list(had["after"]), list(had["before"])] and (not seen["after"] or len(seen["after"]) >= int(m[3]) and sum(seen["after"]) >= int(m[2]))) and \
-        ((int(m[7]), int(m[8]), int(m[9] or 0)) == (marks.get("total"), marks.get("regressions") or 0, marks.get("unclear") or 0) if m[7] else not marks.get("total"))
+        ((int(m[7]), int(m[8]), int(m[9] or 0), int(m[10] or 0)) == (marks.get("total"), marks.get("regressions") or 0, marks.get("unclear") or 0, marks.get("unsettled") or 0) if m[7] else not marks.get("total"))
 
 
 CHANGES = {"follow a definition that is written down": "page", "begin with a question when more than one figure fits": "ask", "join on a key that is unique on one side": "join", "use the filters of the certified definition": "filter",

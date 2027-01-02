@@ -359,7 +359,7 @@ def test_every_restricted_table_is_a_decision_in_the_grants(monkeypatch):
     named = grants.statements(Config.load())
     assert any(s.startswith("GRANT") and s.endswith("`11111111-2222-3333-4444-555555555555`") for s in named) and not any("arbiter-seal" in s for s in named)
     assert "ARBITER_SEAL_SP=${var.seal_sp}" in (ROOT / "databricks.yml").read_text()
-    assert [s for s in seal if "MODIFY" in s] == [s for s in seal if "`seals`" in s or "`alerts`" in s] and all(any("GRANT SELECT ON TABLE" in s and t in s for s in seal) for t in ("`activity_log`", "`approvals`"))
+    assert [s for s in seal if "MODIFY" in s] == [s for s in seal if "`seals`" in s or "`alerts`" in s or "`audit_checks`" in s] and all(any("GRANT SELECT ON TABLE" in s and t in s for s in seal) for t in ("`activity_log`", "`approvals`"))
 
 
 # ---- the store: compare and set, versioned settings ----------------------------------------------
@@ -501,7 +501,7 @@ def test_stream_a_the_sql_and_period_readers_say_what_they_read_and_never_guess(
 
 def test_stream_c_the_statistics_are_built():
     """Their error rates are measured in tests/decision/."""
-    assert stats.binom_interval(5, 5) == (pytest.approx(0.4782, abs=1e-4), 1.0) and stats.beta_compare((0, 100), (100, 100))["verdict"] == "better"
+    assert stats.binom_interval(5, 5) == (pytest.approx(0.4782, abs=1e-4), 1.0) and stats.difference((0, 100), (100, 100))[0] > 0.9
     assert stats.split_test([("a", 1)] * 50 + [("b", -1)] * 50)["verdict"] == "split" and stats.benjamini_hochberg([0.0, 0.5]) == [True, False]
     assert effect.fix_effect((50, 100), (0, 100), (50, 100), (50, 100))["verdict"] == "helped"
 

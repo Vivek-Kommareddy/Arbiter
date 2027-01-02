@@ -92,7 +92,7 @@ def reckoned(each: int = 120) -> dict:
         a, b, c, d = pair(), pair(), pair(40), pair(40)
         some, looks = [(pair(8), pair(8)) for _ in range(rng.randrange(0, 5))], rng.choice([0, 1, 2])
         votes = [(f"team {rng.randrange(1, 5)}", rng.choice([-1, 1])) for _ in range(rng.randrange(0, 24))]
-        asked = {"binom": (stats.binom_interval, c), "upper": (stats.upper, c), "lower": (stats.lower, c), "difference": (stats.difference, (a, b)), "compare": (stats.beta_compare, (a, b)), "rose": (stats.rose, (a, b)), "together": (stats.rose_together, (some,)),
+        asked = {"binom": (stats.binom_interval, c), "upper": (stats.upper, c), "lower": (stats.lower, c), "difference": (stats.difference, (a, b)), "rose": (stats.rose, (a, b)), "together": (stats.rose_together, (some,)),
                  "more": (stats.rose_more, ((a, b), (c, d))), "beyond": (stats.rose_beyond, ((a, b), (c, d))), "split": (stats.split_test, (votes,)), "hochberg": (stats.benjamini_hochberg, ([round(rng.random() ** 3, 4) for _ in range(rng.randrange(0, 9))],)),
                  "effect": (effect.fix_effect, (a, b, *((c, d) if n % 2 else ()))), "proof": (effect.proof_verdict, (some, looks)), "runs": (effect.more_runs, (some,)), "harm": (effect.harm, (a, (b[0], b[1] + 1), (pair()[0], 13))), "harm together": (effect.harm_together, (some,))}
         for name, (fn, given) in asked.items():

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { change, post, useApi, verdictColor } from "../api";
 import { can, useMe } from "../App";
 import { hypName, SlotBars, SlotLines } from "../charts";
-import { clock, count, dec, hours as ago, num, pct } from "../format";
+import { clock, count, dec, hours as ago, num, pct, person } from "../format";
 import { Coded, Ask, Banner, Button, Chip, Dial, Empty, Glass, Head, Meter, Pager, pending, Segmented, Stat, useToast, When } from "../ui";
 import { say } from "../words";
 import { PageHead, shortId, Table } from "./common";
@@ -85,7 +85,7 @@ export function Quality() {
           {sets.length ? <ul className="list">{sets.map((s) => <li key={s.version} className="row between wrap"><div><b className="strong">Version {s.version}</b> <span className="mono small faint">{s.file}</span></div>{s.in_use ? <Chip tone="good" icon="check">In use</Chip> : admin && <Button size="sm" icon="scale" onClick={() => setAsk({ what: "use", s })}>Propose it</Button>}</li>)}</ul> : <p className="small faint">This installation has the rules it was delivered with.</p>}
           {d.may_go_back && admin && <div style={{ marginTop: 12 }}><Button icon="undo" onClick={() => setAsk({ what: "back" })}>Propose going back to the set before</Button></div>}</Glass>
         <Glass label="Evidence"><Head title="Do the agents still read the same?" aside={evidence && <Chip tone={evidence.passed ? "good" : "critical"} icon={evidence.passed ? "check" : "x"}>{RESULT.evidence[evidence.passed ? 0 : 1]}</Chip>}>Stored answers are read again. A difference means the evidence changed, not that the rules did.</Head>
-          {evidence ? <><p className="muted small">{evidence.reasons.join("; ") || evidence.label}. <When iso={evidence.time} /></p>{admin && !evidence.passed && <div style={{ marginTop: 12 }}><Button icon="check" onClick={() => setAsk({ what: "evidence" })}>Accept the new reading</Button></div>}</> : <p className="small faint">Not tried yet.</p>}</Glass>
+          {evidence ? <><p className="muted small">{evidence.reasons.join("; ") || evidence.label}. <When iso={evidence.time} /></p>{d.evidence_asked ? <p className="small" style={{ marginTop: 10 }}>{person(d.evidence_asked.by)} asked <When iso={d.evidence_asked.at} /> to accept the new reading. The nightly evaluation carries it out, or the job for it when somebody starts that.</p> : admin && !evidence.passed && <div style={{ marginTop: 12 }}><Button icon="check" onClick={() => setAsk({ what: "evidence" })}>Accept the new reading</Button></div>}</> : <p className="small faint">Not tried yet.</p>}</Glass>
       </div>
       <div className="grid cols-2">
         <Glass label="By verdict"><Head title="By verdict">First: of the cases given this verdict, how many deserved it. Second: of those that deserved it, how many got it.</Head>

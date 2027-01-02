@@ -18,7 +18,7 @@ from app.backend import enterprise  # noqa: E402  (incidents, the audit trail an
 from app.backend import product  # noqa: E402  (names and lists the screens read)
 from app.backend.auth import current_user, need  # noqa: E402
 from app.backend.guard import Body, Guard, Name, Text  # noqa: E402
-from core import approvals, controls, duties, erasure, gate, living, pipeline, privacy, recalls, util  # noqa: E402
+from core import approvals, controls, duties, erasure, gate, living, pipeline, privacy, recalls, seal, util  # noqa: E402
 from core import review as review_work  # noqa: E402
 from core.config import Config, effective  # noqa: E402
 from core import log as activity_log  # noqa: E402
@@ -151,6 +151,10 @@ class SecondLook(Body):
 
 class Reason(Body):
     reason: Text = ""
+
+
+class Explained(Reason):
+    check_id: Name = ""
 
 
 class Stop(Body):
@@ -495,6 +499,14 @@ def rollback(fix_id: str, body: Reason, user=Depends(current_user)):
     return approvals.rollback(STORE, BASE, platform(), fix_id, user["email"], body.reason)
 
 
+@app.post("/api/fixes/{fix_id}/undone-by-hand")
+def undone_by_hand(fix_id: str, body: Reason, user=Depends(current_user)):
+    """A fix was rolled back and Arbiter could not undo it at its target. A person did, and says what they did there."""
+    need(user, "approver", "admin")
+    privacy.reason_given(body.reason)
+    return approvals.undone_by_hand(STORE, fix_id, user["email"], body.reason)
+
+
 @app.post("/api/contested/{case_id}/decide")
 def rule_on_definition(case_id: str, body: Ruling, user=Depends(current_user)):
     """Data governance settles a contested definition. The decision binds later cases."""
@@ -521,6 +533,18 @@ def ops(user=Depends(current_user)):
 def ops_records(user=Depends(current_user)):
     """Whether the records agree, what of the log is sealed, and what is still being watched."""
     need(user, *STAFF)
+    return records.governed(STORE, _seen(user))
+
+
+@app.post("/api/ops/records/settle")
+def settle_records(body: Explained, user=Depends(current_user)):
+    """An admin writes down how the differences of one check came about, the one the page showed them. Nothing in the log is changed by it."""
+    need(user, "admin")
+    privacy.reason_given(body.reason)
+    try:
+        seal.settle(STORE, user["email"], body.reason, body.check_id)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
     return records.governed(STORE, _seen(user))
 
 
@@ -667,6 +691,23 @@ def sources(user=Depends(current_user)):
     return {"sources": out}
 
 
+def _source(call):
+    """Ask something of a table somebody typed the name of. That it is not there, or may not be read, is the answer and no fault."""
+    try:
+        return call()
+    except StoreError:
+        raise
+    except Exception as e:
+        raise HTTPException(400, f"Could not read that table: {type(e).__name__}. Check the name and that the app's identity has SELECT on it.")
+
+
+def _columns_of(location: str) -> list[dict]:
+    columns = _source(lambda: STORE.describe_source(location))
+    if not columns:
+        raise HTTPException(400, "Could not read that table: it has no columns, or it is not there. Check the name and that the app's identity has SELECT on it.")
+    return columns
+
+
 @app.post("/api/admin/sources/inspect")
 def inspect(body: Source, user=Depends(current_user)):
     """Read a table's columns (never its rows) and suggest how they map to Arbiter's fields."""
@@ -674,13 +715,8 @@ def inspect(body: Source, user=Depends(current_user)):
     if body.kind not in SOURCE_KINDS:
         raise HTTPException(400, "Unknown source kind.")
     check_location(body.location.strip())
-    try:
-        columns = STORE.describe_source(body.location.strip())
-        rows = STORE.count_source(body.location.strip())
-    except StoreError:
-        raise
-    except Exception as e:
-        raise HTTPException(400, f"Could not read that table: {type(e).__name__}. Check the name and that the app's identity has SELECT on it.")
+    columns = _columns_of(body.location.strip())
+    rows = _source(lambda: STORE.count_source(body.location.strip()))
     default = BASE.get(f"sources.{body.kind}.mapping") or {}
     return {"columns": columns, "rows": rows, "suggested": suggest_mapping(columns, default), "required": REQUIRED[body.kind]}
 
@@ -695,14 +731,14 @@ def attach(body: Source, user=Depends(current_user)):
     coverage = {}
     if location:
         check_location(location)
-        names = {c["name"] for c in STORE.describe_source(location)}
+        names = {c["name"] for c in _columns_of(location)}
         for field, path in mapping.items():
             if path and path.split(".")[0] not in names:
                 raise HTTPException(400, f"Column {path.split('.')[0]!r} (for {field}) is not in {location}.")
         missing = [f for f in REQUIRED[body.kind] if not mapping.get(f)]
         if missing:
             raise HTTPException(400, "These fields need a column: " + ", ".join(missing))
-        sample = [mapped(r, mapping) for r in STORE.read_source(location, limit=50)]
+        sample = [mapped(r, mapping) for r in _source(lambda: STORE.read_source(location, limit=50))]
         coverage = {f: sum(1 for r in sample if r.get(f) not in (None, "", [])) for f in mapping if mapping[f]}
         coverage["_rows"] = len(sample)
     change_setting(STORE, "sources", lambda old: {**(old or {}), body.kind: {"location": location, "mapping": mapping}}, user["email"])

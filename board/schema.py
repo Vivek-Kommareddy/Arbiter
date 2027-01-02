@@ -155,6 +155,8 @@ TABLES: dict[str, dict] = {
     "seals": {"tier": ANALYTICS, "key": "seal_id", "append_only": True, "columns": {      # signed summaries of the log: an edit after sealing shows
         "seal_id": "str", "table_name": "str", "first_id": "str", "last_id": "str", "row_count": "int", "root": "str",
         "previous_root": "str", "signature": "str", "sealed_at": "ts"}},
+    "audit_checks": {"tier": ANALYTICS, "key": "check_id", "append_only": True, "columns": {      # what each full check of those seals found, signed as well
+        "check_id": "str", "at": "ts", "ok": "bool", "differences": "int", "found": "str", "rows_checked": "int", "head": "str", "signature": "str"}},
     "staff_notes": {"tier": RESTRICTED, "key": "note_id", "columns": {     # what staff typed; other tables hold only the note's id
         "note_id": "str", "subject": "str", "author": "str", "text": "str", "digest": "str", "erased": "bool", "created_at": "ts"}},
     "audit_samples": {"tier": ANALYTICS, "key": "sample_id", "columns": {

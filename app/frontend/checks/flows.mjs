@@ -1,7 +1,7 @@
 /* What a person can do from end to end, in the browser, against the real server: every waiting fix reached by paging,
    several decided together, sent back, a change that takes two admins, a second look, still wrong, a hand-over, the
    gate and the privacy page, and the refusals. It writes to the server it is pointed at: use a scratch database. */
-import { BASE, browser, finish, get, person, save, settled } from "./lib.mjs";
+import { BASE, browser, finish, get, mayBeLive, person, save, settled } from "./lib.mjs";
 
 const problems = [], said = [], passed = [], b = await browser(), only = process.env.ONLY?.split(",");
 const say = (page) => page.locator(".toasts").innerText({ timeout: 15000 }).then((t) => t.trim()).catch(() => "");
@@ -129,6 +129,25 @@ await flow("take it back", async () => {
   const sent = []; for (let p = 1; p < 9; p++) { const d = (await get(`/desk/items?list=decided&page_size=200&page=${p}`, "approver", user)).body; sent.push(...d.items.filter((f) => ["handed_off", "watching", "confirmed"].includes(f.state))); if (p >= d.pages) break; }
   for (const type of new Set(sent.map((f) => f.type))) { const can = types.find((t) => t.type === type).undoable; const known = page.waitForResponse(/approval-modes/, { timeout: 15000 }).catch(() => null); await open(page, `/desk/${sent.find((f) => f.type === type).fix_id}`); await known; await page.waitForTimeout(200); const n = await page.getByRole("button", { name: "Take it back" }).count(); need(n === (can ? 1 : 0), `take it back: ${type}: ${n ? "offered" : "not offered"}, and it can${can ? "" : "not"} be taken back`); seen.push(`${type} ${can ? "yes" : "no"}`); }
   need(seen.some((s) => / no$/.test(s)) && seen.some((s) => / yes$/.test(s)), `take it back: only ${seen.join(", ")} was sent in this store`); await page.context().close(); return seen.join(", ");
+});
+
+await flow("undone by hand", async () => {
+  /* a fix taken back that may still be live says so, and stops saying it once somebody has undone it */
+  const user = "flow.undone@example.invalid", f = await mayBeLive("approver", user);
+  if (!f) return { lacks: "no fix was taken back without being undone at its target" };
+  const page = await person(b, { role: "approver", user, still: true }); await open(page, `/desk/${f.fix_id}`); need(/still (be )?live/.test(await page.locator(".desk-item").innerText()), "undone by hand: the page does not say that it may be live");
+  await page.getByRole("button", { name: "I undid it by hand" }).click(); await confirm(page, "Deleted the draft page and looked that it is gone.");
+  const t = await say(page), now = (await get(`/desk/items/${f.fix_id}`, "approver", user)).body.item.taken_back; need(now?.live === false && now.by === user, "undone by hand: it is not on record"); need(!(await page.getByRole("button", { name: "I undid it by hand" }).count()), "undone by hand: it is offered twice");
+  await page.context().close(); return `"${t}"`;
+});
+
+await flow("the log is explained", async () => {
+  /* a difference in the log is explained by an admin, and by nobody else */
+  if (!(await get("/ops/records")).body.seals?.may_settle) return { lacks: "no check found a difference in the log" };
+  const other = await person(b, { role: "governance", user: "flow.look@example.invalid", still: true }), page = await person(b, { role: "admin", user: "flow.log@example.invalid", still: true }), name = "Write down how it came about";
+  await open(other, "/ops"); need(!(await other.getByRole("button", { name }).count()), "the log is explained: offered to somebody who is no admin");
+  await open(page, "/ops"); await page.getByRole("button", { name }).click(); await confirm(page, "A drill of ours changed this line. The backup holds the old one."); await say(page);
+  const s = (await get("/ops/records")).body.seals; need(s.state === "settled" && !s.may_settle, `the log is explained: the page says ${s.state}`); await other.context().close(); await page.context().close(); return s.state;
 });
 
 await flow("together", async () => {

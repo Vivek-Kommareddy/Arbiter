@@ -1,208 +1,119 @@
 # Hand-back
 
-The build brief asks for five things at the end of each stage. The owner chose
-to build the gate and all five stages in one run, so this covers all of them.
+For the owner: what you have, how far it can be trusted, and what is needed from you. Written on 1 January 2027.
 
-## 1. The code
+**Every figure on this page comes from the simulator and invented data. Nothing has run on a real Databricks workspace.**
+A good figure here shows that the logic holds. It does not show that the platform behaves the way the simulator assumes.
 
-One repository, one configuration file (`config/arbiter.yaml`), one bundle
-(`databricks.yml`). See the README for the folder map.
+## In one minute
 
-## 2. Tests on invented data
+- **Built:** the gate and all five stages of the design document, at your request in one run instead of one stage at a time.
+- **Ready for:** a supervised pilot on a non-production workspace, with synthetic or de-identified data, and with reruns,
+  sending, auto mode and hosted models off at the start. Its purpose is to work through [untested.md](untested.md).
+- **Not ready for:** production use on real health data. That decision needs evidence only a workspace can give (below).
+- **Waiting for you:** four answers, at the end of this page.
 
-`python -m pytest -q` : **222 passed** (84 at the first hand-back). No production data was used; the
-invented company is in `fixtures/`.
+## How good the verdicts are
 
-## 3. Exit tests
-
-| Stage | Exit test from the design document | Result on invented data |
+| Question | Measured | Basis |
 |---|---|---|
-| Gate | Every dependency is cleared or has a fallback | **Not passed, and it should not be.** The gate logic is built and tested. It reports Genie One and Genie One Tracing as blocked because no compliance owner has cleared them. Only a person can pass this gate. |
+| Does a wrong verdict close without a person? | 0 in 18,000 distinct cases, 600 in each of 30 kinds of fault; 0 in another 3,100 on the merged code. With reruns on: 0 in 3,100 | Rules as shipped |
+| Is a wrong "certified" figure told to somebody? | 0 in the same 18,000 | The same |
+| How many cases need a person? | 62% of the 3,100. One plain fault with all its evidence there: 4% | Most kinds of fault are hard on purpose, so this is not the share to expect in use |
+| How often is the cause right before a person looks? | 70.2% of the 18,000. One plain fault: 100% of 100 on the merged code, 99.7% of 600 before | The same |
+
+What to keep in mind:
+
+- **Zero is not never.** Zero in 600 still allows a true rate of about 0.5% for one kind of fault. Two kinds of case that
+  a reviewer invented still get past, because nothing Arbiter can read shows them: a table a few hours late that the workspace reports as fresh, and a
+  question that fits two metrics, one of them with no page, while the checker is out as well.
+- **The same people wrote the faults and the agents.** How faults nobody has shown us will do is not known.
+- **Two faults at once are only half solved.** The system asks a person rather than miss one, but it names both causes in
+  about seven of ten cases with two, and in four of ten with three.
+- **A person is asked on purpose** for every "the person was mistaken", for every cause no admin has approved yet, and whenever two
+  checks of a figure differ.
+
+What each agent adds is measured in [agents.md](agents.md). The Verifier, the Diagnoser and the Lineage agent carry most
+of it. Without the Lineage agent wrong verdicts do get through. Some agents change no verdict: they say how far a failure reaches and who relied on it.
+
+**A better set of rules waits for an admin.** Version 2027.01-3 was no worse than the present rules in any kind of fault and
+better where there is no checker or a metric has two certified definitions: 74.9% right instead of 70.2%, with no more
+cases for a person (the 18,000). It lets Arbiter name a cause without a checked figure, only when two certified queries show it. Nothing changes until an
+admin approves it.
+
+## How the rest holds up
+
+| Area | Result | Where |
+|---|---|---|
+| **Proof of a fix** | A useless fix passes 1.5% of the time. A benchmark question that is mostly right today and lost half of its right answers is found about 19 times in 20. When answers vary so much that the runs do not settle it, the approver reads how many questions stayed open. One that lost less can pass | 10,000 simulated worlds for each claim, [statistics.md](statistics.md) |
+| **Decisions and sending** | One decision per fix, a rejected fix is never sent, and a changed text is never sent on an old approval | Every order of two approvers and a worker |
+| **The log** | 5,000 of 5,000 changes made behind Arbiter's back were found and located. When the daily check has found one, the page says "broken" until an admin writes down how it came about. That covers what was on their screen: another difference, or the same line changed again, opens it again | [security.md](security.md) |
+| **Failures** | A write that fails at any position, and outages from five minutes to twelve hours, end like the run without them | The demo cases, both modes |
+| **What people read** | A second reader, written apart from the product, judges every sentence sent or shown on the case, desk and my-feedback pages from the database alone. Over five played histories of 60 days, and cases of every kind of invented fault, it finds none untrue. On the way it found one that mattered: a person was told that a right answer was wrong. That is repaired. Of untruths planted to test the reader, it must notice at least 95% of every kind | `tests/product/eyes.py` |
+| **Screens** | 540 views (27 addresses, five roles, dark and light, 1480 and 390 pixels wide) without an accessibility violation or sideways scrolling; lowest contrast of text 4.6. Approve, send back, reject and review work by keyboard alone. When a part of an answer cannot be read, the page names that part and keeps the rest | `app/frontend/checks` |
+| **Cost** | At most 228 statements and 5.4 cost units for a case, reruns on. The limits are 260 and 8 | Before the last changes to the agents |
+| **Tests** | The bar for the tests themselves, 95%, is **not met**: of 130 breaks put into the code by chance, 98 were noticed (75%) | [test-honesty.md](test-honesty.md) |
+
+**When a fix is taken back** and Arbiter could not undo it at its target, or nobody knows, the fix reads "Taken back here, may
+still be live" and an alert stays open. An approver looks at the target, undoes the change there and presses **I undid it by
+hand**. No connector for a real workspace can undo anything yet, so there this happens every time.
+
+**When the certified figure itself is in doubt,** because two checks of it differ or a table it is worked out from was found wrong, no text
+and no list of recalls states it and the benchmark does not learn it, even after a person approved the case.
+
+## The exit tests of the design document
+
+| Stage | Exit test | Result on invented data |
+|---|---|---|
+| Gate | Every dependency is cleared or has a fallback | **Not passed, and it should not be.** The gate reports Genie One and Genie One Tracing as blocked because no compliance owner has cleared them. Only a person can |
 | 1. Foundation | Every thumbs-down of the last week appears as a case with its trace | Passed |
-| 2. Verdicts and consequences | Twenty past cases receive verdicts a reviewer agrees with | Passed. 40 labelled cases, all five verdicts, all matched. The "reviewer" is the label in the invented data, not a person. |
+| 2. Verdicts and consequences | Twenty past cases receive verdicts a reviewer agrees with | Passed on 40 labelled cases. The "reviewer" is the label in the invented data, not a person |
 | 3. Reach and proof | One fix shows a measured improvement and no regression | Passed against the simulated platform |
 | 4. Ledger and recalls | One recall is traced end to end in a rehearsal | Passed |
 | 5. Living layer | A planted bad case is caught without help | Passed |
 
-**None of these has been run in a Databricks workspace.** Passing on invented
-data shows the logic is right. It does not show that the platform behaves the
-way the simulation assumes.
+## What only a workspace can settle
 
-## 4. Untested points settled
+1. **The three points that block a deployment** (B1 to B3 in [untested.md](untested.md)): tracing cleared for health data, the access
+   rules of the annotations table, and the identity the checker runs as.
+2. **Every connection to the platform:** the shape of the trace table, reruns through Genie One, the Genie Code task, grants, secrets.
+3. **Whether a draft carried in a rerun changes the answer at all** (U7). Every "the fix works" rests on it.
+4. **The queue on Delta at real volume** (U25, U26, U30). If commits are slow, the live tables move to Lakebase, a known change.
+5. **Redaction on real questions,** judged by the privacy owner. Patterns alone leave about one question in ten that names a
+   person untouched, on an independent set. The second pass by a hosted model has never met a real model.
 
-None of the workspace-dependent points could be settled without a workspace.
-Each is listed in [untested.md](untested.md) with its fallback and the smallest
-test that settles it. The three that the design document says block the build
-(B1 to B3) are still open and still block a real deployment.
+## What is needed from you
 
-## 5. Open questions
-
-Answered since the first hand-back:
-
-- **Trace table and roles**: given at install as bundle variables, and still
-  editable in Admin (setup.md, section 4).
-- **Proving a fix before it is live**: decided. The draft travels in the rerun
-  request; a staging route can be configured if that is not honoured.
-- **Judge model**: built (`core/judge.py`), and unused until it has agreed
-  with the code judge on at least 90% of at least 10 answers.
-
-Still open:
-
-1. **Where handoffs go.** Some of what Arbiter produces has to reach a person
-   outside the app: a data incident for a table owner, an access request, a
-   recall notice. Arbiter can post each of these to an address you give it
-   (for example your ticket system and a Teams or Slack channel). Which
-   system should receive which? Until this is answered they stay in the app,
-   in the Owner inbox and the Recall register.
-2. **Model endpoints.** Which serving endpoints should the agents use? One
-   name is enough (`models.default`).
-3. **Cost units.** A rerun is counted as 0.05 units, a verification as 0.10, a
-   model call as 0.02. Placeholders until real prices are known.
-
-## 6. The second pass: FRIDAY, the agent board and learning
-
-Added after the first hand-back, in answer to the review that the agents were
-too thin. Explained in [agents.md](agents.md).
-
-- **FRIDAY**, a supervisor that plans each investigation by expected
-  information gain, keeps a belief over twelve causes, challenges its own
-  leading explanation, and enforces a charter on every agent, with strikes
-  and suspension.
-- **Agent board**: every message between agents, typed, readable and
-  replayable, per investigation and as a live stream.
-- **Forensic** (reads the SQL's shape, no rerun needed) and **Analyst** (a
-  hosted model proposes, fixed probes test).
-- **Learning**: priors, likelihoods, calibration, playbooks and lessons from
-  confirmed cases; threshold and rule changes as proposals an admin decides.
-- **Model gateway**: Databricks endpoints by name only, schema-checked,
-  screened, logged.
-
-Verified: 117 tests passed on invented data at that point, among them a rogue agent being
-stopped and suspended, an injected model reply being discarded, FRIDAY's
-belief matching the rules' verdict on every labelled case, and SQL forensics
-naming the cause with reruns off. The three new screens were opened in a
-browser in both themes with no console errors.
-
-Not verified: anything against a real workspace. No real model has been
-called; the model in tests is a deterministic stand-in. New open points are
-U19 to U24 in [untested.md](untested.md). The likelihood table starts from
-design-time estimates, not from your data, and only becomes yours as people
-confirm cases.
-
-## 7. The third pass: volume and the interface
-
-Asked for: an interface that does not look generic, and a system fit for hundreds of responses an
-hour. Built, on the simulator only:
-
-- A work queue with leases, retries, a set-aside list and parallel workers (`core/queue.py`).
-- Grouping of reworded complaints, with hard guards on time windows, numbers and measures (`intake/cluster.py`).
-- An overlap behind the intake checkpoint so late rows are not lost. The load test found that bug.
-- Batched writes and a settings cache: about 560 statements per investigation down to about 260.
-- Service targets, hourly checks and a System health screen (`core/health.py`).
-- A labelled set, a scorecard and a gate on proposals, with a Quality screen (`core/evals.py`).
-- A load generator (`jobs/loadtest.py`); the recorded result is in `docs/loadtest-result.json`.
-- Server-side paging and search for the case list.
-- The interface redone so each surface style has one job: flat plates for tables and charts, clay
-  for headline numbers and agents, raised and sunk controls, glass only for the top bar, dialogs,
-  tooltips and toasts. One accent colour. The animated background is gone.
-
-Not verified: everything in `docs/untested.md` U25 to U30. Nothing has run on a real workspace.
-
-## 8. The fourth pass: three review rounds and the sign-off
-
-The owner asked for the build to be judged as a CTO would judge it for a large
-enterprise, and reworked until it could be approved. Three rounds were run.
-Each round used fresh reviewers who had not seen the earlier ones, were told
-not to trust the author, and tried to break the code with their own scripts.
-
-| Round | Reviewers | Verdict | What was fixed afterwards |
-|---|---|---|---|
-| 1 | security and privacy; parallel work and data integrity; Databricks readiness | not approvable | one queue row per case, sending exactly once, intake that survives a crash, statement limits and `MERGE` for Delta, schema upgrades, role checks on every staff route, the five-person floor, the evaluation gate, the runbook |
-| 2 | correctness and operations; security and privacy | blockers remain | cases stalling after a late send, a step outlasting its lease, redaction rebuilt, a second redaction pass by a hosted model, roles owned by the deploy, request targets fixed at deploy, honest rollback, health blind spots |
-| 3 | one reviewer, both areas, own redaction corpus | **no blocker for a supervised pilot on a non-production workspace with synthetic or de-identified data**; twelve should-fix items | all twelve: questions that differ by a number or a named person no longer group, a lost lease stops every writer, rolled-back cases are drafted again, the gate compares case by case, the second pass fails closed in every branch, grouping tags need the salt |
-| 4 | one reviewer, the round-3 changes only | sound for the pilot; eight findings | all eight: a glossary term protects only itself, withheld keys, overlapping pieces in the second pass, repeat rollbacks, the nightly rule, cases interrupted by the stop switch |
-
-222 tests pass; 88 of them were written in this pass, each for a defect a
-reviewer found. A fourth reviewer then read only the round-3 changes: "sound for that pilot",
-with eight findings, three of them to fix before real text is redacted (a
-listed business term shielding the name beside it, a withheld text still
-leaving its words in a grouping key, a name cut in two by the second pass).
-All eight are fixed and tested. Those last fixes have not been reviewed again.
-
-### The sign-off
-
-**Approved:** a supervised pilot on a non-production workspace, on synthetic or
-de-identified data, with reruns, outbound actions and auto mode off at the
-start, to work through `docs/untested.md`.
-
-**Not approved, and not approvable from here:** production use on real health
-data. Nothing in this repository has run on a Databricks workspace. The
-decision needs evidence only a workspace can give:
-
-1. The queue on Delta at real volume (U25, U26, U30). The simulator says three
-   workers keep up with room to spare; Delta commits may say otherwise, and
-   the likely remedy (moving the live tables to Lakebase) is a known change.
-2. Redaction measured on real questions by the privacy owner (`docs/security.md`).
-   Patterns alone leave about one named-person question in ten untouched on an
-   independent corpus. The second pass by a hosted model is written and has
-   never met a real model.
-3. Every connection to the platform: the trace table's shape, reruns through
-   Genie One, the Genie Code task, grants, secrets, the app's identity (U1 to U40).
-4. Where notices go. Today a failed job sends mail and everything else waits
-   for someone to open the app (`docs/runbook.md`).
-5. The compliance gate, which only the compliance owner can clear.
-
-## 9. The fifth pass: depth
-
-The owner looked at the screens and the diagram and said the product still
-read as a class project: thin evidence, a static demo, a flat interface and
-missing enterprise features. They asked for all four to be addressed.
-
-| Asked for | What was built | Where |
-|---|---|---|
-| Evidence on each case | The case page opens on an evidence dossier: the answer against the recomputed figure, the SQL compared part by part with the certified route, every experiment the Diagnoser ran and what it showed (including what it ruled out), each related question asked again with its result, source health, who relied on the answer, what else it could have been, and what the evidence does not show. Agent reports on the board state figures. | `core/dossier.py`, `agents/diagnoser`, `agents/forensic`, `agents/verifier`, `app/frontend/src/pages/Evidence.tsx` |
-| A demo that lives | Sixty days of an invented company, played through the product's own code with a simulated clock: staff approve, reject, review and roll back; an outage, a drill, an agent suspension and a model update happen on their days. | `fixtures/history.py` |
-| Operations and enterprise features | Incidents with a timeline, a likely cause and one-click remedies that call the existing guarded functions; an audit trail with filters and export; search across cases, fixes and incidents with a command palette. | `core/incidents.py`, `app/backend/enterprise.py`, `docs/runbook.md` |
-| Agents that really differ | Agents cross-examine each other. When one finding sits badly with another (the figure is right but its source was stale; a cause is named but no related question fails), the agent objects and its colleague answers from the board: upheld, conceded or open. Open points are listed as gaps. None of this can change a verdict. | `agents/friday/crossexam.py` |
-| Learning you can inspect | The nightly evaluation as a trend, and a log of every event that changed what the system knows or how it decides, with who did it and why. | `app/backend/agents_view.py`, Learning page |
-| Heavy glass and liquid | The whole interface restyled: a moving colour field, layered glass with specular edges, liquid gauges and bars, a morphing navigation indicator. | `app/frontend/src/styles.css`, `ui.tsx`, `charts.tsx` |
-
-Sixty days of played history found defects in the product that the short
-labelled set never showed. All are fixed and tested (`tests/test_depth.py`):
-
-- **A fix that stopped working was closed silently.** The case reopened, the
-  old fix still counted as live, so nothing new was drafted and the case closed
-  again (one case went round 48 times). It now gets a new draft that says what
-  was tried before, and auto mode refuses to repeat a fix that did not hold.
-  This is a sixth auto-mode condition.
-- **A reopened case kept its old findings,** so agents started from stale
-  evidence. A new investigation now starts from an empty board.
-- **One wrong answer could be recalled by several cases,** so a person could be
-  told twice. It is now recalled once, and a sweep no longer pays again for
-  checks it has made.
-- **Greetings split one problem into several cases** ("Hi, ...", "... Thanks").
-- A case whose draft was rejected stayed parked.
-- A complaint joining a case in review raised a false "stuck work" alert.
-- A case reopened by a nightly check lost its question on screen.
-- A growing team stayed "a small team" for as long as the clock was simulated.
-
-What is still simulated is unchanged: every platform call, every model, and
-the staff in the demo. The evidence shown is what the simulator returns; on a
-workspace the same screens fill from the real trace table, Genie One reruns
-and the Verifier job, none of which has run (`docs/untested.md`).
+1. **Where should notices go?** A data incident, an access request and a recall notice have to reach somebody outside the app.
+   Arbiter can post each to an address you give it, such as a ticket system or a channel. Until then they stay in the app.
+2. **Which serving endpoint may the agents use?** One name is enough (`models.default`). Without one everything works but the
+   Analyst's proposals, FRIDAY's written brief and the second redaction pass.
+3. **What do things cost?** A rerun counts as 0.05 units, a check as 0.10, a model call as 0.02. These are placeholders.
+4. **Who clears the compliance gate, and who judges the redaction?** Nobody in this project can.
 
 ## Where the build differs from the document
 
-- **All stages in one run**, at the owner's request, instead of one stage per run.
-- **Source tables are attached in the app** (Admin, Sources) with a column
-  mapping, at the owner's request, instead of being fixed in configuration.
-- Three extra folders: `core/` (shared logic), `jobs/` (job entry point), `tests/`.
-- Two extra tables: `settings` (runtime switches, source locations, approval
-  modes) and `turns_redacted` (the analytics-tier copy of a turn).
-- **Known-pattern shortcut.** When a fix for the same question pattern has
-  already shipped, a new report gets the earlier verdict and a reply only, and
-  is not investigated again.
-- **Rule order.** "The organization disagrees" is tried before "the belief is
-  wrong", so a split between teams is never told it is one team's mistake.
-- The Genie Agents API is not used to edit instructions. Arbiter drafts the
-  instruction and hands it to the owner's queue.
+- **Source tables are attached in the app** (Admin, Sources) with a column mapping, at your request.
+- **Folders and tables were added:** `core/`, `jobs/`, `migrations/` and `tests/`; tables for settings, the redacted copy of a
+  turn, the queue, the seals of the log and others. `board/schema.py` lists them all.
+- **Known pattern.** When a fix for the same question has already been sent, and a new report is about an answer from before it that
+  states the very same wrong figure, and the Verifier finds that figure wrong for the day it was asked, it gets the earlier verdict and a reply. Any other
+  answer is investigated.
+- **Order of the rules.** "The definition is contested" is tried before "the person was mistaken", so a split between teams is
+  never told to one team as its mistake.
+- **Arbiter edits nothing by itself.** It drafts an instruction and hands it to the owner's queue.
+
+## How it got here
+
+The first build was judged too thin. Since then it was reworked in several passes, each ending with reviewers who had not
+written the code and tried to break it with scripts of their own. Every finding they confirmed was fixed or is named on this
+page, in [untested.md](untested.md) or in [test-honesty.md](test-honesty.md).
+
+| Pass | What it brought |
+|---|---|
+| 1 and 2 | The gate and five stages; then FRIDAY, the agent board and learning |
+| 3 and 4 | The work queue, grouping, service targets and the evaluation gate; then three review rounds for security, parallel work and operations, which ended in the approval for a pilot above |
+| 5 | The evidence page, 60 days of played history, incidents, the audit trail and search |
+| Enterprise waves 1 to 4 | The bar in [enterprise-plan.md](enterprise-plan.md): a generator of faults, four new investigators, a full reader of SQL, statistics that state their error, the sealed log, restore, checked sentences, and these documents |
+
+The approval for a pilot was given after the fourth pass. The later waves were attacked by reviewers too, but nobody has signed off the whole again.

@@ -18,15 +18,20 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const did = (r: any): string => (r == null ? "Finished." : typeof r !== "object" ? String(r) : Object.entries(r).filter(([, v]) => typeof v === "number" || typeof v === "boolean" || typeof v === "string").map(([k, v]) => `${cap(words(k))}: ${typeof v === "number" ? num(v) : v === true ? "yes" : v === false ? "no" : v}`).join(". ") || "Finished. There was nothing to do.");
 
 /* The app holds no key to the seals, so it cannot say that they are right: it says what is sealed, and what the daily check found. */
-const SEALED: Record<string, [any, string, string]> = { sealed: ["good", "check", "Sealed up to now"], behind: ["warning", "clock", "Sealing is behind"], broken: ["critical", "x", "The log does not match its seals"], none: ["", "info", "Nothing is sealed yet"] };
-function Seals({ s }: { s: any }) {
-  const [tone, icon, text] = SEALED[s.state] || SEALED.none;
+const SEALED: Record<string, [any, string, string]> = { sealed: ["good", "check", "Sealed up to now"], behind: ["warning", "clock", "Sealing is behind"], broken: ["critical", "x", "The log did not match its seals"], settled: ["warning", "info", "A difference that was explained"], none: ["", "info", "Nothing is sealed yet"] };
+function Seals({ s, settle }: { s: any; settle?: () => void }) {
+  const [tone, icon, text] = SEALED[s.state] || SEALED.none, by = s.settled;
   return <div className="stack tight"><div><Chip tone={tone} icon={icon}>{text}</Chip></div><p className="small muted">{s.sentence}</p>
-    {s.seals > 0 && <p className="small faint">{count(s.seals, "seal")}, the last <When iso={s.last} />.{s.newer_lines ? " Newer lines wait for the next one." : ""}</p>}{s.alert && <Banner tone="critical">{s.alert.message} Found <When iso={s.alert.time} />.</Banner>}</div>;
+    {s.seals > 0 && <p className="small faint">{count(s.seals, "seal")}, the last <When iso={s.last} />.{s.newer_lines ? " Newer lines wait for the next one." : ""}</p>}
+    {s.checked && <p className="small faint">Read whole <When iso={s.checked.time} />: {s.checked.ok ? "no difference" : count(s.checked.differences, "difference")}.</p>}
+    {by && <p className="small"><b>{person(by.by)}</b> explained {count(by.differences, "difference")} <When iso={by.time} />: {by.note || "the words were removed when their time was up"}</p>}
+    {s.alert && s.state === "broken" && <Banner tone="critical">{s.alert.message} Found <When iso={s.alert.time} />.</Banner>}
+    {settle && s.may_settle && <div><Button size="sm" icon="check" onClick={settle}>Write down how it came about</Button></div>}</div>;
 }
 
 /* What the records say about themselves, and what waits for somebody or something. */
 function Records({ rec, health }: { rec: any; health: any }) {
+  const admin = can(useMe(), "admin"), [ask, setAsk] = useState<any>(null);      // the check as it was when the form was opened: a later one is not explained by it
   const d = rec.data, r = d?.reconciler, broken = Object.entries(r?.broken || {}) as [string, string[]][], repairs = Object.values(r?.repaired || {}).reduce((s: number, n: any) => s + n, 0) as number;
   const w = d?.watches, q = health?.queue, c = health?.checks, none = <p className="small faint">Nothing.</p>;
   return (
@@ -35,7 +40,11 @@ function Records({ rec, health }: { rec: any; health: any }) {
         <Glass label="Do the records agree?"><Head title="Do the records agree?" />
           {r.last_run ? <><Chip tone={broken.length ? "critical" : r.overdue ? "warning" : "good"} icon={broken.length ? "x" : r.overdue ? "clock" : "check"}>{broken.length ? `${count(broken.length, "rule")} not kept` : r.overdue ? "The check is overdue" : "They agree"}</Chip>
             <p className="small muted" style={{ marginTop: 8 }}>{broken.length ? `${broken.map(([k, ids]) => `${say("invariant", k)}: ${count(ids.length, "record")}`).join(". ")}. A person has to settle it.` : "Every hour the tables are compared with each other, and what can be repaired is repaired."}</p><p className="small faint">Checked <When iso={r.last_run} />, {repairs ? count(repairs, "repair") : "nothing to repair"}.</p></> : <p className="small muted">The hourly check has not run here yet. An admin can run it below.</p>}</Glass>
-        <Glass label="Is the log unchanged?"><Head title="Is the log unchanged?" /><Seals s={d.seals} /></Glass>
+        <Glass label="Is the log unchanged?"><Head title="Is the log unchanged?" /><Seals s={d.seals} settle={admin ? () => setAsk(d.seals.open) : undefined} />
+          {ask && <Ask title="How did the difference come about?" go="Write it down" keep="settle-log" onClose={() => setAsk(null)} refused={rec.reload} placeholder="What happened to these lines, who did it, and how you know."
+            send={async (reason) => { await post("/ops/records/settle", { reason, check_id: ask.check_id }); rec.reload(); return "Written down under your name. Another difference raises the alert again."; }}>
+            <p>This explains {count(ask.differences, "difference")}, found <When iso={ask.time} />, and nothing that is found later.{ask.earlier ? ` Checks before it found ${count(ask.earlier, "other result")} that nobody explained. Say how that came about as well.` : ""}</p>
+            <p>Nothing in the log is put right by this, and nothing is hidden: the lines stay as they are, and every later check finds them again. Your explanation is kept in the log itself. Read the output of the full check first.</p></Ask>}</Glass>
         <Glass label="Watches"><Head title="What was sent, and is watched" />
           <Chip tone={w.ended_not_read ? "warning" : w.running ? "accent" : ""} icon={w.ended_not_read ? "clock" : "eye"}>{w.ended_not_read ? `${count(w.ended_not_read, "watch", "watches")} ended and not read` : `${num(w.running)} running`}</Chip>
           <p className="small muted" style={{ marginTop: 8 }}>{w.next_ends ? <>The next one ends <When iso={w.next_ends} />. </> : null}{w.helped + w.did_not_help ? `${num(w.helped)} ended with a fix that helped, ${num(w.did_not_help)} with one that did not.` : "None has ended with an answer yet."}</p><p className="small"><Link className="link" to="/desk?list=decided">On the approval desk</Link></p></Glass></>}

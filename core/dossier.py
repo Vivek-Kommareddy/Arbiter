@@ -399,6 +399,8 @@ def gap(check: dict | None, parts: list[dict]) -> dict | None:
 def visibility(by: dict) -> dict:
     """What a text may say about the certified figure, given who may see the tables."""
     f = {"findings": [x for rows in by.values() for x in rows]}
+    if truth.sees_all(f) and (doubt := truth.doubt(f)):
+        return {"state": "full", "sentence": "No policy limits who sees this figure. A reply leaves it out all the same, because " + {"disputed": "two checks of it gave different figures.", "unsound": "a table it is worked out from was not right."}[doubt]}
     if truth.sees_all(f):
         return {"state": "full", "sentence": "No policy limits who sees this figure, so a reply may give it."}
     scoped = by.get("visibility_scoped")
@@ -417,23 +419,26 @@ def what_next(cfg, case: dict, verdict: dict | None, fixes: list[dict], stopped:
     name = lambda f: FIX_TYPE.get(f["type"], W(f["type"])).lower()      # noqa: E731
     causes = [f for f in now if f["type"] not in truth.TELLING and f["state"] != "rejected"]
     state, waiting = case["state"], of("awaiting_approval")
+    live = [f for f in fixes if f["state"] == "reverted" and approvals.taken_back(f)["live"] is not False]        # however old: taken back here, and nobody has said that it is gone at its target
 
-    def say(sentence, who, to=None):
-        return {"sentence": sentence, "who": who, "to": to}
+    def say(sentence, who, to=None, also=False):        # `also`: something else waits for a person first, and what may still be live is said beside it
+        return {"sentence": sentence + (" A fix that was taken back may still be live at its target: somebody has to look there." if also and live else ""), "who": who, "to": to}
+    why = "everything is stopped" if stopped else "sending is switched off" if not cfg.flag("outbound") else None
     if state in ("open", "enrich", "investigate", "verdict"):
-        n = say("Arbiter is looking into it again: what was sent before did not hold." if case.get("reopened") else "Arbiter is looking into it. Nobody has to do anything yet.", "arbiter")
+        n = say("Arbiter is looking into it again: what was sent before did not hold." if case.get("reopened") else "Arbiter is looking into it." + ("" if live else " Nobody has to do anything yet."), "arbiter", also=True)
     elif state == "review":
         asked = [f for f in waiting if f["type"] == "follow_up"]
-        n = say("A reviewer reads the evidence and confirms the verdict or gives another one." + (" One question to the person waits for approval first." if asked else ""), "reviewer")
+        n = say("A reviewer reads the evidence and confirms the verdict or gives another one." + (" One question to the person waits for approval first." if asked else ""), "reviewer", also=True)
     elif of("check_at_target"):
-        n = say("A send ended without an answer. Somebody has to look whether it arrived, and say so.", "approver", "/desk/" + of("check_at_target")[0]["fix_id"])
+        n = say("A send ended without an answer. Somebody has to look whether it arrived, and say so.", "approver", "/desk/" + of("check_at_target")[0]["fix_id"], also=True)
     elif waiting:
-        n = say(f"The {name(waiting[0])} waits for a decision" + (f", and {len(waiting) - 1} more" if len(waiting) > 1 else "") + ".", "approver", "/desk/" + waiting[0]["fix_id"])
+        n = say(f"The {name(waiting[0])} waits for a decision" + (f", and {len(waiting) - 1} more" if len(waiting) > 1 else "") + ".", "approver", "/desk/" + waiting[0]["fix_id"], also=True)
     elif of("failed"):
-        n = say(f"The {name(of('failed')[0])} could not be sent. Somebody has to try again or take it by hand.", "approver", "/desk/" + of("failed")[0]["fix_id"])
+        n = say(f"The {name(of('failed')[0])} could not be sent. Somebody has to try again or take it by hand.", "approver", "/desk/" + of("failed")[0]["fix_id"], also=True)
+    elif live and not (why and of("approved")):
+        n = say("A fix was taken back here and may still be live at its target. Somebody has to look there, undo it by hand, and say so.", "approver", "/desk/" + live[0]["fix_id"])
     elif of("approved"):
-        why = "everything is stopped" if stopped else "sending is switched off" if not cfg.flag("outbound") else None
-        n = say(f"The {name(of('approved')[0])} is approved and has not left" + (f", because {why}. An admin can change that." if why else ". It is being sent."), "admin" if why else "arbiter")
+        n = say(f"The {name(of('approved')[0])} is approved and has not left" + (f", because {why}. An admin can change that." if why else ". It is being sent."), "admin" if why else "arbiter", also=True)
     elif state in ("act", "prove"):
         n = say("Arbiter is drafting and testing what to send.", "arbiter")
     elif of("watching"):
@@ -445,7 +450,7 @@ def what_next(cfg, case: dict, verdict: dict | None, fixes: list[dict], stopped:
     if verdict and (verdict.get("reviewer") or state == "review"):
         done.append(("Read by a person", bool(verdict.get("reviewer")) and state != "review"))
     if causes:
-        done += [("Fix approved", all(f["state"] in ("approved", "handed_off", "watching", "confirmed", "check_at_target", "failed") for f in causes)), ("Fix sent", all(f["state"] in truth.SENT for f in causes))]
+        done += [("Fix approved", all(f["state"] in ("reverted", "approved", "handed_off", "watching", "confirmed", "check_at_target", "failed") for f in causes)), ("Fix sent", all(f["state"] in (*truth.SENT, "reverted") for f in causes))]      # only what was sent can be taken back
     told = [f for f in now if f["type"] in ("reply", "explanation") and f["state"] != "rejected"]
     if told:
         done.append(("Person told", any(f["state"] in truth.SENT for f in told)))

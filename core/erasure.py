@@ -25,7 +25,7 @@ BY_CASE = ("findings", "reruns", "deliberations", "messages", "beliefs", "cluste
 KEPT = {
     "activity_log": "ids, digests and closed values only; removing a row would break the seals",
     "approvals": "who decided, and the digest of the text; append-only",
-    "seals": "digests", "guard_events": "closed values about agents", "asset_trust": "figures per table", "memory": "counts",
+    "seals": "digests", "audit_checks": "how many lines did not fit, and a digest of which", "guard_events": "closed values about agents", "asset_trust": "figures per table", "memory": "counts",
     "agent_health": "about agents", "proposals": "about rules", "work": "ids and error types", "work_runs": "ids and error types", "alerts": "fixed sentences and ids",
     "spend": "amounts", "eval_runs": "figures", "settings": "configuration", "intents": "ids", "breakers": "dependencies", "metrics": "figures", "migrations": "versions",
     "change_requests": "changes staff asked for; of a person only the hash, as the record that they were erased", "audit_samples": "ids", "assignments": "staff and ids", "delegations": "staff",

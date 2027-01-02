@@ -15,8 +15,8 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - Desk rows have `waiting_since`: when the fix came to the desk. `due_at` is counted from it. `assignee=me` includes the work of
     people who delegated to this person. `halted` is a sentence or null.
   - `item.proof.runs` is the number of runs with the fix. `low` and `high` belong to `after`; `gain_low` and `gain_high` to `gain`.
-  - `POST /api/quality/rule-set` takes the `version` as `rule_sets` gives it (for example `2027.01-2`) and answers 202, as does `/back`.
-    Offer the way back only when `may_go_back`. `accept-evidence` is 409 in a workspace: the job does it there.
+  - `POST /api/quality/rule-set` takes the `version` as `rule_sets` gives it (for example `2027.01-3`) and answers 202, as does `/back`.
+    Offer the way back only when `may_go_back`. In a workspace `accept-evidence` answers 202 and a job does it (below).
   - Governance items have `domains` (every subject area). `metric` is null where it is not known; `label` is then the question.
     A ruling on a metric nobody disputes is 404.
   - `evidence.would_change.others`: up to three more sentences, each a single other change that would alter the verdict too.
@@ -59,6 +59,26 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - `GET /api/ops/records`: `seals.state` stays `broken`, with its `alert`, once a full check found a difference. Marking the alert as read changes nothing here.
   - The client holds every answer against `app/frontend/src/shapes.json`, which is made from the app's own answers:
     `ARBITER_MODE=sim PYTHONPATH=.:tests python -m interface.shapes`. Make it again when a field is added or changes its type.
+- 2027-01-01, fourth wave:
+  - A fix has `taken_back` wherever one is shown (`/api/desk/items`, one item and its `siblings`, `/api/cases/{id}`): null unless its state is `reverted`, else
+    `{"live", "sentence", "by", "at"}`. `live` is true when Arbiter could not undo the fix at its target, null when nobody knows, false when it is undone there.
+    "Rolled back" by itself is not true to a reader while `live` is true or null: show the sentence. `by` and `at` name the person who undid it by hand.
+  - New: `POST /api/fixes/{fix_id}/undone-by-hand` (approver, admin) `{"reason": "..."}`: the change is gone at its target because a person took it away there.
+    400 for a fix that was not rolled back, 409 when it is on record as undone. It ends the alert, and the log has `fix.undone_by_hand`.
+  - `GET /api/ops/records`: `seals.state` has a fifth value, `settled`: a difference an admin explained. New beside it: `checked` `{"time", "ok", "differences"}` (the last
+    full check, null before the first), `settled` `{"time", "by", "differences", "note"}` or null, `open` `{"check_id", "time", "differences", "earlier"}` or null (the check
+    nobody has explained, and how many others before it found something else), and `may_settle`: true when that check read the log to its end.
+  - New: `POST /api/ops/records/settle` (admin) `{"reason": "...", "check_id": "..."}`, with the `open.check_id` the person had before them when they began to write: answers what
+    `GET /api/ops/records` does. 409 when there is nothing to explain, when a later check found something else, and when the check could not read the whole log. No line of the log changes.
+  - `corrected_value` of a recall in `GET /api/recalls` and `GET /api/cases/{id}` is null while the certified figure is in doubt, for every role. In the register
+    `sentence` says why. `reason` is still `corrected`: null alone does not mean that no figure is known.
+  - `evidence.next` of a case: when a fix may still be live at its target and something else waits for a person, `sentence` says both, and `to` leads to what waits.
+  - `POST /api/quality/accept-evidence`: 200 `{"cases", "sentence"}` in the simulator, **202** `{"cases": null, "sentence"}` in a workspace, where the job of the nightly evaluation
+    carries it out. `GET /api/quality` has `evidence_asked` `{"by", "at"}` until then, else null: show it in place of the button.
+  - `item.proof.benchmark.unsettled`: how many benchmark questions vary so much that the runs did not settle whether they got worse. They stop nothing: the approver has to read it.
+  - `PUT /api/admin/sources` answers 400 with a sentence when the table cannot be read. It was 500.
+  - A certified figure is left out of every reply, recall and notice, and of the page a person reads, when two checks of it gave different figures or a table it is worked out from was
+    wrong at the time. The sentence says which. That holds after a person agreed with the verdict as well.
 
 # Second wave: the screens
 
@@ -131,7 +151,7 @@ Query: `list` = `waiting` (default) | `held` | `decided` | `check_at_target`; `t
  "case": {"...a row of /api/cases": ""},
  "proof": {"status": "passed", "sentence": "4 of 5 repeats were right with the fix, 0 of 5 without it.", "before": 0.0, "after": 0.8, "runs": 5,
            "low": 0.38, "high": 0.96, "gain": 0.8, "gain_low": 0.2, "gain_high": 0.99, "p_value": 0.02,
-           "benchmark": {"total": 20, "before": 18, "after": 18, "regressions": 0, "unclear": 1}, "reason": null, "caution": null, "questions": 3, "cost": 1.4},
+           "benchmark": {"total": 20, "before": 18, "after": 18, "regressions": 0, "unclear": 1, "unsettled": 0}, "reason": null, "caution": null, "questions": 3, "cost": 1.4},
  "watch": {"verdict": "inconclusive", "sentence": "...", "note": "...", "before": 0.4, "after": 0.7, "control_before": 0.9, "control_after": 0.9, "other_fixes": 0, "final": false},
  "claims": [{"sentence": "The data owner has been told.", "true": false, "why": "The incident for the data owner has not been sent."}],
  "unmet": ["The data owner has been told."],
@@ -202,7 +222,7 @@ and an approval is always in the name of who gave it. Say so beside the form.
 
 ```json
 {"feedback": [{"turn_id": "t1", "time": "...", "question": "...", "thumb": "down",
-               "status": "with_person", "sentence": "A person is reading your case.", "next": "You will find the outcome here.",
+               "status": "with_person", "sentence": "A person decides on your case next.", "next": "You will find the outcome here.",
                "reply": null, "reply_at": null, "case_id": "case_1", "state": "review", "verdict": null,
                "may_say_still_wrong": false, "still_wrong": null}],
  "recalls": [{"recall_id": "r1", "turn_id": "t2", "question": "...", "state": "notified", "reason": "source_was_stale", "wrong_value": 12.0, "corrected_value": null,
@@ -275,7 +295,7 @@ As before, with these changes. Print `windows[key]` beside each figure; do not w
   agents still read stored turns the same way; it is no candidate, and its `accuracy` may be null. `rule_sets`: `[{"version": "2", "file": "rules_v2", "in_use": false}]`, `may_go_back: true`.
 - `POST /api/quality/rule-set` (admin) `{"version": "2"}`, `POST /api/quality/rule-set/back` (admin, no body): scored and put before
   an admin. Reply `{"proposed": true, "sentence": "..."}`; false when it is waiting already.
-- `POST /api/quality/accept-evidence` (admin) `{"reason": "..."}`: reply `{"cases": 3, "sentence": "..."}`. 400 with the reason when it is refused: show it.
+- `POST /api/quality/accept-evidence` (admin) `{"reason": "..."}`: reply `{"cases": 3, "sentence": "..."}`, or 202 `{"cases": null, "sentence": "..."}` in a workspace. 400 with the reason when it is refused: show it.
 - `GET /api/learning`: `proposals[].sentence` says what would change, for every kind.
 - `GET /api/ops`: `audit.escapes`: `{"sampled", "decided", "wrong", "rate", "low", "high", "target", "needs", "sentence"}`: how many verdicts nobody read are wrong,
   from random second looks. `rate` is null until one is decided. `overturn_rate` is about verdicts a person did read: do not show one as the other.

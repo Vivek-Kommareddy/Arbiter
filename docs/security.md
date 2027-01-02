@@ -102,6 +102,17 @@ chain, seals were removed: `verify_audit` says so and `seal` refuses to go on. A
 restore from a backup that is older than the newest head, the same happens. Look into
 it, then move the files of the lost heads away by hand.
 
+The result of every check is kept in `audit_checks`. It is what the Operations page reads: without it a log nobody has
+checked would look like one that passed. Only the seal identity's job writes there, but it is not the only one that could: the app and
+the jobs may add rows to every table of that schema (`board/grants.py`). So each row is signed like a seal. A row that somebody else wrote
+or changed is named by the next check as a difference of its own (`check_changed`). A row that somebody removed is not missed, but what it
+had found is found again by the next check, because that one reads the whole log again.
+
+When a check found a difference, the page says so until an admin writes down how it came about. That sentence is an entry in the
+log itself (`audit.settled`). It counts for the differences that admin had on the screen, as those lines stood then: what was found, where,
+and a digest of what the line holds. The same line changed once more, another line, or a line put back raises the alert again. A
+check that could not read the log to its end cannot be explained at all. The job that checks stays red until the sentence is there.
+
 What it does not show:
 
 - A change made before the row was sealed. A row is sealed about an hour after it
@@ -114,6 +125,10 @@ What it does not show:
 - A decision that somebody writes into the log and into `approvals` together, before
   the row is sealed. It carries the name they chose. Reading the log finds it, no
   digest does.
+- **That an explanation was written by an admin.** The app lets nobody else do it, but the job reads only the log, and whoever may write
+  the table `activity_log` (the app, intake and erasure identities) can write such an entry by hand, under any name, once a check has found
+  the difference. The entry stays in the log and on the Operations page, with its name and words, and cannot be changed
+  unseen once it is sealed. So an explanation no admin remembers writing is an incident.
 - Anything, to somebody who holds the key and can write the tables. Keep the two
   apart.
 

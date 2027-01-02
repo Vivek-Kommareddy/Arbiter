@@ -25,7 +25,7 @@ ACTION = {
     "agent.run": "An agent ran", "agent.suspended": "An agent was suspended", "agent.reinstated": "An agent was reinstated", "alerts.seen": "Alerts were marked as seen",
     "approval.mode_set": "The approval mode was changed", "approval.auto_suspended": "Auto mode was suspended for a type of fix", "approval.rollback_rehearsed": "A rollback was rehearsed",
     "assignment.made": "Work was assigned", "assignment.released": "An assignment was taken away", "delegation.made": "Work was delegated", "delegation.ended": "A delegation ended",
-    "audit.exported": "The audit trail was exported", "auditor.run": "The Auditor ran", "auth.refused": "A request was refused",
+    "audit.exported": "The audit trail was exported", "audit.settled": "A difference in the log was explained", "auditor.run": "The Auditor ran", "auth.refused": "A request was refused",
     "backup.made": "A backup was made", "backup.removed": "A backup was removed", "backup.restored": "A backup was restored",
     "benchmark.harvest": "Benchmark questions were collected", "benchmark.reverify": "Benchmark questions were checked again", "breaker.opened": "Calls to a service were paused", "breaker.closed": "Calls to a service were resumed",
     "case.opened": "The case was opened", "case.joined": "Another question joined the case", "case.reopened": "The case was opened again", "case.state": "The case moved on", "case.learned": "The case was learned from",
@@ -36,7 +36,7 @@ ACTION = {
     "fix.approved": "A fix was approved", "fix.auto_approved": "A fix was approved by policy", "fix.rejected": "A fix was refused", "fix.sent_back": "A draft was sent back", "fix.sent": "A fix is being sent",
     "fix.handed_off": "A fix was sent", "fix.handoff_failed": "A fix could not be sent", "fix.handoff_interrupted": "A send was cut short", "fix.handoff_retried": "A send was tried again", "fix.found_at_target": "A fix was found at its target",
     "fix.not_sent": "A fix was held back", "fix.withdrawn": "A fix was withdrawn", "fix.proved": "A fix was tested", "fix.watched": "The watch on a fix ended", "fix.watch_extended": "The watch on a fix was extended",
-    "fix.watch_failed": "The watch on a fix failed", "fix.rolled_back": "A fix was rolled back", "fix.did_not_hold": "An earlier fix did not hold", "fix.cause_without_draft": "A cause has no draft",
+    "fix.watch_failed": "The watch on a fix failed", "fix.rolled_back": "A fix was rolled back", "fix.undone_by_hand": "A person undid a fix at its target", "fix.did_not_hold": "An earlier fix did not hold", "fix.cause_without_draft": "A cause has no draft",
     "gate.changed": "The compliance gate was changed", "governance.decided": "A definition was settled", "incident.acknowledged": "An incident was acknowledged", "incident.assigned": "An incident was assigned",
     "incident.note": "A note was added to an incident", "incident.remedy": "A remedy was started", "intake.run": "New feedback was read", "intake.skipped": "Some records were not read",
     "investigation.closed": "An investigation ended", "job.started": "A job was started by hand", "known_issue.lookup": "A question was looked up", "ledger.computed": "Trust was computed",
@@ -52,7 +52,7 @@ ACTION = {
     "verdict.overturned": "A reviewer changed the verdict", "verdict.second_look": "A second person looked", "verdict.ruling_unclear": "Two rulings apply and they disagree",
     "work.dead": "A piece of work was given up", "work.lease_expired": "A worker stopped answering", "work.requeued": "A piece of work was put back", "work.retry": "A piece of work is tried again", "work.set_aside": "A piece of work was set aside"}
 FEEDBACK = {
-    "thanks": "Thank you", "received": "Received", "looking": "Being looked into", "with_person": "With a person", "question_for_you": "A question for you", "fixing": "Being fixed", "watching": "Sent, being watched",
+    "thanks": "Thank you", "received": "Received", "looking": "Being looked into", "with_person": "With a person", "question_for_you": "A question for you", "fixing": "Being decided", "watching": "Sent, being watched",
     "fix_sent": "Passed on", "fixed": "Fixed", "answer_was_right": "The answer was right", "table_was_wrong": "The data was wrong", "definitions_differ": "The definition is contested", "not_settled": "Not settled",
     "no_action": "Nothing was sent", "wrong_again": "Went wrong again", "known_before": "Was passed on before", "not_fixed": "Not fixed", "looking_again": "Being looked into again"}
 STILL_WRONG = {"period": "It covers the wrong period", "filter": "It counts too much or too little", "source": "It comes from the wrong place", "definition": "It means something else to me", "figure": "The figure is wrong", "unanswered": "It still cannot be answered"}

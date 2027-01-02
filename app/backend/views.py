@@ -160,15 +160,15 @@ def case_detail(store, cfg, case_id: str, restricted_store=None, can_see_finding
     findings = [f for f in findings if (f["value"] or {}).get("reason") != "not_built"]      # a seat with no work yet found nothing to show
     from core import dossier
     told = dossier.told(store, fixes)
-    fixes = [{**f, "claims": told.get(f["fix_id"], []), "unmet": dossier.unmet(told.get(f["fix_id"], []))} for f in fixes]
+    fixes = [{**f, "claims": told.get(f["fix_id"], []), "unmet": dossier.unmet(told.get(f["fix_id"], [])), "taken_back": approvals.taken_back(f)} for f in fixes]
     fix_ids = [f["fix_id"] for f in fixes]
     log = [a for a in store.select("activity_log", {"subject": ("in", [case_id] + fix_ids)}, order="time asc")]
     reruns = Counter((r["purpose"], r["judge"]) for r in store.select("reruns", {"case_id": case_id}, columns=["purpose", "judge"]))
     out = {"case": row | {"assets": case["assets"], "related_cases": case["related_cases"], "pattern_key": case["pattern_key"]},
            "turns": turns, "verdicts": verdicts, "fixes": fixes, "findings": findings, "timeline": log,
            "reruns": [{"purpose": p, "judge": j, "count": n} for (p, j), n in sorted(reruns.items())],
-           "recalls": [{k: r[k] for k in ("recall_id", "impact_tier", "state", "reason", "wrong_value", "corrected_value", "notified_at", "acknowledged_at")}
-                       for r in store.select("recalls", {"case_id": case_id})],
+           "recalls": [{**{k: r[k] for k in ("recall_id", "impact_tier", "state", "reason", "wrong_value", "notified_at", "acknowledged_at")}, "corrected_value": value}
+                       for r, value, _ in _recalled(store, store.select("recalls", {"case_id": case_id}))],
            "precedents": [p for p in store.select("precedents", {"pattern_key": case["pattern_key"]})] if case["pattern_key"] else [],
            "restricted": None}
     if can_see_findings:
@@ -240,6 +240,16 @@ def regions(store) -> list[dict]:
     return sorted(out, key=lambda r: -r["failed"])
 
 
+def _recalled(store, rows: list[dict]) -> list[tuple[dict, float | None, str]]:
+    """(the recall, the corrected figure, the sentence beside it) for people on staff. They may see the figure whoever else may not, but it
+    is no more the certified one for them than for anybody while it is in doubt."""
+    found: dict[str, list] = defaultdict(list)
+    for some in _some({r["case_id"] for r in rows if r["corrected_value"] is not None}):
+        for f in store.select("findings", {"case_id": ("in", some), "claim": ("in", list(truth.DOUBTS))}, columns=["case_id", "claim", "value"]):
+            found[f["case_id"]].append(f)
+    return [(r, *outcome.recalled(r, [{"claim": "visibility_full", "value": {}}, *found[r["case_id"]]])) for r in rows]
+
+
 def recall_register(store, page: int = 1, page_size: int = 50, state: str | None = None) -> dict:
     """One page of the register, newest first, notices ahead of quiet corrections. The counts cover everything."""
     counts = Counter(r["state"] for r in store.select("recalls", columns=["state"]))
@@ -249,10 +259,10 @@ def recall_register(store, page: int = 1, page_size: int = 50, state: str | None
     wanted = {r["case_id"] for r in rows}
     cases = {c["case_id"]: c for c in store.select("cases", {"case_id": ("in", list(wanted))}, columns=["case_id", "cause"])} if wanted else {}
     qs = _questions(store, {r["turn_id"] for r in rows})
-    out = [{**{k: r[k] for k in ("recall_id", "case_id", "impact_tier", "state", "wrong_value", "corrected_value", "reason", "signed_off_by", "notified_at", "acknowledged_at", "created_at")},
-            "sentence": outcome.recalled(r, [{"claim": "visibility_full", "value": {}}])[1],
+    out = [{**{k: r[k] for k in ("recall_id", "case_id", "impact_tier", "state", "wrong_value", "reason", "signed_off_by", "notified_at", "acknowledged_at", "created_at")},
+            "corrected_value": value, "sentence": sentence,
             "question": (qs.get(r["turn_id"]) or {}).get("question"), "team": privacy.safe_team(store, (qs.get(r["turn_id"]) or {}).get("team"), FLOOR),
-            "answered_at": (qs.get(r["turn_id"]) or {}).get("time"), "cause": (cases.get(r["case_id"]) or {}).get("cause")} for r in rows]
+            "answered_at": (qs.get(r["turn_id"]) or {}).get("time"), "cause": (cases.get(r["case_id"]) or {}).get("cause")} for r, value, sentence in _recalled(store, rows)]
     return {"recalls": out, "counts": dict(counts), "total": total, "page": page, "page_size": page_size, "pages": max(1, -(-total // page_size))}
 
 
@@ -427,7 +437,7 @@ def my_feedback(store, person_hash: str, only: str | None = None) -> dict:
     asked_then = {**mine, **{t: q for t, q in _questions(store, {r["turn_id"] for r in back} - set(mine)).items()}}
     sees = {}
     for some in _some({r["case_id"] for r in back if r["corrected_value"] is not None}):
-        for f in store.select("findings", {"case_id": ("in", some), "claim": ("in", ["visibility_full", "visibility_scoped", "visibility_unknown"])}):
+        for f in store.select("findings", {"case_id": ("in", some), "claim": ("in", ["visibility_full", "visibility_scoped", "visibility_unknown", *truth.DOUBTS])}):
             sees.setdefault(f["case_id"], []).append(f)
     recalls = []
     for r in back:
@@ -466,12 +476,17 @@ def still_wrong(store, person_hash: str, turn_id: str, about: str, direction: st
     return next(iter(my_feedback(store, person_hash, turn_id)["feedback"]))
 
 
+FEW_LOOKS = 20        # with fewer second looks than this the best estimate would say more than is known
+
+
 def _escapes(e: dict) -> dict:
     """How many verdicts nobody read are wrong, in words. Without a second look it says that it is not known."""
     if not e["decided"]:
         said = f"Not known: none of the {e['sampled']} verdicts drawn for a second look has been read yet." if e["sampled"] else "Not known: no verdict has been drawn for a second look yet."
     else:
-        said = f"Of the verdicts nobody read, about {e['rate']:.1%} are wrong ({e['low']:.1%} to {e['high']:.1%}), from {e['decided']} random second look{'' if e['decided'] == 1 else 's'}, {e['wrong']} of them overturned. "
+        looked = f"{e['decided']} random second look{'' if e['decided'] == 1 else 's'}, {e['wrong']} of them overturned. "
+        said = f"Too few to say how many of the verdicts nobody read are wrong, anything from {e['low']:.1%} to {e['high']:.1%}: {looked}" if e["decided"] < FEW_LOOKS else \
+            f"Of the verdicts nobody read, about {e['rate']:.1%} are wrong ({e['low']:.1%} to {e['high']:.1%}), from {looked}"
         said += f"The target is at most {e['target']:.0%}: " + (f"{e['needs']} more without another mistake would show it is met." if e["needs"] else "it is met.")
     return {**e, "sentence": said}
 

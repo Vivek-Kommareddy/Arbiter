@@ -130,12 +130,12 @@ def test_due_times_assignment_and_delegation():
 # ---- through the app ------------------------------------------------------------------------------------------------------
 @pytest.fixture()
 def api():
-    s = stores.empty()
-    s.insert("cases", [{"case_id": f"c{i}", "state": "prove", "turn_id": f"t{i}_0", "turn_ids": [f"t{i}_{k}" for k in range(6)], "cause": "data_wrong", "priority": 1.0, "assets": ["a"], "opened_at": util.iso(), "planted": False} for i in range(6)])
-    s.insert("turns_redacted", [{"turn_id": f"t{i}_{k}", "time": util.iso(), "person_hash": f"p_{k}", "team": "a", "question": "What was it?", "answer": "5."} for i in range(6) for k in range(6)])      # enough people that nothing is withheld
-    s.insert("verdicts", [{"verdict_id": f"v{i}", "case_id": f"c{i}", "verdict": "data_wrong", "confidence": 0.9, "superseded": False, "created_at": util.iso()} for i in range(6)])
-    s.insert("fixes", [{"fix_id": f"f{i}", "case_id": f"c{i}", "type": "data_incident" if i < 5 else "recall_notice", "state": "awaiting_approval", "draft": f"Table {i}.", "title": "t", "target": "owner", "created_at": util.iso()} for i in range(6)])
-    s.insert("fixes", {"fix_id": "f6", "case_id": "c5", "type": "recall_notice", "state": "awaiting_approval", "draft": "Table 6.", "title": "t", "target": "owner", "created_at": util.iso()})
+    s, now = stores.empty(), util.iso()       # one moment for all: a case opened a millisecond before its fifth person asked is withheld
+    s.insert("cases", [{"case_id": f"c{i}", "state": "prove", "turn_id": f"t{i}_0", "turn_ids": [f"t{i}_{k}" for k in range(6)], "cause": "data_wrong", "priority": 1.0, "assets": ["a"], "opened_at": now, "planted": False} for i in range(6)])
+    s.insert("turns_redacted", [{"turn_id": f"t{i}_{k}", "time": now, "person_hash": f"p_{k}", "team": "a", "question": "What was it?", "answer": "5."} for i in range(6) for k in range(6)])      # enough people that nothing is withheld
+    s.insert("verdicts", [{"verdict_id": f"v{i}", "case_id": f"c{i}", "verdict": "data_wrong", "confidence": 0.9, "superseded": False, "created_at": now} for i in range(6)])
+    s.insert("fixes", [{"fix_id": f"f{i}", "case_id": f"c{i}", "type": "data_incident" if i < 5 else "recall_notice", "state": "awaiting_approval", "draft": f"Table {i}.", "title": "t", "target": "owner", "created_at": now} for i in range(6)])
+    s.insert("fixes", {"fix_id": "f6", "case_id": "c5", "type": "recall_notice", "state": "awaiting_approval", "draft": "Table 6.", "title": "t", "target": "owner", "created_at": now})
     a = Api(s)
     from app.backend import guard
     guard.RATES.buckets.clear()
@@ -317,3 +317,38 @@ def test_a_change_that_waits_shows_the_proposal_it_would_carry_out(make_world, m
         s.insert("change_requests", {"request_id": f"r{i}", "action": action, "subject": subject, "change": {}, "state": "waiting", "requested_by": "a@example.invalid", "created_at": f"2026-12-0{i + 1}T00:00:00Z", "expires_at": "2999-01-01T00:00:00Z", "reason": "-"})
     rows = {r["request_id"]: r for r in TestClient(main.app).get("/api/changes", headers={"x-arbiter-dev-role": "governance"}).json()["requests"]}
     assert rows["r0"]["proposal"]["sentence"].startswith("Send a verdict to a person when") and rows["r1"]["proposal"] is None and "proposal" not in rows["r2"]
+
+
+@pytest.mark.parametrize("unsettled, said", [(0, None), (1, "For 1 of them the answers vary so much that the runs did not settle whether it got worse."),
+                                             (3, "For 3 of them the answers vary so much that the runs did not settle whether they got worse.")])
+def test_the_desk_says_how_much_of_the_benchmark_stayed_unsettled(unsettled, said):
+    bench = {"total": 12, "before_pass": 12, "after_pass": 12, "regressions": 0, "unclear": 0, **({"unsettled": unsettled} if unsettled else {})}       # a proof from before has no such count
+    out = desk.proof({"status": "passed", "benchmark": bench})
+    assert out["benchmark"]["unsettled"] == unsettled and (said in out["sentence"] if said else "settle whether" not in out["sentence"])
+
+
+def test_a_fix_that_was_taken_back_says_whether_it_may_still_be_live_until_somebody_undid_it(make_world, monkeypatch):
+    """The desk, its list and the case say the same. Only who decides on fixes may say that it was undone by hand."""
+    w = make_world(investigate=True)
+    f = w.store.select("fixes", {"type": "ontology_page"}, order="fix_id asc", limit=1)[0]
+    w.store.update("fixes", {"fix_id": f["fix_id"]}, {"state": "reverted", "handed_off_at": util.iso(), "decided_at": util.iso(), "approver": APP, "undo": {"undone_at_target": None}})
+    approvals.alert(w.store, "undo_by_hand", approvals.LIVE_PERHAPS, f["fix_id"])
+    monkeypatch.setattr(main, "STORE", w.store)
+    api = TestClient(main.app)
+    call = lambda verb, path, role, **k: getattr(api, verb)("/api" + path, headers={"x-arbiter-dev-role": role}, **k)  # noqa: E731
+
+    def seen():
+        item = call("get", f"/desk/items/{f['fix_id']}", "approver").json()
+        row = next(r for r in call("get", "/desk/items?list=decided&page_size=200", "approver").json()["items"] if r["fix_id"] == f["fix_id"])
+        case = call("get", f"/cases/{f['case_id']}", "approver").json()
+        there = next(x for x in case["fixes"] if x["fix_id"] == f["fix_id"])
+        assert item["item"]["taken_back"] == row["taken_back"] == there["taken_back"]
+        return there["taken_back"], item["after"], case["evidence"]["next"]["sentence"]
+    back, after, what_next = seen()
+    assert back["live"] is None and back["sentence"] == approvals.LIVE_PERHAPS == after and "may still be live" in what_next
+    path, why = f"/fixes/{f['fix_id']}/undone-by-hand", {"reason": "I put the page back as it was."}
+    assert [call("post", path, r, json=why).status_code for r in ("none", "reviewer", "governance")] == [403] * 3
+    assert call("post", path, "approver", json={"reason": "ok"}).status_code == 400 and call("post", path, "approver", json=why).status_code == 200
+    back, _, what_next = seen()
+    assert back["live"] is False and back["by"] and "undone at its target by hand" in back["sentence"] and "may still be live" not in what_next
+    assert call("post", path, "approver", json=why).status_code == 409 and not w.store.count("alerts", {"kind": "undo_by_hand", "seen": False})

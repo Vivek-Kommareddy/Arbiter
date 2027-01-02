@@ -1,7 +1,7 @@
 # The agents, FRIDAY and the agent board
 
-This page explains how an investigation runs since FRIDAY was added. It is
-written for someone who has not read the code.
+This page explains who does what in an investigation, and why its result can be relied on. It is
+written for someone who has not read the code. Every figure on it comes from the simulator and invented data.
 
 ## Who does what
 
@@ -26,10 +26,6 @@ it may spend on one case, and an identity it runs as.
 | Hunter | How far does it reach? | No | Yes |
 | Tracer | Who relied on it? | No | No |
 
-<!-- For the next editor: this table and "What each agent is worth" were read from the code on 2026-12-31. Stream e was
-changing agents/, rules/ and core/reasoning.py at the same time: check both tables, and how many causes there are, after
-its merge. -->
-
 Four more work around the cases and post no evidence about a cause:
 
 | Agent | What it does |
@@ -53,33 +49,46 @@ Four more work around the cases and post no evidence about a cause:
 | Diagnoser | A cause shown by experiment, and which experiment. | A cause it only suspects, as if it were shown. |
 | Repairer | One change that gives the certified figure, and how the difference splits over the parts. | A cause when two changes fit equally well. What it cannot recompute it reports as unexplained. |
 | Sceptic | Whether the leading explanation held against a test meant to break it. | That an explanation is right. Its result can send a case to a person and is never evidence for a cause. |
-| Analyst | A hypothesis a model proposed and the platform tested. | A cause a person need not look at. |
+| Analyst | A hypothesis a model proposed and the platform tested. | A cause a person need not look at. Without a checker it can show that a question should have been asked back. That a metric has no page is then only a coincidence, and a person looks. |
 | Hunter | How many related questions fail the same way, and which kinds. | Anything about questions it did not ask. |
 | Tracer | Follow-ups, shares, schedules and notices that rest on the answer, and how teams rated it. | Who a person is. Small teams are not named. |
 
 ### What each agent is worth
 
-Taking one agent out and running the same 620 invented cases again shows what the outcome rests on. These are simulated
-cases, reruns off, measured before the third wave.
+Taking one agent out and working the same 620 invented cases again shows what the outcome rests on: 20 cases of each of 31
+kinds of fault, reruns off, rules as shipped, measured on 1 January 2027 before the last changes to the agents. An outcome is the
+verdict, its cause, and whether a person is asked. With all agents 448 of the 620 verdicts were right before anybody
+looked, 384 went to a person, and no wrong one closed unread.
 
-| Taken out | Cases whose outcome changed | Right before a person, of 620 (416 with all) | Wrong and unread (1 with all) |
-|---|---|---|---|
-| Verifier | 370 | 190 | 0 |
-| Diagnoser | 180 | 344 | 0 |
-| Lineage | 147 | 323 | 11 |
-| Reader | 35 | 416 | 1 |
-| Forensic | 21 | 411 | 2 |
-| Reconciler | 5 | 416 | 1 |
-| Access Steward | 4 | 416 | 1 |
-| Repairer | 4 | 416 | 1 |
-| Analyst | 3 | 415 | 1 |
-| Context Keeper | 2 | 416 | 1 |
-| Tracer, Sceptic, Hunter | 0 | 416 | 1 |
+| Taken out | Outcomes changed | Right, of 620 (448 with all) | To a person (384 with all) | Wrong and unread (0 with all) |
+|---|---|---|---|---|
+| Verifier | 373 | 189 | 601 | 0 |
+| Diagnoser | 205 | 346 | 535 | 0 |
+| Lineage | 146 | 346 | 449 | **14** |
+| Forensic | 57 | 432 | 417 | **1** |
+| Reader | 35 | 448 | 384 | 0 |
+| Reconciler | 12 | 448 | 372 | 0 |
+| Repairer | 8 | 448 | 390 | 0 |
+| Context Keeper | 3 | 448 | 387 | 0 |
+| Analyst | 3 | 447 | 384 | 0 |
+| Access Steward, Tracer, Hunter, Sceptic | 0 | 448 | 384 | 0 |
 
-The Hunter and the Tracer say how far a failure reaches and who relied on it, which the verdict does not rest on. The
-Access Steward decides what a reply may show. The Sceptic changed no outcome on these cases. In use, the FRIDAY page shows
-the same thing from the other side: in how many verdicts a finding of each agent was used, and how often its step put the
-cause in front that the case ended with.
+Read it as it stands. Four agents carry the verdicts. Two keep wrong ones from closing unread: Lineage and Forensic.
+**Four changed no outcome here:**
+
+- The **Hunter** and the **Tracer** say how far a failure reaches and who relied on it. That goes into the fix, the recalls and the
+  order of work, not into the verdict.
+- The **Access Steward** decides whether a reply may show a figure. The generator of faults cannot put a row filter and a fault
+  in one case, so what it protects against is not measured.
+- The **Sceptic** tries to break the leading explanation. Taking it out changed neither an outcome nor a
+  reason for asking a person. One of its tests needs reruns, which were off. So far nothing shows that it earns its cost (0.006 units a case).
+
+Without the Reconciler fewer cases go to a person. Those are cases in which the checker and a certified definition disagree: it finds
+that, and a person settles it. The Analyst adds little here: hosted models were off, as
+shipped, so it had only its built-in tests.
+
+In use, the FRIDAY page shows the same from the other side: in how many verdicts a finding of each agent was used, and how
+often its step put the cause in front that the case ended with.
 
 An agent that had nothing to check on a case records `skipped` with the reason, and the board says what it looked at.
 One that could not reach something records `could_not_check`. Neither counts as
@@ -104,8 +113,11 @@ is not on the list, or that has stopped being true, holds it back.
   it. What the answer only cites is said to be cited. A certified table is never
   named as the wrong one. When the evidence shows that the answer came from the
   certified table already, the page says so and carries no change.
-- The certified figure is in a reply only when it was established that everybody
-  may see the tables. Otherwise the reply says that it is left out, and why.
+- The certified figure is in a reply, a page or a recall only when it was established
+  that everybody may see the tables, when no two checks of it gave different
+  figures, and when no table it is worked out from was found wrong. Otherwise the
+  text says that it is left out, and why. Such a figure is not taught to the
+  benchmark either, whatever a person approves afterwards.
 - Every correction carries its change as typed fields as well, for example
   `{"part": "source", "to": "main.finance.revenue_certified", "metric": "net_revenue"}`.
   Where the right value is not known there are no such fields, and the draft
@@ -152,6 +164,17 @@ is not on the list, or that has stopped being true, holds it back.
 6. **Compare with the rules.** The rules decide. If FRIDAY's belief strongly
    favours a different cause, or the evidence matches a verdict that was
    overturned before, the case goes to a person.
+
+### When a person has to look
+
+An agent is skipped only if nothing it could find would change the verdict, the causes, or whether a person is asked.
+Beyond the rules and the confidence they ask for, these send a case to a person (`agents/friday/holds.py`):
+
+- **The cause was reached by elimination.** That includes a missing page, and two definitions with no sign of which one was meant.
+- **The checked figure is in doubt.** The checker and a certified route differ, or the figure was read from a table shown to be unsound.
+- **A label stood for the period.** The question named a period by a label on a table that is not the certified one, and no rerun without that table came right.
+- **A part of the statement could not be read,** or more than one fault is likely and only some are named.
+- **The explanation did not hold,** or FRIDAY's belief favours another one.
 
 SQL forensics deserves a note. `core/sqlshape.py` reads the SQL a Genie agent ran
 without running it, and `core/sqldiff.py` compares it with the certified route

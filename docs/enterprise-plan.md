@@ -233,7 +233,7 @@ Others are unchanged. Create the six agent folders with `agent.py` (stub), `prom
 ## 2.7 Rule set v2 (`rules/challenger.yaml`, live only after admin approval)
 
 ```yaml
-version: "2027.01-2"
+version: "2027.01-3"
 order: [ai_wrong_failed_turn, org_other_definition, ai_wrong, ai_wrong_presentation, data_wrong, org_disagrees, belief_wrong]
 rules:
   org_other_definition:  {verdict: org_disagrees, needs: [definition_match.other]}
@@ -320,7 +320,7 @@ asset_health(asset, at)                                  # must be as of `at`, n
 | `sqldiff.compare(shape, route) -> list[Part]`, `sqldiff.headline(parts)` | A | stub: `cannot_tell` |
 | `periods.interval_of(predicates, at, tz, fiscal) -> Interval|None`, `periods.window(token, at, fiscal)` | A | stub: None |
 | `answer.read(text, metric=None, unit=None) -> AnswerFrame` (kind, value, unit, scale, candidates, ambiguous, items) | A | wraps `extract_number` |
-| `stats.binom_interval`, `beta_compare(a, b, min_effect)`, `split_test(ratings)`, `benjamini_hochberg`. **Standard library only** | C | signatures; defaults mean "inconclusive" |
+| `stats.binom_interval`, `difference(a, b)`, `split_test(ratings)`, `benjamini_hochberg`. **Standard library only** | C | signatures; defaults mean "inconclusive" |
 | `effect.fix_effect(...) -> {verdict: helped|harmed|inconclusive, low, high}` | C | stub: inconclusive |
 | `store.claim(table, where, values, token_column) -> bool` (compare and set) | D | **full** |
 | `store.update_setting(key, fn, by)` (versioned) | D | **full** |
@@ -670,7 +670,7 @@ It can be split into Python and TypeScript with no shared files.
 | Reading a person's effective permissions | Not possible with the hash only, and not worth weakening privacy for. |
 | Raising the seed count to reach a headline number | Refused. Only distinct signatures are reported. |
 
-## 4.5 New open points for `docs/untested.md`
+## 4.5 New open points for `docs/untested.md` (added there; its list is the current one)
 
 - **U41** lineage tables and rights
 - **U42** row filter and mask metadata

@@ -121,9 +121,33 @@ def test_every_state_says_what_happens_next_and_who_acts():
             assert out["who"] == "approver" and out["to"] == "/desk/f1"
         elif fstate == "approved":
             assert out["who"] == ("arbiter" if on else "admin") and ("switched off" in out["sentence"]) == (not on)
-        assert not ("sent" in {s["sentence"].split()[-1] for s in out["steps"] if s["done"]} and fstate not in truth.SENT)
+        assert not ("sent" in {s["sentence"].split()[-1] for s in out["steps"] if s["done"]} and fstate not in (*truth.SENT, "reverted"))      # only what was sent can be taken back
         n += 1
     print(f"\n{n} combinations")
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("stopped", [True, False])
+def test_a_fix_that_may_still_be_live_hides_nothing_else_that_waits_for_a_person(on, stopped):
+    """On a real workspace every fix that is taken back may end as "may still be live". What comes after it is the normal work of the case:
+    whatever a person has to do there is said first and linked, and the old fix beside it. Once somebody undid it, nothing is said of it."""
+    class cfg:
+        flag = staticmethod(lambda name: on)
+    made, n = {"type": "ontology_page", "created_at": "2026-12-06T00:00:00Z", "watch_until": "2026-12-20T00:00:00Z"}, 0
+    for state, fstate, gone in itertools.product(CASE_STATES, [None, *FIX_STATES], (True, False, None)):
+        case, new = {"state": state, "reopened": 0, "reopened_at": None}, [{**made, "fix_id": "new", "state": fstate, "undo": {"undone_at_target": True}}] if fstate else []
+        alone = dossier.what_next(cfg, case, None, new, stopped)
+        out = dossier.what_next(cfg, case, None, [{**made, "fix_id": "old", "state": "reverted", "undo": {"undone_at_target": gone}}, *new], stopped)
+        if gone is True:
+            assert out["sentence"] == alone["sentence"] and out["to"] == alone["to"]
+            continue
+        assert "may still be live at its target" in out["sentence"] and "Nobody has to do anything" not in out["sentence"], (state, fstate)
+        if alone["who"] in ("reviewer", "approver", "admin"):
+            assert out["sentence"].startswith(alone["sentence"]) and (out["who"], out["to"]) == (alone["who"], alone["to"]), (state, fstate)
+            n += 1
+        elif state not in ("open", "enrich", "investigate", "verdict"):
+            assert (out["who"], out["to"]) == ("approver", "/desk/old")
+    assert n > 20
 
 
 def test_an_old_fix_does_not_decide_what_happens_now():

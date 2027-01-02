@@ -45,12 +45,16 @@ FOR_EACH = ("data_wrong", "access_gap")  # each of the tables has an owner, so e
 TRANSIENT = ("page", "ask")             # adding these takes nothing away from a question that is right today
 
 
-def _figures(wrong: dict, scoped: bool) -> str:
-    """The two figures, for whoever makes the change. The certified one is left out where a policy limits who may see it."""
+IN_DOUBT = {"disputed": "two checks of it gave different figures", "unsound": "a table it is worked out from was not right at that time"}
+
+
+def _figures(wrong: dict, scoped: bool, doubt: str | None = None) -> str:
+    """The two figures, for whoever makes the change. The certified one is left out where a policy limits who may see it, and
+    where it is itself in doubt."""
     given, right = wrong.get("answer_value"), wrong.get("verified_value")
     said = [f"Answer given: {truth.num(given, right)}."] if given is not None else []
     if right is not None:
-        said.append("The certified figure is not repeated here: a policy limits who may see it." if scoped else f"Certified figure: {truth.num(right, given)}.")
+        said.append("The certified figure is not repeated here: a policy limits who may see it." if scoped else f"The certified figure is not given here: {IN_DOUBT[doubt]}." if doubt else f"Certified figure: {truth.num(right, given)}.")
     return "\n\n" + " ".join(said) if said else ""
 
 
@@ -214,7 +218,7 @@ def _primary(ctx: Ctx, b: dict, told: dict, cause: str, assets: list[str], q: st
     if only_right:          # the evidence at hand and the cause contradict each other: a change to what is there already would change nothing
         went, patch = f" As far as is on record, the answer came from {right or 'a certified source'} already.", None
     asset = names[0] if names else None
-    figures, region = _figures(wrong, "visibility_scoped" in b), b.get("failure_region") or {}
+    figures, region = _figures(wrong, "visibility_scoped" in b, truth.doubt(told)), b.get("failure_region") or {}
     text = {
         "wrong_source": f"# Authoritative source: {name}\n\nQuestions like {q} must be answered from {right or 'the certified source for this metric'}.{went}{figures}",
         "wrong_metric_definition": f"# Definition: {name}\n\nQuestions like {q} were answered with another measure. State the definition, its numerator and denominator, and how it differs from related metrics.{figures}",
@@ -246,7 +250,7 @@ def _brief(ctx: Ctx, b: dict, told: dict, q: str) -> tuple:
     others = [v for v in _every(told, "definition_match") if v.get("definition")]
     count = dual.get("definitions") or len(others)
     lines += [f"- Certified definitions on record: {count}"] if count else []
-    lines += [f"- `{v['definition']}`" + (" (the default)" if v.get("is_default") else "") + (f" gives {truth.num(v['value'], figure)}" if v.get("value") is not None and "visibility_scoped" not in b else "") for v in others]
+    lines += [f"- `{v['definition']}`" + (" (the default)" if v.get("is_default") else "") + (f" gives {truth.num(v['value'], figure)}" if v.get("value") is not None and "visibility_scoped" not in b and not truth.doubt(told) else "") for v in others]
     return ("decision_brief", "Data governance", f"Decision brief: {W(metric) if metric else 'metric not known'}",
             f"# Contested definition: {metric or 'this metric'}\n\n" + (" ".join(said) or f"The answer to {q} follows a definition that not everybody shares.") + ("\n\n" + "\n".join(lines) if lines else "")
             + (f"\n\nThe answer that was given: {truth.num(figure)}." if figure is not None else "")
@@ -277,7 +281,7 @@ def names_for(verdict: dict, fixes: list[dict]) -> list:
     corrected = any(f["type"] in truth.CORRECTIONS and f["state"] in truth.SENT for f in fixes)
     if v == "ai_wrong":
         sub = verdict.get("sub_cause")
-        figures = ["answer_was_wrong", "answer_said"], [("certified_figure", "figure_withheld")]
+        figures = ["answer_was_wrong", "answer_said"], [("certified_figure", "figure_withheld", "figure_disputed", "figure_unsound")]
         if sub in (*truth.NO_ANSWER, "should_have_asked"):          # no figure was wrong: there was none, or nobody can say which was meant
             figures = [], []
         return [*figures[0], *causes, *figures[1], *data, *done, *(["may_repeat"] if corrected else []), *(["say_which"] if sub == "should_have_asked" else []),
@@ -326,7 +330,7 @@ def draft_recall_notice(store, case: dict, recall: dict, question: str) -> dict:
     # their figure was checked: a notice says what is on the recall itself, and what went wrong with questions like theirs.
     said = names_for(f["verdict"], []) if f["verdict"] else []
     causes = [n.replace("cause_", "like_") for n in said if isinstance(n, str) and n.startswith("cause_")] + ["table_out_of_date"]
-    row["draft"] = "\n\n".join(filter(None, (truth.compose([("recall_data", "recall_answer")], f), truth.compose(["recall_question", "recall_said", "recall_figure", "recall_figure_withheld", "recall_no_figure"], f, "\n"),
+    row["draft"] = "\n\n".join(filter(None, (truth.compose([("recall_data", "recall_answer")], f), truth.compose(["recall_question", "recall_said", "recall_figure", "recall_figure_withheld", "recall_figure_disputed", "recall_figure_unsound", "recall_no_figure"], f, "\n"),
                                              truth.compose(causes, f), truth.compose((["ask_again_later"] if recall.get("corrected_value") is None else []) + ["check_what_you_built"], f))))
     store.insert("fixes", row)
     return row

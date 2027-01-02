@@ -122,7 +122,7 @@ def full(store, rows: list[dict], others: dict | None = None) -> list[dict]:
         if f:           # it can have been erased since the list was read
             out.append({**{k: r[k] for k in ("fix_id", "case_id", "type", "cause", "verdict", "sub_cause", "confidence", "priority", "assets", "proof", "created_at", "waiting_since", "due_at", "overdue",
                                              "assignee", "group", "group_size")},
-                        **{k: f[k] for k in ("title", "target", "state", "decided_at")}, "question": (asked.get(r["turn_id"]) or {}).get("question") or "(source turn past retention)", "decided_by": f["approver"],
+                        **{k: f[k] for k in ("title", "target", "state", "decided_at")}, "taken_back": approvals.taken_back(f), "question": (asked.get(r["turn_id"]) or {}).get("question") or "(source turn past retention)", "decided_by": f["approver"],
                         "decision": (said.get(r["fix_id"]) or {}).get("decision"), "assigned_for": (others or {}).get(str(r["assignee"] or "").casefold()), "digest": approvals.digest(f)})
     return out
 
@@ -155,7 +155,7 @@ def item(store, raw, cfg, user: dict, fix_id: str, name: str | None = None, orde
             "case": views.case_rows(store, [case])[0], "proof": proof(f["proof"]), "watch": watch(f["watch_result"], f["state"]), "claims": claims, "unmet": dossier.unmet(claims),
             "conflicts": [{**x["value"], "sentence": conflict(x["value"])} for x in board if x["claim"] == "fix_conflict"] if f["type"] in approvals.PROVABLE else [],
             "blast_radius": next(({**x["value"], "sentence": dossier.describe(x)} for x in reversed(board) if x["claim"] == "blast_radius"), None) if f["type"] in approvals.PROVABLE else None,
-            "siblings": [{k: x[k] for k in ("fix_id", "type", "title", "state", "cause")} for x in store.select("fixes", {"case_id": case["case_id"]}, order="created_at asc") if x["fix_id"] != fix_id],
+            "siblings": [{**{k: x[k] for k in ("fix_id", "type", "title", "state", "cause")}, "taken_back": approvals.taken_back(x)} for x in store.select("fixes", {"case_id": case["case_id"]}, order="created_at asc") if x["fix_id"] != fix_id],
             "after": after(raw, cfg, f, case), "may_decide": may, "why_not": why, "before_id": at(place - 1) if place else None, "next_id": at(place + 1) if place is not None else None,
             "place": {"list": name, "at": place + 1 if place is not None else None, "of": len(way)}}
 
@@ -195,9 +195,11 @@ def proof(p: dict | None) -> dict | None:
     said += f" ({p['reason']})." if p.get("reason") else "."
     if b and b.get("total"):
         said += f" Of {b['total']} benchmark questions, {b.get('regressions') or 0} got worse" + (f" and {b['unclear']} could not be judged." if b.get("unclear") else ".")
+        if n := b.get("unsettled"):
+            said += f" For {n} of them the answers vary so much that the runs did not settle whether {'it' if n == 1 else 'they'} got worse."
     return {"status": p.get("status") or "none", "sentence": said, "before": _rate(kb, nb), "after": _rate(ka, na), "runs": na, "low": low, "high": high, "gain": x.get("gain") if na else None,
             "gain_low": x.get("low") if na else None, "gain_high": x.get("high") if na else None, "p_value": x.get("p_value") if na else None,
-            "benchmark": b and {"total": b.get("total") or 0, "before": b.get("before_pass"), "after": b.get("after_pass"), "regressions": b.get("regressions") or 0, "unclear": b.get("unclear") or 0},
+            "benchmark": b and {"total": b.get("total") or 0, "before": b.get("before_pass"), "after": b.get("after_pass"), "regressions": b.get("regressions") or 0, "unclear": b.get("unclear") or 0, "unsettled": b.get("unsettled") or 0},
             "reason": p.get("reason"), "caution": p.get("caution"), "questions": len(p.get("questions") or []), "cost": p.get("cost")}
 
 
@@ -233,6 +235,8 @@ def conflict(v: dict) -> str:
 def after(store, cfg, f: dict, case: dict) -> str:
     """What an approval sets in motion."""
     if f["state"] != "awaiting_approval":
+        if gone := approvals.taken_back(f):
+            return gone["sentence"]
         return dossier.what_next(cfg, case, approvals.current_verdict(store, case["case_id"]), [f], controls.stopped(store))["sentence"]
     goes = {"reply": "the reply goes to the person who gave the feedback", "follow_up": "the question goes to the person who gave the feedback", "explanation": "the explanation goes to the person who gave the feedback",
             "recall_notice": "the notice goes to the person who used the answer"}.get(f["type"], f"it goes to: {f['target']}")

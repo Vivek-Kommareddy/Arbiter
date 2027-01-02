@@ -81,11 +81,11 @@ def current_verdict(store, case_id: str) -> dict | None:
 
 
 def did_not_hold(store, case_id: str) -> list[dict]:
-    """Fixes for the cause (not replies) that were sent for this case before it last reopened."""
+    """Fixes for the cause (not replies) that were sent for this case before it last reopened. One that was taken back since was tried as well."""
     back = [a for a in store.select("activity_log", {"action": "case.reopened", "subject": case_id}, order="time desc") if not (a["detail"] or {}).get("by_a_person")]
     if not back:        # a person who reopened it corrected the verdict or the draft: that says nothing about whether a fix held
         return []
-    return [f for f in store.select("fixes", {"case_id": case_id, "state": ("in", list(DONE))}, order="handed_off_at asc")
+    return [f for f in store.select("fixes", {"case_id": case_id, "state": ("in", [*DONE, "reverted"])}, order="handed_off_at asc")
             if f["type"] not in TELLING and f["handed_off_at"] and f["handed_off_at"] < back[0]["time"]]
 
 
@@ -107,10 +107,12 @@ def auto_checks(store, cfg, fix: dict) -> list[dict]:
     checks.append({"name": "policy", "ok": bool(on), "detail": why})
 
     if policy.get("needs_proof"):
-        ok = proof.get("status") == "passed"
+        ok = proof.get("status") == "passed" and not proof.get("figure_in_doubt")
         f, bm = proof.get("failing") or {}, proof.get("benchmark") or {}
         detail = (f"failing questions {f.get('before_pass', 0)}→{f.get('after_pass', 0)} of {f.get('total', 0)} pass; "
                   f"benchmark regressions {bm.get('regressions', 0)}") if proof.get("status") in ("passed", "failed") else f"no proof: {proof.get('reason') or proof.get('status') or 'not run'}"
+        if proof.get("figure_in_doubt"):
+            detail += "; the figure the runs are held against is itself in doubt"
     elif fix["type"] == "reply":
         primaries = [x for x in store.select("fixes", {"case_id": fix["case_id"]}) if x["type"] in PROVABLE]
         ok = all((p.get("proof") or {}).get("status") == "passed" and p["state"] in DONE for p in primaries)
@@ -623,19 +625,57 @@ def record_rollback(store, fix: dict, again: bool = False) -> dict:
     check when the first run was cut short; nobody then knows whether the target was undone, so a person is told to look.
     Whoever pressed the button may never have seen its answer, so what is left to do by hand is an alert and not only a reply."""
     fix_id, asked, undone = fix["fix_id"], fix["undo"]["rollback"], fix["undo"]["undone_at_target"]
-    by = asked["by"]
-    store.update("fixes", {"fix_id": fix_id}, {"undo": fix["undo"]})
+    by, hand = asked["by"], None
+    for _ in range(5):      # the target may have taken its time, and a person may have undone it there and said so meanwhile: their word stays
+        now = store.get("fixes", fix_id)["undo"]
+        hand = (now or {}).get("by_hand")
+        if intents.EFFECTS["move"](store, table="fixes", where={"fix_id": fix_id, "undo": now}, values={"undo": {**fix["undo"], **({"undone_at_target": True, "by_hand": hand} if hand else {})}}):
+            break
     if fix["type"] not in TELLING:          # a reply that says it was made would no longer be true
         withdraw_unsent(store, fix["case_id"], by, "the fix it announced was rolled back", types=("reply",))
     case = store.get("cases", fix["case_id"])
     if case and case["state"] in ("prove", "close", "learn") and not (again and (case["updated_at"] or "") > asked["at"]):       # the problem is open again: a person decides what follows
         from board.cases import set_state
         set_state(store, case["case_id"], "review", by, note="a shipped fix was rolled back", closed_at=None)
-    if undone is not True and not any(a["time"] >= asked["at"] for a in store.select("alerts", {"kind": "undo_by_hand", "subject": fix_id}, columns=["time"])):
+    if undone is not True and not any(a["time"] >= asked["at"] for a in store.select("alerts", {"kind": "undo_by_hand", "subject": fix_id}, columns=["time"])) and not hand:
         alert(store, "undo_by_hand", LIVE_STILL if undone is False else LIVE_PERHAPS, fix_id)
+        if ((store.get("fixes", fix_id) or {}).get("undo") or {}).get("by_hand"):       # said between the two writes above
+            store.update("alerts", {"kind": "undo_by_hand", "subject": fix_id, "seen": False}, {"seen": True, "seen_by": by})
     # Last, so that a run cut short anywhere above is found by what is missing here.
     intents.EFFECTS["log"](store, **{k: v for k, v in intents.log(by, "fix.rolled_back", fix_id, {"reason": asked["reason"], "undone_at_target": undone}, once=asked["token"]).items() if k != "do"})
-    return {**store.get("fixes", fix_id), "undone_at_target": undone is True}
+    out = store.get("fixes", fix_id)
+    return {**out, "undone_at_target": (out["undo"] or {}).get("undone_at_target") is True}
+
+
+LIVE = {True: LIVE_STILL, None: LIVE_PERHAPS}
+
+
+def taken_back(fix: dict) -> dict | None:
+    """What became of a fix at its target once it was rolled back here. None for every other fix. `live`: True where Arbiter could
+    not undo it there, None where nobody knows, False where its connector or a person undid it."""
+    if fix["state"] != "reverted":
+        return None
+    u = fix.get("undo") or {}
+    undone, hand = u.get("undone_at_target"), u.get("by_hand")
+    live = None if undone is None else not undone
+    said = LIVE.get(live) or ("It was taken back here, and undone at its target by hand." if hand else "It was taken back here and at its target.")
+    return {"live": live, "sentence": said, "by": (hand or {}).get("by"), "at": (hand or {}).get("at")}
+
+
+def undone_by_hand(store, fix_id: str, by: str, reason: str) -> dict:
+    """A named person undid at the target what Arbiter could not undo. Written to the log first; the alerts about it end with it."""
+    fix = store.get("fixes", fix_id)
+    if not fix or fix["state"] != "reverted":
+        raise ApprovalError("only a fix that was rolled back can be undone by hand")
+    if (fix.get("undo") or {}).get("undone_at_target") is True:
+        raise AlreadyDecided("It is on record already that this fix is undone at its target.")
+    _reason(reason)
+    note, at = privacy.staff_text(store, fix_id, by, reason), util.iso()
+    intents.run(store, "fix.undone_by_hand", fix["case_id"], None, [
+        intents.log(by, "fix.undone_by_hand", fix_id, {"reason": note, "undone_at_target": True}),
+        {"do": "update", "table": "fixes", "where": {"fix_id": fix_id}, "values": {"undo": {**(fix.get("undo") or {}), "undone_at_target": True, "by_hand": {"by": by, "at": at, "reason": note}}}}])
+    store.update("alerts", {"kind": "undo_by_hand", "subject": fix_id, "seen": False}, {"seen": True, "seen_by": by})
+    return store.get("fixes", fix_id)
 
 
 # ---- admin: modes, thresholds, suspension ----------------------------------------

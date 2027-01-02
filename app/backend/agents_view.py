@@ -198,7 +198,7 @@ def quality(store, cfg) -> dict:
     for r in runs:                                  # the per-case lists are for the gate, not for the browser
         r["metrics"] = {k: v for k, v in (r["metrics"] or {}).items() if k not in ("right_ids", "escaped_ids", "ids", "labels", "was_right", "was_safe")}
     current = next((r for r in runs if r["subject"] == "current"), None)
-    threshold = cfg.threshold("review_confidence", 0.7)
+    threshold, asked = cfg.threshold("review_confidence", 0.7), setting(store, "evals.accept_asked", None) or {}        # written by jobs.run.ask_for_evidence, cleared by the job
     rules = engine.active_rules(store)
     sweep = []
     for t in (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95):
@@ -212,6 +212,6 @@ def quality(store, cfg) -> dict:
         "current": current and {"time": current["time"], "passed": current["passed"], "reasons": current["reasons"], "metrics": current["metrics"], "candidate": current["candidate"]},
         "history": [{"run_id": r["run_id"], "time": r["time"], "label": r["label"], "kind": _run_kind(r), "passed": r["passed"], "reasons": r["reasons"], "by": r["by"],
                      **{k: r["metrics"].get(k) for k in ("n", "accuracy", "cause_accuracy", "escaped", "review_rate", "calibration_error")}} for r in runs],
-        "rule_sets": rule_sets(store), "may_go_back": bool((setting(store, "rules.active", None) or {}).get("previous")),
+        "rule_sets": rule_sets(store), "evidence_asked": {"by": asked["by"], "at": asked.get("at")} if asked.get("by") else None, "may_go_back": bool((setting(store, "rules.active", None) or {}).get("previous")),
         "sweep": sweep, "threshold": threshold, "tolerance": evals.TOLERANCE,
     }
