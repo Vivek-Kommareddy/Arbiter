@@ -252,7 +252,9 @@ form was open, it is refused: read what was found and begin again. Marking the a
 **When the check could not read the log to its end** (`unreadable` in its output), it cannot be explained: nobody knows what else
 was changed. Put a readable value into the row it names and run `verify_audit` again. That row then shows as a changed line, which can be explained.
 
-**An explanation that no admin remembers writing** is an incident too: whoever can write the table `activity_log` can write one.
+**An explanation that did not come through the app** is found by the next check (`explanation_not_from_the_app`) and explains nothing. Somebody
+wrote it into the table by hand: treat it as an incident. Explanations from before they were signed are named as well, once: write the explanation
+again. **One that is signed and that no admin remembers writing** means that somebody runs code as the app or has read its key.
 
 `seal` refuses to go on when a head kept in the folder `seal_heads` is no longer
 in the chain of the table. After a restore that is expected: the copy is older
@@ -340,6 +342,8 @@ learned from the confirmed cases it still holds, and reports how many
 - **Connector addresses, service principal secrets:** put the new value in the
   secret scope. Jobs read the scope at start, so the next run uses it. The app
   holds none of these: it never sends anything itself.
+- **The key for explanations** (`ARBITER_EXPLAIN_KEY` in the seal scope, `explain_key` in the app's): change both on the same day and start the app
+  again. Earlier explanations no longer count after that and have to be written again.
 - **The hashing salt must not be rotated.** People are stored as salted hashes;
   a new salt unlinks every person from their history, their recalls and "My
   feedback". If the salt leaks, treat it as a privacy incident and plan a

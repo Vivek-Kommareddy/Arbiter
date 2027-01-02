@@ -6,6 +6,7 @@ reads, never the app: whoever can write the tables can therefore change a row or
 
     seal(store, cfg)           job `seal`: adds seals for rows that have settled
     verify_audit(store, cfg)   job `verify_audit`: recomputes every seal and says exactly which rows do not match
+    settle(store, ...)         an admin explains what one check found. Signed with a second key, which the app and `verify_audit` hold
     standing(store)            what the last checks found, and whether an admin has written down how it came about
 
 What this does not show, and why (docs/security.md):
@@ -13,7 +14,8 @@ What this does not show, and why (docs/security.md):
   * the newest seals removed, or all of them, by somebody who may write the table `seals`: what is left is a whole, shorter
     chain. Only a record outside these tables shows that. Set ARBITER_SEAL_HEADS to a folder that the seal identity alone
     may write, such as a volume: every run leaves the newest head there, and both jobs then refuse a chain that lacks one.
-    Without it the result says so (`head_kept_outside`), and an earlier head from a job's output can be given as `expect_head`.
+    Without it the result says so (`head_kept_outside`), and an earlier head from a job's output can be given as `expect_head`;
+  * that the admin named in an explanation is who pressed the button, to somebody who runs code as the app: the app signs for them.
 UNTESTED in a workspace (docs/untested.md U47).
 """
 from __future__ import annotations
@@ -31,6 +33,7 @@ from core import util
 
 SETTLED = "audit.settled"     # the log entry an admin leaves: how the differences of one check came about
 KEY_ENV = "ARBITER_SEAL_KEY"
+EXPLAIN_ENV = "ARBITER_EXPLAIN_KEY"      # the app signs explanations with it, and the seal identity checks them. No other job holds it: they can write the log
 HEADS_ENV = "ARBITER_SEAL_HEADS"
 TABLE = "activity_log"
 ROWS_PER_SEAL = 200
@@ -47,6 +50,23 @@ def _key(cfg) -> bytes:
             raise RuntimeError(f"the sealing key is not set ({KEY_ENV}): only the seal identity's job may hold it")
         value = "invented-data-only"
     return value.encode()
+
+
+def _explain_key() -> bytes | None:
+    """None in a workspace where it was not set up: then nobody can explain anything, and no explanation counts."""
+    from core.config import Config
+    value = os.environ.get(EXPLAIN_ENV, "") or ("invented-data-only" if Config.load().sim else "")
+    return value.encode() or None
+
+
+def _sign_word(key: bytes, by: str, d: dict) -> str:
+    return hmac.new(key, json.dumps([by, *(d.get(k) for k in ("at", "found", "check_id", "differences", "reason"))], separators=(",", ":")).encode(), hashlib.sha256).hexdigest()
+
+
+def _through_the_app(key: bytes | None, a: dict) -> bool:
+    """Was this explanation written by the app, which lets only an admin do it? Everybody else who may write the log lacks the key."""
+    d = a["detail"] or {}
+    return key is not None and hmac.compare_digest(_sign_word(key, a["actor"], d), str(d.get("signature") or ""))
 
 
 def _place(row: dict) -> str:
@@ -209,8 +229,10 @@ def _sign_check(key: bytes, row: dict) -> str:
 
 
 def _last_word(store) -> dict:
-    """The newest settlement an admin wrote: {time, by, found, differences, note, check_id}. Empty values where there is none."""
-    a = next(iter(store.select(TABLE, {"action": SETTLED}, order="time desc", limit=1)), None)
+    """The newest settlement an admin wrote: {time, by, found, differences, note, check_id}. Empty values where there is none.
+    An entry that the app did not sign is none."""
+    key = _explain_key()
+    a = next((a for a in store.select(TABLE, {"action": SETTLED}, order="time desc") if _through_the_app(key, a)), None)
     d = (a or {}).get("detail") or {}
     return {"time": (a or {}).get("time"), "by": (a or {}).get("actor"), "found": d.get("found"), "differences": d.get("differences"), "note": d.get("reason"), "check_id": d.get("check_id")}
 
@@ -244,7 +266,11 @@ def settle(store, by: str, reason: str, check_id: str) -> dict:
         raise ValueError("The last check could not read the log to its end, so nobody knows what else is in it. Put right the value it names, and run the verify_audit job again.")
     if read is None or read["found"] != c["found"]:
         raise ValueError("Another check has found something else since you opened this page. Read what it found before you explain it.")
-    activity(store, by, SETTLED, "audit", {"check_id": c["check_id"], "found": c["found"], "differences": c["differences"], "reason": privacy.staff_text(store, "audit", by, reason)})
+    key = _explain_key()
+    if key is None:
+        raise ValueError(f"An explanation cannot be written down yet: the app has no key to sign it with ({EXPLAIN_ENV}, see docs/setup.md).")
+    word = {"at": util.iso(), "check_id": c["check_id"], "found": c["found"], "differences": c["differences"], "reason": privacy.staff_text(store, "audit", by, reason)}
+    activity(store, by, SETTLED, "audit", {**word, "signature": _sign_word(key, by, word)})
     if (after := standing(store))["open"] is None:          # else a check ran meanwhile, and its alert is still to be read
         store.update("alerts", {"kind": "audit_chain_broken", "seen": False}, {"seen": True, "seen_by": by})
     return after
@@ -286,7 +312,12 @@ def _verify(store, key: bytes, expect_head: str | None) -> dict:
            "decisions": _decisions(store), "head_kept_outside": outside is not None,
            "covers": "Rows written before the first seal were sealed as they stood then. A change made earlier than that cannot be shown."
                      + ("" if outside is not None else f" No head is kept outside the tables ({HEADS_ENV}): that the newest seals were removed cannot be shown either.")}
-    wrong = out["decisions"].get("problems") or []
+    wrong, explain = out["decisions"].get("problems") or [], _explain_key()
+    if explain is None:
+        out["covers"] += f" No explanation counts: the key that shows which ones the app wrote is not set ({EXPLAIN_ENV})."
+    for a in store.select(TABLE, {"action": SETTLED}) if explain else []:
+        if not _through_the_app(explain, a):
+            problems.append({"seal": None, "number": None, "what": "explanation_not_from_the_app", "where": a["activity_id"], "now": _now(a), "detail": "this explanation of a difference was not written through the app"})
     for c in store.select("audit_checks"):
         if not hmac.compare_digest(_sign_check(key, c), str(c["signature"] or "")):
             problems.append({"seal": None, "number": None, "what": "check_changed", "where": c["check_id"], "now": _now(c), "detail": "this record of an earlier check does not carry a valid signature"})

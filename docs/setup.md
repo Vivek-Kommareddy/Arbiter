@@ -42,8 +42,15 @@ go in a secret scope and reach the jobs as `ARBITER_SP_<NAME>_CLIENT_ID` and
 **Sealing the log.** `arbiter-seal` vouches for the activity log, so nothing
 else may share what it uses:
 
-- a secret scope of its own, `arbiter-seal`, holding `ARBITER_SEAL_KEY` (a long
-  random value) and nothing else, readable by this principal only;
+- a secret scope of its own, `arbiter-seal`, holding `ARBITER_SEAL_KEY` and
+  `ARBITER_EXPLAIN_KEY` (two long random values) and nothing else, readable by
+  this principal only;
+- a second scope, `arbiter-explain`, holding the second value again as
+  `explain_key`. Only the app reads it. The app signs with it what an admin writes
+  about a difference in the log, and the daily check looks at the signature. Give
+  no job's principal a right on it: the jobs can write the log, so with this key
+  they could explain a difference themselves. Without the key nobody can explain
+  a difference, and the page says why;
 - a folder that only this principal may write, for example a Unity Catalog
   volume, given as `seal_heads`. The newest seal is also kept there, so removing
   the last seals from the table shows.
@@ -51,6 +58,9 @@ else may share what it uses:
 ```bash
 databricks secrets create-scope arbiter-seal
 databricks secrets put-secret arbiter-seal ARBITER_SEAL_KEY
+databricks secrets put-secret arbiter-seal ARBITER_EXPLAIN_KEY
+databricks secrets create-scope arbiter-explain
+databricks secrets put-secret arbiter-explain explain_key   # the same value as ARBITER_EXPLAIN_KEY
 databricks secrets put-acl arbiter-seal <seal application id> READ
 ```
 

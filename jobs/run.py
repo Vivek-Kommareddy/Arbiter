@@ -52,7 +52,7 @@ def load_secrets(name: str = "") -> list[str]:
     allowed |= {str(cfg.get("privacy.hash_salt_env", "ARBITER_HASH_SALT")).upper()}
     allowed |= {str(v).upper() for v in (cfg.get("identities") or {}).values() if str(v).upper().startswith("ARBITER_SP_")}
     if name in ("seal", "verify_audit"):        # the sealing key reaches the two jobs that need it and no other
-        allowed.add("ARBITER_SEAL_KEY")
+        allowed |= {"ARBITER_SEAL_KEY", "ARBITER_EXPLAIN_KEY"}
     for item in client.secrets.list_secrets(scope=scope):
         if (item.key.upper() in allowed or item.key.upper().startswith("ARBITER_SP_")) and not os.environ.get(item.key.upper()):
             os.environ[item.key.upper()] = base64.b64decode(client.secrets.get_secret(scope=scope, key=item.key).value).decode()

@@ -125,10 +125,13 @@ What it does not show:
 - A decision that somebody writes into the log and into `approvals` together, before
   the row is sealed. It carries the name they chose. Reading the log finds it, no
   digest does.
-- **That an explanation was written by an admin.** The app lets nobody else do it, but the job reads only the log, and whoever may write
-  the table `activity_log` (the app, intake and erasure identities) can write such an entry by hand, under any name, once a check has found
-  the difference. The entry stays in the log and on the Operations page, with its name and words, and cannot be changed
-  unseen once it is sealed. So an explanation no admin remembers writing is an incident.
+- **Which person was behind an explanation, to somebody who controls the app itself.** The app signs each explanation with a key of its own
+  (`ARBITER_EXPLAIN_KEY`), after it has checked that an admin is asking. Who said it, when, in which words and about which check is in the
+  signature. The intake and erasure identities may write `activity_log` and do not hold that key. An entry they write by hand explains nothing:
+  the next check names it as a difference of its own (`explanation_not_from_the_app`). Whoever runs code as the app, or may read the
+  scope the key is in, can still sign as anybody. That cannot be closed with a table and a key: the app is the only one that sees who signed in.
+  An explanation no admin remembers writing is therefore still an incident. Where the key is not set, nobody can explain anything, and the
+  result of the check says so.
 - Anything, to somebody who holds the key and can write the tables. Keep the two
   apart.
 

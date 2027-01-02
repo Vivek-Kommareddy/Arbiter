@@ -27,7 +27,7 @@ def test_a_reason_is_ten_characters_of_the_persons_own():
 
 def test_a_job_takes_from_the_secret_scope_only_what_the_configuration_names(monkeypatch):
     from jobs import run
-    held = {"ARBITER_HASH_SALT": "salt", "arbiter_sp_reader": "id", "ARBITER_MODE": "sim", "ARBITER_CATALOG": "elsewhere", "ARBITER_SEAL_KEY": "k", "TRUE": "x"}
+    held = {"ARBITER_HASH_SALT": "salt", "arbiter_sp_reader": "id", "ARBITER_MODE": "sim", "ARBITER_CATALOG": "elsewhere", "ARBITER_SEAL_KEY": "k", "ARBITER_EXPLAIN_KEY": "e", "TRUE": "x"}
     asked = []
 
     class Secrets:
@@ -49,8 +49,8 @@ def test_a_job_takes_from_the_secret_scope_only_what_the_configuration_names(mon
     monkeypatch.setenv("ARBITER_SECRET_SCOPE", "scope")
     monkeypatch.setenv("ARBITER_HASH_SALT", "set by hand")
     assert set(run.load_secrets("queue")) == {"ARBITER_SP_READER", "ARBITER_SOMEWHERE"} and set(asked) == {"arbiter_sp_reader", "ARBITER_SOMEWHERE"}
-    assert run.load_secrets("seal") == ["ARBITER_SEAL_KEY"]
-    for name in ("ARBITER_SP_READER", "ARBITER_SEAL_KEY", "ARBITER_SOMEWHERE"):
+    assert run.load_secrets("seal") == ["ARBITER_SEAL_KEY", "ARBITER_EXPLAIN_KEY"]
+    for name in ("ARBITER_SP_READER", "ARBITER_SEAL_KEY", "ARBITER_EXPLAIN_KEY", "ARBITER_SOMEWHERE"):
         monkeypatch.delenv(name, raising=False)
 
 
