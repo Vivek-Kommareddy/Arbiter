@@ -230,7 +230,6 @@ def test_a_note_about_the_hold_stays_while_there_is_one():
     assert erasure.expire_notes(b.store, b.cfg, None) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="core/erasure.py expire_notes asks whether the setting of the hold is there, and once a hold was lifted it stays there and says no")
 def test_the_reasons_of_a_hold_that_was_lifted_go_when_their_time_has_come():
     b = Board()
     erasure.hold(b.store, b.cfg, "gov@example.invalid", True, WHY), erasure.hold(b.store, b.cfg, "gov@example.invalid", False, WHY), b.later(days=3000)

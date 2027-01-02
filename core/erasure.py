@@ -79,7 +79,7 @@ def expire_notes(store, cfg, held_back: dict | None) -> int:
     about = {f["fix_id"]: f["case_id"] for f in store.select("fixes", {"fix_id": ("in", sorted({n["subject"] for n in old if n["subject"]}))}, columns=["fix_id", "case_id"])}
     ids = sorted({about.get(n["subject"], n["subject"]) for n in old if n["subject"]})
     keep = {c["case_id"] for c in store.select("cases", {"case_id": ("in", ids)}, columns=["case_id", "state"]) if c["state"] not in ("learn", "close")} | set((held_back or {}).get("cases") or [])
-    if setting(store, HOLD) not in (None, {}):
+    if held(store) is not None:
         keep.add(HOLD)
     standing = {p["decision"] for p in store.select("precedents", {"state": ("in", ["active", "proposed"])}, columns=["decision"])}
     go = [n["note_id"] for n in old if about.get(n["subject"], n["subject"]) not in keep and n["note_id"] not in standing]
