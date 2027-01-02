@@ -132,7 +132,7 @@ the tests had seen these faults.
 | `core/dossier.py:543` | a probability is rounded to five digits | changes nothing: it is stored with four |
 | `core/effect.py:103` | without runs, one success is counted | changes nothing: without runs the next line returns |
 | `core/incidents.py:675` | two entries are read where one is used | changes nothing |
-| `core/recalls.py:53` | the question is not handed to the notice | changes nothing: the notice takes a question and does not use it |
+| `core/recalls.py:53` | the question is not handed to the notice | changed nothing: the notice took a question and did not use it. The question is no longer handed over |
 | `core/replay.py:73` | two changes to one finding are tried together | changes nothing: the second replaces the first, and each was tried alone |
 | `core/seal.py:71` | the log is read in pages of 5,001 | changes nothing |
 | `core/sqlshape.py:1124` | a last round over a single condition | changes nothing: there is no pair to compare |

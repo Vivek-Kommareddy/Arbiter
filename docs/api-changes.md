@@ -69,7 +69,8 @@ changes that take two people, privacy) follows it and still holds. A later chang
     full check, null before the first), `settled` `{"time", "by", "differences", "note"}` or null, `open` `{"check_id", "time", "differences", "earlier"}` or null (the check
     nobody has explained, and how many others before it found something else), and `may_settle`: true when that check read the log to its end.
   - New: `POST /api/ops/records/settle` (admin) `{"reason": "...", "check_id": "..."}`, with the `open.check_id` the person had before them when they began to write: answers what
-    `GET /api/ops/records` does. 409 when there is nothing to explain, when a later check found something else, and when the check could not read the whole log. No line of the log changes.
+    `GET /api/ops/records` does. 409 when there is nothing to explain, when a later check found something else, when the check could not read the whole log, and in a
+    workspace when the app was not given the key it signs explanations with (docs/setup.md). No line of the log changes.
   - `corrected_value` of a recall in `GET /api/recalls` and `GET /api/cases/{id}` is null while the certified figure is in doubt, for every role. In the register
     `sentence` says why. `reason` is still `corrected`: null alone does not mean that no figure is known.
   - `evidence.next` of a case: when a fix may still be live at its target and something else waits for a person, `sentence` says both, and `to` leads to what waits.
