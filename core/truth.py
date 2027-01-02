@@ -134,11 +134,11 @@ DOUBTS = ("check_conflict", "source_unhealthy", "sql_diff")      # the findings 
 def doubt(f) -> str | None:
     """Why the figure that was checked is not stated as the certified one, even where a person agreed with the verdict. `disputed`: two
     checks gave two figures, and nobody has said which is the certified one. `unsound`: the certified table it was read from is shown to
-    have been wrong by an amount that moves it. A table nobody can name counts as the certified one."""
+    have been wrong by an amount that moves it, or a change moved it and nobody has said which of the two figures is right. A table nobody can name counts as the certified one."""
     if _found(f, "check_conflict"):
         return "disputed"
     sources = {v.get("expected_source") for v in _found(f, "sql_diff")} - {None, ""}
-    bad = [v for v in _found(f, "source_unhealthy") if v.get("material") == "yes"]
+    bad = [v for v in _found(f, "source_unhealthy") if v.get("material") == "yes" or v.get("figure_before") is not None]
     return "unsound" if any(not sources or not (v.get("cited") or v.get("asset")) or any(same_table(v.get("cited") or v["asset"], s) for s in sources) for v in bad) else None
 
 

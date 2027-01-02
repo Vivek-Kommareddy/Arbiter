@@ -298,7 +298,7 @@
   "cause_by_coincidence": "The match that points to the cause could be chance",
   "check_conflict": "Two checks give different figures",
   "ambiguous_number": "It is not clear which figure answers the question",
-  "source_material_unknown": "It is not known whether the change to the table moved the figure",
+  "source_material_unknown": "It is not known whether the table behind the figure was right",
   "visibility_scoped": "A policy may have limited what the person saw",
   "intermittent": "The answer varies from run to run",
   "unmodelled_evidence": "The evidence fits no known cause",

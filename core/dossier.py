@@ -188,6 +188,8 @@ def describe(f: dict, among=()) -> str:
                 "schema_change": "had its columns changed before the answer", "partial_load": "was only partly loaded", "null_spike": "holds far more empty values than usual",
                 "duplicate_keys": "holds the same key more than once"}.get(v.get("check"), W(v.get("check")) or "was not sound")
         moved = {"yes": " That changed the figure.", "no": " That did not change the figure."}.get(v.get("material"), "")
+        if v.get("figure_before") is not None and v.get("figure_after") is not None:
+            moved = f" The figure moved with it, from {truth.num(v['figure_before'])} to {truth.num(v['figure_after'])}, and stayed. It may be a fault or a correction: nothing on record says which figure is right."
         if v.get("at_turn") is False:          # only a look taken shortly after the answer showed it (agents/lineage/agent.py)
             what = f"was still called on time when the answer was given and was late soon after, with no load in between: last loaded {hours} before the answer" if hours else "was late soon after the answer"
         return f"{v.get('asset')} {what}." + moved

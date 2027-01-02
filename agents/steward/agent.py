@@ -196,7 +196,8 @@ def _primary(ctx: Ctx, b: dict, told: dict, cause: str, assets: list[str], q: st
             "data that a reviewer found was not right. Which table is meant is not on record"
         answer, named = (b.get("answer_correct") or b.get("answer_incorrect") or {}).get("answer_value"), table or "the tables behind the answer"
         return ("data_incident", f"Engineer who owns {named}" + (f" ({owner})" if not context.source or _same(table, context.source) else ""), f"Data incident: {named}",
-                f"The answer to {q} rests on {rests}." + (f"\n\nAnswer given: {truth.num(answer)}." if answer is not None else "")
+                f"The answer to {q} rests on {rests}." + (f" The figure was {truth.num(sick['figure_before'])} before that and {truth.num(sick['figure_after'])} after it. If that was a correction made on purpose, say so to whoever sent you this."
+                                                           if sick.get("figure_before") is not None and sick.get("figure_after") is not None and truth.sees_all(told) else "") + (f"\n\nAnswer given: {truth.num(answer)}." if answer is not None else "")
                 + f"\n\nImpact tier: {impact.get('tier', 0)}. Similar turns on record: {impact.get('similar_turns', 1)}.\n\nThe evidence is with case {case['case_id']}.", None)
     if cause == "org_disagrees":
         return _brief(ctx, b, told, q)
@@ -252,9 +253,12 @@ def _brief(ctx: Ctx, b: dict, told: dict, q: str) -> tuple:
     lines += [f"- Certified definitions on record: {count}"] if count else []
     lines += [f"- `{v['definition']}`" + (" (the default)" if v.get("is_default") else "") + (f" gives {truth.num(v['value'], figure)}" if v.get("value") is not None and "visibility_scoped" not in b and not truth.doubt(told) else "") for v in others]
     broken = [v for v in _every(told, "source_unhealthy") if v.get("material") != "no" and v.get("asset")]
-    moved, open_ = (list(dict.fromkeys(v["asset"] for v in broken if (v.get("material") == "yes") is known)) for known in (True, False))
+    how = lambda v: "gap" if v.get("material") == "yes" else "moved" if v.get("figure_before") is not None else "open"      # noqa: E731
+    moved, shifted, open_ = (list(dict.fromkeys(v["asset"] for v in broken if how(v) == h)) for h in ("gap", "moved", "open"))
     if moved:          # a ruling made on these figures would rest on a fault in the data
         lines.append(f"\nBefore you rule: {_and(moved)} {'was' if len(moved) == 1 else 'were'} not sound when the answer was given, and that changed the figures. They say nothing about the definitions until the data is put right.")
+    if shifted:
+        lines.append(f"\nBefore you rule: {_and(shifted)} changed before the answer was given, and the figures moved with it. That may be a fault or a correction. They say nothing about the definitions until the owner of the data has said which.")
     if open_:
         lines.append(f"\nBefore you rule: {_and(open_)} {'was' if len(open_) == 1 else 'were'} not sound when the answer was given. Whether that changed the figures is not known.")
     return ("decision_brief", "Data governance", f"Decision brief: {W(metric) if metric else 'metric not known'}",

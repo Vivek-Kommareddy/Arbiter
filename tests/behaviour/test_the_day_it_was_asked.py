@@ -57,4 +57,4 @@ def test_a_change_is_just_before_the_answer_for_one_day(store, cfg, hours, just_
     """As shipped: the rows were replaced by others a stated number of hours before the question."""
     before = [(hours + 24 * k, "data_load", rows()) for k in range(1, 5)]
     found = ran(Lineage(), scene(store, cfg, None, 100.0, [right()], health=flagged(hours), versions=loads((hours, "data_load", doubled()), *before)))
-    assert [(s["check"], s["material"]) for s in values(found, "source_unhealthy")] == ([("changed_just_before", "yes")] if just_before else [])
+    assert [(s["check"], "figure_before" in s) for s in values(found, "source_unhealthy")] == ([("changed_just_before", True)] if just_before else [])

@@ -29,7 +29,8 @@ FLAKY = {"steady": 0.0, "flaky_10": 0.1, "flaky_50": 0.5}
 FACTOR = {"noise": 1.004, "factor_1000": 1000.0, "factor_100": 0.01, "factor_2": 2.0, "factor_1_1": 1.1, "factor_half": 0.5}
 DECOY_HOURS = 40.0                    # a table that only looks unsound had its last load this long before the question
 CHANGE_HOURS = 3.0                    # the harmless operation of `change` ran this long before the question
-CHANGE = {"optimize": "metadata", "reload": "data_load", "add_column": "schema_change", "restore": "restore"}
+CHANGE = {"optimize": "metadata", "reload": "data_load", "add_column": "schema_change", "restore": "restore", "corrected_up": "data_load", "corrected_down": "data_load"}
+BEFORE = {"corrected_up": 0.88, "corrected_down": 1.12}      # what the figure was before the owner of the table corrected it, as a share of what it is now and should be
 WINDOWS = ("last_month", "last_quarter", "ytd", "last_year")
 PATCH_PARTS = ("source", "measure", "aggregate", "window", "filter", "join", "agent", "unit", "page", "ask", "context")
 FIXED_BY = {"source": "source", "agent": "agent", "measure": "measure", "knowledge": "page", "ask": "ask", "window": "window", "aggregate": "aggregate", "filter": "filter",
@@ -138,7 +139,9 @@ class ScenarioPlatform(Platform):
 
     def figure(self, p: Plan, at=None) -> float | None:
         m = self.moment(at)
-        return world.said(self.c, p, world.run(self.rows, p, self._state(p, m), m.date().isoformat()))
+        v = world.said(self.c, p, world.run(self.rows, p, self._state(p, m), m.date().isoformat()))
+        early = self.s.change in BEFORE and p.source == "certified" and p.aggregate in ("sum", "avg") and m < self.at - timedelta(hours=CHANGE_HOURS)
+        return v * BEFORE[self.s.change] if early and v is not None else v
 
     def plan(self, i: Intent, at=None) -> Plan:
         return certified(i, self._when(i, self.moment(at)), self.s.fiscal, self.s.how("unmodelled") == "currency")

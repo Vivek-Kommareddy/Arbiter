@@ -47,7 +47,7 @@ CLAIMS: dict[str, dict[str, str]] = {
                    "value": "num", "compared_with": "num"},
     # Lineage: the state of the tables behind the answer, at the time of the answer
     "source_unhealthy": {"asset": "id", "check": "enum:freshness|quality|changed_just_before|schema_change|partial_load|null_spike|duplicate_keys",
-                         "age_hours": "num", "depth": "int", "cited": "name", "material": "enum:yes|no|unknown", "at_turn": "bool"},
+                         "age_hours": "num", "depth": "int", "cited": "name", "material": "enum:yes|no|unknown", "at_turn": "bool", "figure_before": "num", "figure_after": "num"},
     "source_healthy": {"assets": "ids", "depth": "int", "complete": "bool"},
     "source_changed": {"asset": "name", "operation": "enum:data_load|schema_change|metadata|restore|unknown", "hours_before": "num"},      # a lead only
     "source_unknown": {"asset": "name", "reason": "enum:no_history|no_access|not_a_table|unreachable"},

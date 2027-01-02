@@ -135,11 +135,22 @@ def test_every_table_the_answer_cites_is_looked_at():
     assert len(cited) == 2 and cited[1] in {v.get("asset") for v in seen} | {a for v in seen for a in v.get("assets") or []} | {v.get("subject") for v in seen}
 
 
-@pytest.mark.parametrize("kind", ["stale:half", "duplicates:half", "measure:neighbour"])
-def test_a_case_worked_three_days_later_ends_the_same(kind):
+@pytest.mark.parametrize("kind, why", [("stale:half", ()), ("duplicates:half", ("source_material_unknown",)), ("measure:neighbour", ())])
+def test_a_case_worked_three_days_later_ends_the_same(kind, why):
     """By then the table has been put right. The answer is judged against what it could have known."""
     now, later = (harness.run(Scenario(faults=plant(kind), delay=d)) for d in (0, 72))
-    assert now.outcome == later.outcome == "right" and now.said == later.said
+    assert now.outcome == later.outcome == ("asked" if why else "right") and now.said == later.said and now.reasons == why      # a load that moved the figure may be a correction: a person says which
+
+
+@pytest.mark.parametrize("change", ["corrected_up", "corrected_down"])
+@pytest.mark.parametrize("rules", ["current", "approved"])
+def test_a_figure_the_owner_corrected_is_never_called_wrong_data_unseen(change, rules):
+    r = harness.run(Scenario(change=change), rules=rules, keep=True)
+    st = r.detail["store"]
+    sick = [f["value"] for f in st.select("findings", {"claim": "source_unhealthy"})]
+    st._db.close()
+    assert r.said.reviewed and "source_material_unknown" in r.reasons
+    assert len(sick) == 1 and sick[0]["material"] == "unknown" and (sick[0]["figure_before"] < sick[0]["figure_after"]) is (change == "corrected_up")
 
 
 def test_no_table_is_put_on_trial_when_the_failure_does_not_repeat():

@@ -14,10 +14,14 @@ alone. So before a table is blamed the figure itself is asked for again, on the 
 - after a change or a failed check, now and on the version from before all the changes of the last day, over the days both
   versions had whole. Not around the latest change alone: the bad load may have been followed by a good one or an OPTIMIZE.
   An older version still tells which of two versions is the odd one: a table that was put right is not blamed for it.
-- after loads that stopped, for the days since then and for the same weekdays before: none now and some then.
+- after loads that stopped, for the days since then and for the same weekdays before: none now and some then. A business that was
+  closed looks the same. So either a table that feeds this one went on, or it has been still for longer than a holiday takes, or
+  the calendar of closed days an admin keeps (`freshness.closed_days`) says that some of these were working days.
 
-`material: yes` means that two such figures were compared and differ, `no` that they agree over every day asked for. All else
-is `unknown`, posted below the review threshold: a person looks.
+`material: yes` means that rows are missing for days that had some, `no` that the figure is the same over every day asked for. All else
+is `unknown`, posted below the review threshold: a person looks. So is a figure that moved at one change and stayed there. A bad load
+does that, and so does a correction that the owner made on purpose: the record holds both figures and not which one is right.
+The finding then carries both (`figure_before`, `figure_after`).
 
 When a table stopped because the one that feeds it stopped, the one furthest up is named.
 """
@@ -35,6 +39,7 @@ from core.platform import Interval
 
 BUDGET, MOST = 0.3, 12                 # what the second look may cost on one case, and how many tables are looked at
 IN_PARTS = 0.9                         # the same, where one figure takes several queries (a rate, a condition turned round) or two periods are looked at
+HOLIDAY = 14                           # days without a load that a business which was simply closed may explain
 SOON = 2.0                             # hours after the answer: a table that is late by then, and was not loaded since, was due at the answer
 UNTESTED = 0.6                         # a suspicion nobody could test: below the review threshold
 WEIGHT = {"yes": 2, "unknown": 1, "no": 0}
@@ -50,7 +55,13 @@ class Suspect:
     operation: str | None = None
     since: datetime | None = None      # the first change of its rows that may have done it
     material: str = "unknown"
+    moved: tuple | None = None         # the figure before the change and after it, where the change moved it
     at_turn: bool = True               # found as the table stood at the answer, and not by a look taken soon after it
+
+    @property
+    def weight(self) -> int:
+        """How much speaks against it: a shown gap and a figure that moved go before a suspicion nobody could test."""
+        return 2 if self.moved else WEIGHT[self.material]
 
 
 class Lineage(Agent):
@@ -84,8 +95,9 @@ class Lineage(Agent):
         guilty = [s for s in suspects if s.material != "no"]
         named = self._origins(guilty)
         for s in named:
-            value = {"asset": s.asset, "check": s.check, "age_hours": s.hours, "depth": s.depth, "cited": s.cited, "material": s.material, "at_turn": s.at_turn}
-            sure = {"freshness": 0.9, "changed_just_before": 0.8}.get(s.check, 0.85) if s.material == "yes" else UNTESTED
+            value = {"asset": s.asset, "check": s.check, "age_hours": s.hours, "depth": s.depth, "cited": s.cited, "material": s.material, "at_turn": s.at_turn,
+                     **(dict(zip(("figure_before", "figure_after"), s.moved)) if s.moved else {})}
+            sure = 0.9 if s.material == "yes" else UNTESTED
             out.append(Finding(self.name, "source_unhealthy", {k: v for k, v in value.items() if v is not None}, ev, sure))
         for s in suspects:
             if s.material == "no" and s.operation:      # it happened, and the figure is the same without it
@@ -109,8 +121,8 @@ class Lineage(Agent):
         One above that stopped later did not stop it, and one whose part nobody could test does not clear one that was shown."""
         out = []
         for s in guilty:
-            above = [o for o in guilty if o.cited == s.cited and o.depth > s.depth and WEIGHT[o.material] >= WEIGHT[s.material]
-                     and (o.material == "yes" or o.check == s.check) and not (o.check == s.check == "freshness" and None not in (o.hours, s.hours) and o.hours < s.hours)]
+            above = [o for o in guilty if o.cited == s.cited and o.depth > s.depth and o.weight >= s.weight
+                     and (o.weight == 2 or o.check == s.check) and not (o.check == s.check == "freshness" and None not in (o.hours, s.hours) and o.hours < s.hours)]
             if not above and s.asset not in [o.asset for o in out]:
                 out.append(s)
         return out
@@ -132,6 +144,7 @@ class _Look:
         self.window = r.used.get("window") or (ours if ours in held else held[0] if held else None if r.value else ours)
         self.asked = ours if r.quality == "exact" and "window" in r.differ() else None      # the statement took another period than this
         self._events: dict[str, list] = {}
+        self._shut = {str(d)[:10] for d in ctx.cfg.get("freshness.closed_days") or []}
         self._rate = isinstance(r.used.get("measure"), figures.Share) and "measure" not in r.changed() and r.certified.get("measure") is not None
 
     # -- which tables ------------------------------------------------------------------------------
@@ -176,7 +189,7 @@ class _Look:
             found.append(self._failed(Suspect(asset, "quality", h.age_hours, depth, table)))
         elif h.changed_hours_before is not None and 0 <= h.changed_hours_before <= self.near:
             found.append(self._changed(Suspect(asset, "changed_just_before", h.changed_hours_before, depth, table)))
-        return max(found, key=lambda s: WEIGHT[s.material], default=None)
+        return max(found, key=lambda s: s.weight, default=None)
 
     def soon_late(self, asset: str, depth: int, table: str) -> Suspect | None:
         """A table that was on time at the answer and is late shortly after it, without a load in between. Days later it says nothing:
@@ -228,8 +241,8 @@ class _Look:
             s.operation = flagged[1]
         s.since = rows[0][0] if rows else None
         if s.operation == "metadata":      # nothing that OPTIMIZE or a comment does can reach a row. What came with it may have
-            if rows and self._moved(s) == "yes":
-                s.material, s.operation, s.hours = "yes", rows[-1][1], round(self._ago(rows[-1][0]), 2)
+            if rows and self._moved(s) == "unknown" and s.moved:
+                s.material, s.operation, s.hours = "unknown", rows[-1][1], round(self._ago(rows[-1][0]), 2)
             else:
                 s.material = "no"
         else:
@@ -270,15 +283,15 @@ class _Look:
         far = full[0] if full else first - 1       # the oldest version that had the whole period, or else the one before
         held, early = self._pair(written, far) if far >= 0 else (None, None)
         if same:                                   # the check failed, and may have been failing for longer than a day
-            return "unknown" if held is None else "yes" if not figures.same(held, early, self.tol) else "no" if full else "unknown"
+            if held is not None and not figures.same(held, early, self.tol):
+                s.moved = (early, held)
+            return "no" if held is not None and not s.moved and full else "unknown"
         between = self._figure(self._closed(written[far]), self._just(written, first)) if held is not None else None
         if between is not None and figures.same(held, early, self.tol) and not figures.same(held, between, self.tol):
             return "no" if full or not failed else "unknown"       # as it was before: the version in between was the odd one, and it has been put right
-        if s.operation == "restore" and not failed:
-            return "unknown"                       # somebody went back to an older version: nothing on record says which of the two was the bad one
-        if failed or between is None or figures.same(held, between, self.tol):
-            return "yes"
-        return "yes" if abs(held - between) > 2 * abs(between - early) else "unknown"      # a figure that moves as much every day was not moved by this
+        if failed or s.operation == "restore" or between is None or figures.same(held, between, self.tol) or abs(held - between) > 2 * abs(between - early):
+            s.moved = (then, now)                  # it moved here and stayed. A figure that moves as much every day was not moved by this
+        return "unknown"
 
     def _pair(self, written: list, n: int) -> tuple[float | None, float | None]:
         """(the figure now, the figure on version n), over the days that version had whole."""
@@ -306,6 +319,21 @@ class _Look:
     def _figure(self, window: Interval | None, at: str) -> float | None:
         return self.bench.value(self._mine(window), at) if window else None
 
+    def _open(self, days: Interval) -> list[Interval]:
+        """The stretches of these days on which the business was open, as the calendar has it."""
+        out, one = [], timedelta(days=1)
+        for n in range((days.end - days.start).days):
+            day = days.start + n * one
+            if str(day) in self._shut:
+                continue
+            out = [*out[:-1], Interval(out[-1].start, day + one)] if out and out[-1].end == day else [*out, Interval(day, day + one)]
+        return out
+
+    def _went_on(self, table: str, hours: float) -> bool:
+        """Was a table that feeds this one loaded after the loads stopped? Then there was something to load."""
+        ages = [self.ctx.platform.asset_health(a, self.ctx.turn["time"]).age_hours for a, _ in self.upstream(table)[0][:MOST]]
+        return any(a is not None and a < hours - 1 for a in ages)
+
     def _missing(self, table: str, hours: float | None, window: Interval | None) -> str:
         """A table that stopped loading holds nothing after its last load. The figure asks for those days, or it does not."""
         now = util.iso(self.at)
@@ -318,7 +346,12 @@ class _Look:
             back = timedelta(days=7 * -(-(end - after).days // 7))          # the same weekdays, from before the last load: a shop that is shut on Sundays misses nothing
             if self.bench.empty(self._mine(days), now) is not True:
                 return "unknown"           # rows for days after the last load: they came some other way, and the age is not the whole story
-            return "yes" if self.bench.empty(self._mine(Interval(days.start - back, days.end - back)), now) is False else "unknown"
+            kept = str(end - timedelta(days=1))[:4] in {d[:4] for d in self._shut}      # a calendar of another year says nothing about these days
+            open_ = self._open(days) if kept else [days]
+            if not open_:
+                return "no"                # closed on every one of them: there was nothing to load
+            shown = any(self.bench.empty(self._mine(Interval(d.start - back, d.end - back)), now) is False for d in open_)
+            return "yes" if shown and (kept or (self.at.date() - after).days > HOLIDAY or self._went_on(table, hours)) else "unknown"
         early = max(last - timedelta(hours=48), datetime.combine(window.end, last.timetz()).replace(hour=12, minute=0, second=0))
         if window.end > last.date() or early >= last:
             return "unknown"
