@@ -42,9 +42,9 @@ def asked(b, state, question="What was net revenue for EMEA last month?", **kw):
     return c
 
 
-def was_wrong(b, c, key="revenue"):
-    """The figure this case's answer gave, found wrong: a later answer that gives it again went wrong in the same way."""
-    b.add("reruns", case_id=c["case_id"], pattern_key=key, judge="fail", answer_value=5.0, purpose="hunt")
+def failed(b, c):
+    """A question that ended in the same error each time: the plainest way to go wrong as an earlier case did."""
+    b.store.update("turns", {"turn_id": c["turn_id"]}, {"status": "error", "error": "PERMISSION_DENIED"})
     return c
 
 
@@ -95,19 +95,19 @@ def test_a_case_learns_what_the_platform_says_of_its_question(b):
 
 @pytest.mark.parametrize("kw, covered", [({}, True), ({"state": "confirmed"}, True), ({"state": "approved"}, False), ({"state": "reverted"}, False), ({"type": "reply"}, False), ({"type": "data_incident"}, False), ({"handed_off_at": None}, False), ({"handed_off_at": "now"}, False)])
 def test_an_answer_from_before_a_fix_that_covers_it(b, kw, covered):
-    old = was_wrong(b, asked(b, "learn", pattern_key="other"))
+    old = failed(b, asked(b, "learn", pattern_key="other"))
     b.add("findings", case_id=old["case_id"], claim="failure_region", value={"failing_keys": ["revenue"]})
     at = kw.pop("handed_off_at", "later")
     b.fix(old, **{"state": "watching", **kw}, handed_off_at=at and util.iso(util.now() + util.timedelta(hours=at == "later")))
-    c = asked(b, "investigate")
+    c = failed(b, asked(b, "investigate"))
     got = pipeline.covering_case(b.store, c)
     assert (got and got["case_id"]) == (old["case_id"] if covered else None) and pipeline.covering_case(b.store, {**old, "pattern_key": "revenue"}) is None and pipeline.covering_case(b.store, {**c, "pattern_key": "third"}) is None
 
 
 def test_the_same_question_is_covered_without_a_region(b):
-    old = was_wrong(b, asked(b, "learn"))
+    old = failed(b, asked(b, "learn"))
     b.fix(old, state="watching", handed_off_at=util.iso(util.now() + util.timedelta(hours=1)))
-    assert pipeline.covering_case(b.store, asked(b, "investigate"))["case_id"] == old["case_id"]
+    assert pipeline.covering_case(b.store, failed(b, asked(b, "investigate")))["case_id"] == old["case_id"]
 
 
 # ---- the verdict ---------------------------------------------------------------------------------------------------
