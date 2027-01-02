@@ -72,9 +72,10 @@ def test_who_is_sent_and_when(monkeypatch):
     assert [b["step"] for b in trail] == list(range(len(r.sent) + 1)) and [b["after"] for b in trail] == ["prior", *r.sent] and trail[-1]["top"] == max(trail[-1]["posterior"], key=trail[-1]["posterior"].get) and trail[-1]["entropy"] < trail[0]["entropy"]
     end, = r.said("handoff")
     assert end["payload"]["steps"] == out["steps"] and end["payload"]["hold"] == out["hold"] == friday.must_review(r.store, r.c["case_id"]) and end["payload"]["next"] == ("a person reviews" if out["hold"] else "the rules decide") and friday.must_review(r.store, "no case") == []
-    assert {h["agent"]: h["runs"] for h in r.store.select("agent_health")} == {a: 1 for a in [*r.sent, "friday"]}
+    worked = {a: 1 for a in [*r.sent, "friday"]}
+    assert {a: h["runs"] for a, h in friday.healths(r.store).items()} == worked and not r.store.count("agent_health"), "counted from the thread, and nothing is written for it"
     r.go()
-    assert {h["runs"] for h in r.store.select("agent_health")} == {2} and len(r.said("plan")) == 1 and r.store.count("beliefs") == len(trail), "a second investigation starts a clean thread"
+    assert {a: h["runs"] for a, h in friday.healths(r.store).items()} == worked and len(r.said("plan")) == 1 and r.store.count("beliefs") == len(trail), "a second investigation starts a clean thread"
 
 
 def test_the_order_of_what_is_worth_running():
@@ -190,6 +191,42 @@ def test_no_surer_than_the_record(monkeypatch):
     g, = b.store.select("guard_events")
     h = friday.health(b.store, "verifier")
     assert (g["severity"], g["detail"]["from"], g["detail"]["to"]) == ("note", 0.9, 0.7) and (h["strikes"], h["violations"], h["state"]) == (0, 1, "active"), "a note is no strike"
+
+
+def test_strikes_from_two_workers_are_all_counted():
+    """Both read before either writes. Each strike is a row of its own, so neither is lost and the third suspends."""
+    b = Board()
+    real, inside = b.store.insert, []
+
+    def insert(table, row):
+        if table == "guard_events" and not inside:
+            inside.append(1)
+            friday.strike(b.store, None, "verifier", "crashed", "by another worker")          # between what this one read and what it writes
+        return real(table, row)
+    b.store.insert = insert
+    friday.strike(b.store, None, "verifier", "over_budget", "x")
+    h = friday.health(b.store, "verifier")
+    assert (h["strikes"], h["violations"], h["state"]) == (2, 2, "active")
+    friday.strike(b.store, None, "verifier", "crashed", "x")
+    assert friday.health(b.store, "verifier")["state"] == "suspended" and len(b.alerts("agent_suspended")) == 1
+
+
+@pytest.mark.parametrize("admin, reason, state", [(friday.reinstate, None, "active"), (friday.suspend, "suspended_by_admin", "suspended")])
+def test_a_strike_never_undoes_what_an_admin_decided_in_the_meantime(monkeypatch, admin, reason, state):
+    b = Board()
+    b.add("agent_health", agent="verifier", state="active", strikes=2, runs=4, violations=2, updated_at="2026-01-01T00:00:00Z")
+    real, done = friday.health, []
+
+    def read(store, agent):
+        row = real(store, agent)
+        if not done:
+            done.append(1)
+            admin(store, agent, "ann", "It was the table, not the agent.")
+        return row
+    monkeypatch.setattr(friday, "health", read)
+    friday.strike(b.store, None, "verifier", "crashed", "run_discarded")
+    row = b.store.get("agent_health", "verifier")
+    assert (row["state"], row["reason"]) == (state, reason) and not b.alerts("agent_suspended")
 
 
 def test_suspending_and_taking_back():

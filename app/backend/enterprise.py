@@ -451,8 +451,8 @@ def search(q: str = "", limit: int = 6, user=Depends(current_user)):
         groups.append({"type": "incident", "label": "Incidents", "items": [
             {"id": i["id"], "title": i["title"], "sub": f"{i['severity']} · {i['status']} · {i['id']}", "to": f"/incidents/{i['id']}"} for i in found]})
 
-    health = {r["agent"]: r for r in store.select("agent_health", columns=["agent", "state", "strikes"])}
     agents = [a for a in agents_view.AGENT_ORDER if text in a or text in "agent"][:limit]
+    health = agents_view.friday.healths(store, agents) if agents else {}
     if agents:
         groups.append({"type": "agent", "label": "Agents", "items": [
             {"id": a, "title": a.upper() if a == "friday" else a.capitalize(), "sub": "supervisor" if a == "friday" else f"{(health.get(a) or {}).get('state') or 'active'} · {(health.get(a) or {}).get('strikes') or 0} strikes",

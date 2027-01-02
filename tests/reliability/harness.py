@@ -18,6 +18,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import timedelta
 
+from agents.friday import agent as friday_agent
 from core import approvals, breaker, controls, health, pipeline, queue, reconcile, util
 from core.config import Config, effective
 from core.platform import Unavailable, get_platform
@@ -249,7 +250,7 @@ def state(store, sent) -> dict:
         "alerts": count(a["kind"] for a in store.select("alerts")),
         "open_steps": store.count("intents", {"state": "open"}),
         "work": count(w["state"] for w in store.select("work")),
-        "strikes": sum(h["strikes"] or 0 for h in store.select("agent_health")) + store.count("guard_events", {"rule": "crashed"}),
+        "strikes": sum(h["strikes"] for h in friday_agent.healths(store).values()) + store.count("guard_events", {"rule": "crashed"}),
         "log": count(a["action"] for a in store.select("activity_log") if not a["action"].startswith(TRIES) and a["actor"] != "sim"),
     }
 

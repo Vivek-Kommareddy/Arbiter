@@ -90,8 +90,9 @@ def console(store, cfg) -> dict:
     spend = defaultdict(float)
     for f in store.select("findings", columns=["agent", "cost"]):
         spend[f["agent"]] += f["cost"] or 0
+    healths = friday.healths(store, AGENT_ORDER)
     for name in AGENT_ORDER:
-        ch, h, cal = friday.charter(name), friday.health(store, name), cals.get(name)
+        ch, h, cal = friday.charter(name), healths[name], cals.get(name)
         roster.append({"agent": name, "role": ch.get("role"), "claims": ch["claims"], "max_cost": ch["max_cost"], "reruns": ch.get("reruns", False),
                        "model": (llm.endpoint_for(cfg, name if name != "friday" else "brief") if ch.get("model") and cfg.flag("hosted_models") else None),
                        "may_call_model": bool(ch.get("model")), "identity": cfg.get(f"identities.{ch.get('identity')}") if isinstance(cfg.get(f"identities.{ch.get('identity')}"), str) else ch.get("identity"),

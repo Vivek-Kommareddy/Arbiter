@@ -10,6 +10,7 @@ from datetime import timedelta
 import pytest
 
 from conftest import World
+from agents.friday import agent as friday_agent
 from core import approvals, controls, evals, health, pipeline, privacy, queue, util
 from core.config import effective
 from core.log import set_setting, setting
@@ -252,7 +253,7 @@ def test_an_outage_is_retried_and_never_counts_against_an_agent(world):
     assert out == {"postponed": 1}
     assert world.store.get("work", queue.work_id("advance", case["case_id"]))["attempts"] == 0
     assert world.store.count("guard_events", {"rule": "crashed"}) == 0
-    assert all(not h["strikes"] for h in world.store.select("agent_health"))
+    assert all(not h["strikes"] for h in friday_agent.healths(world.store).values())
     assert not world.store.select("verdicts", {"case_id": case["case_id"]})
 
 

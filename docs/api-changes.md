@@ -49,6 +49,7 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - The agent board: `live` is `{"now", "waiting", "held_up", "usual_ms"}`, the investigations that run at this moment. One investigation has `story`:
     `turns`, `exchanges`, `turning` (where another explanation came to stand out, above 30% and ten points ahead of the next, and through what), `ends` (a sentence when nothing stands out at the end, or nothing changed) and `quiet` (agents with nothing to report, and what they looked at).
   - `GET /api/friday`: `contribution` for each agent: `cases`, `used`, `against`, `turned`, `claims`.
+    `runs` for each agent is now the number of cases it worked (a case worked again counts once), counted from the messages it sent, and `strikes` and `violations` are counted from the recorded events.
   - `GET /api/learning`: `learned.from` (the cases something was learned from, each with a `sentence`, `taught` and `since`), `learned.effects`, and a
     `sentence` for each of `priors`.
   - `GET /api/governance/metrics`: `questions_settled`: rulings on one exact question, which leave the metric open.

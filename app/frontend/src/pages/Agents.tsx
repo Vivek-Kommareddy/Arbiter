@@ -147,7 +147,7 @@ function Card({ a, limit, admin, act, children }: { a: any; limit: number; admin
       <dl className="kv small">
         {a.built !== false && <><dt>Record</dt><dd>{a.calibration?.n ? `Right ${pct(a.calibration.hit_rate)} of ${count(a.calibration.n, "time")} a person checked` : <span className="faint">Nobody has checked it yet</span>}</dd>
         {a.contribution && <><dt>Brought</dt><dd>{a.contribution.used ? <>What <b>{num(a.contribution.used)}</b> of {count(a.contribution.cases, "verdict")} rest on</> : `None of ${count(a.contribution.cases, "verdict")} rests on it`}{a.contribution.turned ? `. Put the final cause in front ${count(a.contribution.turned, "time")}` : ""}</dd></>}
-        <dt>Runs</dt><dd className="num">{num(a.runs)}{a.spent ? `, for ${units(a.spent)}` : ", at no cost"}</dd></>}
+        <dt>Cases worked</dt><dd className="num">{num(a.runs)}{a.spent ? `, for ${units(a.spent)}` : ", at no cost"}</dd></>}
         <dt>Limit</dt><dd className="num">{a.max_cost ? `${units(a.max_cost)} for a case` : "It may spend nothing"}</dd>
         <dt>Strikes</dt><dd className="row" style={{ gap: 8 }}><Pips value={a.strikes} max={limit} color="var(--critical)" />{a.strikes} of {limit}</dd>
         <dt>Model</dt><dd>{a.may_call_model ? a.model ? <span className="mono">{a.model}</span> : "May use one; hosted models are off" : "None: code only"}</dd>

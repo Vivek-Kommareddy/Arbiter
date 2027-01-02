@@ -51,6 +51,7 @@ from core.platform import TRANSIENT, LostLease
 from core.store import WriteConflict
 
 import threading
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import yaml
@@ -97,26 +98,51 @@ def _blank(agent: str) -> dict:
     return {"agent": agent, "state": "active", "strikes": 0, "runs": 0, "violations": 0, "reason": None, "calibration": {}, "updated_at": None}
 
 
+def healths(store, agents=None) -> dict[str, dict]:
+    """{agent: its state, strikes, violations and the cases it worked}. Only the state is stored, and only a suspension or an admin
+    writes it. The rest is counted from what happened, one row an event: two workers that add to a stored number at the same time lose one.
+    `strikes` in the row is where the count stood at `updated_at`, which a reinstatement sets; a strike after that adds to it."""
+    only = {} if agents is None else {"agent": ("in", sorted(agents))}
+    rows = {r["agent"]: r for r in store.select("agent_health", only)}
+    strikes, events, runs = defaultdict(list), Counter(), Counter()
+    for g in store.select("guard_events", only, columns=["agent", "severity", "time"]):
+        events[g["agent"]] += 1
+        if g["severity"] == "strike":
+            strikes[g["agent"]].append(g["time"])
+    for r in store.group("messages", ["sender", "kind"], where={"kind": ("in", ["report", "handoff"])}):      # a report is a case an agent worked. FRIDAY ends each with a handoff
+        runs[r["sender"]] += r["n"]
+    out = {}
+    for a in {*rows, *events, *runs, *(agents or ())} if agents is None else set(agents):
+        row = rows.get(a) or _blank(a)
+        since = [t for t in strikes[a] if not row["updated_at"] or util.parse_ts(t) > util.parse_ts(row["updated_at"])]
+        out[a] = {**row, "strikes": (row["strikes"] or 0) + len(since), "violations": max(row["violations"] or 0, events[a]), "runs": runs[a]}
+    return out
+
+
 def health(store, agent: str) -> dict:
-    return store.get("agent_health", agent) or _blank(agent)
+    return healths(store, [agent])[agent]
 
 
-def _save(store, row: dict) -> None:
-    store.upsert("agent_health", {**row, "updated_at": util.iso()})
+def _put(store, agent: str, seen: dict, **values) -> bool:
+    """Write the state of an agent. Returns whether it was written. With `seen`, only where nobody changed it since it was read."""
+    row = store.get("agent_health", agent)
+    if row is None:
+        store.upsert("agent_health", {**_blank(agent), **values})
+        return True
+    n = store.update("agent_health", {"agent": agent, **{k: seen[k] for k in ("state", "updated_at") if k in seen}}, values)
+    return n != 0 if n is not None else (store.get("agent_health", agent) or {}).get("reason") == values["reason"]
 
 
 def strike(store, case_id: str | None, agent: str, rule: str, action: str, detail: dict | None = None, severity: str = "strike") -> None:
     """Record a guardrail event. A strike counts toward suspension; a note does not."""
     store.insert("guard_events", {"event_id": util.new_id("grd"), "time": util.iso(), "case_id": case_id, "agent": agent, "rule": rule,
                                   "severity": severity, "action": action, "detail": detail or {}})
-    row = health(store, agent)
-    row["violations"] += 1
     if severity == "strike":
-        row["strikes"] += 1
-        if row["strikes"] >= int(CHARTERS.get("strikes_to_suspend", 3)) and row["state"] == "active":
-            row["state"], row["reason"], action = "suspended", rule, "suspended"
+        row = health(store, agent)
+        if row["strikes"] >= int(CHARTERS.get("strikes_to_suspend", 3)) and row["state"] == "active" and \
+                _put(store, agent, {k: row[k] for k in ("state", "updated_at")}, state="suspended", reason=rule):      # what an admin decided in the meantime stands
+            action = "suspended"
             approvals.alert(store, "agent_suspended", f"FRIDAY suspended the {agent} agent after repeated charter violations ({rule.replace('_', ' ')}). Cases that need it go to a person.", case_id)
-    _save(store, row)
     messages.post(store, case_id, NAME, agent, "guard", {"agent": agent, "rule": rule, "action": action, "severity": severity})
     activity(store, NAME, "guard." + rule, case_id or agent, {"agent": agent, "action": action, **(detail or {})})
 
@@ -126,10 +152,9 @@ def reinstate(store, agent: str, by: str, reason: str) -> dict:
         raise ValueError("unknown agent")
     if len((reason or "").strip()) < 10:
         raise ValueError("a written reason of at least 10 characters is required")
-    row = {**health(store, agent), "state": "active", "strikes": 0, "reason": None}
-    _save(store, row)
+    _put(store, agent, {}, state="active", strikes=0, reason=None, updated_at=util.iso())
     activity(store, by, "agent.reinstated", agent, {"reason": reason.strip()})
-    return row
+    return health(store, agent)
 
 
 def suspend(store, agent: str, by: str, reason: str) -> dict:
@@ -137,10 +162,9 @@ def suspend(store, agent: str, by: str, reason: str) -> dict:
         raise ValueError("unknown agent")
     if len((reason or "").strip()) < 10:
         raise ValueError("a written reason of at least 10 characters is required")
-    row = {**health(store, agent), "state": "suspended", "reason": "suspended_by_admin"}
-    _save(store, row)
+    _put(store, agent, {}, state="suspended", reason="suspended_by_admin")
     activity(store, by, "agent.suspended", agent, {"reason": reason.strip()})
-    return row
+    return health(store, agent)
 
 
 # ---- guardrails -------------------------------------------------------------------------------
@@ -316,11 +340,6 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     if set(hold) - set(HOLD_REASONS):
         raise ValueError(f"unknown hold reason {sorted(set(hold) - set(HOLD_REASONS))[0]!r}")
     messages.post(store, case_id, NAME, "rules", "handoff", {"steps": step, "cost": round(total_cost, 3), "next": "a person reviews" if hold else "the rules decide", "hold": hold})
-    known_health = {h["agent"]: h for h in store.select("agent_health")}
-    if (new := [a for a in ran_ok + [NAME] if a not in known_health]):      # the first case an agent ever ran in
-        store.upsert_many("agent_health", [{**_blank(a), "runs": 1, "updated_at": util.iso()} for a in new])
-    for a in known_health.keys() & {*ran_ok, NAME}:                         # one read, then one small write per agent that ran
-        store.update("agent_health", {"agent": a}, {"runs": known_health[a]["runs"] + 1, "updated_at": util.iso()})
     activity(store, NAME, "investigation.closed", case_id, {"steps": step, "hold": hold, "top": belief.ranked()[0][0], "entropy": round(belief.entropy(), 3)}, total_cost)
     return {"settled": settled, "known": known, "steps": step, "cost": total_cost, "hold": hold}
 
@@ -361,7 +380,6 @@ def map_reach(store, cfg, platform, case: dict, verdict: dict | None) -> dict:
         return {}
     messages.post(store, case_id, agent, NAME, "report", {"claims": [r["claim"] for r in rows], "detail": _detail(rows), "after": "verdict"},
                   confidence=max([r["confidence"] for r in rows], default=None), cost=sum(r["cost"] or 0 for r in rows), reply_to=sent)
-    _save(store, {**health(store, agent), "runs": health(store, agent)["runs"] + 1})
     return done()
 
 
