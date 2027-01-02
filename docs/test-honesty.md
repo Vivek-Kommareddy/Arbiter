@@ -82,7 +82,10 @@ These tests are marked as expected failures that must be unmarked when the fault
 
 ## The planted faults
 
-`tests/mutants.yaml` holds 93 faults that reviews and this work planted by hand. @@PLANTED@@
+`tests/mutants.yaml` holds 93 faults that reviews and this work planted by hand. On 2 January 2027 the tests noticed 90 of them, three by the kept record alone.
+Two of the other three have a written reason why nothing can notice them. The third (a change a hundred days ago counts as just before the
+answer) was a real gap: `tests/behaviour/test_the_day_it_was_asked.py` has closed it since. This number says less than the one above: whoever wrote
+the tests had seen these faults.
 
 ## How to use it while writing tests
 

@@ -13,7 +13,8 @@ from agents.reconciler.agent import Reconciler
 from agents.repairer.agent import Repairer
 from agents.verifier.agent import Verifier
 from core import util
-from tests.investigators.test_b2_figures import AT, RIGHT, STATEMENTS, Company, rows, scene, spec, total, wrong
+from tests.investigators.test_b2_figures import AT, RIGHT, STATEMENTS, Company, ran, right, rows, scene, spec, total, values, wrong
+from tests.investigators.test_b2_lineage import doubled, flagged, loads
 
 WHEN = ("at", "until", "version_at")
 
@@ -48,3 +49,11 @@ def test_about_the_day_of_the_question(store, cfg, monkeypatch, statement):
     days = {(n, d) for s in seen.values() for n, d in s}
     assert {n for n, _ in days} >= {"verify", "asset_health"} and {d for _, d in days} == {util.iso(AT)}
     assert any(n == "verify" for n, _ in seen["Diagnoser"]) is (statement is None), "without a statement it compares with the figures of the questions nearby"
+
+
+@pytest.mark.parametrize("hours, just_before", [(3, True), (24, True), (24.5, False), (26, False), (24 * 100, False)])
+def test_a_change_is_just_before_the_answer_for_one_day(store, cfg, hours, just_before):
+    """As shipped: the rows were replaced by others a stated number of hours before the question."""
+    before = [(hours + 24 * k, "data_load", rows()) for k in range(1, 5)]
+    found = ran(Lineage(), scene(store, cfg, None, 100.0, [right()], health=flagged(hours), versions=loads((hours, "data_load", doubled()), *before)))
+    assert [(s["check"], s["material"]) for s in values(found, "source_unhealthy")] == ([("changed_just_before", "yes")] if just_before else [])
