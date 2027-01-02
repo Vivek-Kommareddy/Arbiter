@@ -36,7 +36,6 @@ UNSENT = ("drafted", "proving", "awaiting_approval", "approved")
 TELLING = ("follow_up", "recall_notice", "reply", "explanation")        # what is said to a person. The rest is about the cause
 WRONG = ("ai_wrong", "data_wrong")                                      # the verdicts under which an answer is taken back
 TERMINAL = DONE + ("rejected", "reverted", "failed")
-MIN_REASON = 10
 
 
 # Why a draft is sent back for another draft instead of being refused. Closed: the reason in words is written beside it.
@@ -223,7 +222,7 @@ def decide(store, cfg, platform, fix_id: str, approver: str, decision: str, reas
 
 def _reason(text) -> None:
     try:
-        privacy.reason_given(text, MIN_REASON)
+        privacy.reason_given(text)
     except ValueError as exc:
         raise ApprovalError(str(exc)) from None
 

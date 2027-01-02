@@ -76,7 +76,7 @@ def decide_group(body: Together, user=Depends(current_user)):
     main = _main()
     main.need(user, "approver", "admin")
     store = main.STORE
-    privacy.reason_given(body.reason, approvals.MIN_REASON)
+    privacy.reason_given(body.reason)
     digests = {x.fix_id: x.digest for x in body.items}
     if len(digests) != len(body.items) or not 2 <= len(digests) <= GROUP_MAX:
         raise HTTPException(400, f"Choose between 2 and {GROUP_MAX} different fixes.")

@@ -17,8 +17,8 @@ from tests.behaviour.desk import BASE, START, Board
 
 # ---- settings ---------------------------------------------------------------------------------------------------------------------
 def test_a_setting_left_out_is_what_the_shipped_file_says():
-    bare = Config({"queue": {"workers": 3, "max_attempts": None}, "privacy": {"retention_days": 0, "min_group_size": 0}, "thresholds": {"trust_drop": 0.5}})
-    assert (bare.setting("queue.workers"), bare.setting("queue.max_attempts"), bare.setting("slo.decide_hours")) == (3, SHIPPED.get("queue.max_attempts"), SHIPPED.get("slo.decide_hours"))
+    bare = Config({"queue": {"workers": 3, "run_seconds": None}, "privacy": {"retention_days": 0, "min_group_size": 0}, "thresholds": {"trust_drop": 0.5}})
+    assert bare.setting("queue.run_seconds") is None and (bare.setting("queue.workers"), bare.setting("queue.max_attempts"), bare.setting("slo.decide_hours")) == (3, SHIPPED.get("queue.max_attempts"), SHIPPED.get("slo.decide_hours"))
     assert bare.setting("privacy.min_group_size") == 0 and bare.nonzero("privacy.min_group_size") == SHIPPED.get("privacy.min_group_size") > 0 and bare.nonzero("queue.workers") == 3
     assert (bare.threshold("trust_drop"), bare.threshold("judge_tolerance"), bare.threshold("no such thing", 0.4), bare.threshold("no such thing")) == (0.5, SHIPPED.get("thresholds.judge_tolerance"), 0.4, None)
 

@@ -38,7 +38,6 @@ LOOKBACK_DAYS = 30              # resolved incidents older than this drop off th
 MAX_LOOKBACK_DAYS = 90
 MANY = 5                        # this many cases or fixes in one incident reads as an outage, not a bad case
 TIMELINE_MAX = 200
-MIN_REASON = 10
 
 SEVERITIES = ("critical", "major", "minor")
 STATUSES = ("open", "acknowledged", "resolved")
@@ -649,20 +648,20 @@ def _recovery(store, bucket, by_action) -> None:
 
 
 def _evaluation(store, bucket, by_action, alerts) -> None:
-    latest = store.select("eval_runs", {"subject": "current"}, order="time desc", limit=1)
-    failing = bool(latest) and not latest[0]["passed"]
+    latest = store.first("eval_runs", {"subject": "current"}, order="time desc")
+    failing = bool(latest) and not latest["passed"]
     runs = [a for a in by_action.get("eval.run", []) if (a["detail"] or {}).get("subject") == "current"]
     mine = [a for a in alerts.values() if a["kind"] == "eval_regression"]
     if not (failing or mine or any(not (a["detail"] or {}).get("passed") for a in runs)):
         return
     b = bucket("eval_regression")
-    b.active, b.fallback = failing, latest[0]["time"] if failing else None
+    b.active, b.fallback = failing, latest["time"] if failing else None
     for a in runs:
         ok = bool((a["detail"] or {}).get("passed"))
         b.event(a["time"], "activity", a["actor"], a["action"], _say(a), a["subject"], a["activity_id"], signal=not ok, resolve=ok)
     for a in mine:
         _alert_event(b, a)
-    reasons = "; ".join(latest[0]["reasons"] or []) if failing else ""
+    reasons = "; ".join(latest["reasons"] or []) if failing else ""
     b.title = "The evaluation of the current rules is worse than its reference" if b.active else "The evaluation of the current rules got worse"
     b.cause = (f"The latest run did not pass: {reasons}. " if reasons else "A run of the current rules did not pass. ") + \
               "Either a case that used to be decided correctly no longer is (a regression: look at the last change), or the rules decide too many labelled cases wrongly " \
@@ -672,9 +671,9 @@ def _evaluation(store, bucket, by_action, alerts) -> None:
 
 
 def _intake(store, cfg, bucket, by_action, since) -> None:
-    last_run = store.select("activity_log", {"action": "intake.run"}, columns=["activity_id", "time", "actor", "action", "subject", "detail"], order="time desc", limit=1)
-    last_skip = store.select("activity_log", {"action": "intake.skipped"}, columns=["activity_id", "time", "actor", "action", "subject", "detail"], order="time desc", limit=1)
-    ran, skipped = (last_run[0]["time"] if last_run else None), (last_skip[0]["time"] if last_skip else None)
+    last_run = store.first("activity_log", {"action": "intake.run"}, columns=["time"], order="time desc")
+    last_skip = store.first("activity_log", {"action": "intake.skipped"}, columns=["time", "detail"], order="time desc")
+    ran, skipped = (last_run["time"] if last_run else None), (last_skip["time"] if last_skip else None)
     limit = None if cfg.sim else (cfg.get("slo") or {}).get("intake_age_minutes")       # the simulator has no schedule, as in core/health.py
     age = (util.now() - util.parse_ts(ran)).total_seconds() / 60 if ran else None
     skipping = bool(skipped) and (not ran or skipped > ran)
@@ -688,17 +687,16 @@ def _intake(store, cfg, bucket, by_action, since) -> None:
     for a in skips[-30:]:
         b.event(a["time"], "activity", a["actor"], a["action"], _say(a), "", a["activity_id"], signal=True)
     if skips and ran and ran > skips[-1]["time"]:
-        after = store.select("activity_log", {"action": "intake.run", "time": (">", skips[-1]["time"])}, columns=["activity_id", "time", "actor", "action", "subject", "detail"], order="time asc", limit=1)
-        for a in after:
-            b.event(a["time"], "activity", a["actor"], a["action"], _say(a), "", a["activity_id"], resolve=True)
+        after = store.first("activity_log", {"action": "intake.run", "time": (">", skips[-1]["time"])}, columns=["activity_id", "time", "actor", "action", "subject", "detail"], order="time asc")
+        b.event(after["time"], "activity", after["actor"], after["action"], _say(after), "", after["activity_id"], resolve=True)
     if skipping:
         b.since = next((a["time"] for a in skips if not ran or a["time"] > ran), skipped)
     elif stale and ran:
         b.since = util.iso(util.parse_ts(ran) + timedelta(minutes=float(limit)))
     elif never:
-        oldest = store.select("activity_log", columns=["time"], order="time asc", limit=1)      # the install is at least this old
-        b.fallback = oldest[0]["time"] if oldest else None
-    why = ((last_skip[0]["detail"] or {}).get("skipped") or "no reason recorded") if skipping else None
+        oldest = store.first("activity_log", columns=["time"], order="time asc")      # the install is at least this old
+        b.fallback = oldest["time"] if oldest else None
+    why = ((last_skip["detail"] or {}).get("skipped") or "no reason recorded") if skipping else None
     b.title = ("Intake is not reading: " + why if skipping else "Intake has never run" if never else
                f"Intake last read the sources {round(age)} minutes ago" if stale else "Intake was not reading")
     b.cause = ((f"The last intake run read nothing because {why}. " if skipping else

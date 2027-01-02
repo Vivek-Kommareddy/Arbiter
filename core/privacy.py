@@ -11,7 +11,7 @@ import os
 import re
 
 from board.schema import TABLES as SCHEMA
-from core.store import day_column
+from core.store import Store, day_column
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Redaction by pattern. It is the first line, not the only one: see `second_pass` below and docs/security.md.
@@ -801,6 +801,8 @@ class View:
             take *= 4
         rows = rows[offset or 0:need]
         return rows if not columns else [{k: r[k] for k in columns} for r in rows]
+
+    first = Store.first             # over the rows this viewer may see
 
     def get(self, table, key):
         r = self._store.get(table, key)

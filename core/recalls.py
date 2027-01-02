@@ -56,8 +56,8 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
         keys = set((board.get("failure_region") or {}).get("failing_keys") or []) | {case["pattern_key"]}
         # What an earlier sweep of this case already rechecked is not paid for again: only questions new to the
         # region, and answers given since. An answer another case recalled with a corrected figure is settled too.
-        earlier = store.select("activity_log", {"action": "recall.sweep", "subject": case["case_id"]}, order="time desc", limit=1)
-        done, upto = set((earlier[0]["detail"] or {}).get("checked") or []) if earlier else set(), util.iso(util.parse_ts(earlier[0]["time"]) - timedelta(hours=6)) if earlier else ""
+        earlier = store.first("activity_log", {"action": "recall.sweep", "subject": case["case_id"]}, order="time desc")
+        done, upto = set((earlier["detail"] or {}).get("checked") or []) if earlier else set(), util.iso(util.parse_ts(earlier["time"]) - timedelta(hours=6)) if earlier else ""
         settled = {r["turn_id"] for r in store.select("recalls", {"state": ("!=", WITHDRAWN)}, columns=["turn_id", "corrected_value"]) if r["corrected_value"] is not None}
         checked = sorted(done | {_mark(k) for k in keys})
         figures: dict = {}          # the same question asked on the same day has one certified figure, and is paid for once

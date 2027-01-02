@@ -241,11 +241,11 @@ def standing(store) -> dict:
     """{last, open, earlier, settled}: the newest full check, the newest one whose differences nobody has explained, how many other
     findings came before that one and were not explained either, and the last explanation. That one covers what was found until the
     check it speaks of. A later check that finds the same again changes nothing; any other does."""
-    word, checks = _last_word(store), store.select("audit_checks", order="at desc", limit=1)
+    word = _last_word(store)
     upto = (store.get("audit_checks", word["check_id"]) or {}).get("at") if word["check_id"] else None        # a check that ran while it was being written is not covered
     since = upto or word["time"]
     bad = [c for c in store.select("audit_checks", {"ok": False, **({"at": (">=", since)} if since else {})}, order="at desc", limit=100) if c["found"] != word["found"]]
-    return {"last": checks[0] if checks else None, "open": bad[0] if bad else None, "earlier": len({c["found"] for c in bad} - {bad[0]["found"]}) if bad else 0, "settled": word if word["time"] else None}
+    return {"last": store.first("audit_checks", order="at desc"), "open": bad[0] if bad else None, "earlier": len({c["found"] for c in bad} - {bad[0]["found"]}) if bad else 0, "settled": word if word["time"] else None}
 
 
 def may_settle(check: dict | None) -> bool:

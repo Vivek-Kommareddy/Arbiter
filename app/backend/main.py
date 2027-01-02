@@ -829,7 +829,7 @@ def friday_agent(agent: str, action: str, body: Reason, user=Depends(current_use
         raise HTTPException(404, "Not found.")
     if agent not in friday.ROSTER:
         raise HTTPException(400, "Unknown agent.")
-    privacy.reason_given(body.reason, duties.MIN_REASON)
+    privacy.reason_given(body.reason)
     note = privacy.staff_text(STORE, agent, user["email"], body.reason)
     (friday.suspend if action == "suspend" else friday.reinstate)(STORE, agent, user["email"], note)
     return agents_view.console(STORE, cfg())
@@ -871,7 +871,7 @@ def proposal_decide(proposal_id: str, body: Choice, response: Response, user=Dep
     need(user, "admin")
     if body.decision not in ("approved", "rejected"):
         raise HTTPException(400, "decision must be approved or rejected")
-    privacy.reason_given(body.reason, duties.MIN_REASON)
+    privacy.reason_given(body.reason)
     duties.check(STORE, "proposal.decide", proposal_id, user["email"], BASE)
     out = _requested(duties.request(STORE, "proposal", proposal_id, {"approve": body.decision == "approved"}, user["email"], body.reason, BASE), response)
     return {**_learning(user), "change": out}

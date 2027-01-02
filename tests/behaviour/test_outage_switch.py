@@ -4,6 +4,7 @@ from datetime import timedelta
 import pytest
 
 from core import breaker, util
+from core.config import Config
 from core.platform import Unavailable
 from tests.behaviour.desk import Board
 
@@ -137,8 +138,7 @@ def test_without_a_store_everything_may_be_called():
 
 
 def test_the_settings_are_read(b):
-    class Cfg:
-        get = staticmethod(lambda k, d=None: {"breaker.failures": 2, "breaker.open_seconds": 10, "breaker.max_open_seconds": 15}.get(k, d))
+    Cfg = Config({"breaker": {"failures": 2, "open_seconds": 10, "max_open_seconds": 15}})
     breaker.use(b.store, Cfg)
     fail(2)
     assert not breaker.allow(DEP)

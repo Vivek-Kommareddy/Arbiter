@@ -103,8 +103,8 @@ class _Run:
             if r["case_id"] in held:
                 continue
             if not have:
-                case, turn = self.store.get("cases", r["case_id"]), self.store.get("turns", r["turn_id"]) or {}
-                yield r["recall_id"], lambda r=r, case=case, turn=turn: _notice(self.store, self.cfg, self.platform, case, r, turn.get("question") or "")
+                case = self.store.get("cases", r["case_id"])
+                yield r["recall_id"], lambda r=r, case=case: _notice(self.store, self.cfg, self.platform, case, r)
             elif all(f["state"] == "drafted" for f in have):
                 for spare in have[1:]:          # two drafts for one recall: nobody has seen either, one is enough
                     self.store.delete("fixes", {"fix_id": spare["fix_id"], "state": "drafted"})

@@ -39,7 +39,6 @@ router = APIRouter(prefix="/api")
 AUDITORS = ("governance", "admin")          # who may read and export the audit trail
 EXPORT_MAX = 50_000                         # rows one export may carry; more than this is cut, and the response says so
 EXPORT_CHUNK = 1000
-AUDIT_PAGE_MAX = 200
 FACET_SAMPLE = 5000                         # the filter lists are built from this many of the newest entries
 WITHHELD = "[withheld]"
 # The activity log is written with ids, counts, closed-list values and reasons typed by staff. No writer puts a raw
@@ -83,7 +82,7 @@ def incident_list(status: str | None = None, severity: str | None = None, page: 
     """Incidents derived from the board: what still holds first, worst first."""
     main = _main()
     need(user, *main.STAFF)
-    out = incidents.listing(main._seen(user), main.cfg(), status, severity, max(1, min(main.PAGE_MAX, page)), max(1, min(200, page_size)), max(1, min(365, days)))
+    out = incidents.listing(main._seen(user), main.cfg(), status, severity, page, page_size, days)
     out["can"] = {"acknowledge": "admin" in user["roles"], "roles": user["roles"]}
     return out
 
@@ -165,7 +164,7 @@ def incident_remedy(incident_id: str, name: str, body: Remedy, user=Depends(curr
         raise HTTPException(409, f"Nothing to do: {remedy['why_not'] or 'the condition no longer holds'}.")
     reason = body.reason.strip()
     if remedy["needs_reason"]:
-        privacy.reason_given(reason, incidents.MIN_REASON)
+        privacy.reason_given(reason)
     offered = [t["id"] for t in remedy["targets"]]
     if remedy["target_kind"]:
         if body.target is not None and body.target not in offered:
@@ -310,7 +309,7 @@ def audit(actor: str | None = None, action: str | None = None, subject: str | No
     main = _main()
     need(user, *AUDITORS)
     f = _filters(actor, action, subject, since, until, q)
-    page, page_size = max(1, min(main.PAGE_MAX, page)), max(1, min(AUDIT_PAGE_MAX, page_size))
+    page, page_size = main._page(page, page_size)
     hidden = _hidden(main.STORE, user)
     total = _count(main.STORE, f, None, hidden)
     rows = _read(main.STORE, f, page_size, (page - 1) * page_size, None, hidden)

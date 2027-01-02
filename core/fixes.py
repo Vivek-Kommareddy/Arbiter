@@ -258,7 +258,7 @@ def _report(store, fix_id: str, error: str) -> None:
     """Say on the board that nobody knows yet whether this fix helped: one alert until somebody has read it."""
     try:
         activity(store, "watcher", "fix.watch_failed", fix_id, {"error": error})
-        if not store.select("alerts", {"kind": "invariant_broken", "subject": fix_id, "seen": False}, limit=1):
+        if not store.first("alerts", {"kind": "invariant_broken", "subject": fix_id, "seen": False}):
             approvals.alert(store, "invariant_broken", f"The watch of a shipped fix could not finish ({error}). It is tried again at every run, and until then nobody knows whether the fix helped.", fix_id)
     except Exception:       # the store may be what failed: the job still ends red
         logging.getLogger("arbiter").warning("the failed watch of fix %s could not be recorded", fix_id)
@@ -281,7 +281,7 @@ def _settle(store, cfg, fix: dict, shipped: list[dict]) -> dict:
         _reopen(store, fix, case, result)
         if fix["mode"] == "auto":
             approvals.suspend(store, cfg, fix["type"], "a shipped fix did not help", fix_id)
-    if not store.select("activity_log", {"action": "fix.watched", "subject": fix_id}, limit=1):
+    if not store.first("activity_log", {"action": "fix.watched", "subject": fix_id}):
         activity(store, "watcher", "fix.watched", fix_id, result)
     store.update("fixes", {"fix_id": fix_id, "state": "watching"}, {"state": "confirmed"})
     return {"fix_id": fix_id, **result}
@@ -335,7 +335,7 @@ def _measure(store, cfg, fix: dict, case: dict, shipped: list[dict], look: int) 
     note = {True: "fewer failures than the untouched questions explain", False: "more failures than before" if e["verdict"] == "harmed" else "a useful improvement is ruled out",
             None: "another fix to the same questions came too close to tell the two apart" if others else "nobody reacted to an answer after the fix" if not after[1] else "people only complained, before and after" if only_complaints else "too few reactions to tell"}[helped]
     return {**e, "helped": helped, "note": note, "before": util.share(*before), "after": util.share(*after), "turns_before": before[1], "turns_after": after[1], "silent_after": silent,
-            "control_before": util.share(*control[0]), "control_after": _rate(control[1]), "compared_with": against if min(control[0][1], control[1][1]) else None,
+            "control_before": util.share(*control[0]), "control_after": util.share(*control[1]), "compared_with": against if min(control[0][1], control[1][1]) else None,
             "other_fixes": len(others),
             "look": look, "final": helped is not None or look >= WATCH_LOOKS or end < now}        # waiting adds nothing once another fix has taken over
 

@@ -306,10 +306,10 @@ mutants:
   file: core/approvals.py
   about: fixes leave while the stop is on
   old: |-
-    if not cfg.flag("outbound") or controls.halted(store):
+    if fix["state"] != "approved" or not cfg.flag("outbound") or controls.halted(store):
             return fix
   new: |-
-    if not cfg.flag("outbound"):
+    if fix["state"] != "approved" or not cfg.flag("outbound"):
             return fix
   tests:
   - tests/test_stage5_living.py
@@ -318,10 +318,10 @@ mutants:
   file: core/approvals.py
   about: fixes leave although outbound was never switched on
   old: |-
-    if not cfg.flag("outbound") or controls.halted(store):
+    if fix["state"] != "approved" or not cfg.flag("outbound") or controls.halted(store):
             return fix
   new: |-
-    if controls.halted(store):
+    if fix["state"] != "approved" or controls.halted(store):
             return fix
   tests:
   - tests/test_stage2_verdicts.py
@@ -336,7 +336,7 @@ mutants:
 - name: short_reason_accepted
   file: core/approvals.py
   about: an approval needs no written reason
-  old: privacy.reason_given(text, MIN_REASON)
+  old: privacy.reason_given(text)
   new: privacy.reason_given(text, 0)
   tests:
   - tests/test_stage2_verdicts.py

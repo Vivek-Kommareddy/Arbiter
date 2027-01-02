@@ -85,7 +85,7 @@ def investigation(store, case_id: str, restricted_store=None) -> dict:
 def _calibration(c: dict) -> dict:
     """How often one agent was right, over the findings a person settled. A row is written with the first of them, so there is always one."""
     return {"n": c["n"], "hit_rate": util.share(c["hits"], c["n"]), "brier": util.share(c["brier"], c["n"]),
-            "bins": [{"confidence": float(k), "n": n, "hit_rate": util.share(hits, n)} for k, (hits, n) in sorted(c["bins"].items())]}
+            "bins": [{"confidence": float(k), "n": n, "hit_rate": util.share(hits, n)} for k, (hits, n) in sorted(c["bins"].items()) if n]}
 
 
 def console(store, cfg) -> dict:
@@ -203,7 +203,7 @@ def quality(store, cfg) -> dict:
     threshold, asked = cfg.threshold("review_confidence"), setting(store, "evals.accept_asked", None) or {}        # written by jobs.run.ask_for_evidence, cleared by the job
     rules = engine.active_rules(store)
     sweep = []
-    for t in (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95):
+    for t in (k / 20 for k in range(10, 20)):
         m = evals.score(items, rules, t, setting(store, "rules.always_review", []) or []) if items else None
         if m:
             sweep.append({"threshold": t, "review_rate": m["review_rate"], "escaped": m["escaped"], "accuracy": m["accuracy"], "current": abs(t - threshold) < 1e-9})

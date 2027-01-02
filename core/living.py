@@ -102,8 +102,8 @@ def pulse(store, cfg, platform) -> dict:
             checks[f"platform.{name}"] = {**c, "critical": False}
     except Exception as e:
         checks["platform"] = {"ok": False, "detail": type(e).__name__, "critical": False}
-    last = store.select("activity_log", {"action": "intake.run"}, order="time desc", limit=1)
-    age = (util.now() - util.parse_ts(last[0]["time"])).total_seconds() / 3600 if last else None
+    last = store.first("activity_log", {"action": "intake.run"}, order="time desc")
+    age = (util.now() - util.parse_ts(last["time"])).total_seconds() / 3600 if last else None
     checks["intake.fresh"] = {"ok": age is not None and age < 26, "detail": "never run" if age is None else f"last run {age:.1f} hours ago", "critical": False}
     broken = [k for k, c in checks.items() if c.get("critical") and not c["ok"]]
     was = controls.safe_mode(store)

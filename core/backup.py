@@ -210,9 +210,9 @@ def _settle_sends(store, cfg, made: str, by: str, log_kept: bool) -> dict:
     if ask:
         store.update("fixes", {"fix_id": ("in", ask)}, {"state": "check_at_target"})
     # A draft that waited for a decision may have been approved and sent since. The log would say so, unless it was lost too.
-    last = store.select("activity_log", {"action": ("in", ["pipeline.run", "intake.run"])}, columns=["time"], order="time desc", limit=1)
+    last = store.first("activity_log", {"action": ("in", ["pipeline.run", "intake.run"])}, columns=["time"], order="time desc")
     warned = []
-    if not log_kept or not last or last[0]["time"] < util.ago(hours=2):
+    if not log_kept or not last or last["time"] < util.ago(hours=2):
         warned = [f["fix_id"] for f in store.select("fixes", {"state": ("in", ["drafted", "awaiting_approval"])}, columns=["fix_id"])]
         if warned:
             store.update("fixes", {"fix_id": ("in", warned)}, {"reason": MAYBE_SENT})

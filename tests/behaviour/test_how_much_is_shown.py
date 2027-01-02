@@ -64,6 +64,21 @@ def test_the_agents_board_and_console_show_the_newest():
     assert (out["stats"]["avg_steps"], out["stats"]["avg_cost"], out["stats"]["investigations"]) == (3.0, 0.12, 83)
 
 
+def test_the_conversation_of_the_agents_is_its_newest_part():
+    b = board()
+    many(b, "messages", 153, kind="learn", case_id=None, sender="friday", payload={}, time=minute, seq=lambda k: k)
+    assert [m["time"] for m in agents_view.board(b.store)["messages"]] == [minute(k) for k in range(3, 153)]
+
+
+def test_every_threshold_from_a_half_up_is_tried_on_the_labelled_set():
+    from agents.friday import agent as friday  # noqa: F401
+    b = board()
+    f = {"claim": "answer_correct", "agent": "verifier", "value": {"answer_value": 1.0, "verified_value": 1.0}, "confidence": 0.9}
+    b.add("eval_set", label="no_fault", source="reviewed", findings=[f], frozen_at=util.iso())
+    out = agents_view.quality(b.store, b.cfg)
+    assert [s["threshold"] for s in out["sweep"]] == [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95] and [s["threshold"] for s in out["sweep"] if s["current"]] == [b.cfg.threshold("review_confidence")]
+
+
 def test_the_learning_page_shows_the_newest_runs_changes_and_lessons():
     b = board()
     many(b, "messages", 23, kind="learn", case_id="c", sender="friday", payload={}, time=minute, seq=lambda k: k)

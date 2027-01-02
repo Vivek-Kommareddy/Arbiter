@@ -17,7 +17,6 @@ from core import privacy, util
 from core.log import activity, change_setting, digest_of, setting
 
 REQUEST_DAYS = 7
-MIN_REASON = 10
 WAITING = "waiting"
 REQUEST_STATES = [WAITING, "approved", "applied", "rejected", "expired", "stale", "failed"]
 
@@ -313,7 +312,7 @@ def request(store, action: str, subject: str, change: dict, by: str, reason: str
     parts, now, apply = ACTIONS[action]
     at_once, held, why = parts(store, cfg, subject, dict(change or {}))
     if held:
-        privacy.reason_given(reason, MIN_REASON)
+        privacy.reason_given(reason)
     note = {"reason": reason} if action in ("stop_release", "proposal") else {}
     if at_once:
         apply(store, cfg, subject, {**at_once, **note}, by)
@@ -352,7 +351,7 @@ def decide_request(store, request_id: str, by: str, approve: bool, reason: str, 
         raise ValueError("no such request")
     if r["state"] != WAITING:
         raise Moved(f"This request was already decided: {r['state']}" + (f" by {r['decided_by']}" if r["decided_by"] else ""))
-    privacy.reason_given(reason, MIN_REASON)
+    privacy.reason_given(reason)
     if approve:
         check(store, "change.approve", request_id, by, cfg)
     _, now, apply = ACTIONS[r["action"]]
@@ -388,7 +387,7 @@ def decide_proposal(store, cfg, proposal_id: str, by: str, approve: bool, reason
     from core import learning
     if approve is not True and approve is not False:
         raise ValueError("the decision must be approved or rejected")
-    privacy.reason_given(reason, MIN_REASON)
+    privacy.reason_given(reason)
     check(store, "proposal.decide", proposal_id, by, cfg)
     p = store.get("proposals", proposal_id)
     if not p or p["state"] != "proposed":

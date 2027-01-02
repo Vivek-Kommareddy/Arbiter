@@ -466,11 +466,13 @@ class Store:
             hit = cache.get(key)
             if hit and time.time() - hit[0] < self.SETTINGS_TTL:
                 return copy.deepcopy(hit[1])
-            rows = self.select(table, {"key": key}, limit=1)
-            cache[key] = (time.time(), rows[0] if rows else None)
+            cache[key] = (time.time(), self.first(table, {"key": key}))
             return copy.deepcopy(cache[key][1])
-        rows = self.select(table, {TABLES[table]["key"]: key}, limit=1)
-        return rows[0] if rows else None
+        return self.first(table, {TABLES[table]["key"]: key})
+
+    def first(self, table: str, where: dict | None = None, order: str | None = None, columns: list[str] | None = None) -> dict | None:
+        """The first row of a selection, or None."""
+        return next(iter(self.select(table, where, order=order, limit=1, columns=columns)), None)
 
     GATHERED, GATHER = ("reruns", "spend"), 60      # tables that only record a call that was made, and how many rows may wait
     TOTAL_TTL = 20.0        # seconds a total of one of them may leave out what other workers have added
