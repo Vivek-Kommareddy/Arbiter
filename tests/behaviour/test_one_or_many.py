@@ -4,12 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.backend import main
-from core import privacy, queue, reconcile, seal, util
+from app.backend import main, records
+from core import pipeline, privacy, queue, reconcile, seal, util
 from core.databricks_platform import DatabricksPlatform
 from core.platform import Verified
-from core.store import Store
+from core.store import Store, StoreError
 from tests.behaviour.desk import START, Board
+from tests.behaviour.test_troubles import Desk, targets  # noqa: F401
 from tests.behaviour.test_workspace_calls import platform
 
 
@@ -151,3 +152,49 @@ def test_the_definition_of_a_view_is_the_first_field_of_the_first_row(monkeypatc
     p = platform()
     monkeypatch.setattr(p, "_statement", lambda sql, params: [['{"view_text": "source: c.s.t\\nmeasures:\\n- name: m\\n  expr: SUM(x)\\n"}', "more"], ["{}", ""]])
     assert p._view("c.s.v").source == "c.s.t"
+
+
+# ---- the same mistake again ---------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("same_question, answer, again", [
+    (True, "Net revenue was 640.", True), (True, "Net revenue was 642.", True), (True, "Net revenue was 700.", False), (False, "Net revenue was 640.", False)])
+def test_an_answer_is_the_known_mistake_only_with_the_figure_that_was_wrong(same_question, answer, again):
+    """The figure an earlier case found wrong says something about the same question and about no other."""
+    b = Board()
+    other = b.case(assets=["a"], metric="net_revenue")
+    b.add("turns", turn_id=other["turn_id"], question="What was net revenue last month?", answer="Net revenue was 640.", status="ok")
+    b.add("findings", case_id=other["case_id"], agent="verifier", claim="answer_incorrect", value={"answer_value": 640.0, "verified_value": 1000.0})
+    case = b.case(pattern_key="revenue" if same_question else "another", metric="net_revenue")
+    assert pipeline._again(b.store, {"question": "What was net revenue last month?", "answer": answer, "status": "ok"}, case, other) is again
+
+
+@pytest.mark.parametrize("now, before, again", [(("error", "E1"), ("error", "E1"), True), (("error", "E1"), ("error", "E2"), False), (("error", "E1"), ("ok", None), False), (("ok", None), ("error", "E1"), False)])
+def test_a_question_that_failed_is_the_known_mistake_only_with_the_same_error(now, before, again):
+    b = Board()
+    other = b.case()
+    b.add("turns", turn_id=other["turn_id"], question="q", answer="", status=before[0], error=before[1])
+    assert pipeline._again(b.store, {"question": "q", "answer": "", "status": now[0], "error": now[1]}, b.case(), other) is again
+
+
+def test_only_letting_go_after_a_restore_ends_it():
+    """The stop switch is released many times. Only a release after the backup was put back says somebody has looked."""
+    d = Desk()
+    d.act("stop_switch.off", "", 1), d.act("backup.restored", "", 10)
+    assert [e["action"] for e in d.one("recovery")["timeline"]] == ["backup.restored"]
+    d.act("stop_switch.off", "", 20)
+    assert sorted(e["action"] for e in d.one("recovery")["timeline"]) == ["backup.restored", "stop_switch.off"]
+
+
+def test_a_table_name_is_looked_at_before_it_is_used():
+    b = Board()
+    for name in ("a; DROP TABLE alerts", "x)", ""):
+        with pytest.raises((StoreError, ValueError)):
+            b.store.describe_source(name)
+
+
+def test_what_the_page_says_about_the_log_has_the_words_of_the_admin():
+    b = Board()
+    b.add("audit_checks", check_id="c", at=util.iso(), ok=False, found="f", differences=2, rows_checked=5)
+    assert records.seals(b.store)["settled"] is None
+    b.later(), seal.settle(b.store, "ann@example.invalid", "The restore on Monday wrote it again.", "c")
+    got = records.seals(b.store)["settled"]
+    assert (got["note"], got["by"], got["differences"]) == ("The restore on Monday wrote it again.", "ann@example.invalid", 2)
