@@ -348,7 +348,7 @@ def map_reach(store, cfg, platform, case: dict, verdict: dict | None) -> dict:
         store.delete("findings", {"case_id": case_id, "agent": agent})
         strike(store, case_id, agent, "crashed", "run_discarded", {"error": type(exc).__name__})
         return {}
-    messages.post(store, case_id, agent, NAME, "report", {"claims": [r["claim"] for r in rows], "detail": _detail(rows)},
+    messages.post(store, case_id, agent, NAME, "report", {"claims": [r["claim"] for r in rows], "detail": _detail(rows), "after": "verdict"},
                   confidence=max([r["confidence"] for r in rows], default=None), cost=sum(r["cost"] or 0 for r in rows), reply_to=sent)
     _save(store, {**health(store, agent), "runs": health(store, agent)["runs"] + 1})
     return done()

@@ -205,7 +205,7 @@ Rules for belief:
 - `source` is now settled by Lineage, and `definitions` by the Reconciler.
 - `unmodelled` has near-uniform likelihoods, so improbable evidence raises it.
 
-`EXPERIMENTS` order and rough cost: context_keeper 0; access_steward 0; forensic 0 (after context_keeper); reader 0; tracer 0; verifier 0.1 (after context_keeper); lineage 0; reconciler 0.4 (after verifier, forensic); diagnoser 0.6 (after verifier, forensic, lineage); repairer 0.6 (after diagnoser, access_steward); sceptic 0.3 (after repairer); analyst 1.2 (after diagnoser); hunter 3.5 (after diagnoser).
+`EXPERIMENTS` order and rough cost: context_keeper 0; access_steward 0; forensic 0 (after context_keeper); reader 0; tracer 0; verifier 0.1 (after context_keeper); lineage 0; reconciler 0.4 (after verifier, forensic); diagnoser 0.6 (after verifier, forensic, lineage); repairer 0.6 (after diagnoser, access_steward); sceptic 0.3 (after repairer); analyst 1.2 (after diagnoser); hunter 3.5 (after diagnoser). Since 2 January 2027 the hunter runs after the verdict, for at most 2 units (docs/agents.md).
 
 ## 2.5 Charters (`config/charters.yaml`)
 

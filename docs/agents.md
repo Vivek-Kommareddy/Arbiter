@@ -73,6 +73,10 @@ looked, 384 went to a person, and no wrong one closed unread.
 | Analyst | 3 | 447 | 384 | 0 |
 | Access Steward, Tracer, Hunter, Sceptic | 0 | 448 | 384 | 0 |
 
+On 2 January 2027, after those changes, new cases from seeds nobody had used gave: 3,000 with the rules as shipped, 71.5% right before anybody
+looked and 62.9% sent to a person; 3,000 with the proposed rules, 92.8% right and 44.9% to a person; 1,023 as shipped with reruns on, 71.3% right and
+62.0% to a person. No wrong verdict closed unread in any of them. With none seen in 3,000, the true rate could still be up to about 1 in 1,000.
+
 Read it as it stands. Four agents carry the verdicts. Two keep wrong ones from closing unread: Lineage and Forensic.
 **Four changed no outcome here:**
 
@@ -86,7 +90,7 @@ Read it as it stands. Four agents carry the verdicts. Two keep wrong ones from c
   figure out. The Tracer lists who else built on the answer, which sets the order of work and who gets a notice, and says whether ratings
   split along team lines. Both are free. The generator of faults cannot put a row filter and a fault
   in one case, so what the Access Steward protects against is not measured.
-- The **Sceptic** has never broken an explanation while every other agent works as it should: none in about 1,950 cases. It is there for
+- The **Sceptic** has never broken an explanation while every other agent works as it should: none in about 9,000 cases. It is there for
   the day one does not. With a Diagnoser that was made to name the wrong cause every time, 22 of 180 cases closed wrong
   and unread without the Sceptic, 9 with the Sceptic as it was, and 2 since it tests every cause that is named and not only the leading one.
   It wrongly stopped none that was right. With the Verifier, the Forensic or the Lineage agent lying, other checks caught every case

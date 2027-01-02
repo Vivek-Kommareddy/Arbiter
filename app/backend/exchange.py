@@ -136,6 +136,8 @@ def story(rows: list[dict], beliefs: list[dict], findings: list[dict]) -> dict:
         if agent in step:
             a, b = step[agent]
             t.update(before=_top(a), after=_top(b), moved=round(_shift(a["posterior"], b["posterior"]), 3), changed=a["top"] != b["top"])
+        elif (m["payload"] or {}).get("after") == "verdict" and beliefs:         # the Hunter: nothing is believed otherwise for it
+            t.update(before=_top(beliefs[-1]), after=_top(beliefs[-1]))
         t["quiet"] = not news and not any(x["outcome"] == "supports" for x in trials) and t["moved"] < STILL and not t["changed"]
         t["sentence"] = _moved(t)
         turns.append(t)

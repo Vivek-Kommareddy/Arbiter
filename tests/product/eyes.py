@@ -917,7 +917,8 @@ def moved_by(a: dict, b: dict) -> float:
 
 _is(rf"This put {Q} in front, with (\d+)%\. Before it was {Q}, with (\d+)%\.", _in_front)
 _is(rf"(?:This made )?{Q} (?:(more|less) likely: from (\d+)% to (\d+)%|stays in front with (\d+)%\. What changed is the order behind it)\.", _moved)
-_is(r"This did not move the belief\.", lambda r, m: (step_of(r, r.msg["sender"]) or [0])[0] != 0 and moved_by(*step_of(r, r.msg["sender"])) < 0.03)
+_is(r"This did not move the belief\.", lambda r, m: r.msg["payload"].get("after") == "verdict" and not step_of(r, r.msg["sender"])
+    or (step_of(r, r.msg["sender"]) or [0])[0] != 0 and moved_by(*step_of(r, r.msg["sender"])) < 0.03)
 
 # how it ended
 _is(rf"To a person: a verdict like this one was corrected before\. The cause then was {Q}\.", lambda r, m: cause(m[1], r.msg["payload"]["truth_then"]))
