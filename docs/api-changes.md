@@ -47,7 +47,7 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - `GET /api/overview`: `first[]` has one row for each metric and cause, with `metric` and `alike` (how many more cases are like it).
     `controls.shipped` is how the switches are delivered, and `controls.demo` whether the demo turned some on.
   - The agent board: `live` is `{"now", "waiting", "held_up", "usual_ms"}`, the investigations that run at this moment. One investigation has `story`:
-    `turns`, `exchanges`, `turning` (where the leading cause changed and through what) and `quiet` (agents with nothing to report, and what they looked at).
+    `turns`, `exchanges`, `turning` (where another explanation came to stand out, above 30% and ten points ahead of the next, and through what), `ends` (a sentence when nothing stands out at the end, or nothing changed) and `quiet` (agents with nothing to report, and what they looked at).
   - `GET /api/friday`: `contribution` for each agent: `cases`, `used`, `against`, `turned`, `claims`.
   - `GET /api/learning`: `learned.from` (the cases something was learned from, each with a `sentence`, `taught` and `since`), `learned.effects`, and a
     `sentence` for each of `priors`.

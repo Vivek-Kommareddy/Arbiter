@@ -916,9 +916,25 @@ _is(rf"It stayed open\. Nothing on the board settles it between ({WHO}) and ({WH
 
 
 # how far a report moved the belief
+def clear_lead(b: dict) -> bool:
+    first, *rest = sorted(b["posterior"].values(), reverse=True)
+    return first > 0.30 and first - (rest[0] if rest else 0) >= 0.10 - 1e-9
+
+
 def _in_front(r, m):
     a, b = step_of(r, r.msg["sender"]) or (None, None)
-    return b is not None and a["top"] != b["top"] and cause(m[1], b["top"]) and says_p(m[2], b["posterior"][b["top"]]) and cause(m[3], a["top"]) and says_p(m[4], a["posterior"][a["top"]])
+    return b is not None and clear_lead(b) and cause(m[1], b["top"]) and says_p(m[2], b["posterior"][b["top"]]) and \
+        (a["top"] != b["top"] and clear_lead(a) and cause(m[3], a["top"]) and says_p(m[4], a["posterior"][a["top"]]) if m[3] else not clear_lead(a))
+
+
+def _still_open(r, m):
+    a, b = step_of(r, r.msg["sender"]) or (None, None)
+    return b is not None and not clear_lead(b) and cause(m[1], b["top"]) and says_p(m[2], b["posterior"][b["top"]])
+
+
+def _again(r, m):
+    a, b = step_of(r, r.msg["sender"]) or (None, None)
+    return b is not None and not clear_lead(a) and a["top"] != b["top"] and clear_lead(b) and cause(m[1], b["top"]) and says_p(m[2], b["posterior"][b["top"]])
 
 
 def _moved(r, m):
@@ -933,7 +949,9 @@ def moved_by(a: dict, b: dict) -> float:
     return sum(abs(b["posterior"].get(h, 0) - a["posterior"].get(h, 0)) for h in {*a["posterior"], *b["posterior"]}) / 2
 
 
-_is(rf"This put {Q} in front, with (\d+)%\. Before it was {Q}, with (\d+)%\.", _in_front)
+_is(rf"This put {Q} in front, with (\d+)%\. (?:Before it was {Q}, with (\d+)%|Before that no explanation stood out)\.", _in_front)
+_is(rf"Still open: no explanation stands out\. The likeliest is {Q}, with (\d+)%\.", _still_open)
+_is(rf"{Q} is in front again, with (\d+)%\.", _again)
 _is(rf"(?:This made )?{Q} (?:(more|less) likely: from (\d+)% to (\d+)%|stays in front with (\d+)%\. What changed is the order behind it)\.", _moved)
 _is(r"This did not move the belief\.", lambda r, m: r.msg["payload"].get("after") == "verdict" and not step_of(r, r.msg["sender"])
     or (step_of(r, r.msg["sender"]) or [0])[0] != 0 and moved_by(*step_of(r, r.msg["sender"])) < 0.03)
