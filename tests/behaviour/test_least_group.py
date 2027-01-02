@@ -66,3 +66,20 @@ def test_one_withheld_case_does_not_empty_the_quality_page(world):
     assert shown()["n"] == store.count("eval_set")
     store.insert("eval_set", {**store.select("eval_set", limit=1)[0], "item_id": "evi_lonely", "case_id": lonely})
     assert shown()["n"] == store.count("eval_set") - 1
+
+
+def test_nor_rule_on_the_metric_they_disputed():
+    """The ruling on a metric looked only at questions that are still there: after retention the one who complained could settle it."""
+    import conftest
+    from app.backend import governance
+    w = conftest.World(investigate=True)
+    case = next(c for c in w.store.select("cases", order="case_id asc") if w.store.count("staff_notes", {"subject": c["case_id"], "note_id": ("like", privacy.ASKER + "%")}))
+    w.store.update("cases", {"case_id": case["case_id"]}, {"cause": "org_disagrees", "metric": "floor_metric", "planted": False})
+    w.store.update("staff_notes", {"subject": case["case_id"], "note_id": ("like", privacy.ASKER + "%")}, {"author": privacy.hash_person(REV, w.base)})
+    _gone(w.store, case)
+
+    def rule(email):
+        return governance.rule(w.store, w.store, w.base, {"email": email, "roles": ["governance"]}, "floor_metric", None, "Net of refunds holds.", "Agreed in the council.", None, None)
+    with pytest.raises(duties.NotAllowed, match="complaints"):
+        rule(REV)
+    assert rule("gov.two@example.invalid")["state"] == "waiting"
