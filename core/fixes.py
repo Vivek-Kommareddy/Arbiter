@@ -5,6 +5,7 @@ clear is `inconclusive` and passes no gate, and a fix nobody reacted to is neith
 """
 from __future__ import annotations
 
+import json
 import logging
 
 from agents.base import Ctx, rerun
@@ -300,7 +301,7 @@ def _reopen(store, fix: dict, case: dict, result: dict) -> None:
         raise RuntimeError("the case moved on while it was being reopened")         # the fix stays `watching`: the next run looks again
 
 
-def _measure(store, cfg, fix: dict, case: dict, shipped: list[dict], look: int) -> dict:
+def _measure(store, cfg, fix: dict, case: dict, shipped: list[dict], look: int, together: bool = True) -> dict:
     """What happened to the region and to the questions the fix does not touch.
 
     For the question that opened the case, `before` starts after that answer. It was picked because it was bad, and the ones
@@ -314,7 +315,7 @@ def _measure(store, cfg, fix: dict, case: dict, shipped: list[dict], look: int) 
     Only this change may differ between the two sides. When another one to the same questions was sent, or one was rolled
     back in that time, the days before or after it are left out, on both sides and for the comparison group too."""
     sent, now = fix["handed_off_at"], util.iso()
-    same = _same_change(fix, _region(store, case), shipped)
+    same = _same_change(fix, _region(store, case), shipped) if together else []
     region = _region(store, case).union(*(s["keys"] for s in same))
     began = min([sent, *(s["at"][0] for s in same)])
     opened = _opened(store, [case, *([c for c in store.select("cases", {"case_id": ("in", sorted({s["case_id"] for s in same}))}, columns=["case_id", "turn_id", "turn_ids", "pattern_key"]) if c["case_id"] != case["case_id"]] if same else [])])
@@ -324,10 +325,8 @@ def _measure(store, cfg, fix: dict, case: dict, shipped: list[dict], look: int) 
     others = [at for s in shipped if s["fix_id"] not in ours and s["keys"] & region for at in s["at"] if start < at < now]
     others += [at for s in same for at in s["at"][1:] if start < at < now]          # one of them taken back changes the answers too
     start, end = max([start, *(at for at in others if at < began)]), min([now, *(at for at in others if at >= began)])
-    if end <= sent:         # all there is to see is from before this send
-        began, end = sent, min([now, *(at for at in others if at >= sent)])
-        start = max([start, *(at for at in others if at < sent)])
-        same = []
+    if same and end <= sent:         # all there is to see is from before this send: judged alone, and the other sends are other changes
+        return _measure(store, cfg, fix, case, shipped, look, together=False)
     where, columns = {"time": (">", start)}, ["turn_id", "time", "pattern_key", "person_hash", "conversation_id"]
     between = lambda t: began <= t["time"] < sent         # noqa: E731      # some of it was in place, and some not yet
     asked = lambda more: [t for t in store.select("turns_redacted", {**where, **more}, columns=columns, order="time asc") if t["time"] <= end and not between(t)]  # noqa: E731
@@ -362,7 +361,8 @@ def _same_change(fix: dict, region: set[str], shipped: list[dict]) -> list[dict]
 
 
 def _change(fix: dict) -> tuple:
-    return fix.get("type"), fix.get("title")
+    """What makes two sends the same change. A title alone does not: the instruction for last month is not the one for last quarter."""
+    return fix.get("type"), fix.get("title"), json.dumps(fix.get("patch"), sort_keys=True)
 
 
 def _opened(store, members: list[dict]) -> dict[str, str]:
@@ -385,7 +385,7 @@ def _region(store, case: dict) -> set[str]:
 def _shipped(store) -> list[dict]:
     """Every fix that was sent to change answers: when that happened and when it was undone (`at`), and its questions. No
     comparison group may contain them, and a watch over the same questions must not take its effect for its own."""
-    fixes = [f for f in store.select("fixes", {"type": ("in", list(CHANGES))}, columns=["fix_id", "case_id", "state", "handed_off_at", "type", "title"]) if f["handed_off_at"]]
+    fixes = [f for f in store.select("fixes", {"type": ("in", list(CHANGES))}, columns=["fix_id", "case_id", "state", "handed_off_at", "type", "title", "patch"]) if f["handed_off_at"]]
     back: dict[str, list[str]] = {}
     for a in store.select("activity_log", {"action": ("in", ["fix.rolled_back", "fix.undone_by_hand"])}, columns=["activity_id", "subject", "time"]) if any(f["state"] == "reverted" for f in fixes) else []:
         back.setdefault(a["subject"], []).append(a["time"])

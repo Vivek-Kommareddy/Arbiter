@@ -295,6 +295,29 @@ def test_an_undone_fix_ends_the_days_that_can_be_compared():
     assert w.watch()["turns_before"] == 2
 
 
+def _sent_too(w, day, patch, key="margin"):
+    return w.b.fix(w.b.case("learn", pattern_key=key), title=w.fix["title"], patch=patch, state="watching", handed_off_at=util.iso(w.sent + timedelta(days=day)), watch_until="2030-01-01T00:00:00.000Z")
+
+
+@pytest.mark.parametrize("window, together, others, after", [("last_month", 2, 0, 6), ("last_quarter", 1, 1, 2)])
+def test_the_same_title_with_another_change_behind_it_is_another_change(window, together, others, after):
+    """An instruction for last month and one for last quarter have one title. The first takes no credit for the second."""
+    w = Watched(patch={"part": "window", "to": "last_month"}).talk(2, 2, 1).talk(8, 4, 0)
+    _sent_too(w, 5, {"part": "window", "to": window})
+    r = w.watch()
+    assert (r["sent_together"], r["other_fixes"], r["turns_after"]) == (together, others, after)
+
+
+def test_judged_alone_the_other_sends_of_the_same_change_count_as_other_changes():
+    """A different change came between two sends of the same one, so they cannot be taken together. Before this send the change
+    was in place already: those days say nothing about how it was without it."""
+    w = Watched().talk(-9, 3, 1, key="margin").talk(-5, 4, 1, key="margin").talk(-1, 2, 1, key="margin").talk(3, 5, 1).talk(8, 6, 1)
+    _sent_too(w, -7, None), _sent_too(w, 6, None)
+    w.b.fix(w.b.case("learn", pattern_key="margin"), title="Something else", state="confirmed", handed_off_at=util.iso(w.sent + timedelta(days=-3)), watch_until="2030-01-01T00:00:00.000Z")
+    r = w.watch()
+    assert (r["turns_before"], r["turns_after"], r["sent_together"], r["other_fixes"]) == (2, 5, 1, 3)
+
+
 def test_one_fix_that_cannot_be_judged_does_not_stop_the_others(monkeypatch):
     w = Watched().around((60, 55), (60, 5)).around((60, 20), (60, 20), key="other")
     bad = w.b.fix(w.case, state="watching", handed_off_at=None, watch_until=util.iso())
