@@ -637,7 +637,7 @@ def record_rollback(store, fix: dict, again: bool = False) -> dict:
     if case and case["state"] in ("prove", "close", "learn") and not (again and (case["updated_at"] or "") > asked["at"]):       # the problem is open again: a person decides what follows
         from board.cases import set_state
         set_state(store, case["case_id"], "review", by, note="a shipped fix was rolled back", closed_at=None)
-    if undone is not True and not hand and not any(a["time"] >= asked["at"] for a in store.select("alerts", {"kind": "undo_by_hand", "subject": fix_id}, columns=["time"])):
+    if undone is not True and not any(a["time"] >= asked["at"] for a in store.select("alerts", {"kind": "undo_by_hand", "subject": fix_id}, columns=["time"])) and not hand:
         alert(store, "undo_by_hand", LIVE_STILL if undone is False else LIVE_PERHAPS, fix_id)
         if ((store.get("fixes", fix_id) or {}).get("undo") or {}).get("by_hand"):       # said between the two writes above
             store.update("alerts", {"kind": "undo_by_hand", "subject": fix_id, "seen": False}, {"seen": True, "seen_by": by})
