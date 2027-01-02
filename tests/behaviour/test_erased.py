@@ -5,7 +5,7 @@ import pytest
 
 from core import erasure, privacy, util
 from core.log import set_setting, setting
-from tests.behaviour.desk import WHO, Board
+from tests.behaviour.desk import WHO, WHY, Board
 
 ANN, BOB = "p_ann", "p_bob"
 
@@ -228,3 +228,10 @@ def test_a_note_about_the_hold_stays_while_there_is_one():
     assert erasure.expire_notes(b.later(days=4000).store, b.cfg, None) == 0
     b.store.delete("settings", {"key": erasure.HOLD})
     assert erasure.expire_notes(b.store, b.cfg, None) == 1
+
+
+@pytest.mark.xfail(strict=True, reason="core/erasure.py expire_notes asks whether the setting of the hold is there, and once a hold was lifted it stays there and says no")
+def test_the_reasons_of_a_hold_that_was_lifted_go_when_their_time_has_come():
+    b = Board()
+    erasure.hold(b.store, b.cfg, "gov@example.invalid", True, WHY), erasure.hold(b.store, b.cfg, "gov@example.invalid", False, WHY), b.later(days=3000)
+    assert erasure.held(b.store) is None and erasure.expire_notes(b.store, b.cfg, None) == 2

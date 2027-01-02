@@ -89,6 +89,7 @@ These tests are marked as expected failures that must be unmarked when the fault
 | `core/sqlshape.py` | `upper(region) = 'WEST' GROUP BY region` can give two groups and is read as one; so can a group by a column of an optional table |
 | `core/sqlshape.py` | `lower(region) = 'west' AND upper(region) = 'WEST'` is taken for a condition no row meets |
 | `app/backend/main.py` | the learning page withholds a lesson when a case of fewer than five people is among the first twenty it names, and shows the verdict of every case behind it: a lesson of more than twenty cases can give one away |
+| `core/erasure.py` | the reasons given for a legal hold are kept for ever once it was lifted |
 | `core/sqlshape.py` | a UNION ALL of a whole table and a part of it ends the reading; a name from WITH that only a condition uses is not followed to its table |
 
 ## The planted faults
