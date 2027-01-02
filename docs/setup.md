@@ -65,8 +65,9 @@ databricks secrets put-acl arbiter-seal <seal application id> READ
 ```
 
 **Two admins.** Turning on outbound or auto mode, unlocking a fix type, lowering
-a threshold, clearing a compliance check, releasing the stop switch and erasing
-a person take one admin who asks and another who approves. Name at least two
+a threshold, clearing a compliance check, releasing the stop switch, erasing
+a person, and reading another source table or counting people or teams by another
+column take one admin who asks and another who approves. Name at least two
 under `roles.admins`. A team of one sets `duties.two_person: false` in the
 configuration file: each use is logged and shown as an incident.
 
@@ -147,8 +148,12 @@ are wired.
 The app runs as its own service principal, which Databricks creates with the
 app. Read its application id from the app's page, then deploy again with
 `--var app_sp=<that id>` and run setup again: the grants it prints now name the
-right principals, the seal and erasure identities included. Run them as a
-catalog owner. They give the app the analytics schema and the typed evidence
+right principals, the seal and erasure identities and the reviewers included. Run
+them as a catalog owner. The last lines name everybody who also needs **CAN USE on
+the SQL warehouse**: no SQL statement gives that right, so open SQL Warehouses, the
+warehouse, Permissions, and add them there. A reviewer reads the original question
+with their own rights. Without them the case page still opens and says which right is
+missing. They give the app the analytics schema and the typed evidence
 tables, and **not** the raw `turns` table.
 (untested.md: U33, U37)
 
@@ -181,8 +186,12 @@ older schema than it needs and says so.
 ## 5. Attach the sources
 
 Open the app as an admin. Admin, Sources: for each table give its location
-(`catalog.schema.table`), press **Read columns**, check the suggested mapping,
-and attach. Arbiter reads column names and a 50-row sample to show coverage, as
+(`catalog.schema.table`), press **Read its columns**, check the suggested mapping,
+and attach. The app then says how many different people the column for the person
+names in the rows it tried: if that is far from what you expect, it is the wrong
+column, and every small group would be counted by it. The first table of a kind is
+attached at once. A later change of the table, or of the column for the person or
+the team, waits for a second admin. Arbiter reads column names and a 50-row sample to show coverage, as
 the app's identity, so the app needs SELECT on a table for this step; revoke it
 afterwards if you prefer, since only the intake identity reads sources after
 that. The time column must be a top-level column. Arbiter only ever selects

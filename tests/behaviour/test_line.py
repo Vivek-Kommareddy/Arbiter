@@ -611,8 +611,10 @@ def test_each_identity_gets_what_it_needs_and_no_more():
     assert writes("app") == {"a", *grants.APP_RESTRICTED} and not any("`turns`" in s for s in of("app")) and of("ver") == []
     assert {"seals", "alerts"} <= writes("seal") and not writes("seal") & {"approvals", "activity_log", "cases", "fixes"} and [s for s in of("seal") if "activity_log" in s] == ["GRANT SELECT ON TABLE `cat`.`r`.`activity_log`"] and "GRANT SELECT ON TABLE `cat`.`a`.`approvals`" in of("seal")
     assert {"turns", "cases", "activity_log", "settings"} <= writes("era") and "approvals" not in writes("era") and "GRANT SELECT, MODIFY ON TABLE `cat`.`r`.`turns`" in of("era") and "GRANT SELECT, MODIFY ON TABLE `cat`.`a`.`cases`" in of("era")
-    assert of("rev") == ["GRANT USE SCHEMA ON SCHEMA `cat`.`r`", "GRANT SELECT ON SCHEMA `cat`.`r`"]
+    assert of("rev") == ["GRANT USE CATALOG ON CATALOG `cat`", "GRANT USE SCHEMA ON SCHEMA `cat`.`r`", "GRANT SELECT ON SCHEMA `cat`.`r`"]
     text = "\n".join(grants.statements(cfg))
+    needs = next(s for s in grants.statements(cfg) if "CAN USE on the SQL warehouse" in s)      # no SQL grants it, so it is said, and for everybody who runs a statement
+    assert needs.endswith(": in, app, ver, seal, era, rev.")
     assert "t1: read-only test identity that must NOT hold access to a.b.c, d" in text and all(f"`{t}`" in text.split(" are created with delta.appendOnly = true")[0].split("\n")[-1] for t in ("activity_log", "approvals", "guard_events", "seals")) and "No MODIFY anywhere" in text
     bare = grants.statements(Config({**b.cfg.data, "sources": {}, "identities": {}, "roles": {}}))
-    assert "TO `arbiter-intake`" in bare[1] and len(bare) == 6
+    assert "TO `arbiter-intake`" in bare[1] and len(bare) == 7

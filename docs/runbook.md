@@ -359,7 +359,8 @@ learned from the confirmed cases it still holds, and reports how many
   old agent threads, and removes backup copies that are too old. What staff
   typed is blanked after `privacy.staff_notes_days` (365), once its case is
   closed. What a legal hold covers is left alone, and the job's log entry says
-  so. Kept: verdicts, fixes and their drafts, recalls,
+  so. The signals and scores of a question go with the question, and the steps of
+  belief with the closed case. Kept: verdicts, fixes and their drafts, recalls,
   precedents, the labelled set, the benchmark and the activity log
   (`docs/security.md`).
 - The nightly evaluation fails for two different reasons, and the alert says
@@ -507,7 +508,9 @@ the page's memory and are gone on reload.
 - Redaction is pattern based and cannot recognise every name. See
   `docs/security.md`.
 - People are stored as salted hashes. Changing the salt unlinks all history.
-- No screen shows a group smaller than `privacy.min_group_size` (5).
+- No screen shows a group smaller than `privacy.min_group_size` (5). It can be set
+  higher and not lower: with less than five, or with something that is no whole
+  number, the app and the jobs refuse to start and say so.
 - Belief verdicts are shown by team and topic only. There is no per-person view
   and none should be added.
 - The retention job deletes turns older than `privacy.retention_days`, except

@@ -56,7 +56,10 @@ def statements(cfg) -> list[str]:
     for t in cfg.get("identities.test") or []:
         out.append(f"-- {t['name']}: read-only test identity that must NOT hold access to {', '.join(t.get('lacks', []))}")
     for group in cfg.get("roles.reviewers") or []:   # named reviewers see restricted evidence
-        out += [f"GRANT USE SCHEMA ON SCHEMA {r} TO {q(group)}", f"GRANT SELECT ON SCHEMA {r} TO {q(group)}"]
+        out += [f"GRANT USE CATALOG ON CATALOG `{cat}` TO {q(group)}", f"GRANT USE SCHEMA ON SCHEMA {r} TO {q(group)}", f"GRANT SELECT ON SCHEMA {r} TO {q(group)}"]
+    # No SQL grants this one. Without it every statement of that identity is refused, whatever else it may read.
+    runs = [who for who in (intake, app, verifier, seal, erasure, *(cfg.get("roles.reviewers") or [])) if who]
+    out.append(f"-- Each of these also needs CAN USE on the SQL warehouse (SQL Warehouses, the warehouse, Permissions): {', '.join(dict.fromkeys(runs))}.")
     fixed = ", ".join(f"`{t}`" for t, spec in sorted(TABLES.items()) if spec.get("append_only"))
     out.append(f"-- Append-only: {fixed} are created with delta.appendOnly = true ({len(TABLES)} tables in all).")
     return out

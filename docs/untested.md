@@ -53,6 +53,8 @@ These three block a deployment. Only people can settle them.
 | U55 | The app's own rights on every page. A test refuses the tables the app may not read; no real grant was tried | Open every page as each role | |
 | U11 | Restricted evidence is read with the reviewer's own rights | Open one case as a reviewer and as somebody else | The evidence stays hidden |
 | U56 | How fast the desk and the overview are on a warehouse. Timed on a local database only | Time both with 20,000 cases | |
+| U64 | A job started in a workspace knows where its own code lies. A notebook process may not set `__file__`; that was copied here by taking it away, not seen in a workspace | Run `arbiter_setup` once; a failure names the folder | Nothing runs until it is right |
+| U65 | The pool of connections (up to 8) and figures sent as doubles. The connector itself was used, against a stand-in for the warehouse | Open the overview with five people at once; compare one certified figure with the same query in the SQL editor | |
 | U57 | The screens with a workspace's real answers. A part that cannot be read is named and the rest is shown | Open every page once; look for "could not be read" | |
 | U58 | Do people understand the replies and the states of their feedback? They were checked for truth, not for clarity | Ask ten people who gave feedback what they think happens next | |
 | U36 | Arbiter connects again after the warehouse restarted or the session ended (the match is on words in the error) | Restart the warehouse while the app is open | |
@@ -128,4 +130,4 @@ was replaced by the test in `core/stats.py`, [statistics.md](statistics.md)), U1
 - **The exchange between the agents** is stored when an investigation ends. While one runs, the board shows which agents have worked, not what they said.
 - **No metric arithmetic is declared.** Checks such as "net is gross less returns" do nothing until an admin writes them down.
 - **Real reviewers, how often they agree, and the real mix of faults:** nothing stands in for these.
-- **The tests miss one break in four** that is put into the code by chance ([test-honesty.md](test-honesty.md)).
+- **The tests miss one break in ten** that is put into the code by chance (20 of 200) ([test-honesty.md](test-honesty.md)).

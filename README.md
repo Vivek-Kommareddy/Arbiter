@@ -39,7 +39,8 @@ Where to look first:
 1. **Overview**, then the first case in the list. "What happens next" says who has to act.
 2. In the case, **Evidence** shows the answer beside the certified figure, and the SQL compared part by part.
    **Investigation** shows what the agents asked each other and which finding changed the leading explanation.
-3. **Approval desk**: a draft, the proof that it works, and the decision.
+3. **Approval desk**: a draft, what it rests on, and the decision. An incident, a reply or a notice has nothing to prove.
+   A change of the ontology has test runs: choose "Passed" in the filter for the proof to see one.
 4. **View as** in the top bar shows the app as an admin, an approver, a reviewer, a governance member, or a person who
    gave feedback. Ctrl+K searches.
 
@@ -76,7 +77,7 @@ On the simulator, with invented faults, reruns off and the rules as shipped. No 
 | Wrong verdicts closed without a person | 0 in 18,000 distinct cases (600 in each of 30 kinds of fault); again 0 in 3,100 on the merged code |
 | Cases that go to a person | 62% of the 3,100, where most cases hold a fault that is hard on purpose |
 | The same for one plain fault with every piece of evidence there (the clean control) | 4%, and every verdict right |
-| Breaks planted in the code by chance that the tests notice | 75%. The goal was 95% and is **not met** ([docs/test-honesty.md](docs/test-honesty.md)) |
+| Breaks planted in the code by chance that the tests notice | 90% (180 of 200). The goal was 95% and is **not met** ([docs/test-honesty.md](docs/test-honesty.md)) |
 
 Zero in 600 still allows a true rate of about 0.5% for one kind of fault. And the same people wrote the faults and the agents.
 
