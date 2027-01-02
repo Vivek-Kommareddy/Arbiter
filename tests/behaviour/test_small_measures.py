@@ -79,6 +79,19 @@ def test_a_total_that_opens_the_answer_is_the_answer():
     assert answer.read("Total is $12M\n- Total: $11M\n- South: $7M").ambiguous
 
 
+@pytest.mark.parametrize("text", ["2026: net revenue was $5M", "2026 - net revenue was $5M"])
+def test_a_year_at_the_head_of_an_answer_is_no_figure(text):
+    got = answer.read(text, "net_revenue", "usd")
+    assert got.value == 5e6 and got.candidates == [5e6] and answer.read("We closed 2026: $5M", "net_revenue", "usd").candidates != [2026.0]
+
+
+def test_a_shared_column_of_two_tables_joined_inside_belongs_to_neither():
+    from core import sqlshape
+    inner = lambda inside: sqlshape.read(f"SELECT SUM(amount) FROM s.orders JOIN ({inside}) q USING (id)", "2026-12-10T12:00:00Z").values[0][0]  # noqa: E731
+    both = inner("SELECT * FROM s.a JOIN s.b ON a.x = b.x")
+    assert both.unknown and not any("id" in side for edge in both.edges for side in edge) and any("id" in side for edge in inner("SELECT * FROM s.a").edges for side in edge)
+
+
 # ---- what is said of them ---------------------------------------------------------------------------------------------------------------
 def test_checks_that_may_wait_have_waited_no_time():
     b = Board()

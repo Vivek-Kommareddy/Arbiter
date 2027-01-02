@@ -124,6 +124,19 @@ def test_a_worker_that_no_longer_holds_its_case_does_not_begin(monkeypatch):
         pipeline._handle(b.store, b.cfg, b.target, item)
 
 
+def test_what_a_worker_saw_is_what_it_saw_this_time(monkeypatch):
+    """The same worker moved the case before, and somebody else since. A step that writes nothing has seen the newer version."""
+    from board import cases
+    b, mark = Board(), {}
+    c = b.case("prove")
+    cases.set_state(b.store, c["case_id"], "review", "pipeline")
+    b.later(minutes=1)
+    b.store.update("cases", {"case_id": c["case_id"]}, {"state": "prove", "updated_at": util.iso()})
+    monkeypatch.setitem(pipeline.STEPS, "prove", lambda *a: False)
+    pipeline.advance(b.store, b.cfg, b.target, c["case_id"], mark=mark)
+    assert mark["seen"] == f"prove@{b.get(c, 'cases')['updated_at']}"
+
+
 @pytest.mark.parametrize("helped, marked", [(False, True), (True, False), (None, False)])
 def test_only_a_fix_that_did_not_help_makes_earlier_drafts_history(monkeypatch, helped, marked):
     from agents.friday import agent as friday
