@@ -307,20 +307,32 @@ def _measure(store, cfg, fix: dict, case: dict, shipped: list[dict], look: int) 
     earlier than it because nobody had complained yet. What came after it was picked by nobody. The other questions of
     the region are there because reruns failed, not because of what people said, so their whole history counts.
 
-    Only this fix may differ between the two sides. When another fix to the same questions was sent or rolled back in
-    that time, the days before or after it are left out, on both sides and for the comparison group too."""
+    The same change is often sent for several cases, or a second time. Taken one by one, each send would hide the effect of
+    the others, and nobody would ever learn whether the change works. They are judged as one: the questions of all of them,
+    before the first was sent and after this one was.
+
+    Only this change may differ between the two sides. When another one to the same questions was sent, or one was rolled
+    back in that time, the days before or after it are left out, on both sides and for the comparison group too."""
     sent, now = fix["handed_off_at"], util.iso()
-    first = (case["turn_ids"] or [case["turn_id"]])[0]
-    opened = max([t["time"] for t in store.select("turns_redacted", {"turn_id": first}, columns=["turn_id", "time"])] + [""])
-    again = max([a["time"] for a in store.select("activity_log", {"action": "case.reopened", "subject": case["case_id"]}, columns=["activity_id", "time"]) if a["time"] < sent] + [""])
-    start = max(util.iso(util.parse_ts(sent) - (util.parse_ts(now) - util.parse_ts(sent))), again)
-    region = _region(store, case)
-    others = [at for s in shipped if s["fix_id"] != fix.get("fix_id") and s["keys"] & region for at in s["at"] if start < at < now]
-    start, end = max([start, *(at for at in others if at < sent)]), min([now, *(at for at in others if at >= sent)])
+    same = _same_change(fix, _region(store, case), shipped)
+    region = _region(store, case).union(*(s["keys"] for s in same))
+    began = min([sent, *(s["at"][0] for s in same)])
+    opened = _opened(store, [case, *([c for c in store.select("cases", {"case_id": ("in", sorted({s["case_id"] for s in same}))}, columns=["case_id", "turn_id", "turn_ids", "pattern_key"]) if c["case_id"] != case["case_id"]] if same else [])])
+    again = max([a["time"] for a in store.select("activity_log", {"action": "case.reopened", "subject": case["case_id"]}, columns=["activity_id", "time"]) if a["time"] < began] + [""])
+    start = max(util.iso(util.parse_ts(began) - (util.parse_ts(now) - util.parse_ts(began))), again)
+    ours = {fix.get("fix_id"), *(s["fix_id"] for s in same)}
+    others = [at for s in shipped if s["fix_id"] not in ours and s["keys"] & region for at in s["at"] if start < at < now]
+    others += [at for s in same for at in s["at"][1:] if start < at < now]          # one of them taken back changes the answers too
+    start, end = max([start, *(at for at in others if at < began)]), min([now, *(at for at in others if at >= began)])
+    if end <= sent:         # all there is to see is from before this send
+        began, end = sent, min([now, *(at for at in others if at >= sent)])
+        start = max([start, *(at for at in others if at < sent)])
+        same = []
     where, columns = {"time": (">", start)}, ["turn_id", "time", "pattern_key", "person_hash", "conversation_id"]
-    asked = lambda more: [t for t in store.select("turns_redacted", {**where, **more}, columns=columns, order="time asc") if t["time"] <= end]  # noqa: E731
+    between = lambda t: began <= t["time"] < sent         # noqa: E731      # some of it was in place, and some not yet
+    asked = lambda more: [t for t in store.select("turns_redacted", {**where, **more}, columns=columns, order="time asc") if t["time"] <= end and not between(t)]  # noqa: E731
     near = asked({"domain": case["domain"]}) if case.get("domain") else []
-    turns = [t for t in asked({"pattern_key": ("in", sorted(region))}) if t["pattern_key"] != case["pattern_key"] or t["time"] > opened]
+    turns = [t for t in asked({"pattern_key": ("in", sorted(region))}) if t["time"] >= sent or t["time"] > opened.get(t["pattern_key"], "")]
     touched = region.union(*(s["keys"] for s in shipped if s["undone"] or s["at"][0] > start))
     before, after, silent = _counts(store, [{**t, "pattern_key": None} for t in turns], sent)       # the region is one question, asked in several ways
     control = _counts(store, [t for t in near if t["pattern_key"] not in touched], sent)
@@ -336,8 +348,30 @@ def _measure(store, cfg, fix: dict, case: dict, shipped: list[dict], look: int) 
             None: "another fix to the same questions came too close to tell the two apart" if others else "nobody reacted to an answer after the fix" if not after[1] else "people only complained, before and after" if only_complaints else "too few reactions to tell"}[helped]
     return {**e, "helped": helped, "note": note, "before": util.share(*before), "after": util.share(*after), "turns_before": before[1], "turns_after": after[1], "silent_after": silent,
             "control_before": util.share(*control[0]), "control_after": util.share(*control[1]), "compared_with": against if min(control[0][1], control[1][1]) else None,
-            "other_fixes": len(others),
+            "other_fixes": len(others), "sent_together": len(same) + 1,
             "look": look, "final": helped is not None or look >= WATCH_LOOKS or end < now}        # waiting adds nothing once another fix has taken over
+
+
+def _same_change(fix: dict, region: set[str], shipped: list[dict]) -> list[dict]:
+    """The other sends of the very same change that reach the same questions, directly or through one another."""
+    left, out = [s for s in shipped if s["fix_id"] != fix.get("fix_id") and s["change"] == _change(fix) and s["change"][1]], []
+    while near := [s for s in left if s["keys"] & region]:
+        out, left = out + near, [s for s in left if s not in near]
+        region = region.union(*(s["keys"] for s in near))
+    return out
+
+
+def _change(fix: dict) -> tuple:
+    return fix.get("type"), fix.get("title")
+
+
+def _opened(store, members: list[dict]) -> dict[str, str]:
+    """For the question of each case, when the answer was given that opened it. After the first send nothing is left out."""
+    first = {(c["turn_ids"] or [c["turn_id"]])[0]: c["pattern_key"] for c in members}
+    out: dict[str, str] = {}
+    for t in store.select("turns_redacted", {"turn_id": ("in", sorted(k for k in first if k))}, columns=["turn_id", "time"]):
+        out[first[t["turn_id"]]] = max(out.get(first[t["turn_id"]], ""), t["time"])
+    return out
 
 
 def _region(store, case: dict) -> set[str]:
@@ -351,7 +385,7 @@ def _region(store, case: dict) -> set[str]:
 def _shipped(store) -> list[dict]:
     """Every fix that was sent to change answers: when that happened and when it was undone (`at`), and its questions. No
     comparison group may contain them, and a watch over the same questions must not take its effect for its own."""
-    fixes = [f for f in store.select("fixes", {"type": ("in", list(CHANGES))}, columns=["fix_id", "case_id", "state", "handed_off_at"]) if f["handed_off_at"]]
+    fixes = [f for f in store.select("fixes", {"type": ("in", list(CHANGES))}, columns=["fix_id", "case_id", "state", "handed_off_at", "type", "title"]) if f["handed_off_at"]]
     back: dict[str, list[str]] = {}
     for a in store.select("activity_log", {"action": ("in", ["fix.rolled_back", "fix.undone_by_hand"])}, columns=["activity_id", "subject", "time"]) if any(f["state"] == "reverted" for f in fixes) else []:
         back.setdefault(a["subject"], []).append(a["time"])
@@ -359,7 +393,7 @@ def _shipped(store) -> list[dict]:
     keys = {c["case_id"]: {c["pattern_key"]} for c in store.select("cases", {"case_id": ("in", ids)}, columns=["case_id", "pattern_key"])} if ids else {}
     for f in store.select("findings", {"case_id": ("in", ids), "claim": "failure_region"}, columns=["case_id", "value"]) if ids else []:
         keys.setdefault(f["case_id"], set()).update(f["value"].get("failing_keys") or [])
-    return [{"fix_id": f["fix_id"], "at": [f["handed_off_at"], *back.get(f["fix_id"], [])], "undone": f["state"] == "reverted", "keys": keys.get(f["case_id"], set()) - {None}} for f in fixes]
+    return [{"fix_id": f["fix_id"], "case_id": f["case_id"], "change": _change(f), "at": [f["handed_off_at"], *back.get(f["fix_id"], [])], "undone": f["state"] == "reverted", "keys": keys.get(f["case_id"], set()) - {None}} for f in fixes]
 
 
 def _counts(store, turns: list[dict], sent: str) -> tuple[tuple[int, int], tuple[int, int], int]:

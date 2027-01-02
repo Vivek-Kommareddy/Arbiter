@@ -280,8 +280,12 @@ _is(ABOUT, lambda r, m: plain(m["metric"]) == plain(r.case["metric"]) or not r.c
 _is(r'Questions like "([^"]*)" must be answered from (?:`([^`]*)`|the certified source for this metric)\.', lambda r, m: quoted(r, m[1]) and "wrong_source" in r.causes() and (not m[2] or certified(r, "source", m[2])))
 _is(r'Questions like "(.*)" were answered with another measure\.', lambda r, m: quoted(r, m[1]) and "wrong_metric_definition" in r.causes())
 _is(r"The answer read `(.*?)`(?: and `(.*?)`)?, which (?:is|are) not certified for this metric\.", lambda r, m: m[1] != (r.to.get("patch") or {}).get("to") and m[1] in (r.asked["cited_assets"] or []) + [v.get("found") for v in r.claims("sql_part") if v.get("part") == "source"] + [v.get("asset") for v in r.claims("context_cause")])
-_is(r"As far as is on record, the answer came from (?:`(.*)`|a certified source) already\.", lambda r, m: (m[1] or (r.to.get("patch") or {}).get("to")) in (r.asked["cited_assets"] or []) + [r.asked.get("agent")] or not m[1])
-_is(r"No exact change is attached: (it would change nothing|what it should be is not known to Arbiter)\.", lambda r, m: not r.to.get("patch") and ("As far as is on record" in r.to["draft"]) == (m[1][0] == "i"))
+_is(r'As far as is on record, the answer to "(.*)" came from (?:`(.*)`|a certified source) already, and it was wrong\.', lambda r, m: quoted(r, m[1]) and (not m[2] or m[2] in (r.asked["cited_assets"] or []) + [r.asked.get("agent")]))
+_is(r"A page or instruction that names it would change nothing\.|Sending it again would change nothing\.", lambda r, m: r.to["type"] == "data_incident" and not r.to.get("patch"))
+_is(r'The same change was sent (\d+) times for this case, last on (\S+), and "(.*)" still fails\.', lambda r, m: quoted(r, m[3]) and int(m[1]) >= 2 and sorted(f["title"] for f in altering(r)).count(next(f["title"] for f in altering(r) if f["handed_off_at"][:10] == m[2])) >= int(m[1]))
+_is(r"Find out what Genie One read when it answered: whether the page or instruction was in front of it, and what else it can read for this metric that says something different\.", lambda r, m: r.to["type"] == "data_incident")
+_is(r"This has been reported (?:once|(\d+) times) before, (?:last )?on (\S+), and the question came back\.", lambda r, m: (same := [f["handed_off_at"] for f in tried(r) if f["type"] == r.to["type"]]) and len(same) == int(m[1] or 1) and m[2] == max(same)[:10])
+_is(r"No exact change is attached: what it should be is not known to Arbiter\.", lambda r, m: not r.to.get("patch"))
 _is(r"The evidence is with case (\S+)\.", lambda r, m: m[1] == r.id)
 _is(r'The ontology holds no definition for the metric behind "(.*)"\.', lambda r, m: quoted(r, m[1]) and "missing_knowledge" in r.causes() and not r.any("experiment", lambda v: v.get("name") == "ontology_lookup" and v.get("outcome") == "refutes"))
 _is(r'Instruction for the agent: when a question names a period, as in "([^"]*)", filter to exactly that period\.', lambda r, m: quoted(r, m[1]) and "wrong_time_window" in r.causes())
@@ -307,10 +311,14 @@ _is(r'The answer to "(.*)" follows a definition that not everybody shares\.', la
 _is(r'The answer to "(.*)" is rated up by some teams and down by others\.', lambda r, m: quoted(r, m[1]) and r.any("rating_split", lambda v: v.get("teams_up") or v.get("teams_down")))
 _is(r"- Teams that (accept the answer|reject it): (.*)", lambda r, m: r.any("rating_split", lambda v: teams_are(m[2], v.get("teams_up" if m[1][0] == "a" else "teams_down") or [])))
 _is(r"- Certified definitions on record: (\d+)", lambda r, m: r.any("dual_definition", lambda v: v.get("definitions") == int(m[1])) or len(r.claims("definition_match")) == int(m[1]))
-_is(r"- `(.*?)`( \(the default\))?(?: gives (.*))?", lambda r, m: r.any("definition_match", lambda v: v.get("definition") == m[1] and bool(v.get("is_default")) == bool(m[2]) and (not m[3] or near(m[3], v.get("value")))))
+_is(r"- `(.*?)`( \(the default\))?(?:: (?:(.*?) of `(.*?)`)?(?:, )?(?:from `(.*?)`)?\.)?(?: gives (.*))?", lambda r, m: any(
+    v.get("definition") == m[1] and bool(v.get("is_default")) == bool(m[2]) for v in r.claims("definition_match", "certified_definition")) and (not (m[4] or m[5]) or r.any("certified_definition", lambda v: v["definition"] == m[1] and (not m[4] or (plain(v["aggregate"]), v["measure"]) == (plain(m[3]), m[4])) and (not m[5] or v["source"] == m[5])))
+    and (not m[6] or any(v.get("definition") == m[1] and near(m[6], v.get("value")) for v in r.claims("definition_match", "certified_definition"))))
+_is(r"It gives (.*)\.", lambda r, m: any(near(m[1], v.get("value")) for v in r.claims("definition_match", "certified_definition")))
+_is(r"- Which they are could not be read\. Look in the ontology for (.*): without them there is nothing to choose between\.", lambda r, m: not r.claims("definition_match", "certified_definition") and r.any("dual_definition", lambda v: v["definitions"] > 1) and (m[1] == "this figure" or plain(m[1]) == plain(r.case["metric"])))
 _is(r"The answer that was given: (.*)\.", lambda r, m: any(near(m[1], v.get("answer_value")) for v in r.claims("answer_correct", "answer_incorrect")))
-_is(r"Tried before: (\d+) earlier fix(?:es)? for this case, the last sent on (\S+), did not hold\.", lambda r, m: int(m[1]) == len(tried(r)) and m[2] == max(f["handed_off_at"] for f in tried(r))[:10])
-_is(r"(It was|All of them were|Of these, (\d+) (?:was|were)) taken back\.", lambda r, m: (n := sum(f["state"] == "reverted" for f in tried(r))) > 0 and (int(m[2]) == n < len(tried(r)) if m[2] else n == len(tried(r)) and (n == 1) == (m[1] == "It was")))
+_is(r"Tried before: (\d+) earlier fix(?:es)? for this case, the last sent on (\S+), did not hold\.", lambda r, m: int(m[1]) == len(altering(r)) and m[2] == max(f["handed_off_at"] for f in altering(r))[:10])
+_is(r"(It was|All of them were|Of these, (\d+) (?:was|were)) taken back\.", lambda r, m: (n := sum(f["state"] == "reverted" for f in altering(r))) > 0 and (int(m[2]) == n < len(altering(r)) if m[2] else n == len(altering(r)) and (n == 1) == (m[1] == "It was")))
 _is(r"The same question failed again afterwards\.", lambda r, m: (r.case["reopened"] or 0) > 0)
 
 
@@ -342,6 +350,11 @@ def teams_are(said: str, names: list) -> bool:
 
 def tried(r: Rows) -> list[dict]:
     return [f for f in r.fixes if f["type"] not in TO_PEOPLE and f["handed_off_at"] and f["created_at"] < r.to.get("created_at", "")]
+
+
+def altering(r: Rows) -> list[dict]:
+    """Of those, the ones that change what Genie One reads."""
+    return [f for f in tried(r) if f["type"] in ("ontology_page", "agent_instruction", "clarification_rule")]
 
 
 def told_to_agent(r: Rows, kind: str, said: str) -> bool:
@@ -463,7 +476,7 @@ _is(r"No policy limits who sees this figure\. A reply leaves it out all the same
 _is(r"No person has reviewed this verdict\.", lambda r, m: bool(r.v) and not r.v.get("reviewer"))
 _is(r"No question was asked again: reruns were off or not needed, so reach is not measured\.", lambda r, m: not r.runs)
 _is(r"Reruns use a service identity, and here the failure did not repeat under it: the access experiments could not be read\.", lambda r, m: service(r))
-_is(r"The failure does not repeat under the service identity (.*): the person's own access or context matters\.", lambda r, m: service(r) and any(x["identity"] == m[1] for x in r.runs))
+_is(r"Asked again under the service identity (.*), it came right\. The person's access, chance, or a change since then may explain that\.", lambda r, m: service(r) and any(x["identity"] == m[1] for x in r.runs))
 _is(r"The question of (the .*?|FRIDAY) to (the .*?|FRIDAY) stayed open: (.*)", lambda r, m: objection(r, m[3], m[1], m[2]) and any((x["kind"], x["sender"], x["recipient"]) == ("objection", agent_of(m[1]), agent_of(m[2])) and said_like(x["payload"], m[3]) for x in r.talk()) and not any(x["sender"] == agent_of(m[2]) and x["recipient"] == agent_of(m[1]) and (x["payload"] or {}).get("outcome") in ("conceded", "upheld") and said_like(asked_by(r, x), m[3]) for x in r.talk()))
 _is(r"(The .*|FRIDAY) did not run: (.*)\.", lambda r, m: any(f["agent"] == agent_of(m[1]) and f["claim"] == "skipped" and idle(f["value"].get("reason"), m[2]) for f in r.found))
 
@@ -632,6 +645,8 @@ observed = lambda v, said: v.get("observation") == OBSERVED.get(said, "\0") if s
 _is(r"No cause was found, and no trial could be run\.( .*)?", lambda r, m: r.any("no_context_cause", lambda v: not v.get("experiments") and observed(v, m[1])))
 _is(r"(\d+) trials? found no cause\.( .*)?", lambda r, m: r.any("no_context_cause", lambda v: v.get("experiments") == int(m[1]) and observed(v, m[2])))
 _is(r"The answer is not the same every time: right in (\d+) of (\d+) runs?\.(?: In the long run that fits a rate between (\d+)% and (\d+)%\.)?", lambda r, m: r.any("intermittent", lambda v: (v["passes"], v["runs"]) == (int(m[1]), int(m[2])) and (near_share(m[3], v["low"]) and near_share(m[4], v["high"]) if m[3] else None in (v.get("low"), v.get("high")))) and 0 < int(m[1]) < int(m[2]))
+_is(r"(The default|A) certified definition is (\S+?)(?:: (?:(.*?) of (\S+?))?(?:, )?(?:from (\S+))?\.|\.)(?: It gives (.*)\.)?", lambda r, m: r.any("certified_definition", lambda v: v["definition"] == m[2] and bool(v.get("is_default")) == (m[1] == "The default")
+    and (not m[4] or (plain(v.get("aggregate")), v.get("measure")) == (plain(m[3]), m[4])) and (not m[5] or v.get("source") == m[5]) and (near(m[6], v.get("value")) if m[6] else v.get("value") is None)))
 _is(r"(.+) has (\d+) certified definitions\.", lambda r, m: r.any("dual_definition", lambda v: v["definitions"] == int(m[2]) and plain(v["metric"]) == plain(m[1])))
 _is(r"Under the (default )?definition (\S+) the figure is (.*): the answer (matches|does not match) it\.", lambda r, m: r.any("definition_match", lambda v: v["definition"] == m[2] and near(m[3], v["value"]) and bool(v.get("matches")) == (m[4] == "matches") and bool(v.get("is_default")) == bool(m[1])))
 _is(r"No figure could be worked out under the (?:default )?definition (\S+)\.", lambda r, m: r.any("definition_match", lambda v: v["definition"] == m[1] and v.get("value") is None))

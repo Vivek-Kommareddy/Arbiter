@@ -34,6 +34,30 @@ def test_the_work_of_another_fix_is_not_credited_to_a_useless_one(cfg, monkeypat
     assert alone["other_fixes"] == 0            # long before the time looked at: both sides contain it
 
 
+@pytest.mark.parametrize("same_case", [False, True])
+def test_one_change_that_is_sent_twice_is_judged_as_one(cfg, monkeypatch, same_case):
+    """After sixty days no fix had ever been shown to help: each send of a change hid what the others did."""
+    play = lambda n, seed, effect: [Shop(seed + i, effect, volume=8, react=0.4, failing=0.7, other_fix=[-9, -5, -2, 0, 2, 5, 9][i % 7], same_case=same_case, same_change=True).watch(cfg, monkeypatch) for i in range(n)]      # noqa: E731
+    good = play(size(28, 1_000), 8_500_000, lambda p: 0.15 * p)
+    note("watch: power, a good change that was sent twice", sum(o["helped"] is True for o in good), len(good))
+    assert sum(o["helped"] is True for o in good) / len(good) >= 0.75 and all(o["sent_together"] == 2 and o["other_fixes"] == 0 for o in good)
+    useless = play(size(56, 2_000), 8_700_000, lambda p: p)
+    at_most("watch: useless change sent twice called helped", sum(o["helped"] is True for o in useless), len(useless), 0.05)
+
+
+def test_the_same_change_for_several_questions_is_judged_over_all_of_them(store, cfg):
+    """Ten questions with four people each tell nothing one by one. A change that was taken back is not counted with them."""
+    keys = [f"k{i}" for i in range(10)]
+    for i, k in enumerate(keys):
+        _case(store, k, k)
+        store.update("fixes", {"fix_id": "fix-" + k}, {"title": "Name the source: revenue"})
+        store.insert("findings", {"finding_id": "f" + k, "case_id": k, "agent": "hunter", "claim": "failure_region", "value": {"failing_keys": [keys[(i + 1) % 10]]}, "confidence": 0.9})
+        _answers(store, k, 20, 4, 4), _answers(store, k, 5, 0, 4)
+    _answers(store, "other", 20, 30, 100), _answers(store, "other", 5, 30, 100)
+    out = fixes.watch(store, cfg, None)
+    assert len(out) == 10 and all(o["helped"] is True and (o["turns_before"], o["turns_after"], o["sent_together"]) == (40, 40, 10) for o in out)
+
+
 def test_a_fix_that_ends_rare_failures_is_not_sent_back(cfg, monkeypatch):
     """A question that fails in 2% to 9% of answers cannot gain ten points. Every failure goes, and nothing else moves."""
     n = size(40, 1_500)

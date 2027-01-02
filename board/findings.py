@@ -55,6 +55,7 @@ CLAIMS: dict[str, dict[str, str]] = {
     "dual_definition": {"metric": "id", "definitions": "int"},
     "reconciles": {"identity": IDENTITY, "gap": "num"},
     "does_not_reconcile": {"identity": IDENTITY, "side": "enum:answer|verified|unknown", "gap": "num"},
+    "certified_definition": {"definition": "name", "source": "name", "measure": "name", "aggregate": "name", "owner": "name", "is_default": "bool", "value": "num"},      # where there are two: what each is, and its figure. No rule reads it
     "definition_match": {"definition": "name", "value": "num", "matches": "bool", "is_default": "bool"},      # one row per certified definition
     "check_conflict": {"between": "enum:sql_matches_route|second_route|reconciliation", "gap": "num"},
     # Context Keeper: what the person had asked for by this turn
@@ -110,7 +111,7 @@ _TOKEN = re.compile(r"[a-z0-9_]{1,64}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def _is_name(v) -> bool:
+def is_name(v) -> bool:
     return isinstance(v, str) and len(v) <= 160 and bool(_NAME.fullmatch(v))
 
 
@@ -143,10 +144,10 @@ def _check(kind: str, name: str, v):
         if not isinstance(v, list) or any(not isinstance(x, str) or not _ID.fullmatch(x) for x in v):
             raise FindingError(f"{name}: expected a list of identifiers")
     elif kind == "name":
-        if not _is_name(v):
+        if not is_name(v):
             raise FindingError(f"{name}: expected a table, column or agent name")
     elif kind == "names":
-        if not isinstance(v, list) or not all(_is_name(x) for x in v):
+        if not isinstance(v, list) or not all(is_name(x) for x in v):
             raise FindingError(f"{name}: expected a list of table, column or agent names")
     elif kind == "token":
         if not isinstance(v, str) or not _TOKEN.fullmatch(v):

@@ -926,6 +926,10 @@ class View:
         """As in the store, less what this viewer may not see: counted again here, over the columns that are asked for."""
         if not self._touched(table):
             return self._store.group(table, by, figures, where)
+        # Counted as one, nothing at all is still one row, as the database says it: a page reads its first line.
+        return self._grouped(table, by, figures, where) or ([] if by else [{"n": 0, **{k: 0 if f[0] == "distinct" else None for k, f in (figures or {}).items()}}])
+
+    def _grouped(self, table, by, figures, where):
         if not figures and (apart := self._apart(table, where)):
             tally = {tuple(g[b] for b in by): g["n"] for g in self._store.group(table, by, None, where)}
             for g in self._store.group(table, by, None, apart):

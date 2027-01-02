@@ -25,7 +25,8 @@ class Case:
     def left(self, kind, tool=None):
         rows = [f for f in self.fixes if f["type"] == kind and f["state"] in LEFT and f["handed_off_at"]]
         if tool is not None:
-            rows = [f for f in rows if ((f.get("cause") or self.v.get("sub_cause")) == "tool_error") == tool]
+            # the owner of the data hears about the data; the platform team about a tool, and about a change that had no effect
+            rows = [f for f in rows if (f["cause"] != "data_wrong" if f.get("cause") else self.v.get("sub_cause") == "tool_error") == tool]
         return rows
 
     def open_to_all(self):

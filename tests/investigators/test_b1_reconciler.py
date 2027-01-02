@@ -1,6 +1,7 @@
 """The Reconciler: definitions, arithmetic, the SQL and a second route, each held against both figures."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
@@ -36,9 +37,25 @@ def test_an_answer_that_follows_neither_matches_neither_and_two_equal_definition
     assert [v["matches"] for v in found["definition_match"]] == [True, True]
 
 
-def test_definitions_are_tried_only_when_the_answer_is_not_the_checked_figure():
+def test_the_answer_is_held_against_the_definitions_only_when_it_is_not_the_checked_figure():
     found, c = work(defs=TWO, known=KNOWN2)
-    assert "definition_match" not in found and "dual_definition" in found and recomputes(c) == 0
+    assert "definition_match" not in found and "dual_definition" in found
+    assert recomputes(c) == 1, "the default one is the checked figure; only the other is worked out"
+
+
+@pytest.mark.parametrize("answer", [1000, 1500])
+def test_where_there_are_two_definitions_each_is_written_down_with_its_figure(answer):
+    found, _ = work(answer=answer, defs=TWO, known=KNOWN2)
+    assert found["certified_definition"] == [
+        {"definition": "net_revenue", "source": TABLE, "measure": "net_amount", "aggregate": "sum", "owner": "sales", "is_default": True, "value": 1000.0},
+        {"definition": "gross_revenue", "source": TABLE, "measure": "gross_amount", "aggregate": "sum", "owner": "finance", "is_default": False, "value": 1500.0}]
+
+
+def test_a_definition_that_gives_no_figure_is_still_written_down_and_free_text_is_not():
+    odd = [TWO[0], replace(TWO[1], id="gross revenue", owner="ask finance, they know")]
+    found, _ = work(defs=odd, known=KNOWN2, figures={"net_amount": 1000.0})
+    assert found["certified_definition"][1] == {"definition": "gross_revenue", "source": TABLE, "measure": "gross_amount", "aggregate": "sum", "is_default": False}
+    assert "certified_definition" not in work(known=KNOWN2)[0], "nobody could say which they are"
 
 
 @pytest.mark.parametrize("path", [None, route(window=None), route(unknown=["filters"])])

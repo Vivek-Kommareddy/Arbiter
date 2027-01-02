@@ -69,6 +69,8 @@ def test_figures_from_the_database_are_the_figures_of_the_rows():
                 rows = view.select(table, where)
                 assert {tuple(g[b] for b in by): g["n"] for g in view.group(table, by, where=where)} == counted(rows, by), (seed, roles, table)
                 assert view.count(table, where) == len(rows)
+            for where in ({"case_id": ("in", sorted(closed)[:3])}, {"case_id": "case_none"}):           # nothing that may be shown is still one row
+                assert view.group("messages", [], {"cases": ("distinct", "case_id"), "last": ("max", "time")}, where) == [{"n": 0, "cases": 0, "last": None}] == view.group("findings", [], {"cases": ("distinct", "case_id"), "last": ("max", "created_at")}, where)
             log = view.select("activity_log")
             assert view.total("activity_log", "cost") == pytest.approx(sum(r["cost"] for r in log))
             assert not {c for c in closed for r in log if r["action"] != "case.opened" and c.removeprefix("case_") in (r["subject"].split("_")[-1], str(r["detail"].get("case_id") or "").removeprefix("case_"))}, "nothing in the log says that a withheld case was settled"

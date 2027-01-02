@@ -410,7 +410,7 @@ def test_the_note_on_earlier_tries_says_which_of_them_were_taken_back(make_world
     fix = w.store.select("fixes", {"state": "awaiting_approval", "type": "agent_instruction"}, order="fix_id asc")[0]
     w.store.update("fixes", {"case_id": fix["case_id"]}, {"state": "drafted"})
     w.store.update("cases", {"case_id": fix["case_id"]}, {"state": "act", "reopened": 1})
-    monkeypatch.setattr(approvals, "did_not_hold", lambda store, case_id: [{"fix_id": str(n), "state": s, "handed_off_at": f"2026-12-0{n + 1}T10:00:00Z"} for n, s in enumerate(states)])
+    monkeypatch.setattr(approvals, "did_not_hold", lambda store, case_id: [{"fix_id": str(n), "type": "ontology_page", "title": "another", "state": s, "handed_off_at": f"2026-12-0{n + 1}T10:00:00Z"} for n, s in enumerate(states)])
     pipeline._act(w.store, w.cfg, w.platform, w.store.get("cases", fix["case_id"]))
     assert w.store.get("fixes", fix["fix_id"])["draft"].endswith(f"the last sent on 2026-12-0{len(states)}, {said}")
 
@@ -985,7 +985,7 @@ def test_a_note_on_an_earlier_try_stands_in_a_fix_and_never_in_a_reply(make_worl
     w.store.update("fixes", {"case_id": case["case_id"]}, {"state": "drafted"})
     w.store.insert("fixes", {**fix, "fix_id": "a_reply", "type": "reply", "state": "drafted", "draft": "It is being put right.", "created_at": util.iso()})
     w.store.update("cases", {"case_id": case["case_id"]}, {"state": "act", "reopened": 1})
-    monkeypatch.setattr(approvals, "did_not_hold", lambda store, case_id: [{"fix_id": "old", "state": "confirmed", "handed_off_at": "2026-12-01T10:00:00Z"}])
+    monkeypatch.setattr(approvals, "did_not_hold", lambda store, case_id: [{"fix_id": "old", "type": "ontology_page", "title": "another", "state": "confirmed", "handed_off_at": "2026-12-01T10:00:00Z"}])
     pipeline._act(w.store, w.cfg, w.platform, w.store.get("cases", case["case_id"]))
     texts = {f["fix_id"]: f["draft"] for f in w.store.select("fixes", {"case_id": case["case_id"]})}
     assert "Tried before: 1 earlier fix for this case, the last sent on 2026-12-01" in texts[fix["fix_id"]] and texts["a_reply"] == "It is being put right."

@@ -270,18 +270,30 @@ def _act(store, cfg, platform, case) -> bool:
         if left and case["note"] != note:         # never dropped in silence: the approver and the case page see what has no draft
             more["note"] = note
             after = [intents.log(ACTOR, "fix.cause_without_draft", case["case_id"], {"causes": left})]
-    mine = [f for f in live if f["type"] not in steward.REPLY_TYPES and f["state"] == "drafted" and "\n\nTried before: " not in f["draft"]]
+    mine = [f for f in live if f["type"] not in steward.REPLY_TYPES and f["state"] == "drafted" and not any(s in f["draft"] for s in ("\n\nTried before: ", "\n\nThis has been reported "))]
     before = approvals.did_not_hold(store, case["case_id"]) if mine and case["reopened"] else []
     if before:      # the approver must see that this has been tried
-        sent, one, back = before[-1]["handed_off_at"][:10], len(before) == 1, sum(f["state"] == "reverted" for f in before)
-        taken = "" if not back else " It was taken back." if one else " All of them were taken back." if back == len(before) else f" Of these, {back} {'was' if back == 1 else 'were'} taken back."
-        look = "" if back == len(before) else " Check that the earlier change is still in place before approving this one."
         for f in mine:
-            store.update("fixes", {"fix_id": f["fix_id"]}, {"draft": f["draft"] + f"\n\nTried before: {len(before)} earlier fix{'' if one else 'es'} for this case, the last sent on {sent}, "
-                                                            f"did not hold.{taken} The same question failed again afterwards.{look}"})
+            if said := _tried(f, before):
+                store.update("fixes", {"fix_id": f["fix_id"]}, {"draft": f"{f['draft']}\n\n{said}"})
+        sent = before[-1]["handed_off_at"][:10]
         after.append(intents.log(ACTOR, "fix.did_not_hold", case["case_id"], {"fixes": [f["fix_id"] for f in before], "last_sent": sent}))
     set_state(store, case["case_id"], "prove", ACTOR, was=case["state"], after=after, **more)
     return True
+
+
+def _tried(fix: dict, before: list[dict]) -> str:
+    """What was sent earlier for a case that came back. Only a change to what Genie One reads was tried and did not hold; an
+    incident, a request or a brief told somebody something, and says how often."""
+    if fix["type"] not in truth.CORRECTIONS:
+        return truth.compose([("reported_once", "reported_often")], {"before": [f for f in before if f["type"] == fix["type"]]})
+    before = [f for f in before if f["type"] in truth.CORRECTIONS]
+    if not before:
+        return ""
+    one, back = len(before) == 1, sum(f["state"] == "reverted" for f in before)
+    taken = "" if not back else " It was taken back." if one else " All of them were taken back." if back == len(before) else f" Of these, {back} {'was' if back == 1 else 'were'} taken back."
+    look = "" if back == len(before) else " Check that the earlier change is still in place before approving this one."
+    return f"{truth.compose([('tried_once', 'tried_often')], {'before': before})}{taken} The same question failed again afterwards.{look}"
 
 
 def _prove(store, cfg, platform, case) -> bool:

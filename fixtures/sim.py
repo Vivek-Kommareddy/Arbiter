@@ -6,7 +6,7 @@ from collections import Counter
 
 from core import periods, util
 from core.log import setting, set_setting
-from core.platform import Answer, CertifiedRoute, Health, Platform, QuestionContext, Variant, Verified, Visibility
+from core.platform import Answer, CertifiedRoute, Definition, Health, Platform, QuestionContext, Variant, Verified, Visibility
 from fixtures import world as W
 
 MEMBERS, LINES = "main.members.enrollment", "main.finance.revenue_lines"        # a lookup the claims tables may join, and the table under the revenue view
@@ -96,6 +96,20 @@ class SimPlatform(Platform):
         asset = W.ASSETS[spec["source"]]
         return QuestionContext(m, asset["domain"], asset["owner"], False, spec["page"], spec.get("definitions", 1), vs,
                                source=spec["source"], measure=m, window=p["window"], segment=p["segment"], agent=spec["agent"])
+
+    def definitions(self, question) -> list[Definition]:
+        """Two for the metric people disagree on. Every other metric has one, and nobody asks for it here."""
+        metric = W.parse(question)["metric"]
+        return [Definition(name, *about, k == 0) for k, (name, about) in enumerate(W.TWO_WAYS.items())] if metric == W.CONTESTED else []
+
+    def recompute(self, spec, at=None) -> Verified:
+        """Arbiter's own query, for the two definitions above: the same rows, summed up in two ways."""
+        about = next((a for a in W.TWO_WAYS.values() if (a[0], a[1]) == (spec.source, spec.measure)), None)
+        window = next((w for w in W.WINDOWS if spec.window and periods.window(w, spec.window.end.isoformat() + "T12:00:00.000Z") == spec.window), None)
+        if about is None or window is None:
+            return super().recompute(spec, at)
+        whole = W.true_value(W.CONTESTED, window, spec.filters.get("segment"))
+        return Verified(whole if about[1] == W.CONTESTED else round(whole * W.OTHER_WAY, 1), "sim", None, 0.02)
 
     def complete(self, prompt: str, endpoint: str | None = None) -> str | None:
         """A stand-in for a hosted model: deterministic, and shaped like a real reply (JSON inside prose)."""

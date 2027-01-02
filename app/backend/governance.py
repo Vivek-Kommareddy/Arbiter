@@ -57,7 +57,7 @@ def metrics(store, cfg, platform, some_withheld: bool = False) -> dict:
     cases = [c for c in store.select("cases", {"cause": "org_disagrees", "planted": False}, order="opened_at desc")]
     ids = [c["case_id"] for c in cases]
     board: dict[str, list] = defaultdict(list)
-    for f in store.select("findings", {"case_id": ("in", ids), "claim": ("in", ["dual_definition", "definition_match", "rating_split"])}, order="created_at asc") if ids else []:
+    for f in store.select("findings", {"case_id": ("in", ids), "claim": ("in", ["dual_definition", "definition_match", "certified_definition", "rating_split"])}, order="created_at asc") if ids else []:
         board[f["case_id"]].append(f)
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for c in cases:
@@ -76,14 +76,15 @@ def metrics(store, cfg, platform, some_withheld: bool = False) -> dict:
         domains, metric = sorted({c["domain"] or "unknown" for c in rows}), name if kind == "metric" else None
         domain, opened = domains[0] if len(domains) == 1 else None, [c for c in rows if c["state"] in views.OPEN]
         question = readable((asked.get(rows[0]["turn_id"]) or {}).get("question"))
-        definitions = _definitions(platform, question, [f for c in reversed(rows) for f in board[c["case_id"]] if f["claim"] == "definition_match"])
+        definitions = _definitions(platform, question, [f for c in reversed(rows) for f in board[c["case_id"]] if f["claim"] in ("definition_match", "certified_definition")])
         counted = max([len(definitions), *((f["value"] or {}).get("definitions") or 0 for c in rows for f in board[c["case_id"]] if f["claim"] == "dual_definition")])
         raters = _raters(by_case, rows)
         teams = [{"team": t, "accepts": len(r["up"]) >= floor, "rejects": len(r["down"]) >= floor} for t, r in sorted(raters.items()) if max(len(r["up"]), len(r["down"])) >= floor]
         ruled = precedents.in_force(rulings, metric, domain) or (exact.get(rows[0]["pattern_key"]) if kind == "question" else None)
         held = waiting.get(metric or "") or next((waiting[f"{metric} in {d}"] for d in domains if f"{metric} in {d}" in waiting), None)
         out.append({"metric": metric, "label": W(metric) if metric else question or "a figure whose name is not known", "domain": domain, "domains": domains, "cases": [c["case_id"] for c in rows[:CASES_SHOWN]],
-                    "case_count": len(rows), "open_cases": len(opened), "definitions": definitions, "definitions_sentence": _count(counted) + (" Which they are is not on record here." if counted > len(definitions) else ""), "teams": teams, "teams_sentence": _teams(teams, bool(raters), floor),
+                    "case_count": len(rows), "open_cases": len(opened), "definitions": definitions, "definitions_sentence": _count(counted) + (" Which they are could not be read." if counted > 1 and len(definitions) < 2 else " Not all of them are on record here." if counted > len(definitions) else ""),
+                    "ready": len(definitions) > 1, "look_in": None if len(definitions) > 1 else _look_in(metric, counted), "teams": teams, "teams_sentence": _teams(teams, bool(raters), floor),
                     "last_seen": max(c["updated_at"] or c["opened_at"] or "" for c in rows) or None,
                     "ruling": ruled and {k: ruled[k] for k in ("precedent_id", "decision", "domain", "effective_from", "expires_at", "decided_at")},
                     # A ruling on one exact question leaves the metric open. Without this, whoever made it would find no trace of it.
@@ -119,9 +120,19 @@ def _teams(teams: list[dict], rated: bool, floor: int) -> str:
     return "Teams with fewer raters are not shown." if teams else f"No team has {floor} people who rated the same way, so none is named."
 
 
+def _look_in(metric: str | None, counted: int) -> str:
+    """What to read before a ruling, when this page cannot show what there is to choose between."""
+    about = W(metric) if metric else "this figure"
+    return f"Read them first: look up {about} in the ontology, where the certified definitions are kept." if counted > 1 else f"Look up {about} in the ontology first, and ask the teams what each of them counts: there is nothing here yet to choose between."
+
+
 def _definitions(platform, question: str | None, found: list[dict]) -> list[dict]:
-    """The certified definitions side by side. The figure of each is the one an agent worked out for the latest case: `found` is in the order of time."""
-    values = {(f["value"] or {}).get("definition"): f["value"] for f in found}
+    """The certified definitions side by side: what the catalog says of each now, else what the agents wrote down at the time. The figure of each
+    is the one an agent worked out for the latest case: `found` is in the order of time."""
+    values = {}
+    for f in found:
+        v = f["value"] or {}
+        values[v.get("definition")] = {**values.get(v.get("definition"), {}), **{k: x for k, x in v.items() if x is not None}}
     try:
         known = {d.id: d for d in platform.definitions(question) or []} if question else {}
     except Exception:       # a catalog that does not answer leaves what the agents wrote
@@ -129,7 +140,7 @@ def _definitions(platform, question: str | None, found: list[dict]) -> list[dict
     out = []
     for i in dict.fromkeys([*known, *filter(None, values)]):
         d, v = known.get(i), values.get(i) or {}
-        out.append({"id": i, **{k: getattr(d, k, None) for k in ("source", "measure", "aggregate", "owner")}, "is_default": bool(getattr(d, "is_default", v.get("is_default"))), "value": v.get("value")})
+        out.append({"id": i, **{k: getattr(d, k, None) or v.get(k) for k in ("source", "measure", "aggregate", "owner")}, "is_default": bool(getattr(d, "is_default", v.get("is_default"))), "value": v.get("value")})
     return sorted(out, key=lambda d: (not d["is_default"], d["id"]))
 
 
