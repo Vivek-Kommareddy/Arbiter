@@ -910,9 +910,17 @@ class View:
     def total(self, table, column, where=None):
         if not self._touched(table):
             return self._store.total(table, column, where)
+        if table == "activity_log" and "cost" in (where or {}) and "subject" not in where:        # what costs something is logged under the case or the fix it was for
+            self._names_one([])
+            mine = {**where, "subject": ("in", sorted(set(self._cases) | self._fixes))}
+            return self._store.total(table, column, where) - self._store.total(table, column, mine) + sum(r[column] or 0 for r in self.select(table, mine, columns=[column]))
         if apart := self._apart(table, where):
             return self._store.total(table, column, where) - self._store.total(table, column, apart) + (sum(r[column] or 0 for r in self.select(table, apart, columns=[column])) if table == "cases" else 0)
         return sum(r[column] or 0 for r in self.select(table, where, columns=[column]))
+
+    def asked(self, since, by, **more):
+        """What came of the questions: thumbs, scores and how many. None of it follows from a verdict, so nothing is taken out."""
+        return self._store.asked(since, by, **more)
 
     def group(self, table, by, figures=None, where=None):
         """As in the store, less what this viewer may not see: counted again here, over the columns that are asked for."""
@@ -926,6 +934,10 @@ class View:
                 k = tuple(g[b] for b in by)
                 tally[k] = tally.get(k, 0) + g["n"]
             return [{**dict(zip(by, k)), "n": n} for k, n in tally.items() if n]
+        if figures and table != "cases" and all(f[0] == "sum" or f == ("distinct", "case_id") for f in figures.values()) and (apart := self._apart(table, where)):        # a sum, or how many cases, is taken apart as a count is
+            less = {tuple(g[b] for b in by): g for g in self._store.group(table, by, figures, apart)}
+            rows = [(g, less.get(tuple(g[b] for b in by)) or {}) for g in self._store.group(table, by, figures, where)]
+            return [{**g, "n": g["n"] - m.get("n", 0), **{k: (g[k] or 0) - (m.get(k) or 0) for k in figures}} for g, m in rows if g["n"] > m.get("n", 0)]
         return self._counted(table, by, figures, where)
 
     def _counted(self, table, by, figures, where):

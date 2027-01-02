@@ -47,6 +47,8 @@ def fill(s, cases: int, rng: random.Random, turns_per_case: int = 2, days: int =
         if said:
             out["verdicts"].append({"verdict_id": f"vrd_{i:06d}", "case_id": cid, "verdict": verdict, "sub_cause": sub, "confidence": round(rng.uniform(0.3, 0.99), 2), "rule": "r", "rules_version": "1", "precedents": [],
                                     "support": {}, "reviewer": rng.choice([None, None, "a@example.com"]), "review_outcome": None, "superseded": False, "created_at": max(opened, at(days)), "contributing": []})
+            if (c := out["cases"][-1])["closed_at"]:
+                c["closed_at"] = max(c["closed_at"], out["verdicts"][-1]["created_at"])         # no case is closed before its verdict
         for k in range(rng.randrange(int(2 * fixes_per_case) + 1) if said else 0):
             fstate, proof, made = rng.choice(FIX_STATES + ["awaiting_approval"] * 6), rng.choice(PROOFS), max(opened, at(days))
             fid, auto = f"fix_{i:06d}_{k}", rng.random() < 0.2

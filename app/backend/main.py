@@ -297,16 +297,18 @@ def cases(state: str | None = None, cause: str | None = None, domain: str | None
     gate = privacy.gate_for(STORE, user, views.FLOOR)
     seen, hidden = gate.view(), gate.closed_cases(where)
     if hidden:          # finding a case by a verdict this person may not see would be seeing it, and so would its place in the order: these stand last
-        found = seen.select("cases", where, columns=["case_id"], order="priority desc, opened_at desc")
-        last = [c["case_id"] for c in found if c["case_id"] in hidden]
-        found = [c["case_id"] for c in found if c["case_id"] not in hidden] + sorted(last, key=lambda i: (hidden[i]["opened_at"] or "", i), reverse=True)
-        total, some = len(found), found[(page - 1) * page_size:page * page_size]
+        end = page * page_size
+        found = STORE.select("cases", where, columns=["case_id"], order="priority desc, opened_at desc", limit=end + len(hidden))
+        last = sorted((c["case_id"] for c in seen.select("cases", {**where, "case_id": ("in", sorted(hidden))}, columns=["case_id"])), key=lambda i: (hidden[i]["opened_at"] or "", i), reverse=True)
+        open_to_all = STORE.count("cases", where) - len(hidden)
+        found = [c["case_id"] for c in found if c["case_id"] not in hidden][:min(end, open_to_all)]
+        total, some = open_to_all + len(last), (found + last[:max(0, end - open_to_all)])[end - page_size:end]
         rows = sorted(seen.select("cases", {"case_id": ("in", some)}), key=lambda c: some.index(c["case_id"]))
     else:
         total = STORE.count("cases", where)
         rows = STORE.select("cases", where, order="priority desc, opened_at desc", limit=page_size, offset=(page - 1) * page_size)
     return {"cases": views.case_rows(seen, rows), "total": total, "page": page, "page_size": page_size, "pages": max(1, -(-total // page_size)),
-            "domains": sorted({c["domain"] for c in STORE.select("cases", columns=["domain"]) if c["domain"]})}
+            "domains": sorted(c["domain"] for c in STORE.group("cases", ["domain"]) if c["domain"])}
 
 
 @app.get("/api/cases/{case_id}")

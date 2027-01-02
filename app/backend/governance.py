@@ -13,18 +13,24 @@ from rules import precedents
 CASES_SHOWN = 20
 
 
-def _raters(store, cases: list[dict]) -> dict[str, dict[str, set]]:
-    """Who rated the answers to these questions, by team: {team: {"up": people, "down": people}}. Only different people count."""
-    ids, keys = {t for c in cases for t in c["turn_ids"] or []}, {c["pattern_key"] for c in cases if c["pattern_key"]}
-    columns, turns = ["turn_id", "team", "person_hash"], {}
-    for column, wanted in (("turn_id", ids), ("pattern_key", keys)):
-        turns.update({t["turn_id"]: t for t in store.select("turns_redacted", {column: ("in", sorted(wanted))}, columns=columns)} if wanted else {})
+def _raters(by_case: dict[str, dict[tuple, set]], cases: list[dict]) -> dict[str, dict[str, set]]:
+    """Who rated the answers behind these cases, by team: {team: {"up": people, "down": people}}. Only different people count."""
     out: dict = defaultdict(lambda: {"up": set(), "down": set()})
-    for s in store.select("signals", {"turn_id": ("in", sorted(turns))}, columns=["turn_id", "thumb"]) if turns else []:
-        t = turns[s["turn_id"]]
-        if s["thumb"] in ("up", "down") and t["team"] and t["person_hash"]:
-            out[t["team"]][s["thumb"]].add(t["person_hash"])
+    for c in cases:
+        for (team, thumb), people in by_case[c["case_id"]].items():
+            if thumb in ("up", "down") and team and people - {None}:
+                out[team][thumb] |= people - {None}
     return out
+
+
+class Once:
+    """What a lookup reads from the store, read once for all of them: the rulings on metrics that are in force."""
+
+    def __init__(self, store):
+        self.rows = store.select("precedents", {"scope": "metric", "state": "active"})
+
+    def select(self, table, where):
+        return [r for r in self.rows if all(r[k] == v for k, v in where.items())]
 
 
 def raters_of(store, case_ids: list[str]) -> dict[str, dict[tuple, set]]:
@@ -60,16 +66,21 @@ def metrics(store, cfg, platform, some_withheld: bool = False) -> dict:
     asked = views._questions(store, {rows[0]["turn_id"] for rows in groups.values()})
     settled = {p["pattern_key"]: p for some in views._some({c["pattern_key"] for c in cases if c["pattern_key"]}) for p in store.select("precedents", {"pattern_key": ("in", some), "state": "active"}, order="decided_at asc") if p["binding"]}
     waiting = {p["target"]: p for p in store.select("proposals", {"kind": "metric_ruling", "state": "proposed"})}
-    out = []
+    out, by_case, rulings = [], raters_of(store, ids), Once(store)
+    alone = sorted({rows[0]["pattern_key"] for (kind, _), rows in groups.items() if kind == "question" and rows[0]["pattern_key"]})
+    exact = {}
+    for p in store.select("precedents", {"pattern_key": ("in", alone), "state": "active"}) if alone else []:
+        if p["binding"]:
+            exact.setdefault(p["pattern_key"], p)
     for (kind, name), rows in groups.items():
         domains, metric = sorted({c["domain"] or "unknown" for c in rows}), name if kind == "metric" else None
         domain, opened = domains[0] if len(domains) == 1 else None, [c for c in rows if c["state"] in views.OPEN]
         question = readable((asked.get(rows[0]["turn_id"]) or {}).get("question"))
         definitions = _definitions(platform, question, [f for c in reversed(rows) for f in board[c["case_id"]] if f["claim"] == "definition_match"])
         counted = max([len(definitions), *((f["value"] or {}).get("definitions") or 0 for c in rows for f in board[c["case_id"]] if f["claim"] == "dual_definition")])
-        raters = _raters(store, rows)
+        raters = _raters(by_case, rows)
         teams = [{"team": t, "accepts": len(r["up"]) >= floor, "rejects": len(r["down"]) >= floor} for t, r in sorted(raters.items()) if max(len(r["up"]), len(r["down"])) >= floor]
-        ruled = precedents.in_force(store, metric, domain) or (next((p for p in store.select("precedents", {"pattern_key": rows[0]["pattern_key"], "state": "active"}) if p["binding"]), None) if kind == "question" and rows[0]["pattern_key"] else None)
+        ruled = precedents.in_force(rulings, metric, domain) or (exact.get(rows[0]["pattern_key"]) if kind == "question" else None)
         held = waiting.get(metric or "") or next((waiting[f"{metric} in {d}"] for d in domains if f"{metric} in {d}" in waiting), None)
         out.append({"metric": metric, "label": W(metric) if metric else question or "a figure whose name is not known", "domain": domain, "domains": domains, "cases": [c["case_id"] for c in rows[:CASES_SHOWN]],
                     "case_count": len(rows), "open_cases": len(opened), "definitions": definitions, "definitions_sentence": _count(counted) + (" Which they are is not on record here." if counted > len(definitions) else ""), "teams": teams, "teams_sentence": _teams(teams, bool(raters), floor),

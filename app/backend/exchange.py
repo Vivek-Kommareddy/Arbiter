@@ -192,12 +192,15 @@ def live(store) -> dict:
 
 
 # ---- what each agent was worth --------------------------------------------------------------------------------------------
-def contribution(store) -> dict[str, dict]:
-    """Per agent, over every verdict that stands: in how many its findings were what the verdict rests on, in how many they spoke
+def contribution(store, case_ids: list[str] | None = None) -> dict[str, dict]:
+    """Per agent, over the verdicts that stand in these cases (all there are when none are named): in how many its findings were what the verdict rests on, in how many they spoke
     against it, in how many it moved the lead to the cause the verdict names, and how many corrected verdicts rested on it."""
-    verdicts = {v["case_id"]: v for v in store.select("verdicts", {"superseded": False}, columns=["case_id", "verdict", "sub_cause", "support", "rule", "review_outcome"], order="created_at asc")}
+    if case_ids is not None and not case_ids:
+        return {}
+    about = {"case_id": ("in", case_ids)} if case_ids else {}
+    verdicts = {v["case_id"]: v for v in store.select("verdicts", {"superseded": False, **about}, columns=["case_id", "verdict", "sub_cause", "support", "rule", "review_outcome"], order="created_at asc")}
     who = defaultdict(lambda: defaultdict(set))
-    for f in store.select("findings", columns=["case_id", "agent", "claim"]):
+    for f in store.select("findings", about, columns=["case_id", "agent", "claim"]):
         who[f["case_id"]][f["claim"]].add(f["agent"])
     out = defaultdict(lambda: {"cases": 0, "used": 0, "against": 0, "turned": 0, "claims": defaultdict(int)})
     for cid, v in verdicts.items():
@@ -213,7 +216,7 @@ def contribution(store) -> dict[str, dict]:
                     for a in who[cid].get(c, ()):
                         out[a]["claims"][c] += 1
     steps = defaultdict(list)
-    for b in store.select("beliefs", columns=["case_id", "step", "after", "top"], order="step asc"):
+    for b in store.select("beliefs", about, columns=["case_id", "step", "after", "top"], order="step asc"):
         steps[b["case_id"]].append(b)
     for cid, rows in steps.items():
         v = verdicts.get(cid)

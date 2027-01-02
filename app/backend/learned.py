@@ -35,24 +35,31 @@ def _said(v: dict, ruled: dict | None, replaced: dict | None) -> str:
 def rows(store, most: int = 40) -> dict:
     """{"from": [...], "effects": {...}}: what was learned from each case, newest first, and what it all came to."""
     kept = {m["scope"]: m["value"] for m in store.select("memory", {"kind": "absorbed"})}
+    newest = sorted(kept, key=lambda c: ((kept[c].get("ruled") or [None, None])[1] or "", c), reverse=True)[:most]
     warned = defaultdict(list)          # the evidence of a corrected verdict -> when a later case with the same evidence was sent to a person
     escalated = [m for m in store.select("messages", {"kind": "escalate"}, columns=["case_id", "payload", "time"]) if (m["payload"] or {}).get("truth_then")]
-    cases = {c["case_id"]: c for c in store.select("cases", columns=["case_id", "domain", "trigger", "turn_id", "state"])}
+    plans = [m for m in store.select("messages", {"kind": "plan"}, columns=["case_id", "payload", "time"]) if (m["payload"] or {}).get("reason") == "playbook"]
+    about = sorted({m["case_id"] for m in escalated + plans if m["case_id"]})
+    cases = {c["case_id"]: c for c in store.select("cases", {"case_id": ("in", about)}, columns=["case_id", "domain", "trigger", "turn_id", "state"])} if about else {}
+    found = defaultdict(list)
+    for f in store.select("findings", {"case_id": ("in", sorted({m["case_id"] for m in escalated}))}, order="created_at asc") if escalated else []:
+        found[f["case_id"]].append(f)
     turns = {t["turn_id"]: t for t in store.select("turns_redacted", {"turn_id": ("in", [cases[m["case_id"]]["turn_id"] for m in escalated if m["case_id"] in cases])})} if escalated else {}
     for m in escalated:
         if m["case_id"] in cases:
-            seen = reasoning.observe(store.select("findings", {"case_id": m["case_id"]}, order="created_at asc"), turns.get(cases[m["case_id"]]["turn_id"]))
+            seen = reasoning.observe(found[m["case_id"]], turns.get(cases[m["case_id"]]["turn_id"]))
             warned[learning.signature(seen)].append((m["time"], m["case_id"]))
     led = defaultdict(list)             # the kind of case -> when one was begun with the test that had settled the others
-    for m in store.select("messages", {"kind": "plan"}, columns=["case_id", "payload", "time"]):
+    for m in plans:
         c = cases.get(m["case_id"])
-        if c and (m["payload"] or {}).get("reason") == "playbook":
+        if c:
             led[f"{c['domain'] or '*'}|{c['trigger']}"].append(m["time"])
     verdicts = defaultdict(list)
-    for x in store.select("verdicts", columns=["verdict_id", "case_id", "verdict", "sub_cause", "rule", "review_outcome", "created_at"], order="created_at asc") if kept else []:
+    for x in store.select("verdicts", {"case_id": ("in", sorted(newest))}, columns=["verdict_id", "case_id", "verdict", "sub_cause", "rule", "review_outcome", "created_at"], order="created_at asc") if newest else []:
         verdicts[x["case_id"]].append(x)
     out = []
-    for case_id, v in kept.items():
+    for case_id in newest:
+        v = kept[case_id]
         ruled = next((x for x in verdicts[case_id] if x["verdict_id"] == (v.get("ruled") or [None])[0]), None)
         replaced = next((x for x in reversed(verdicts[case_id]) if x["review_outcome"] == "overturned" and x["rule"] != "human_review"), None) if ruled and ruled["rule"] == "human_review" else None
         at, lesson, book = (v.get("ruled") or [None, None])[1], v.get("lesson"), v.get("playbook")
@@ -70,7 +77,7 @@ def rows(store, most: int = 40) -> dict:
                     "sentence": _said(v, ruled, replaced)})
     out.sort(key=lambda r: (r["at"] or "", r["case_id"]), reverse=True)
     held = {c for hits in warned.values() for _, c in hits}
-    return {"from": out[:most], "effects": {"cases_sent_to_a_person": len(held), "investigations_led": sum(map(len, led.values())), "confidence_lowered": store.count("guard_events", {"rule": "confidence_above_record"}),
+    return {"from": out, "effects": {"cases_sent_to_a_person": len(held), "investigations_led": sum(map(len, led.values())), "confidence_lowered": store.count("guard_events", {"rule": "confidence_above_record"}),
                                             "changes_approved": store.count("proposals", {"state": "approved"})}}
 
 

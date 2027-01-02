@@ -155,7 +155,7 @@ def test_what_a_night_says(monkeypatch):
     result = {"passed": False, "reasons": ["rules"], "metrics": {"n": evals.MIN_ITEMS, "accuracy": 0.5, "escaped": 1}, "run_id": "r1"}
     evidence = {"passed": False, "reasons": ["agents"], "run_id": "r2"}
     monkeypatch.setattr(evals, "freeze", lambda *a: 3), monkeypatch.setattr(evals, "run", lambda *a, **k: result), monkeypatch.setattr(evals, "evidence_replay", lambda *a: evidence)
-    assert evals.nightly(b.store, b.cfg) == {"set": 3, "passed": False, "accuracy": 0.5, "escaped": 1, "reasons": ["rules"]} and [a["subject"] for a in b.alerts("eval_regression")] == ["r1"] and "rules" in b.alerts()[0]["message"]
+    assert evals.nightly(b.store, b.cfg) == {"set": 3, "passed": False, "accuracy": 0.5, "escaped": 1, "reasons": ["rules"]} and [a["subject"] for a in b.alerts("eval_regression")] == ["r1"] and "rules" not in b.alerts()[0]["message"] and "page Quality" in b.alerts()[0]["message"]
     got = evals.nightly(b.store, b.cfg, object())
     assert got["evidence"] == {"passed": False, "reasons": ["agents"]} and {a["subject"] for a in b.alerts()} == {"r1", "r2"}
     quiet = Board()

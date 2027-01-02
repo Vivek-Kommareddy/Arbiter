@@ -97,7 +97,7 @@ def report(store, cfg) -> dict:
     `escapes` is about the verdicts nobody was going to read, and is the one that says how good the rules are."""
     cfg = effective(cfg, store)
     since = util.ago(days=30)
-    reviewed = [v for v in store.select("verdicts") if v["reviewer"] and v["review_outcome"] in ("confirmed", "overturned") and (v["reviewed_at"] or "") >= since and v["rule"] != "human_review"]
+    reviewed = [v for v in store.select("verdicts", {"reviewed_at": (">=", since), "review_outcome": ("in", ["confirmed", "overturned"])}) if v["reviewer"] and v["rule"] != "human_review"]
     overturned = [v for v in reviewed if v["review_outcome"] == "overturned"]
     rate = len(overturned) / len(reviewed) if reviewed else 0.0
     planted = store.select("cases", {"planted": True})

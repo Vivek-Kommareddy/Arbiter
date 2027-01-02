@@ -77,7 +77,7 @@ def test_thirty_days_of_questions_and_eight_weeks_of_verdicts(b):
     asked(0, 0.9, "up"), asked(0, 0.5, "down"), asked(0, 0.3), asked(0, None), asked(29, 0.2, "down"), asked(30, 1.0, "up", minutes=1), asked(40, 1.0)
     for weeks, verdict in ((0, "ai_wrong"), (0, "data_wrong"), (7, "ai_wrong"), (8, "ai_wrong")):
         c = b.case(opened_at=util.iso(START - timedelta(weeks=weeks)))
-        b.store.update("cases", {"case_id": c["case_id"]}, {"opened_at": util.iso(START - timedelta(weeks=weeks))}), b.verdict(c, verdict)
+        b.store.update("cases", {"case_id": c["case_id"]}, {"opened_at": util.iso(START - timedelta(weeks=weeks)), "cause": verdict}), b.verdict(c, verdict)
     out = views.overview(b.store, b.cfg, get_platform(b.cfg, b.store))
     trend = out["trend"]
     assert len(trend) == 30 and trend[-1] == {"date": "2026-11-02", "turns": trend[-1]["turns"], "satisfaction": 0.567, "down": 1, "up": 1} and trend[0]["date"] == "2026-10-04" and (trend[0]["satisfaction"], trend[0]["down"]) == (0.2, 1)

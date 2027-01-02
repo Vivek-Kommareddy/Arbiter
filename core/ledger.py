@@ -133,31 +133,19 @@ def compute(store, cfg, platform=None, days: int = 14) -> dict:
 def demand_map(store, cfg, days: int = 30) -> list[dict]:
     """Domains by demand and trust: busy domains with low trust, and questions nothing answers."""
     floor = int(cfg.setting("privacy.min_group_size"))
-    turns = store.select("turns_redacted", {"time": (">=", util.ago(days=days))}, columns=["turn_id", "domain", "person_hash", "status", "cited_assets"])
-    scores = {s["turn_id"]: s for s in store.select("scores", columns=["turn_id", "satisfaction", "low", "high"])}
     open_cases: dict[str, int] = {}
-    for c in store.select("cases", columns=["domain", "state"]):
+    for c in store.group("cases", ["domain", "state"]):
         if c["state"] not in ("close", "learn"):
-            open_cases[c["domain"] or "unknown"] = open_cases.get(c["domain"] or "unknown", 0) + 1
-    groups: dict[str, dict] = {}
-    for t in turns:
-        d = t["domain"] or domain_of(t["cited_assets"])
-        g = groups.setdefault(d, {"domain": d, "demand": 0, "sum": 0.0, "scored": 0, "unanswered": 0, "people": set()})
-        g["demand"] += 1
-        g["people"].add(t["person_hash"])
-        if t["status"] != "ok" or not t["cited_assets"]:
-            g["unanswered"] += 1
-        s = scores.get(t["turn_id"])
-        if s:
-            g["sum"] += s["satisfaction"]
-            g["scored"] += 1
+            open_cases[c["domain"] or "unknown"] = open_cases.get(c["domain"] or "unknown", 0) + c["n"]
+    groups = {g["domain"]: {"domain": g["domain"], "demand": g["n"], "sum": g["satisfaction"], "scored": g["scored"], "unanswered": g["unanswered"], "people": g["people"]}
+              for g in store.asked(util.ago(days=days), ["domain"]) if g["domain"]}         # intake writes a subject on every question
     out = []
     for g in groups.values():
-        if len(g["people"]) < floor:
+        if g["people"] < floor:
             continue    # small groups are hidden
         n = g["scored"] or 1
         trust = g["sum"] / n
         half = 1.64 * math.sqrt(max(trust * (1 - trust), 1e-6) / n)
         out.append({"domain": g["domain"], "demand": g["demand"], "trust": round(trust, 3), "low": round(max(0, trust - half), 3),
-                    "high": round(min(1, trust + half), 3), "unanswered": g["unanswered"], "people": len(g["people"]), "open_cases": open_cases.get(g["domain"], 0)})
+                    "high": round(min(1, trust + half), 3), "unanswered": g["unanswered"], "people": g["people"], "open_cases": open_cases.get(g["domain"], 0)})
     return sorted(out, key=lambda r: -r["demand"])

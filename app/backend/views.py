@@ -1,7 +1,6 @@
 """Read models for the surfaces. Team level or coarser; no view names a person."""
 from __future__ import annotations
 
-import heapq
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 
@@ -13,10 +12,6 @@ FLOOR = 5       # set from privacy.min_group_size when the app starts
 from core.log import activity, setting
 
 OPEN = ("open", "enrich", "investigate", "verdict", "review", "act", "prove")
-
-
-def _verdicts(store) -> dict[str, dict]:
-    return {v["case_id"]: v for v in store.select("verdicts", {"superseded": False}, order="created_at asc")}
 
 
 def _questions(store, turn_ids) -> dict[str, dict]:
@@ -33,16 +28,9 @@ def _questions(store, turn_ids) -> dict[str, dict]:
 
 def case_rows(store, cases: list[dict]) -> list[dict]:
     qs = _questions(store, {c["turn_id"] for c in cases})
-    if len(cases) <= 250:       # a page: read only what the page shows
-        ids = [c["case_id"] for c in cases]
-        verdicts = {}
-        for v in store.select("verdicts", {"case_id": ("in", ids)}, order="created_at asc"):
-            if not v["superseded"]:
-                verdicts[v["case_id"]] = v
-        waiting = Counter(f["case_id"] for f in store.select("fixes", {"state": "awaiting_approval", "case_id": ("in", ids)}, columns=["case_id"]))
-    else:
-        verdicts = _verdicts(store)
-        waiting = Counter(f["case_id"] for f in store.select("fixes", {"state": "awaiting_approval"}, columns=["case_id"]))
+    ids = [c["case_id"] for c in cases]
+    verdicts = {v["case_id"]: v for v in store.select("verdicts", {"case_id": ("in", ids), "superseded": False}, columns=["case_id", "reviewer"], order="created_at asc")} if ids else {}
+    waiting = Counter(f["case_id"] for f in store.select("fixes", {"state": "awaiting_approval", "case_id": ("in", ids)}, columns=["case_id"])) if ids else Counter()
     out = []
     for c in cases:
         t = qs.get(c["turn_id"]) or {}
@@ -70,55 +58,37 @@ def overview(store, cfg, platform) -> dict:
     """Figures, each over the time WINDOWS says. Only the columns that are counted are read: there may be tens of thousands of cases."""
     now = util.now()
     since = util.iso(now - timedelta(days=30))
-    turns = store.select("turns_redacted", {"time": (">=", since)}, columns=["turn_id", "time"])
-    ids = {t["turn_id"] for t in turns}
-    thumbs = {x["turn_id"]: x["thumb"] for x in store.select("signals", {"thumb": ("in", ["up", "down"])}, columns=["turn_id", "thumb"]) if x["turn_id"] in ids}
-    scores = {x["turn_id"]: x["satisfaction"] for x in store.select("scores", columns=["turn_id", "satisfaction"]) if x["turn_id"] in ids}
-    real = store.select("cases", {"planted": False}, columns=["case_id", "state", "trigger", "opened_at", "updated_at", "closed_at", "priority", "metric", "cause", "sub_cause"])
-    current: dict[str, str] = {}
-    for v in store.select("verdicts", {"superseded": False}, order="created_at asc", columns=["case_id", "verdict"]):
-        current[v["case_id"]] = v["verdict"]
+    asked = store.asked(since, ["day"])
+    whole = {k: sum(d[k] for d in asked) for k in ("n", "satisfaction", "scored", "up", "down")}
+    real = {"planted": False}
 
     days = [(now - timedelta(days=d)).strftime("%Y-%m-%d") for d in range(29, -1, -1)]
-    per_day = {d: {"date": d, "turns": 0, "sum": 0.0, "scored": 0, "down": 0, "up": 0} for d in days}
-    for t in turns:
-        d = per_day.get(t["time"][:10])
-        if not d:
-            continue
-        d["turns"] += 1
-        if t["turn_id"] in scores:
-            d["sum"] += scores[t["turn_id"]]
-            d["scored"] += 1
-        thumb = thumbs.get(t["turn_id"])
-        d["down"] += thumb == "down"
-        d["up"] += thumb == "up"
-    trend = [{"date": d["date"], "turns": d["turns"], "satisfaction": util.share(d["sum"], d["scored"]), "down": d["down"], "up": d["up"]} for d in per_day.values()]
+    per_day = {d["day"]: d for d in asked}
+    trend = [{"date": d, "turns": t["n"], "satisfaction": util.share(t["satisfaction"], t["scored"]), "down": t["down"], "up": t["up"]}
+             for d in days for t in [per_day.get(d) or {"n": 0, "satisfaction": 0.0, "scored": 0, "down": 0, "up": 0}]]
 
     this = date.fromisoformat(_week(util.iso(now)))
     weeks = {(this - timedelta(weeks=n)).isoformat(): Counter() for n in range(7, -1, -1)}
-    totals, states = Counter(), Counter(c["state"] for c in real)
-    for c in real:
-        v = current.get(c["case_id"])
-        if v:
-            totals[v] += 1
-            week = _week(c["opened_at"])
-            if week in weeks:
-                weeks[week][v] += 1
+    # The case carries the verdict that stands, so nothing has to be looked up for a count.
+    states = Counter({c["state"]: c["n"] for c in store.group("cases", ["state"], None, real)})
+    totals = {c["cause"]: c["n"] for c in store.group("cases", ["cause"], None, real) if c["cause"]}
+    for c in store.group("cases", ["cause", "day"], None, {**real, "opened_at": (">=", min(weeks) + "T00:00:00.000Z")}):
+        if c["cause"]:
+            weeks[_week(c["day"])][c["cause"]] += c["n"]
     mix = [{"week": w, **{k: n.get(k, 0) for k in ("ai_wrong", "data_wrong", "belief_wrong", "org_disagrees", "unresolved")}} for w, n in weeks.items()]
 
-    recent = _rows(store, heapq.nlargest(6, real, key=lambda c: (c["updated_at"] or "", c["case_id"])))
-    first = _first_in_line(store, [c for c in real if c["state"] in OPEN])
+    recent = _rows(store, store.select("cases", real, columns=["case_id"], order="updated_at desc, case_id desc", limit=6))
+    first = _first_in_line(store, store.select("cases", {**real, "state": ("in", list(OPEN))}, columns=["case_id", "opened_at", "priority", "metric", "cause", "sub_cause"]))
     approved = lambda mode: store.count("approvals", {"mode": mode, "decision": "approved", "time": (">=", since)})      # noqa: E731
     return {
-        "kpis": {"turns": len(turns), "satisfaction": util.share(sum(scores.values()), len(scores)),
-                 "thumbs_down": sum(1 for t in thumbs.values() if t == "down"), "thumbs_up": sum(1 for t in thumbs.values() if t == "up"),
+        "kpis": {"turns": whole["n"], "satisfaction": util.share(whole["satisfaction"], whole["scored"]), "thumbs_down": whole["down"], "thumbs_up": whole["up"],
                  "proposals_waiting": store.count("proposals", {"state": "proposed"}),
                  "open_cases": sum(states[x] for x in OPEN), "awaiting_review": states["review"],
                  "awaiting_approval": store.count("fixes", {"state": "awaiting_approval"}),
-                 "closed": sum(1 for c in real if c["state"] in outcome.CLOSED and (c["closed_at"] or "") >= since), "closed_ever": sum(states[x] for x in outcome.CLOSED),
-                 "recalls_pending": store.count("recalls", {"state": "awaiting_signoff"}), "silent_failures": sum(1 for c in real if c["trigger"] == "silent_failure" and (c["opened_at"] or "") >= since),
+                 "closed": store.count("cases", {**real, "state": ("in", list(outcome.CLOSED)), "closed_at": (">=", since)}), "closed_ever": sum(states[x] for x in outcome.CLOSED),
+                 "recalls_pending": store.count("recalls", {"state": "awaiting_signoff"}), "silent_failures": store.count("cases", {**real, "trigger": "silent_failure", "opened_at": (">=", since)}),
                  "approved_by_person": approved("manual"), "approved_auto": approved("auto")},
-        "windows": WINDOWS, "trend": trend, "verdict_mix": mix, "verdict_totals": dict(totals),
+        "windows": WINDOWS, "trend": trend, "verdict_mix": mix, "verdict_totals": totals,
         "states": [{"state": x, "count": states[x]} for x in CASE_STATES],
         "first": first, "recent": recent, "alerts": approvals.alerts(store, 8),
         "controls": {"stopped": controls.stopped(store), "safe_mode": controls.safe_mode(store), "reruns": cfg.flag("reruns"),
@@ -197,7 +167,7 @@ def desk(store, cfg) -> dict:
              + store.select("fixes", {"state": "approved"}, order="created_at desc", limit=500)
              + store.select("fixes", {"decided_at": (">", "1970-01-01T00:00:00Z"), "state": ("!=", "approved")}, order="decided_at desc", limit=40))
     cases = {c["case_id"]: c for c in case_rows(store, store.select("cases", {"case_id": ("in", list({f["case_id"] for f in fixes}))}))}
-    verdicts = _verdicts(store)
+    verdicts = {v["case_id"]: v for v in store.select("verdicts", {"case_id": ("in", sorted(cases)), "superseded": False}, order="created_at asc")} if cases else {}
     def shape(f):
         v = verdicts.get(f["case_id"]) or {}
         return {**f, "case": cases.get(f["case_id"]), "verdict": {k: v.get(k) for k in ("verdict", "sub_cause", "confidence", "rule", "reviewer", "review_outcome")},

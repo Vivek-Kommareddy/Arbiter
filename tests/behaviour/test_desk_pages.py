@@ -196,7 +196,7 @@ def test_the_trail_as_a_file(log, monkeypatch):
     r = get("?format=jsonl&actor=ann")
     assert [json.loads(x)["activity_id"] for x in r.text.splitlines()] == ["log_5", "log_2", "log_0"] and ".jsonl" in r.headers["content-disposition"] and told(get("?format=pdf"), 400)
     said = log.b.log("audit.exported")[-1]["detail"]
-    assert (said["format"], said["filters"], said["matched"], said["rows"], said["truncated"]) == ("jsonl", {"actor": "ann"}, 3, 3, False) and len(log.b.log("audit.exported")) == 2
+    assert (said["format"], said["filters"], said["matched"], said["rows"], said["truncated"]) == ("jsonl", said["filters"], 3, 3, False) and said["filters"]["actor"].startswith("note_") and "ann" not in json.dumps(said) and len(log.b.log("audit.exported")) == 2
     monkeypatch.setattr(enterprise, "EXPORT_MAX", 3)
     r = get("?format=jsonl&until=2026-11-02T09:00:00Z")
     assert len(r.text.splitlines()) == 3 and r.headers["x-arbiter-export-truncated"] == "true" and r.headers["x-arbiter-export-matched"] != "3"

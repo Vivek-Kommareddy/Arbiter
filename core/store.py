@@ -387,6 +387,24 @@ class Store:
         kind = {**{b: cols.get(b, "str") for b in by}, "n": "int", **{k: "int" if fn == "distinct" else cols[c] for k, (fn, c) in (figures or {}).items()}}
         return [{k: self._dec(t, r.get(k)) for k, t in kind.items()} for r in self._ask(sql, params)]
 
+    def asked(self, since: str, by: list[str], answered_from: float = 0.7, at_stake: int = 2) -> list[dict]:
+        """What came of the questions asked since a moment, added up by the database: one row for each different `by` ("day" and
+        columns of turns_redacted). A month of questions is hundreds of thousands of rows, and a screen needs thirty."""
+        for table in ("turns_redacted", "scores", "signals"):
+            self._read(table)
+        cols, params = TABLES["turns_redacted"]["columns"], []
+        if any(b != "day" and b not in cols for b in by):
+            raise StoreError("the questions have no such column")
+        expr = {b: f"SUBSTR({self._text('t.time')}, 1, 10)" if b == "day" else f"t.{b}" for b in by}
+        yes = lambda cond: f"SUM(CASE WHEN {cond} THEN 1 ELSE 0 END)"       # noqa: E731
+        figures = {"scored": "COUNT(s.satisfaction)", "satisfaction": "SUM(s.satisfaction)", "up": yes("g.thumb = 'up'"), "down": yes("g.thumb = 'down'"),
+                   "trusted": yes(f"s.satisfaction >= {float(answered_from)}"), "valued": yes(f"g.thumb = 'up' AND g.impact_tier >= {int(at_stake)}"),
+                   "unanswered": yes("t.status <> 'ok' OR t.status IS NULL OR t.cited_assets IS NULL OR t.cited_assets IN ('[]', 'null', '')"), "people": "COUNT(DISTINCT t.person_hash)"}
+        where = self._where("turns_redacted", {"time": (">=", since)}, params).replace(" time ", " t.time ")
+        sql = (f"SELECT {', '.join([f'{e} AS {b}' for b, e in expr.items()] + ['COUNT(*) AS n'] + [f'{e} AS {k}' for k, e in figures.items()])} FROM {self._table('turns_redacted')} t "
+               f"LEFT JOIN {self._table('scores')} s ON s.turn_id = t.turn_id LEFT JOIN {self._table('signals')} g ON g.turn_id = t.turn_id{where}" + (f" GROUP BY {', '.join(expr.values())}" if by else ""))
+        return [{**{b: self._dec(cols.get(b, "str"), r.get(b)) for b in by}, "n": int(r["n"] or 0), **{k: float(r[k] or 0) if k == "satisfaction" else int(r[k] or 0) for k in figures}} for r in self._ask(sql, params)]
+
     def _group_pieces(self, table: str, by: list[str], figures: dict, pieces: list[dict]) -> list[dict]:
         """`group` for a list too long for one statement: one for each piece, added up here. How many are different cannot be
         added up, so for that the values themselves are read."""
