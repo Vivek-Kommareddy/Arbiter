@@ -56,6 +56,8 @@ def _compound(b, v: dict, approved) -> bool:
             doubts = {p: d for p, d in doubts.items() if p != "measure"}
     if b.get("context_cause", {}).get("experiment") == "access_removed" and doubts.get("window", {}).get("relation") == "other":
         del doubts["window"]      # a label on another table: without that table the answer came right, so what the label stands for there holds nothing more
+    if {"wrong_metric_definition", "wrong_aggregation"} <= named:
+        return True      # another column, added up another way. Where that pair is no metric on record, one metric taken whole and two mistakes look the same
     if beside:
         settled = v["basis"] == "experiment" and all(c.get("basis") == "experiment" and _names(c["cause"]) in (*approved, "data_wrong") for c in beside)
         return not (settled and engine.read_whole(b) and not doubts)
