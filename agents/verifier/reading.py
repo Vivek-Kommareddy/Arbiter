@@ -261,6 +261,8 @@ def _placed(text: str, told: _Told) -> list[_Placed]:
             start, end = max([a, *(e for _, e in marks if e <= f.start)]), min([b, *(s for s, _ in marks if s >= f.end)])
             piece = _JOINED.sub("", text[start:end]) if start > a else text[start:end]
             p = _Placed(f, UNTOLD if own[i] and own[i][2] == UNTOLD else told.of(own[i][2]) if own[i] and own[i][2] else "", piece)
+            if own[i] and p.period == "asked" and _held_against(text, own[i][0], own[i][1]):
+                p.period = "other"
             if start > a and not _said(piece, told) and told.metric:
                 lead = text[a:fs[0].end]
                 p.subject = not _another(lead, told)
@@ -345,9 +347,19 @@ def _called(metric: str | None, question: str) -> str | None:
     return " ".join(words) if words and all(any(w[:4] == a[:4] for a in asked) for w in words if len(w) > 2) else None
 
 
+_ITS_OWN = re.compile(r"(?:^|[.;:,!?\n(])\s*(?:the\s)?$|\b(?:was|is|were|are|at|equals?)\s(?:the\s)?$", re.I)
+
+
+def _held_against(text: str, start: int, end: int) -> bool:
+    """Does this period own the figure an answer is compared with? "below last month's 5,000", and not "was last month's 5,000"."""
+    return bool(re.match(r"'s\s(?:[$€£]\s?)?\d", text[end:], re.I)) and not _ITS_OWN.search(text[:start])
+
+
 def _plainly(text: str, told: _Told) -> str:
     """The text without the words that only place it in the period asked about: left in, "last month was" is read as a comparison."""
     for start, end, token in reversed(_periods(text)):
+        if _held_against(text, start, end):
+            continue                    # "trailed the prior month's 5,000": what the answer is held against, whatever month that is
         if told.of(token) == "asked" and not _bare(token) and not re.search(r"\d", text[start:end]) or token in told.periods and re.match(r"last_\d", token):
             end += 2 if text[end:end + 2].lower() == "'s" else 0
             after_figure = re.search(r"\d\s$", text[:start])          # "was 3,082 last month": without a comma the word after a figure is read as what it counts
