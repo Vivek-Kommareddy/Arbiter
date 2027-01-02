@@ -11,6 +11,7 @@ from app.backend import main
 from core import approvals, fixes, truth, util
 from core.log import set_setting
 
+MOVED = ("source_unhealthy", {"asset": "main.a.b", "check": "changed_just_before", "material": "unknown", "figure_before": 90.0, "figure_after": 100.0})      # a fault or a correction
 CONFLICT = ("check_conflict", {"between": "second_route", "gap": 0.3})
 SICK = ("source_unhealthy", {"asset": "main.a.b", "check": "partial_load", "material": "yes"})       # and nobody can name the certified table, so it counts as that one
 ROLES = ("reviewer", "approver", "governance", "admin")
@@ -73,8 +74,9 @@ def _drafted(w, clean=True):
     raise AssertionError("no fix passed its proof")
 
 
-@pytest.mark.parametrize("doubt, why, text", [(None, None, None), (CONFLICT, "disputed", "Two checks gave different figures"), (SICK, "unsound", "A table the checked figure is worked out from was not right")],
-                         ids=["beyond doubt", "two checks differ", "the certified table was wrong"])
+@pytest.mark.parametrize("doubt, why, text", [(None, None, None), (CONFLICT, "disputed", "Two checks gave different figures"), (SICK, "unsound", "A table the checked figure is worked out from may not have been right"),
+                                                (MOVED, "unsound", "A table the checked figure is worked out from may not have been right")],
+                         ids=["beyond doubt", "two checks differ", "the certified table was wrong", "a change moved the figure"])
 def test_a_proof_against_a_figure_in_doubt_says_so_and_auto_mode_leaves_it_to_a_person(make_world, doubt, why, text):
     """The runs pass or fail against the checked figure. If that is wrong, a wrong answer passes, and no policy may send such a fix by itself."""
     w = make_world(reruns=True, investigate=True)

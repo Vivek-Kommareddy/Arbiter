@@ -103,6 +103,16 @@ _CHANGE_BEFORE = re.compile(rf"\b{_CHANGE_VERB}\s(?:\w+ly\s)?(?:(?:by|of|is|was|
 _COMPARED = re.compile(r"\b(?:from|versus|vs\.?|compared (?:with|to)|against|than|relative to|up on|down on|previously|instead of|rather than|not|before that)\s(?:the\s|a\s|an\s|about\s|around\s|roughly\s)?$"
                        r"|\b(?:than|versus|vs\.?|compared (?:with|to)|against)(?:[\s\x00]+(?!was\b|is\b|were\b)[^\s\d:,;]+){1,4}[\s\x00]+$", re.I)
 _EARLIER = re.compile(r"\b(?:prior|last|previous) (?:year|month|quarter|period)(?:'s)?(?: (?:was|were|of|figure of))?\s$|\b(?:year|month|quarter) (?:before|earlier)(?: (?:was|were))?\s$", re.I)      # only after another figure
+# A figure that belongs to something else: to another period or a plan ("below last year's $2.7M"), or to what the answer is measured against ("short of $2.7M", "twice").
+_PLANS = r"(?:target|goal|budget|forecast|plan|quota|benchmark|guidance|estimate)"
+_OWNER = rf"(?:the\s)?(?:(?:(?:last|prior|previous|preceding|past|same|that)\s(?:\w+\s)?(?:year|month|quarter|week|period|day)|{_MONTH}|{_PLANS}|year|month|quarter|week|yesterday)|\x00+)(?:'s|s')"
+_OWNED = re.compile(rf"\w\W+{_OWNER}\s(?:\w+\s){{0,2}}(?:of\s)?(?:about\s|around\s|roughly\s)?$", re.I)
+_MEASURED_BY = re.compile(r"\b(?:short of|shy of|ahead of|behind|half of|twice|double|triple|times|as (?:high|low|much|many|good|large|big|strong|weak) as|beat(?:s|ing)?|trail(?:s|ed|ing)?|lag(?:s|ged|ging)?|miss(?:ed|es|ing)?|surpass(?:ed|es|ing)?"
+                          r"|outperform(?:ed|s|ing)?|undershot|overshot|outdid|(?:not|n't|never|fail(?:ed|s)? to|short to) (?:quite )?(?:reach|hit|meet|match|make|get to|g[eo]t (?:past|above|beyond))|within \S{1,12} of|from (?:a|its|the|our) (?:record )?(?:high|low|peak) of)\s(?:the\s|a\s|about\s|around\s|roughly\s)?$", re.I)
+_LOST_COUNT = re.compile(r"\bmiss(?:ed|es|ing)?\s$", re.I)          # "we missed 41 deliveries" counts them. "We missed 1,200" is a mark that was not reached
+_BEYOND = re.compile(rf"^\s(?:under|over|beneath|beyond|past|on|from|off)\s(?:{_OWNER}|(?:the\s|its\s|our\s)?(?:{_PLANS}\b|(?:[$€£]\s?\d|\d[\d,.]*\s?\w*\s{_PLANS}\b)))", re.I)
+_ON_IDIOM = re.compile(rf"^\s(?:on|from(?!\s(?:the\s|its\s|our\s)?{_PLANS}))\s(?:the\s|its\s|our\s)?[a-z]", re.I)      # "on budget", "from March's orders": how it went or where it came from, unless a figure stands there
+_TO_ANOTHER = re.compile(rf"^\s(?:from|on|vs\.?|versus|against|to|compared (?:to|with)|relative to)\s(?:the\s|its\s|our\s)?(?:{_PLANS}|{_MONTH}|\x00|(?:last|prior|previous)\s\w+)", re.I)
 _TARGET = re.compile(r"\b(?:target|goal|budget|budgeted|forecast|plan|planned|threshold|benchmark|limit|quota|industry average|estimate)(?:\s(?:of|is|was|at|figure of|for the \w+(?: of| is| was)?)|:)?\s(?:about\s|around\s)?$", re.I)
 _BOUND = re.compile(r"\b(?:more than|less than|fewer than|greater than|over|under|above|below|at least|at most|up to|no more than|no less than|exceeds?|exceeded|well over|just over|just under|nearly|almost)\s?$|[<>≥≤]=?\s?$", re.I)
 _PART = re.compile(r"\b(?:of which|including|excluding|with|plus|minus|incl\.|contributed|accounts? for|accounted for|share of|makes? up|made up)\s(?:about\s|around\s|the\s)?$", re.I)
@@ -112,7 +122,7 @@ _HEADER = re.compile(rf"(?:\bin|\(|,)\s?(?:(?:{_CUR})\s?)?(?:in\s)?(thousands|mi
 _NEGATIVE_NOUN = re.compile(r"\b(?:net income|profit|margin|variance|balance|cash flow|cashflow|earnings|ebitda|result|growth|difference|loss|change|was|is|were|:)\s*$", re.I)
 _IN_THOUSANDS = re.compile(rf"(?<![\d,.])(?P<open>\()?\s?(?:in\s)?(?P<cur>{_CUR})?\s?'?000(?P<s>'?s)?(?(open)\s?\)|(?(s)\b|(?!)))", re.I)      # ($000s), ($'000), (000), in 000s
 _BESIDE = re.compile(rf"\b({_CUR_AFTER})\s(thousands|millions|billions)\b", re.I)            # amounts in USD thousands
-_TARGET_AFTER = re.compile(r"^\s(?:\w+\s)?(?:target|goal|budget|forecast|quota|threshold|benchmark|plan)\b", re.I)
+_TARGET_AFTER = re.compile(r"^\s(?:(?:\w+\s)?(?:target|goal|budget|forecast|quota|threshold|benchmark|plan)|(?:that\s)?(?:we|they|it)\s(?:had\s)?(?:been\s)?(?:planned|budgeted|expected|forecast|hoped for|aimed for)|(?:was |had been )?(?:planned|budgeted|expected|hoped for))\b", re.I)
 _AWAY_AFTER = re.compile(r"^\s(?:short|shy|ahead|behind|away|off)\b", re.I)
 _SIGNED = {"income", "profit", "margin", "earning", "ebitda", "ebit", "cash", "balance", "variance", "result", "surplus", "contribution"}
 _LOSS = r"(?:loss|losses|deficit|shortfall)\b(?!\s(?:ratio|rate))"
@@ -286,6 +296,15 @@ def _dimension(after: str) -> bool:
     return bool(re.match(r"\s?(?:patients|claims|members|orders|customers|users|visits|fills|encounters|units|employees|accounts)\b", after, re.I))
 
 
+def _apart(text: str, f: _Figure, after: list[_Figure], said: str) -> bool:
+    """Is this figure a distance from the one beside it? "$0.3M under last year's $2.7M" is. "$2.4M on budget", "$2.4M from March's orders" and
+    "$2.4M over the year's 12 months" are not: no figure of the same kind stands there."""
+    near = next((g for g in after if re.fullmatch(r"(?:[a-z']+\s){0,2}", text[f.end + len(said):g.start].lstrip(), re.I) or g.start < f.end + len(said)), None)
+    if near is None:
+        return not _ON_IDIOM.match(said)
+    return f.unit in ("percent", "basis_points", near.unit) or near.unit is None and near.scale is not None
+
+
 def _roles(text: str, figures: list[_Figure]) -> list[_Figure]:
     """Say of each number whether it states the value or something around it."""
     for i, f in enumerate(figures):
@@ -308,9 +327,14 @@ def _roles(text: str, figures: list[_Figure]) -> list[_Figure]:
             f.role = "change"
         elif re.search(r"(?<!\w)\+\s?$", before) or (f.unit == "percent" and re.search(r"\($", before) and i):
             f.role = "change" if not re.search(r"\($", before) else "part"
-        elif re.search(r"(?:±|\+/-?|\+-)\s?$", before) or _AWAY_AFTER.match(after):
+        elif re.search(r"(?:±|\+/-?|\+-)\s?$", before) or _AWAY_AFTER.match(after) or (m := _BEYOND.match(after)) and _apart(text, f, figures[i + 1:i + 2], m[0]):
             f.role = "change"
-        elif _COMPARED.search(before) or (any(g.role == "value" for g in figures[:i]) and _EARLIER.search(before)):
+        elif (f.raw[:1] in "+-" or re.match(r"\(?\s?(?:[+-]|minus\b|plus\b|negative\b)", text[f.start:f.end], re.I) or re.search(r"\b(?:plus|minus)\s$", before, re.I)) and _TO_ANOTHER.match(after) \
+                and any(re.search(r"\b(?:at|to)\s$", text[max(0, g.start - 4):g.start], re.I) and (f.unit == "percent" or g.unit == f.unit) for g in figures[i + 1:]):
+            f.role = "change"         # "minus $0.2M from plan, at $2.4M"
+        elif plain and f.unit is None and f.scale is None and i and _LOST_COUNT.search(before):
+            f.role = "doubt"          # "of 900 deliveries we missed 41": a count of what was missed, or a mark that was not reached
+        elif _COMPARED.search(before) or _OWNED.search(before) or _MEASURED_BY.search(before) and not (plain and f.unit and _LOST_COUNT.search(before)) or (any(g.role == "value" for g in figures[:i]) and _EARLIER.search(before)):
             f.role = "compared"
         elif _TARGET.search(before) or _TARGET_AFTER.match(after) and re.search(r"\b(?:the|an?|its|our|their|of)\s$", before, re.I):
             f.role = "target"
@@ -339,7 +363,9 @@ def _roles(text: str, figures: list[_Figure]) -> list[_Figure]:
 
 
 def _close(a: _Figure, b: _Figure) -> bool:
-    """Two statements of one value: "13,020,000 (13.02 million)"."""
+    """Two statements of one value: "13,020,000 (13.02 million)". Amounts in two currencies are never one amount: €4.6M is not $5M said more exactly."""
+    if a.unit != b.unit and {a.unit, b.unit} <= set(_CURRENCY.values()):
+        return False
     if a.value == b.value:
         return a.unit == b.unit or a.unit is None or b.unit is None or not {"percent"} & {a.unit, b.unit}
     small, big = sorted((a, b), key=lambda f: f.exact)
@@ -391,7 +417,7 @@ def _fits(f: _Figure, unit: str | None) -> bool | None:
 
 
 def _words(metric: str | None) -> list[str]:
-    return [w.rstrip("s") for w in re.findall(r"[a-z]+", (metric or "").lower().replace("_", " ")) if len(w) > 2]
+    return [w.rstrip("s") for w in re.findall(r"[a-z]+", (metric or "").lower().replace("_", " ")) if len(w) > 2]      # without the s of a plural, as every word it is held against: "loss" is "lo" on both sides
 
 
 def _tied(f: _Figure, text: str, metric: str | None, others: list[_Figure]) -> bool:
@@ -473,8 +499,7 @@ def _loss(f: _Figure, text: str, metric: str | None) -> bool | None:
     before, after = re.split(r"[.;,!?\n]\s", text[:f.start])[-1], text[f.end:f.end + 30]
     if f.value <= 0 or not (re.search(rf"\b{_LOSS}[^\d]{{0,30}}$", before, re.I) or re.match(rf"\s?(?:net\s)?{_LOSS}|\s(?:in the red|negative)\b|-(?=\s|$|[.,)])", after, re.I)):
         return False
-    words = set(_words(metric))
-    return False if words & {"loss", "losse", "deficit", "shortfall"} else True if words & _SIGNED else None
+    return False if re.search(r"\b(?:loss|losses|deficits?|shortfalls?)\b", (metric or "").replace("_", " "), re.I) else True if set(_words(metric)) & _SIGNED else None
 
 
 def _frame(f: _Figure, candidates: list[_Figure], kind: str = "number", items: list | None = None) -> AnswerFrame:

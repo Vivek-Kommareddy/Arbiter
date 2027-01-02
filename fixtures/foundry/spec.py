@@ -61,7 +61,8 @@ LAYERS = {  # every other choice, and its plain value first
     "outage_at": (0, 1, 2, 3, 5),
 }
 NOT_COUNTED = ("company", "scale")
-MORE: dict[str, tuple] = {}                                  # choices that families kept elsewhere bring with them (families.py). Never drawn by a visible family.
+CORRECTED = ("corrected_up", "corrected_down")               # the owner of the table put its amounts right that morning: a change that moves the figure, and no fault
+MORE: dict[str, tuple] = {"change": CORRECTED}               # choices that the layers do not draw: this one for `figure_corrected` alone, and those that families kept elsewhere bring with them (families.py)
 
 
 @dataclass(frozen=True)

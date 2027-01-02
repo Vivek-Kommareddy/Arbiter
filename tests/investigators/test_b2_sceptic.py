@@ -148,3 +148,42 @@ def test_blind_with_as_many_right_as_wrong_explanations(store, cfg):
                 caught += sub == false and outcome == "broke"
             n += 1
     assert n == 36 and kept == n and caught >= 0.85 * n, (kept, caught, n)
+
+
+def test_every_cause_that_was_named_meets_the_free_test(store, cfg):
+    """A second cause gets a correction of its own, so one that the statement clears must not pass because the first one holds."""
+    sql, change = STATEMENTS["gross"]
+    told = total(rows(), spec(**change))
+    found = ran(Sceptic(), scene(store, cfg, sql, told, [wrong(told), blames("wrong_metric_definition", confidence=0.9), blames("wrong_time_window", confidence=0.8), blames("should_have_asked", confidence=0.7)]))
+    assert verdicts(found) == [("wrong_metric_definition", "clause_repair", "survived"), ("wrong_time_window", "definition", "broke")]
+
+
+def test_a_cause_named_beside_a_wrong_unit_is_tested_too(store, cfg):
+    found = ran(Sceptic(), scene(store, cfg, STATEMENTS["as certified"][0], RIGHT / 1000, [("verifier", "unit_or_scale_mismatch", {"factor": 1000.0}, 0.9), blames("wrong_time_window")]))
+    assert verdicts(found) == [("wrong_time_window", "definition", "broke")]
+
+
+@pytest.mark.parametrize("family, seed", [("lost_context", 5104), ("units", 5104), ("proposed_causes", 5104)])
+def test_a_diagnoser_that_names_the_wrong_cause_is_caught_by_this_agent_and_by_nothing_else(monkeypatch, family, seed):
+    """Why the Sceptic is on the roster. It has never broken an explanation in a case in which all agents work as they should."""
+    from agents.diagnoser.agent import Diagnoser
+    from agents.friday import agent as friday
+    from fixtures.foundry import families, harness
+    real = Diagnoser.run
+
+    def lies(self, ctx):
+        found = real(self, ctx)
+        for f in found:
+            if f.claim == "context_cause":
+                f.value["sub_cause"] = "wrong_metric_definition" if f.value["sub_cause"] == "wrong_time_window" else "wrong_time_window"
+                if f.value["experiment"] not in ("sql_forensics", "deep_dive"):
+                    f.value["experiment"] = {"wrong_time_window": "window_match"}.get(f.value["sub_cause"], "metric_match")
+        return found
+    monkeypatch.setattr(Diagnoser, "run", lies)
+    cases = families.drawn(family, 6, seed)
+    with_it = [harness.run(c, False, "approved") for c in cases]
+    monkeypatch.setattr(friday, "ROSTER", {a: x for a, x in friday.ROSTER.items() if a != "sceptic"})
+    without = [harness.run(c, False, "approved") for c in cases]
+    unread = lambda runs: {n for n, r in enumerate(runs) if not r.correct and not r.said.reviewed}        # noqa: E731
+    assert unread(without) and not unread(with_it)
+    assert all("sceptic_broke_it" in with_it[n].reasons for n in unread(without))

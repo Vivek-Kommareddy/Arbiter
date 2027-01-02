@@ -39,7 +39,7 @@ def metrics(store, cfg, platform, some_withheld: bool = False) -> dict:
         named = c["metric"] or next(((f["value"] or {}).get("metric") for f in reversed(board[c["case_id"]]) if f["claim"] == "dual_definition"), None)
         groups[("metric", named) if named else ("question", c["pattern_key"] or c["case_id"])].append(c)
     asked = views._questions(store, {rows[0]["turn_id"] for rows in groups.values()})
-    settled = {p["pattern_key"]: p for some in views._some({c["pattern_key"] for c in cases if c["pattern_key"]}) for p in store.select("precedents", {"pattern_key": ("in", some), "state": "active"}, order="decided_at asc") if p["binding"]}
+    settled = precedents.on_questions(store, {c["pattern_key"] for c in cases if c["pattern_key"]})
     waiting = {p["target"]: p for p in store.select("proposals", {"kind": "metric_ruling", "state": "proposed"})}
     out = []
     for (kind, name), rows in groups.items():
@@ -50,14 +50,15 @@ def metrics(store, cfg, platform, some_withheld: bool = False) -> dict:
         counted = max([len(definitions), *((f["value"] or {}).get("definitions") or 0 for c in rows for f in board[c["case_id"]] if f["claim"] == "dual_definition")])
         raters = _raters(store, rows)
         teams = [{"team": t, "accepts": len(r["up"]) >= floor, "rejects": len(r["down"]) >= floor} for t, r in sorted(raters.items()) if max(len(r["up"]), len(r["down"])) >= floor]
-        ruled = precedents.in_force(store, metric, domain) or (next((p for p in store.select("precedents", {"pattern_key": rows[0]["pattern_key"], "state": "active"}) if p["binding"]), None) if kind == "question" and rows[0]["pattern_key"] else None)
-        held = waiting.get(metric or "") or next((waiting[f"{metric} in {d}"] for d in domains if f"{metric} in {d}" in waiting), None)
+        ruled = precedents.in_force(store, metric, domain) or (precedents.on_question(store, rows[0]["pattern_key"]) if kind == "question" else None)
+        held = waiting.get(metric or "") or next((waiting[f"{metric} in {d}"] for d in domains if f"{metric} in {d}" in waiting), None) \
+            or next((waiting[q] for c in rows if c["pattern_key"] and (q := precedents.about_question(c["pattern_key"])) in waiting), None)
         out.append({"metric": metric, "label": W(metric) if metric else question or "a figure whose name is not known", "domain": domain, "domains": domains, "cases": [c["case_id"] for c in rows[:CASES_SHOWN]],
                     "case_count": len(rows), "open_cases": len(opened), "definitions": definitions, "definitions_sentence": _count(counted) + (" Which they are is not on record here." if counted > len(definitions) else ""), "teams": teams, "teams_sentence": _teams(teams, bool(raters), floor),
                     "last_seen": max(c["updated_at"] or c["opened_at"] or "" for c in rows) or None,
                     "ruling": ruled and {k: ruled[k] for k in ("precedent_id", "decision", "domain", "effective_from", "expires_at", "decided_at")},
                     # A ruling on one exact question leaves the metric open. Without this, whoever made it would find no trace of it.
-                    "questions_settled": [{"case_id": c["case_id"], "decision": settled[k]["decision"], "decided_at": settled[k]["decided_at"]} for k, c in {c["pattern_key"]: c for c in rows}.items() if k in settled and not (ruled and ruled["precedent_id"] == settled[k]["precedent_id"])],
+                    "questions_settled": [{"precedent_id": settled[k]["precedent_id"], "expires_at": settled[k]["expires_at"], "case_id": c["case_id"], "decision": settled[k]["decision"], "decided_at": settled[k]["decided_at"]} for k, c in {c["pattern_key"]: c for c in rows}.items() if k in settled and not (ruled and ruled["precedent_id"] == settled[k]["precedent_id"])],
                     "waiting": held and {"proposal_id": held["proposal_id"], "decision": (held["change"] or {}).get("decision"), "proposed_by": held["proposed_by"], "created_at": held["created_at"]},
                     "ruling_scope": scope(metric, domain, rows, opened)})
     out.sort(key=lambda m: (-m["open_cases"], -m["case_count"], m["label"]))
@@ -69,7 +70,7 @@ def scope(metric: str | None, domain: str | None, rows: list[dict], opened: list
     bound = [c for c in rows if metric and c["metric"] == metric]
     if not bound:
         why = "The metric is not written on the cases" if metric else "The metric behind this question is not known"
-        return {"kind": "pattern", "cases_now": len(opened), "sentence": f"{why}, so a ruling made here settles only this exact question, and not other questions about the same figure."}
+        return {"kind": "pattern", "cases_now": len(opened), "sentence": f"{why}, so a ruling made here settles only this exact question, and not other questions about the same figure. It has to be approved first."}
     now, where = sum(1 for c in bound if c["state"] in views.OPEN), f" in {W(domain)}" if domain else " in every subject area"
     return {"kind": "metric", "cases_now": now, "sentence": f"A ruling applies to every question about {W(metric)}{where} whose evidence comes down to which definition stands, from the day it starts. "
             f"{_n(now, 'open case')} now. It has to be approved first. Closed cases do not change."}
@@ -120,6 +121,19 @@ def rule(store, seen, base, user: dict, metric: str, domain: str | None, decisio
     subject = f"metric:{metric}"
     pid = precedents.record_ruling(store, metric, domain, privacy.staff_text(store, subject, user["email"], decision), user["email"], privacy.staff_text(store, subject, user["email"], reason),
                                    _date(effective_from), _date(expires_at))
+    return waiting(store, base, pid)
+
+
+def end(store, user: dict, precedent_id: str, reason: str) -> dict:
+    privacy.reason_given(reason)
+    precedents.in_force_or_refuse(store, precedent_id)
+    over = precedents.end(store, precedent_id, user["email"], privacy.staff_text(store, f"ruling:{precedent_id}", user["email"], reason))
+    holds = (precedents.on_question(store, over["pattern_key"]) if over["scope"] != "metric" else None) or precedents.in_force(store, over["metric"], over["domain"])
+    return {"ended": precedent_id, "sentence": "Ended. " + (f"Another ruling applies from now on: {holds['decision']}" if holds else "No ruling is left on this, so a new dispute about it goes to a person.")}
+
+
+def waiting(store, base, pid: str) -> dict:
+    """What to tell the person who has just made a ruling."""
     made = next(p for p in store.select("proposals", {"kind": "metric_ruling", "state": "proposed"}, order="created_at desc") if (p["change"] or {}).get("precedent_id") == pid)
     return {"state": "waiting", "precedent_id": pid, "proposal_id": made["proposal_id"], "sentence": f"{'Two admins have' if duties.two_person(base) else 'An admin has'} to approve it before it decides anything."}
 

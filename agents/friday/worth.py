@@ -40,8 +40,6 @@ def _answers(agent: str, claims: set[str], failed: bool) -> list[list[dict]] | N
     if agent == "analyst":
         named = [[f("context_cause", 0.65, sub_cause=s, basis="coincidence", experiment="deep_dive")] for s in SUB_CAUSES] if "context_cause" not in claims else []
         return [[f("deep_dive", outcome="supports", hypothesis=h, probe="compare_window")] for h in HYPOTHESES if h != "unmodelled"] + [[f("deep_dive", outcome="inconclusive")], *named]
-    if agent == "hunter" and (wrong or failed):
-        return [[f("failure_region", tested=8, failed=n)] for n in (0, 8)]
     return None
 
 
@@ -49,7 +47,7 @@ def could_matter(agent: str, findings: list[dict], rules: dict, precedents: list
                  approved=CORE_SUB_CAUSES, doubted=lambda board, v: False, **about) -> bool:
     """Could anything this agent finds change the verdict, whether a person is asked, or what is to be fixed?"""
     answers = _answers(agent, {f["claim"] for f in findings}, failed)
-    if answers is None or agent == "hunter":      # how far a failure reaches is written into the fix itself
+    if answers is None:
         return True
 
     def end(board: list[dict]) -> tuple:

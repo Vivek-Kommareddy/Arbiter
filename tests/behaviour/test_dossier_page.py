@@ -42,7 +42,7 @@ def test_a_finding_is_said_with_its_own_numbers(claim, v, holds, lacks):
 
 TRIALS = [(dict(name="baseline", outcome="supports", runs=3, passed=0), ["goes wrong again", "0 of 3 runs"], []), (dict(name="baseline", outcome="refutes", runs=1, passed=1), ["does not go wrong", "1 of 1 run "], []), (dict(name="baseline", outcome="inconclusive"), ["some of the time"], ["runs"]), (dict(name="access_removed", subject="a.b", outcome="supports", runs=3, passed=3), ["Without a.b", "comes right", "3 of 3"], []), (dict(name="access_removed", outcome="refutes"), ["Without one source", "still wrong", "not the cause"], []), (dict(name="access_removed", outcome="inconclusive", runs=3, passed=None), ["0 of 3", "does not settle"], []),
           (dict(name="rate_comparison", outcome="supports", runs=10, passed=6, subject="t"), ["6 right answers", "10 runs", "right more often"], ["no more"]), (dict(name="rate_comparison", outcome="refutes", runs=10, passed=0), ["0 right answers", "no more often"], []), (dict(name="rate_comparison", outcome="inconclusive", runs=10), ["too small"], ["10"]), (dict(name="window_match", outcome="supports", value=5, compared_with=7), ["7", "also the figure for another period"], ["5"]), (dict(name="metric_match", outcome="refutes", value=5, compared_with=7), ["another metric is 5", "answer, 7, is not"], []), (dict(name="metric_match", outcome="supports", value=5), ["is the figure for another metric"], ["5"]), (dict(name="window_match", outcome="refutes", compared_with=7), ["could not be compared"], ["7"]),
-          (dict(name="sql_forensics", outcome="supports", subject="window"), ["departs", "(window)", "changes the figure"], ["Nothing"]), (dict(name="sql_forensics", outcome="refutes"), ["Nothing in the statement"], []), (dict(name="sql_forensics"), ["could not be told"], []), (dict(name="source_health", outcome="supports", subject="a.b"), ["a.b was not sound", "that changed the figure"], ["does not"]), (dict(name="source_health", outcome="refutes"), ["the table does not explain"], []), (dict(name="source_health"), ["A table was not sound", "not known"], []), (dict(name="ontology_lookup", outcome="supports", subject="net_sales"), ["holds no definition of net sales"], []), (dict(name="ontology_lookup", outcome="refutes"), ["holds a definition of this metric", "not the cause"], []), (dict(name="ontology_lookup"), ["could not be told"], []),
+          (dict(name="sql_forensics", outcome="supports", subject="window"), ["departs", "(window)", "changes the figure"], ["Nothing"]), (dict(name="sql_forensics", outcome="refutes"), ["Nothing in the statement"], []), (dict(name="sql_forensics"), ["could not be told"], []), (dict(name="source_health", outcome="supports", subject="a.b"), ["a.b was not sound", "that changed the figure"], ["does not"]), (dict(name="source_health", outcome="refutes"), ["the table does not explain"], []), (dict(name="source_health"), ["A table may not have been sound", "not known"], []), (dict(name="ontology_lookup", outcome="supports", subject="net_sales"), ["holds no definition of net sales"], []), (dict(name="ontology_lookup", outcome="refutes"), ["holds a definition of this metric", "not the cause"], []), (dict(name="ontology_lookup"), ["could not be told"], []),
           (dict(name="status", subject="timeout"), ["error", ": timeout"], []), (dict(name="status"), ["before it gave an answer."], [":"]), (dict(name="clause_repair", subject="window", outcome="supports", value=5), ["only the period put right", "to 5"], []), (dict(name="clause_repair", subject="window", outcome="supports"), ["not known"], []), (dict(name="clause_repair", subject="window", outcome="refutes"), ["does not change"], []), (dict(name="clause_repair", subject="window"), ["could not be told"], []), (dict(name="clause_repair", value=5, compared_with=7), ["certified query", "gives 5", "gave 7"], []), (dict(name="clause_repair", value=0), ["gives 0."], ["gave"]), (dict(name="clause_repair", points_to="missing_knowledge"), ["measure the statement used", "could not be run"], ["certified query,"]),
           (dict(name="value_as_of", subject="a.b", value=5, compared_with=7), ["On a.b", "is 5", "against 7 today"], []), (dict(name="value_as_of"), ["the table", "no figure"], []), (dict(name="value_as_of", value=0), ["is 0."], ["today"]), (dict(name="ambiguity", subject="net_sales"), ['"net sales" has'], []), (dict(name="ambiguity"), ["The question has"], []), (dict(name="odd_one"), ["Odd one", "not on record"], []), (dict(), ["A trial"], [])]
 
@@ -52,6 +52,23 @@ def test_a_trial_is_said_the_right_way_round(v, holds, lacks):
     s = tried(**v)
     assert all(h in s for h in holds) and not any(x in s for x in lacks), s
     assert said("experiment", **v) == s or not v.get("name")
+
+
+@pytest.mark.parametrize("observation, unread, text", [
+    ("unclear_sql", ["window", "measure"], "The measure and the period could not be read from the SQL, so a second cause cannot be ruled out."),
+    ("unclear_sql", ["window"], "The period could not be read from the SQL, so a second cause cannot be ruled out."),
+    ("unclear_sql", [], "Part of the SQL could not be read, so a second cause cannot be ruled out."),
+    ("rows", ["window"], "The SQL reads only part of the rows. The cause that was found does not cover that."),
+    ("none", [], "Part of the difference has no name. The cause that was found does not cover that.")])
+def test_beside_a_named_cause_nobody_says_that_none_was_found(observation, unread, text):
+    among = [{"claim": "context_cause", "value": {"sub_cause": "wrong_source"}}] + [{"claim": "sql_part", "value": {"part": p, "outcome": "cannot_tell" if p in unread else "same"}} for p in ("source", "window", "measure")]
+    assert said("no_context_cause", among, experiments=0, observation=observation) == text
+    assert said("no_context_cause", among[1:], experiments=0, observation=observation).startswith("No cause was found, and no trial could be run.")
+
+
+def test_a_figure_that_moved_is_told_with_both_figures_and_no_judgement():
+    text = said("source_unhealthy", asset="a.b", check="changed_just_before", age_hours=3, material="unknown", figure_before=900, figure_after=1000)
+    assert text == "a.b changed 3 hours before the answer. The figure moved with it, from 900 to 1,000, and stayed. It may be a fault or a correction: nothing on record says which figure is right."
 
 
 def test_names():

@@ -162,8 +162,10 @@ def test_pulse_falls_back_to_safe_mode_when_a_dependency_breaks(make_world):
 def test_immune_memory_a_binding_decision_settles_the_same_dispute_once(make_world):
     w = make_world(investigate=True)
     case = w.case_for("O1")
-    precedents.record(w.store, case, {"verdict": "org_disagrees", "sub_cause": None}, "Finance's definition is the organisation's.", binding=True, actor="gov@example.invalid")
-    v = engine.decide([], precedents=precedents.for_case(w.store, case))
+    pid = precedents.record_ruling(w.store, case["metric"], case["domain"], "Finance's definition is the organisation's.", "gov@example.invalid", "Agreed by both teams.", question=case)
+    assert precedents.for_case(w.store, case) == []              # an admin has not approved it
+    precedents.put_in_force(w.store, pid, "admin@example.invalid")
+    v = engine.decide(w.store.select("findings", {"case_id": case["case_id"]}), precedents=precedents.for_case(w.store, case))
     assert v["rule"] == "binding_precedent" and v["verdict"] == "org_disagrees" and v["confidence"] >= 0.95
 
 

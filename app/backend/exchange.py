@@ -13,6 +13,7 @@ from core import dossier, util
 from core.dossier import GAP_PART, W, called, many, the
 
 STILL = 0.03            # a step that moved less than this share of the belief changed nothing worth a line of its own
+LEADS, AHEAD = 0.30, 0.10      # an explanation stands out when it holds more than the first and is the second ahead of the next. Below that the order is noise
 ROUTINE = ("resolved_request", "no_expectation", "visibility_unknown", "skipped", "source_healthy")       # found and on record, and no news by itself
 
 # What an observation looks like, for "what would have shown" and "what rules it out".
@@ -65,6 +66,8 @@ def says(m: dict, findings=()) -> str:
     if k == "plan":
         why = {"playbook": "what settled earlier cases like this one comes first", "precedent": "a ruling covers this case, so only what the record needs is run", "known_pattern": "a fix for this was sent before, so only what the record needs is run"}
         return f"{many(len(p.get('steps') or []), 'agent')} in the plan, {the((p.get('steps') or ['nobody'])[0])} first: {why.get(p.get('reason'), 'the test that should settle most for its cost comes first')}. At the start {_q(p.get('top'))} is the likeliest, with {_pc(p.get('p'))}."
+    if k == "dispatch" and p.get("after") == "verdict":
+        return f"Goes to {the(m['recipient'])}. The verdict stands, and it is to find out how far the fault reaches."
     if k == "dispatch":
         return f"Goes to {the(m['recipient'])}. " + ("No change to the explanation in front is expected from it, and the record needs what it finds." if (p.get("gain") or 0) < 0.005 else "Its test should remove some of the doubt.")
     if k == "belief":
@@ -111,6 +114,23 @@ def _shift(a: dict, b: dict) -> float:
     return sum(abs(b.get(h, 0.0) - a.get(h, 0.0)) for h in set(a) | set(b)) / 2
 
 
+def stands_out(posterior: dict) -> str | None:
+    """The explanation that stands out, or None while several are about as likely."""
+    (one, p), (_, q) = (*sorted(posterior.items(), key=lambda kv: -kv[1]), (None, 0.0), (None, 0.0))[:2]
+    return one if p > LEADS and p - q >= AHEAD - 1e-9 else None
+
+
+def lead_changes(beliefs: list[dict]) -> dict[int, bool]:
+    """{position: whether that step put another explanation in front}. One that stands out stays in front until another one does: a step
+    that only brings several close together, or puts one narrowly ahead, has changed nothing yet."""
+    front, out = stands_out(beliefs[0]["posterior"]) if beliefs else None, {}
+    for n, b in enumerate(beliefs[1:], 1):
+        now = stands_out(b["posterior"])
+        out[n] = now is not None and now != front
+        front = now or front
+    return out
+
+
 def _top(b: dict) -> dict:
     h = b["top"]
     return {"cause": h, "p": round(b["posterior"].get(h, 0.0), 3)}
@@ -121,21 +141,26 @@ def story(rows: list[dict], beliefs: list[dict], findings: list[dict]) -> dict:
     of, replies = defaultdict(list), {m["reply_to"]: m for m in rows if m["reply_to"]}
     for f in findings:
         of[f["agent"]].append(f)
-    step = {b["after"]: (a, b) for a, b in zip(beliefs, beliefs[1:])}
+    led = lead_changes(beliefs)
+    step = {b["after"]: (a, b, led[n]) for n, (a, b) in enumerate(zip(beliefs, beliefs[1:]), 1)}
     turns = []
     for m in rows:
         if m["kind"] != "report":
             continue
         agent = m["sender"]
-        news = [dossier.describe(f) for f in of[agent] if f["claim"] not in (*ROUTINE, "experiment", "sql_part", "gap_part")]
+        news = [dossier.describe(f, findings) for f in of[agent] if f["claim"] not in (*ROUTINE, "experiment", "sql_part", "gap_part")]
         rest = [dossier.describe(f, findings) for f in of[agent] if f["claim"] in ROUTINE]
         trials = [{"sentence": dossier.trial(f["value"] or {}), "outcome": (f["value"] or {}).get("outcome")} for f in of[agent] if f["claim"] == "experiment"]
+        clear = (True, True)
         t = {"message_id": m["message_id"], "agent": agent, "found": news or rest[:1], "trials": trials, "cost": m["cost"] or 0.0, "time": m["time"], "before": None, "after": None, "moved": 0.0, "changed": False}
         if agent in step:
-            a, b = step[agent]
-            t.update(before=_top(a), after=_top(b), moved=round(_shift(a["posterior"], b["posterior"]), 3), changed=a["top"] != b["top"])
+            a, b, new = step[agent]
+            t.update(before=_top(a), after=_top(b), moved=round(_shift(a["posterior"], b["posterior"]), 3), changed=new)
+            clear = (stands_out(a["posterior"]), stands_out(b["posterior"]))
+        elif (m["payload"] or {}).get("after") == "verdict" and beliefs:         # the Hunter: nothing is believed otherwise for it
+            t.update(before=_top(beliefs[-1]), after=_top(beliefs[-1]))
         t["quiet"] = not news and not any(x["outcome"] == "supports" for x in trials) and t["moved"] < STILL and not t["changed"]
-        t["sentence"] = _moved(t)
+        t["sentence"] = _moved(t, *clear)
         turns.append(t)
     exchanges = []
     for m in rows:
@@ -148,17 +173,23 @@ def story(rows: list[dict], beliefs: list[dict], findings: list[dict]) -> dict:
         exchanges.append({"message_id": m["message_id"], "kind": m["kind"], "from": m["sender"], "to": m["recipient"], "asks": says(m), "by": (r or {}).get("sender"), "answers": says(r, findings) if r else None, "outcome": outcome, "gave_way": gave,
                           "about": p.get("alternative"), "sentence": _ended(m, outcome)})
     turning = [{"agent": t["agent"], "from": t["before"], "to": t["after"], "sentence": t["sentence"], "evidence": t["found"][:2] or [x["sentence"] for x in t["trials"][:1]]} for t in turns if t["changed"]]
-    return {"turns": turns, "exchanges": exchanges, "turning": turning, "quiet": [t["agent"] for t in turns if t["quiet"]]}
+    ends = None if not beliefs else "Still open: no explanation stands out." if not stands_out(beliefs[-1]["posterior"]) else \
+        None if any(led.values()) else "The explanation that stood out at the start is the one that stands out at the end."
+    return {"turns": turns, "exchanges": exchanges, "turning": turning, "ends": ends, "quiet": [t["agent"] for t in turns if t["quiet"]]}
 
 
-def _moved(t: dict) -> str | None:
+def _moved(t: dict, was_clear, is_clear) -> str | None:
     a, b = t["before"], t["after"]
     if not a:
         return None
     if t["changed"]:
-        return f"This put {_q(b['cause'])} in front, with {_pc(b['p'])}. Before it was {_q(a['cause'])}, with {_pc(a['p'])}."
+        return f"This put {_q(b['cause'])} in front, with {_pc(b['p'])}. " + (f"Before it was {_q(a['cause'])}, with {_pc(a['p'])}." if was_clear else "Before that no explanation stood out.")
     if t["moved"] < STILL:
         return "This did not move the belief."
+    if not is_clear:
+        return f"Still open: no explanation stands out. The likeliest is {_q(b['cause'])}, with {_pc(b['p'])}."
+    if a["cause"] != b["cause"]:
+        return f"{_q(b['cause'])} is in front again, with {_pc(b['p'])}."
     way = "more" if b["p"] > a["p"] else "less"
     return f"This made {_q(b['cause'])} {way} likely: from {_pc(a['p'])} to {_pc(b['p'])}." if abs(b["p"] - a["p"]) >= 0.01 else f"{_q(b['cause'])} stays in front with {_pc(b['p'])}. What changed is the order behind it."
 
@@ -184,7 +215,7 @@ def live(store) -> dict:
     now = []
     for cid, c in cases.items():
         done = list(dict.fromkeys(f["agent"] for f in found[cid]))
-        last = next((dossier.describe(f) for f in reversed(found[cid]) if f["claim"] not in (*ROUTINE, "sql_part", "gap_part")), None)
+        last = next((dossier.describe(f, found[cid]) for f in reversed(found[cid]) if f["claim"] not in (*ROUTINE, "sql_part", "gap_part")), None)
         now.append({"case_id": cid, "state": c["state"], "domain": c["domain"], "trigger": c["trigger"], "since": at_work[cid]["updated_at"], "attempts": at_work[cid]["attempts"], "agents": done, "last": last})
     queued = [r for r in rows if r["state"] == "queued"]
     took = sorted(r["duration_ms"] or 0 for r in store.select("work_runs", {"finished_at": (">=", util.ago(days=7)), "result": ("!=", "postponed")}, columns=["duration_ms", "statements"]) if (r["statements"] or 0) > 50)
@@ -213,12 +244,12 @@ def contribution(store) -> dict[str, dict]:
                     for a in who[cid].get(c, ()):
                         out[a]["claims"][c] += 1
     steps = defaultdict(list)
-    for b in store.select("beliefs", columns=["case_id", "step", "after", "top"], order="step asc"):
+    for b in store.select("beliefs", columns=["case_id", "step", "after", "posterior"], order="step asc"):
         steps[b["case_id"]].append(b)
     for cid, rows in steps.items():
         v = verdicts.get(cid)
         end = v and (f"{v['verdict']}:{v['sub_cause']}" if v["sub_cause"] else v["verdict"])
-        for a, b in zip(rows, rows[1:]):
-            if a["top"] != b["top"] == end:
-                out[b["after"]]["turned"] += 1
+        for n, new in lead_changes(rows).items():
+            if new and stands_out(rows[n]["posterior"]) == end:
+                out[rows[n]["after"]]["turned"] += 1
     return {a: {**{k: x for k, x in r.items() if k != "claims"}, "claims": [{"claim": c, "verdicts": n} for c, n in sorted(r["claims"].items(), key=lambda kv: -kv[1])[:3]]} for a, r in out.items()}

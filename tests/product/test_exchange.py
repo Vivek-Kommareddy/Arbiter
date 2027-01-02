@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 
 import pytest
 
+from agents.friday import agent as friday
 from app.backend import exchange
 from core import reasoning
 from product.test_case_words import CODES
@@ -56,22 +57,60 @@ def test_who_gave_way_is_read_from_the_answer(stage3):
     assert len(seen) >= 3, seen
 
 
+def _front(trail):
+    """By hand: after each step, the explanation that holds more than 30% and is ten points ahead of every other, kept until another one does."""
+    out, held = [], None
+    for b in trail:
+        p = b["posterior"]
+        held = next((h for h in p if p[h] > 0.30 and all(p[h] - p[o] >= 0.10 - 1e-9 for o in p if o != h)), held)
+        out.append(held)
+    return out
+
+
 def test_what_moved_the_belief_is_counted_from_the_belief(stage3):
     turned = quiet = 0
     for _, rows, beliefs, findings in _cases(stage3):
         out = exchange.story(rows, beliefs, findings)
         assert [t["agent"] for t in out["turns"]] == [m["sender"] for m in rows if m["kind"] == "report"]
-        now = {b["after"]: b for b in beliefs}
+        now, front = {b["after"]: b for b in beliefs}, _front(beliefs)
+        new = {beliefs[n]["after"] for n in range(1, len(beliefs)) if front[n] != front[n - 1]}
         for t in out["turns"]:
+            if t["agent"] not in now:           # it was sent after the verdict, and moved no belief
+                assert t["agent"] in friday.AFTER_VERDICT and t["before"] == t["after"] and (t["moved"], t["changed"], t["sentence"]) == (0.0, False, "This did not move the belief.") and t["found"]
+                continue
             b, a = now[t["agent"]], beliefs[now[t["agent"]]["step"] - 1]
             shift = sum(max(0.0, b["posterior"][h] - a["posterior"][h]) for h in b["posterior"])          # what one side gained is what the other lost
-            assert abs(t["moved"] - shift) < 0.006 and t["changed"] == (a["top"] != b["top"]) and t["found"], t
+            assert abs(t["moved"] - shift) < 0.006 and t["changed"] == (t["agent"] in new) and t["found"], t
             if t["quiet"]:
-                assert shift < 0.036 and a["top"] == b["top"]
-        assert [x["agent"] for x in out["turning"]] == [b["after"] for a, b in zip(beliefs, beliefs[1:]) if a["top"] != b["top"]]
+                assert shift < 0.036 and not t["changed"]
+        assert {x["agent"] for x in out["turning"]} == new and len(out["turning"]) == len(new)
         turned, quiet = turned + len(out["turning"]), quiet + len(out["quiet"])
     assert turned >= 10 and quiet >= 10
     print(f"\n{turned} changes of the lead, {quiet} quiet reports")
+
+
+def _steps(*posteriors):
+    return [{"step": n, "after": None if not n else f"agent{n}", "top": max(p, key=p.get), "posterior": p} for n, p in enumerate(posteriors)]
+
+
+@pytest.mark.parametrize("posteriors, changed, ends", [
+    (({"a": .22, "b": .20, "c": .18}, {"a": .20, "b": .24, "c": .18}), [], "Still open: no explanation stands out."),          # two points ahead is no lead
+    (({"a": .40, "b": .35}, {"a": .36, "b": .42}), [], "Still open: no explanation stands out."),                            # above the first bar, and not clear of the next
+    (({"a": .30, "b": .10}, {"a": .10, "b": .30}), [], "Still open: no explanation stands out."),                            # clear of the next, and not above the first bar
+    (({"a": .22, "b": .20}, {"a": .15, "b": .60}), ["agent1"], None),
+    (({"a": .60, "b": .20}, {"a": .38, "b": .40}, {"a": .70, "b": .10}), [], "The explanation that stood out at the start is the one that stands out at the end."),
+    (({"a": .60, "b": .20}, {"a": .38, "b": .40}, {"a": .20, "b": .70}), ["agent2"], None),
+    (({"a": .60, "b": .20}, {"a": .20, "b": .70}, {"a": .40, "b": .44}), ["agent1"], "Still open: no explanation stands out.")])
+def test_a_lead_changes_only_when_another_explanation_stands_out(posteriors, changed, ends):
+    names = {"a": "ai_wrong:wrong_source", "b": "data_wrong", "c": "belief_wrong"}
+    trail = _steps(*({names[h]: p for h, p in one.items()} for one in posteriors))
+    rows = [{"message_id": f"m{b['step']}", "kind": "report", "sender": b["after"], "recipient": "friday", "reply_to": None, "payload": {}, "cost": 0.0, "time": "2026-10-01T00:00:00Z"} for b in trail[1:]]
+    out = exchange.story(rows, trail, [])
+    assert [x["agent"] for x in out["turning"]] == changed == [t["agent"] for t in out["turns"] if t["changed"]] and out["ends"] == ends
+    for t, b in zip(out["turns"], trail[1:]):
+        clear = any(p > .30 and all(p - q >= .0999 for o, q in b["posterior"].items() if o != h) for h, p in b["posterior"].items())
+        assert clear or t["sentence"].startswith("Still open: no explanation stands out. The likeliest is ") or t["moved"] < exchange.STILL
+        assert ("This put" in t["sentence"]) is t["changed"]
 
 
 @pytest.mark.parametrize("replaced", [False, True], ids=["as the rules left it", "after people replaced some"])
@@ -93,8 +132,9 @@ def test_an_agents_worth_is_counted_from_the_verdicts_that_stand(replaced, make_
                 used[a].add(v["case_id"])
         name = ":".join(filter(None, (v["verdict"], v["sub_cause"])))
         trail = s.select("beliefs", {"case_id": v["case_id"]}, order="step asc")
+        front = _front(trail)
         for i in range(1, len(trail)):
-            turned[trail[i]["after"]] += trail[i]["top"] == name and trail[i - 1]["top"] != name
+            turned[trail[i]["after"]] += front[i] == name and front[i - 1] != name
     got = exchange.contribution(s)
     assert {a: r["used"] for a, r in got.items() if r["used"]} == {a: len(x) for a, x in used.items()} and {a: r["turned"] for a, r in got.items() if r["turned"]} == {a: n for a, n in turned.items() if n}
     assert len({v["case_id"] for v in s.select("verdicts", {"superseded": True})}) > 5 or not replaced

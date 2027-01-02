@@ -46,8 +46,6 @@ SETTLED = {
                ([f("minimal_repair", clause="window", matches=True), f("minimal_repair", clause="filter", matches=True)], None), ([f("no_single_repair")], "none_match"), ([f("no_single_repair"), f("minimal_repair", clause="window", matches=True)], "supports:window"), ([f("no_single_repair"), f("minimal_repair", clause="window", matches=True), f("minimal_repair", clause="filter", matches=True)], None)],
     "expectation": [([f("stated_expectation", direction="higher")], "stated"), ([f("stated_expectation", direction="lower")], "stated"), ([f("stated_expectation", direction="different")], "stated"), ([f("stated_expectation", direction="none")], "none"), ([f("could_not_check", "reader")], None), ([f("note", "tracer")], None)],
     "split": [([f("rating_split", "tracer", follows_team_lines=True)], "team_lines"), ([f("rating_split", "tracer", follows_team_lines=False)], "none"), ([f("note", "tracer")], "none"), ([f("rating_split", "other")], "none"), ([f("could_not_check", "tracer")], None)],
-    "region": [([f("failure_region", failed=0, tested=8)], "clean"), ([f("failure_region", failed=2, tested=8)], "narrow"), ([f("failure_region", failed=3, tested=8)], "narrow"), ([f("failure_region", failed=4, tested=10)], "wide"), ([f("failure_region", failed=3, tested=7)], "wide"), ([f("failure_region", failed=2, tested=2)], "narrow"), ([f("failure_region", failed=1)], "narrow"),
-               ([f("failure_region", failed=4, tested=4, failing_kinds=["rewording"])], None), ([f("failure_region", failed=4, tested=4, failing_kinds=["rewording", "region"])], "wide"), ([f("failure_region", tested=4)], "clean")],
     "deep": [([f("deep_dive", outcome="supports", hypothesis="data_wrong")], "supports:data_wrong"), ([f("deep_dive", outcome="refutes", hypothesis="data_wrong")], "inconclusive"), ([f("deep_dive", outcome="supports", hypothesis="data_wrong", probe="recompute")], None), ([f("deep_dive", outcome="supports", hypothesis="unmodelled")], None),
              ([f("deep_dive", outcome="supports", hypothesis="data_wrong", rank=2), f("deep_dive", outcome="supports", hypothesis="belief_wrong", rank=1)], "supports:belief_wrong"), ([f("deep_dive", outcome="supports", hypothesis="data_wrong"), f("deep_dive", outcome="supports", hypothesis="belief_wrong", rank=8)], "supports:belief_wrong"),
              ([f("deep_dive", outcome="supports", hypothesis="data_wrong"), f("deep_dive", outcome="refutes", hypothesis="belief_wrong")], "supports:data_wrong")]}
@@ -57,6 +55,10 @@ SETTLED = {
 def test_what_a_board_settles(variable, findings, outcome):
     got = observe(findings).get(variable)
     assert got == outcome and (got is None or got in LIKELIHOOD[variable])
+
+
+def test_how_far_a_fault_reaches_is_no_evidence_about_what_it_is():
+    assert all(observe([f("failure_region", "hunter", failed=n, tested=8, failing_kinds=["segment"])]) == observe([f("note", "hunter")]) for n in (0, 2, 8)) and r.EXPERIMENTS["hunter"]["variables"] == []
 
 
 def test_every_variable_and_every_agent_is_covered_here():

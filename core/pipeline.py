@@ -14,6 +14,7 @@ import json
 
 from agents.base import Ctx
 from agents.steward import agent as steward
+from board import messages
 from board.cases import clear_written, last_written, priority, set_state
 from board.schema import SUB_CAUSES, active_sub_causes
 from core import approvals, breaker, controls, fixes as fixlib, intents, obs, recalls, truth, util
@@ -179,11 +180,10 @@ def _verdict(store, cfg, platform, case) -> bool:
         v = {**v, "needs_review": True, "review_reasons": v["review_reasons"] + ["sub_cause_not_approved"]}
     vid, issue = _issue(store, case, v)
     board = {f["claim"]: f["value"] for f in findings}
-    region, impact = board.get("failure_region") or {}, board.get("impact") or {}
-    reach, tier = int(region.get("failed") or 0), int(impact.get("tier") or 0)
+    reach, tier = 0, int((board.get("impact") or {}).get("tier") or 0)          # how far it reaches is mapped once the verdict stands (`_reach`)
     more = {"cause": v["verdict"], "sub_cause": v["sub_cause"], "confidence": v["confidence"], "reach": reach, "impact": tier,
             "priority": priority(v["verdict"], reach, tier, len(case["turn_ids"] or [])),
-            "assets": sorted(set((case["assets"] or []) + (region.get("assets") or []) + [c["asset"] for c in v.get("contributing") or [] if c.get("asset")]))}
+            "assets": sorted(set((case["assets"] or []) + [c["asset"] for c in v.get("contributing") or [] if c.get("asset")]))}
     if case["planted"]:
         caught = "answer_incorrect" in board or v["verdict"] in ("ai_wrong", "data_wrong")
         set_state(store, case["case_id"], "close", ACTOR, was=case["state"], before=issue, note="planted test: " + ("caught" if caught else "MISSED"),
@@ -246,7 +246,23 @@ def _causes(verdict: dict) -> list[str]:
     return list(dict.fromkeys([own] + [str(c["cause"]).split(":")[-1] for c in verdict.get("contributing") or [] if c.get("cause")]))
 
 
+def _reach(store, cfg, platform, case) -> dict:
+    """The verdict is settled: map how far the fault reaches, where that is worth it, before the fix is drafted. Returns the case as it now stands."""
+    from agents.friday import agent as friday
+    verdict = approvals.current_verdict(store, case["case_id"])
+    with messages.buffered(store, case["case_id"], start=store.count("messages", {"case_id": case["case_id"]})):
+        region = friday.map_reach(store, cfg, platform, case, verdict)
+    if region:
+        reach = int(region.get("failed") or 0)
+        more = {"reach": reach, "priority": priority(verdict["verdict"], reach, int(case["impact"] or 0), len(case["turn_ids"] or [])),
+                "assets": sorted({*(case["assets"] or []), *(region.get("assets") or [])})}
+        store.update("cases", {"case_id": case["case_id"]}, more)
+        case = {**case, **more}
+    return case
+
+
 def _act(store, cfg, platform, case) -> bool:
+    case = _reach(store, cfg, platform, case)
     ctx = Ctx(store, cfg, platform, case)
     fixes = current_fixes(store, case["case_id"], case)
     live = [f for f in fixes if f["state"] not in ("rejected", "reverted")]

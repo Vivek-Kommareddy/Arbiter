@@ -35,7 +35,7 @@ def decide(rules, *findings):
 
 
 @BOTH
-@pytest.mark.parametrize("doubt", [SICK, LOWER, ALONE], ids=["bad_table", "expected_the_other_way", "does_not_repeat"])
+@pytest.mark.parametrize("doubt", [SICK, LOWER], ids=["bad_table", "expected_the_other_way"])
 def test_a_finding_that_disagrees_lowers_the_confidence_or_brings_a_person(rules, doubt):
     before, after = decide(rules, WRONG, CAUSE), decide(rules, WRONG, CAUSE, doubt)
     assert before["verdict"] == "ai_wrong"
@@ -43,9 +43,15 @@ def test_a_finding_that_disagrees_lowers_the_confidence_or_brings_a_person(rules
 
 
 @BOTH
-@pytest.mark.parametrize("more", [HIGHER, SPREADS, SQL], ids=["expected_the_same_way", "repeats", "sql_agrees"])
+@pytest.mark.parametrize("more", [HIGHER, SQL], ids=["expected_the_same_way", "sql_agrees"])
 def test_a_finding_that_agrees_lifts_it(rules, more):
     assert decide(rules, WRONG, CAUSE, more)["confidence"] > decide(rules, WRONG, CAUSE)["confidence"]
+
+
+@BOTH
+def test_how_far_a_fault_reaches_says_nothing_about_the_verdict(rules):
+    """It is asked after the verdict, and must not move one that is decided again."""
+    assert decide(rules, WRONG, CAUSE) == decide(rules, WRONG, CAUSE, SPREADS) == decide(rules, WRONG, CAUSE, ALONE)
 
 
 @BOTH
@@ -129,11 +135,22 @@ def test_every_table_the_answer_cites_is_looked_at():
     assert len(cited) == 2 and cited[1] in {v.get("asset") for v in seen} | {a for v in seen for a in v.get("assets") or []} | {v.get("subject") for v in seen}
 
 
-@pytest.mark.parametrize("kind", ["stale:half", "duplicates:half", "measure:neighbour"])
-def test_a_case_worked_three_days_later_ends_the_same(kind):
+@pytest.mark.parametrize("kind, why", [("stale:half", ()), ("duplicates:half", ("source_material_unknown",)), ("measure:neighbour", ())])
+def test_a_case_worked_three_days_later_ends_the_same(kind, why):
     """By then the table has been put right. The answer is judged against what it could have known."""
     now, later = (harness.run(Scenario(faults=plant(kind), delay=d)) for d in (0, 72))
-    assert now.outcome == later.outcome == "right" and now.said == later.said
+    assert now.outcome == later.outcome == ("asked" if why else "right") and now.said == later.said and now.reasons == why      # a load that moved the figure may be a correction: a person says which
+
+
+@pytest.mark.parametrize("change", ["corrected_up", "corrected_down"])
+@pytest.mark.parametrize("rules", ["current", "approved"])
+def test_a_figure_the_owner_corrected_is_never_called_wrong_data_unseen(change, rules):
+    r = harness.run(Scenario(change=change), rules=rules, keep=True)
+    st = r.detail["store"]
+    sick = [f["value"] for f in st.select("findings", {"claim": "source_unhealthy"})]
+    st._db.close()
+    assert r.said.reviewed and "source_material_unknown" in r.reasons
+    assert len(sick) == 1 and sick[0]["material"] == "unknown" and (sick[0]["figure_before"] < sick[0]["figure_after"]) is (change == "corrected_up")
 
 
 def test_no_table_is_put_on_trial_when_the_failure_does_not_repeat():
@@ -163,8 +180,8 @@ def test_a_figure_keeps_its_sign_and_size_and_a_year_is_not_a_figure(text, value
 
 def test_a_ruling_that_was_replaced_no_longer_decides(store):
     case = {"case_id": "c1", "pattern_key": "net value", "domain": "sales"}
-    old = precedents.record(store, case, {"verdict": "ai_wrong", "sub_cause": "wrong_source"}, "one", binding=True)
-    new = precedents.record(store, case, {"verdict": "org_disagrees", "sub_cause": None}, "two", binding=True)
+    old = precedents.record(store, case, {"verdict": "ai_wrong", "sub_cause": "wrong_source"}, "one")
+    new = precedents.record(store, case, {"verdict": "org_disagrees", "sub_cause": None}, "two")
     assert [p["precedent_id"] for p in precedents.for_case(store, case)] == [new] != [old]
 
 

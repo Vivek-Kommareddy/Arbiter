@@ -176,7 +176,7 @@ def test_the_cap_holds_on_a_dear_platform(store, again):
     from core.platform import Verified
     ctx = scene(store, again, None, 7.0, [wrong(7.0, 100.0)], context=context(6))
     ctx.platform.verify = lambda *a: Verified(100.0, cost=1.0)
-    assert 3 <= region(ran(Hunter(), ctx))["tested"] <= 5
+    assert 1 <= region(ran(Hunter(), ctx))["tested"] <= 2
 
 
 def test_the_switch_is_looked_at_once_a_round_and_stops_the_next_one(store, again, monkeypatch):

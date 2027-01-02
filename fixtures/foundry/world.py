@@ -75,7 +75,9 @@ def said(c: Company, p: Plan, raw: float | None) -> float | None:
         return None
     if p.aggregate == "rate":
         return round(raw, 4)
-    if p.aggregate == "avg":
+    if p.aggregate in ("min", "max") and p.column == "units":
+        return float(raw)
+    if p.aggregate in ("avg", "min", "max"):            # of one row, not of the many it stands for
         return round(raw * c.scale / 7, 2)
     many = 100 + 7 * (c.n % 9)
     return float(round(raw * many)) if p.aggregate.startswith("count") or p.column == "units" else round(raw * many * c.scale, 2)
@@ -169,7 +171,7 @@ def run(which: int, p: Plan, bad: tuple | None, today: str) -> float | None:
     cond = [f"f.{day} >= '{p.period.start}'"] if p.period.start else []
     cond += [f"f.{day} < '{p.period.end}'"] if p.period.end else []
     cond += ["f.status = 'complete'"] if p.status else []
-    cond += [f"{'d' if c == 'tier' else 'f'}.{c} {op} '{v}'" for c, op, v in p.segment]
+    cond += [f"{'d' if c == 'tier' else 'f'}.{c} " + ("IS NULL" if v is None else f"IN ({', '.join(repr(x) for x in v)})" if isinstance(v, tuple) else f"{op} '{v}'") for c, op, v in p.segment]
     cond += [f"f.region IN ({', '.join(repr(x) for x in p.seen)})"] if p.seen else []
     source = f"({base}) f"
     if p.joins_tier:
@@ -180,7 +182,7 @@ def run(which: int, p: Plan, bad: tuple | None, today: str) -> float | None:
     x = f"f.{p.column} * {rate}"
     if p.null_zero:
         x = f"COALESCE({x}, 0)"
-    total = {"sum": f"SUM({x})", "avg": f"AVG({x})", "count": "COUNT(*)", "count_distinct": f"COUNT(DISTINCT f.{p.column})",
+    total = {"sum": f"SUM({x})", "avg": f"AVG({x})", "min": f"MIN({x})", "max": f"MAX({x})", "count": "COUNT(*)", "count_distinct": f"COUNT(DISTINCT f.{p.column})",
              "rate": f"100.0 * SUM(CASE WHEN f.status = '{p.column}' THEN 1 ELSE 0 END) / COUNT(*)"}[p.aggregate]
     if p.wrap:
         total = p.wrap.format(total)

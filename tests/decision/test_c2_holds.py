@@ -184,6 +184,7 @@ BOARDS = {
     "another table, and nobody could try the certified one": (SOURCE + [("gap_part", {"part": "unexplained", "share": 1.0}, 0.9)], {"unmodelled_evidence"}),
     "one of two changes would do, and a part unexplained": (SOURCE + [("gap_part", {"part": "unexplained", "share": 1.0}, 0.9), ("minimal_repair", {"clause": "source", "matches": True, "alternatives": 2}, 0.9)], {"unmodelled_evidence"}),
     "a named cause, and something seen that has no name": (WINDOW + [("no_context_cause", {"observation": "rows"}, 0.7)], {"unmodelled_evidence"}),
+    "a named cause, and a part of the SQL nobody could read": (WINDOW + [("no_context_cause", {"observation": "unclear_sql"}, 0.7)], {"compound_cause"}),
     "a named cause, and nothing else seen": (WINDOW + [("no_context_cause", {"observation": "none"}, 0.7)], set()),
     "part of the gap nobody can explain": (WINDOW + [("gap_part", {"part": "unexplained", "share": 0.4}, 0.9)], {"unmodelled_evidence"}),
     "the figure of another certified definition": (WINDOW[:1] + [cause("wrong_metric_definition", "access_removed")] + OTHER, {"compound_cause", "answer_matches_other_definition"}),
@@ -398,12 +399,12 @@ def test_friday_tells_the_holds_which_causes_an_admin_approved(monkeypatch):
     assert "compound_cause" not in _worked(monkeypatch, two, prepare=approve)[1]
 
 
-def test_a_case_that_a_ruling_covers_is_not_held_for_what_people_have_judged_already(monkeypatch):
+def test_a_ruling_on_definitions_says_nothing_about_a_wrong_period(monkeypatch):
     from rules import precedents
     ruling = [{"precedent_id": "p1", "binding": True, "state": "active", "verdict": "org_disagrees", "sub_cause": None, "decided_at": "2020-01-01T00:00:00Z"}]
     monkeypatch.setattr(precedents, "for_case", lambda store, case: ruling)
     said, why = _worked(monkeypatch)
-    assert said.verdict == "org_disagrees" and not why and not said.reviewed
+    assert said.verdict == "ai_wrong" and said.sub_cause == "wrong_time_window"
 
 
 def test_an_answer_on_the_other_definition_may_be_the_wrong_column_or_a_team_that_means_it():
@@ -474,3 +475,12 @@ def test_the_belief_asks_for_a_person_over_another_cause_it_holds_likely_or_an_o
     assert not friday._doubted(cfg, alone, v, False) and friday._doubted(cfg, alone, {"verdict": "belief_wrong", "sub_cause": None}, False)
     alone.p = {h: 0.0 for h in alone.p} | {"ai_wrong:wrong_source": 0.9, "ai_wrong:wrong_time_window": 0.1}      # the wrong agent reads its own table: that is no other cause
     assert friday._agrees(cfg, alone, {"verdict": "ai_wrong", "sub_cause": "wrong_agent"}) and not friday._agrees(cfg, alone, {"verdict": "ai_wrong", "sub_cause": "wrong_time_window"})
+
+
+def test_another_column_added_up_another_way_is_one_mistake_or_two_and_a_person_says_which():
+    """Both parts are shown by the statement and both causes are approved: what is open is whether there are two of them."""
+    pair = [WRONG, diff("measure"), TABLE, part("measure", expected="net", found="gross"), part("aggregate", expected="avg", found="sum"), cause("wrong_metric_definition"), cause("wrong_aggregation")]
+    v, held = look(*pair, approved=SUB_CAUSES)
+    assert {v["sub_cause"], *(c["cause"].split(":")[-1] for c in v["contributing"])} == {"wrong_metric_definition", "wrong_aggregation"} and "compound_cause" in held
+    one, free = look(*pair[:-1], MATCH, approved=SUB_CAUSES)          # the answer is the other metric's own figure: one metric, taken whole
+    assert (one["sub_cause"], one["contributing"]) == ("wrong_metric_definition", []) and "compound_cause" not in free

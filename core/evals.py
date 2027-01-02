@@ -175,14 +175,14 @@ def run(store, cfg, label: str, subject: str = "current", rules: dict | None = N
     use_causes = now_causes if sub_causes is None else CORE_SUB_CAUSES + list(sub_causes)
     limit = cfg.threshold("escape_limit", ESCAPE_LIMIT)
     if ruling:
-        ruling = {**ruling, "binding": True, "state": "active", "applies_to": precedents.disputes(store, ruling.get("metric"), ruling.get("domain"))}
+        ruling = {**ruling, "binding": True, "state": "active", "applies_to": precedents.reached(store, ruling)}
     extra = {k: v for k, v in (("sub_causes", use_causes if sub_causes is not None else None), ("ruling", ruling)) if v is not None}
     m = score(items, use_rules, use_threshold, use_review, **extra)
     base = score(items, now_rules, now_threshold, now_review, **({"sub_causes": now_causes} if sub_causes is not None else {})) if candidate else baseline(store, items)
     changes = _changes(items, base, m) if candidate else []
     if candidate:
         only_stricter = use_rules == now_rules and use_threshold >= now_threshold and set(use_review) >= set(now_review) and sub_causes is None and not ruling
-        free = "it can only send more cases to a person" if only_stricter else "it changes no verdict, only whether a dispute about this metric waits for a person" if ruling else None
+        free = "it can only send more cases to a person" if only_stricter else "it changes no verdict, only whether a dispute about this definition waits for a person" if ruling else None
         passed, reasons = _judge_change(m, base, limit, free)
     else:
         passed, reasons = _judge_night(m, base, limit)

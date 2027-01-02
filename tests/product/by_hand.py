@@ -41,7 +41,7 @@ class Case:
     def unsound(self):
         """The certified table itself was wrong by an amount that moves the figure. Where no statement names the certified table, any table may be it."""
         named = [v["expected_source"].split(".")[-1] for v in self.values("sql_diff") if v.get("expected_source")]
-        return any(v.get("material") == "yes" and (not named or str(v.get("cited") or v.get("asset")).split(".")[-1] in named) for v in self.values("source_unhealthy"))
+        return any((v.get("material") == "yes" or v.get("figure_before") is not None) and (not named or str(v.get("cited") or v.get("asset")).split(".")[-1] in named) for v in self.values("source_unhealthy"))
 
     def may_give(self):
         return self.open_to_all() and not self.disputed() and not self.unsound()

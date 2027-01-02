@@ -48,6 +48,7 @@ class Filter:
     op: str
     values: frozenset = frozenset()
     any_case: bool = False
+    under: frozenset = field(default=frozenset(), compare=False)      # what was taken off the column before it was compared: case, trim, a cast. Spellings that only differ in that pass alike
 
 
 @dataclass
@@ -63,7 +64,8 @@ class Value:
     filters: list = field(default_factory=list)
     edges: list = field(default_factory=list)           # ((source, column), (source, column)) that a join sets equal
     optional: set = field(default_factory=set)          # sources joined with an outer join: they cannot remove rows
-    pinned: set = field(default_factory=set)            # (source, column) held to one constant
+    pinned: set = field(default_factory=set)            # (source, column) held to one constant, in the rows or in what is joined to them
+    held: dict = field(default_factory=dict)            # (source, column) -> what was taken off it (Filter.under) before it was held to one constant in every row
     dated_by: object = None                             # the row source whose column the period is on
     dated_on: str | None = None                         # the column of the figure's own rows that the period is on
     dated_as: str | None = None                         # the calendar's column, when the period is on a calendar joined to that one
@@ -116,6 +118,8 @@ class Rel:
     unknown: dict = field(default_factory=dict)
     parts: list | None = None                           # the branches of a UNION ALL
     merged: bool = False                                # an aggregate over all branches: one value, not a list of rows
+    names: dict = field(default_factory=dict)           # of a join in brackets: the names of its tables, which can still be used outside
+    apart: list = field(default_factory=list)           # one-row subqueries that only stand side by side: each figure belongs to one of them
 
 
 class Grouped(dict):
@@ -253,10 +257,12 @@ class Reader:
             if node.args.get("sample"):
                 r.rows["sample"] = True
             if node.args.get("joins"):
-                return self.joined([(r, names)], node.args["joins"], [], env)[0], given
+                return self.bracketed([(r, names)], node.args["joins"], env), []
             return r, names
         if isinstance(node, exp.Subquery):
             inner = node.this
+            if isinstance(inner, exp.Table) and not given and not _set(node, "this"):
+                return self.table(inner, env)
             r = self.query(inner, self.names(node, env))
             if _set(node, "this", "alias", "with_", "sample"):
                 r = self.lost("unknown_syntax", r)
@@ -266,6 +272,12 @@ class Reader:
         if isinstance(node, exp.Values):
             return self.made_up("values"), given
         return self.made_up("table_function" if isinstance(node, exp.Lateral) else "unknown_syntax"), given
+
+    def bracketed(self, sources: list, joins: list, env: dict) -> Rel:
+        """`(orders o JOIN customers c ON ...)`: one set of rows, and `o` and `c` are known outside too."""
+        r, scope = self.joined(sources, joins, [], env)
+        r.names = {n: x for n, x in scope.items() if not n.startswith("\0")}
+        return r
 
     def base(self, name: str | None) -> Rel:
         self.sources += 1
@@ -293,8 +305,8 @@ class Reader:
         shared: set = set()
 
         def add(r, names):
-            for n in names:
-                scope[n.lower()] = None if n.lower() in scope else r
+            for n, x in [*((n.lower(), r) for n in names), *(r.names.items() if not names else ())]:
+                scope[n] = None if n in scope else x
         for r, names in sources:
             add(r, names)
         parts = [r for r, _ in sources]
@@ -346,6 +358,9 @@ class Reader:
                   level="one" if a.level == b.level == "one" else "rows")
         if "one" in (a.level, b.level) and out.level == "rows" and any(_has_agg(e) for r in (a, b) for _, e in r.out):
             return self.lost("joined_subquery", a, b)
+        if a.level == b.level == "one" and not on and a.refs and b.refs:
+            out.apart = [x for r in (a, b) for x in (r.apart or [_marked(r)])]
+            out.cols = {**b.cols, **a.cols}
         clash = {k for k in a.cols.keys() & b.cols.keys() if a.cols[k] != b.cols[k]}
         for k in clash:
             out.cols[k] = ("unk", "ambiguous_column")
@@ -386,7 +401,7 @@ class Reader:
         """One SELECT over one set of rows."""
         if whole.parts:       # the same SELECT read over one branch of a UNION ALL: its columns stand where the union's stood
             scope = {k: (src if v is whole else v) for k, v in scope.items() if not k.startswith("\0")} | {"\0rels": [src], "\0shared": set()}
-        out = Rel(refs=dict(src.refs), where=list(src.where), joins=list(src.joins), rows=dict(src.rows), unknown=dict(src.unknown), keys=list(src.keys), level=src.level)
+        out = Rel(refs=dict(src.refs), where=list(src.where), joins=list(src.joins), rows=dict(src.rows), unknown=dict(src.unknown), keys=list(src.keys), level=src.level, apart=src.apart)
         self.src, self.many = src, many
         if node.args.get("where"):
             for c in self.conjuncts(self.cond(node.args["where"].this, scope, env)):
@@ -541,11 +556,11 @@ class Reader:
                 return ("unk", "time_zone", go(node.this))
             return self.dated(lambda: ("fn", "trunc", periods.unit_name(node.args["unit"].name), go(node.this)), go(node.this))
         if t is exp.AddMonths:
-            return self.shift("month", go(node.expression), go(node.this))
+            return ("fn", "add", "month", go(node.expression), go(node.this))
         if t in (exp.TsOrDsAdd, exp.DateAdd, exp.TimestampAdd, exp.DateSub):
             n = go(node.expression)
             n = ("fn", "neg", n) if t is exp.DateSub else n
-            return self.dated(lambda: self.shift(periods.unit_name(node.args["unit"].name if node.args.get("unit") else "day"), n, go(node.this)), go(node.this))
+            return self.dated(lambda: ("fn", "add", periods.unit_name(node.args["unit"].name if node.args.get("unit") else "day"), n, go(node.this)), go(node.this))
         if t is exp.LastDay:
             return ("fn", "last_day", go(node.this)) if not _set(node, "this") else ("unk", "unknown_syntax", go(node.this))
         if t is exp.DateDiff:
@@ -616,14 +631,6 @@ class Reader:
             e = e[2]
         return e
 
-    @staticmethod
-    def shift(unit: str, n: tuple, x: tuple) -> tuple:
-        if n[0] == "fn" and n[1] == "neg" and n[2][0] == "lit" and type(n[2][1]) is int:
-            n = ("lit", -n[2][1])
-        if n[0] == "fn" and n[1] == "*" and n[2][0] == n[3][0] == "lit":
-            n = ("lit", n[2][1] * n[3][1])
-        return ("fn", "add", unit, n, x)
-
     def part(self, unit: str, x: tuple) -> tuple:
         name = {"dow": "", "yearofweek": "", "days": "day"}.get(unit.lower(), unit.lower())
         name = {"years": "year", "months": "month", "quarters": "quarter", "doy": "dayofyear"}.get(name, name)
@@ -668,7 +675,7 @@ class Reader:
                 n = ("lit", int(n[1])) if n[0] == "lit" and str(n[1]).lstrip("-").isdigit() else n
                 if n[0] != "lit" or type(n[1]) is not int or s.args.get("unit") is None:
                     return ("unk", "unknown_unit", a)
-                a = self.dated(lambda: self.shift(periods.unit_name(s.args["unit"].name), ("lit", sign * n[1]), a), a)  # noqa: B023
+                a = self.dated(lambda: ("fn", "add", periods.unit_name(s.args["unit"].name), ("lit", sign * n[1]), a), a)  # noqa: B023
             return a
         b = go(right)
         if a[0] == b[0] == "lit" and type(a[1]) in (int, float) and type(b[1]) in (int, float):
@@ -874,10 +881,25 @@ class Reader:
             return TRUE if e[1] is True else FALSE if e[1] in (False, None) else ("unk", "unknown_syntax")
         return e if e[0] == "unk" else ("test", e)
 
-    def semi(self, query, env: dict, x: tuple | None = None) -> tuple:
+    def behind(self, query, env: dict, seen: set) -> list[str]:
+        """Every table a query looks into, through the names WITH gives. Only the tables: what is done with them is not read."""
+        for w in [query, *(w.parent for w in query.find_all(exp.With))]:
+            env = self.names(w, env) if w is not None else env
+        out = []
         for t in query.find_all(exp.Table):
-            if isinstance(t.this, exp.Identifier) and not _is_path([p.name for p in t.parts]) and not (len(t.parts) == 1 and t.name.lower() in env):
-                self.filter_tables.append(".".join(p.name for p in t.parts))
+            parts = [p.name for p in t.parts]
+            if not isinstance(t.this, exp.Identifier) or _is_path(parts):
+                continue
+            tree, scope, _ = env[parts[0].lower()] if len(parts) == 1 and parts[0].lower() in env else (t, None, None)
+            if tree is t:
+                out.append(".".join(parts))
+            elif tree is not None and id(tree) not in seen:
+                seen.add(id(tree))
+                out += self.behind(tree, scope, seen)
+        return out
+
+    def semi(self, query, env: dict, x: tuple | None = None) -> tuple:
+        self.filter_tables += self.behind(query, env, set())
         return ("semi", False, *(columns(x) if x else ()))
 
 
@@ -981,8 +1003,27 @@ def _bare(e: tuple) -> tuple[tuple, bool]:
     return e, any_case
 
 
+def _cased(e: tuple):
+    """How a value looks that has gone through the outermost lower() or upper()."""
+    while e[1] not in ("lower", "upper"):
+        e = e[2]
+    return str.lower if e[1] == "lower" else str.upper
+
+
+def _under(e: tuple) -> frozenset:
+    """What `_bare` takes off a column and two different values may differ in: case, trim, a cast to a number. As text a value stays itself."""
+    out = set()
+    while e[0] == "fn" and e[1] in ("lower", "upper", "trim", "text", "cast", "whole") and len(e) == 3:
+        out |= {{"lower": "case", "upper": "case"}.get(e[1], e[1])} - {"text"}
+        e = e[2]
+    return frozenset(out)
+
+
 def _lets(f: Filter, x) -> bool | None:
     """Does this condition let the value through? None when that cannot be worked out here."""
+    if f.under - {"case", "trim"}:
+        return None
+    x = x.strip() if "trim" in f.under and isinstance(x, str) else x
     low = lambda v: v.lower() if f.any_case and isinstance(v, str) else v  # noqa: E731
     if f.op in ("null", "notnull"):
         return None if f.values else f.op == "notnull"
@@ -992,6 +1033,11 @@ def _lets(f: Filter, x) -> bool | None:
         pattern = "".join({"%": ".*", "_": "."}.get(c, re.escape(c)) for c in low(next(iter(f.values))))
         return bool(re.fullmatch(pattern, low(x), re.S)) == (f.op == "like")
     return periods._TEST[f.op](x, next(iter(f.values))) if f.op in ("<", "<=", ">", ">=") and type(x) in (int, float) and all(type(v) in (int, float) for v in f.values) else None
+
+
+def _lowered(f: Filter) -> Filter:
+    """`WEST` and `west` are one value where case does not matter."""
+    return replace(f, values=frozenset(v.lower() if isinstance(v, str) else v for v in f.values)) if f.any_case else f
 
 
 class Conditions:
@@ -1075,25 +1121,29 @@ class Conditions:
             return [Filter(x[1], x[2], "in", frozenset([not no]))] if x[0] == "col" else [Filter(ref, cols[0][2], "notother" if no else "other", frozenset([repr(plain(x))]))]
         if kind in ("cmp", "in") and (c := self.filled(c, no)) is None:
             return [("lost", "filter", "conditional_nulls")]
-        x, any_case = _bare(c[1] if kind in ("in", "like") else c[2])
+        raw = c[1] if kind in ("in", "like") else c[2]
+        x, any_case = _bare(raw)
         rest = c[2:] if kind == "in" else c[3:4] if kind == "cmp" else ()
         op = c[1] if kind == "cmp" else "in"
         if kind == "cmp" and x[0] != "col":
             other, case2 = _bare(c[3])
             if other[0] == "col" and c[2][0] == "lit":
-                x, any_case, rest, op = other, case2, (c[2],), {"<": ">", "<=": ">=", ">": "<", ">=": "<="}.get(op, op)
+                raw, x, any_case, rest, op = c[3], other, case2, (c[2],), {"<": ">", "<=": ">=", ">": "<", ">=": "<="}.get(op, op)
+        under, loose = _under(raw) | ({"case"} if kind == "like" and c[3] else set()), any_case or kind == "like" and c[3]
+        if any_case and not (kind == "like" and c[3]) and any(r[0] == "lit" and isinstance(r[1], str) and r[1] != _cased(raw)(r[1]) for r in (c[2:3] if kind == "like" else rest)):
+            return [("lost", "filter", "always_false")]      # upper(x) = 'west': no row has it
         if kind == "like" and x[0] == "col":
             pattern = c[2][1]
             if not any(w in pattern for w in "%_"):
-                return [Filter(x[1], x[2], "not in" if no else "in", frozenset([pattern]), c[3] or any_case)]
-            return [Filter(x[1], x[2], "notlike" if no else "like", frozenset([pattern]), c[3] or any_case)]
+                return [Filter(x[1], x[2], "not in" if no else "in", frozenset([pattern]), loose, under)]
+            return [Filter(x[1], x[2], "notlike" if no else "like", frozenset([pattern]), loose, under)]
         if x[0] == "col" and rest and all(r[0] == "lit" for r in rest):
             values = frozenset(r[1] for r in rest)
             if None in values:
                 return [("lost", "filter", "null_comparison")]
             if op in ("=", "<>", "in"):
-                return [Filter(x[1], x[2], "not in" if (op == "<>") != no else "in", values, any_case)]
-            return [Filter(x[1], x[2], _NEGATED[op] if no else op, values)]
+                return [Filter(x[1], x[2], "not in" if (op == "<>") != no else "in", values, any_case, under)]
+            return [Filter(x[1], x[2], _NEGATED[op] if no else op, values, False, under)]
         return [Filter(ref, cols[0][2], "notother" if no else "other", frozenset([repr(plain(c))]))]
 
     @staticmethod
@@ -1176,19 +1226,21 @@ class Conditions:
         out: dict = {}
         for f in filters:
             if f.op == "not in" and len(f.values) == 1 and isinstance(next(iter(f.values)), bool):      # a yes or no has only two values
-                f = Filter(f.ref, f.column, "in", frozenset([not next(iter(f.values))]), f.any_case)
-            key = (f.ref, f.column.lower(), "in" if f.op in ("in", "not in") else f.op, f.any_case)
+                f = replace(f, op="in", values=frozenset([not next(iter(f.values))]))
+            key = (f.ref, f.column.lower(), "in" if f.op in ("in", "not in") else f.op, f.under)
             old = out.get(key)
             if f.op not in ("in", "not in") or old is None:
                 out[key if old is None else (*key, f.values)] = f
                 continue
-            a, b = (old, f) if old.op == "in" else (f, old)
+            a, b = map(_lowered, (old, f) if old.op == "in" else (f, old))
             op, values = (a.op, a.values & b.values) if a.op == b.op == "in" else (a.op, a.values | b.values) if a.op == b.op else ("in", a.values - b.values)
             if op == "in" and not values:
                 return None
-            out[key] = Filter(f.ref, f.column, op, values, f.any_case)
-        for one in [f for f in out.values() if f.op == "in" and not f.any_case]:      # beside the values it may have, another condition on the column lets each through or does not
-            for key, f in [(k, f) for k, f in out.items() if f is not one and (f.ref, f.column.lower()) == (one.ref, one.column.lower())]:
+            out[key] = replace(f, op=op, values=values)
+        for one in [f for f in out.values() if f.op == "in"]:      # beside the values it may have, another condition on the column lets each through or does not
+            if one not in out.values():
+                continue
+            for key, f in [(k, f) for k, f in out.items() if f is not one and (f.ref, f.column.lower()) == (one.ref, one.column.lower()) and one.under <= f.under]:
                 told = {x: _lets(f, x) for x in one.values}
                 if None not in told.values():
                     del out[key]
@@ -1214,18 +1266,39 @@ class Conditions:
             return ta, min(fa, fb, key=len)
         only_a, only_b = fa - fb, fb - fa
         if len(only_a) == len(only_b) == 1:
-            x, y = next(iter(only_a)), next(iter(only_b))
+            x, y = map(_lowered, (next(iter(only_a)), next(iter(only_b))))
             if (x.ref, x.column.lower()) != (y.ref, y.column.lower()):
                 return None
             if x.any_case == y.any_case and {x.op, y.op} <= {"in", "not in"}:
                 if x.op == y.op == "in":
-                    return ta, (fa & fb) | {Filter(x.ref, x.column, "in", x.values | y.values, x.any_case)}
+                    return ta, (fa & fb) | {replace(x, values=x.values | y.values, under=x.under | y.under)}
                 a, b = (x, y) if x.op == "not in" else (y, x)      # everything but some values, or one of others: everything but what neither lets in
                 left = a.values & b.values if a.op == b.op else a.values - b.values
-                return ta, (fa & fb) | {Filter(x.ref, x.column, "not in", left, x.any_case) if left else Filter(x.ref, x.column, "notnull")}
+                return ta, (fa & fb) | {replace(a, values=left, under=a.under | b.under) if left else Filter(x.ref, x.column, "notnull")}
             if {x.op, y.op} == {"null", "notnull"} and not x.values and not y.values:
                 return ta, fa & fb
         return None
+
+
+def _marked(r: Rel) -> Rel:
+    """A count of rows names no column, so beside another subquery nothing says whose rows it counts: from here on it does."""
+    mark = lambda e: ("none", tuple(r.refs)) if e == NONE else tuple(mark(x) if isinstance(x, tuple) and x else x for x in e)  # noqa: E731
+    r.out, r.cols = [(n, mark(e)) for n, e in r.out], {n: mark(e) for n, e in r.cols.items()}
+    return r
+
+
+def _unmarked(e: tuple) -> tuple:
+    return NONE if e[:1] == ("none",) else tuple(_unmarked(x) if isinstance(x, tuple) and x else x for x in e)
+
+
+def _own(rel: Rel, e: tuple) -> Rel:
+    """The one subquery that the figure `e` comes from, of several that stand side by side: what the others count, and under which conditions, says nothing of it."""
+    refs = {r for x in _walk(e) if x and x[0] in ("col", "none") and len(x) > 1 for r in (x[1] if isinstance(x[1], tuple) else (x[1],))}
+    mine = [p for p in rel.apart if refs & set(p.refs)]
+    if len(mine) != 1 or len(rel.where) > sum(len(p.where) for p in rel.apart):
+        return rel
+    later = {k: why for k, why in rel.unknown.items() if all(p.unknown.get(k) != why for p in rel.apart)}
+    return replace(mine[0], keys=rel.keys, level=rel.level, rows={**mine[0].rows, **{k: x for k, x in rel.rows.items() if all(k not in p.rows for p in rel.apart)}}, unknown={**mine[0].unknown, **later})
 
 
 def _figures(rel: Rel) -> list[int]:
@@ -1237,8 +1310,12 @@ def _figures(rel: Rel) -> list[int]:
 
 def _values(rel: Rel, e: tuple, ck: periods.Clock) -> list[Value]:
     """The figure `e` of `rel`, once for each source an unqualified column may belong to."""
+    own, e = _own(rel, e) if rel.apart else rel, _unmarked(e)
     main, scale, rough = core(e)
-    lost = dict(rel.unknown)
+    lost = dict(own.unknown)
+    if rel.apart and own is rel:      # a sum over one of the subqueries divided by one over another: each has its own rows and conditions
+        lost |= dict.fromkeys(("aggregate", *(("filter", "window") if any(p.where for p in rel.apart) else ())), "several_aggregates")
+    rel = own
     aggs = list(dict.fromkeys(x for x in _walk(main) if x and x[0] == "agg"))
     if main[0] == "nest":
         func, arg, only = main[1], main[2][2], main[2][3]
@@ -1329,9 +1406,10 @@ def _value(rel: Rel, owner, main: tuple, func, arg: tuple, only: tuple, lost: di
         except CannotTell as e:
             lost["window"] = e.reason
     v.label = _label(kept) if lost.get("window") in (None, "unknown_period", "date_of_another_table") else None       # a second date column is no label, whatever it is called
-    v.pinned |= {(f.ref, f.column.lower()) for f in v.filters if f.op == "in" and len(f.values) == 1}
-    if when is not None and when.family[1] == "column":
-        v.pinned |= {(when.family[0], when.family[2])} if any(periods.role(when.family[2]) == "period" and len(p) == 1 for p in v.period) else set()
+    v.held = {(f.ref, f.column.lower()): f.under for f in v.filters if f.op == "in" and len(f.values) == 1}
+    if when is not None and when.family[1] == "column" and any(periods.role(when.family[2]) == "period" and len(p) == 1 for p in v.period):
+        v.held[when.family[0], when.family[2]] = frozenset()
+    v.pinned |= {c for c, under in v.held.items() if not under}
     v.keys = [k for k in rel.keys if not _held(k, v, when, ck)]
     if (why := next((w for k in v.keys if (w := unknown(k))), None)):      # it may put every row in one group
         lost.setdefault("grain", why)
@@ -1384,6 +1462,16 @@ def _single(c: tuple, ck) -> list[Filter]:
     return [f for f in cases[0] if isinstance(f, Filter) and f.op == "in" and len(f.values) == 1] if len(cases) == 1 else []
 
 
+def _same_in_all(e, held: dict) -> bool:
+    """`region`, where every row has region = 'west'. With upper(region) = 'WEST' the rows may still spell it in two ways, and only a
+    key that drops the case as well is the same for all."""
+    if not isinstance(e, tuple) or e[:1] == ("lit",):
+        return True
+    x, _ = _bare(e)
+    under = held.get((x[1], x[2].lower())) if x[0] == "col" else None
+    return under is not None and under <= _under(e) or e[0] == "fn" and all(_same_in_all(a, held) for a in e[2:])
+
+
 def _held(key: tuple, v: Value, when, ck: periods.Clock) -> bool:
     """Is a grouping key the same for every row, so that it splits nothing?"""
     if key[0] == "lit":
@@ -1391,7 +1479,7 @@ def _held(key: tuple, v: Value, when, ck: periods.Clock) -> bool:
     cols = columns(key)
     if unknown(key) or not cols:
         return False
-    if all((c[1], c[2].lower()) in v.pinned for c in cols):
+    if _same_in_all(key, v.held):
         return True
     if len(set(cols)) != 1 or when is None or "window" in v.unknown or len(v.period) != 1 or v.mixed or periods.family(cols[0][1], cols[0][2]) != when.family:
         return False
@@ -1441,14 +1529,16 @@ def _joined(parts: list[Value]) -> Value:
             whole = periods.union(whole, p.period[0])
         out.period = (whole,)
     elif same_period:
-        split = [[f for f in p.filters if (_unsourced([f])) not in {_unsourced([g]) for g in a.filters} or p is a] for p in parts]
         common = [f for f in a.filters if all(_unsourced([f]) in {_unsourced([g]) for g in p.filters} for p in parts)]
         split = [[f for f in p.filters if _unsourced([f]) not in {_unsourced([g]) for g in common}] for p in parts]
-        if any(len(s) != 1 or s[0].op != "in" or s[0].column.lower() != split[0][0].column.lower() for s in split if s) or not all(split):
+        if not all(split):      # one branch keeps every row the others keep a part of: that part is there twice
+            overlap, out.filters = True, common
+        elif any(len(s) != 1 or s[0].op != "in" or (s[0].column.lower(), s[0].any_case) != (split[0][0].column.lower(), split[0][0].any_case) for s in split):
             return _no_rows(out, "union_branches")
-        values = [s[0].values for s in split]
-        overlap = len(frozenset().union(*values)) < sum(map(len, values))
-        out.filters = [*common, Filter(split[0][0].ref, split[0][0].column, "in", frozenset().union(*values), split[0][0].any_case)]
+        else:
+            values = [_lowered(s[0]).values for s in split]
+            overlap = len(frozenset().union(*values)) < sum(map(len, values))
+            out.filters = [*common, replace(split[0][0], values=frozenset().union(*values), under=frozenset().union(*(s[0].under for s in split)))]
     else:
         return _no_rows(out, "union_branches")
     if overlap and a.aggregate not in ("min", "max"):
@@ -1465,7 +1555,7 @@ def _joins(v: Value) -> tuple:
 
 
 def _unsourced(filters: list) -> frozenset:
-    return frozenset((f.column.lower(), f.op, f.values, f.any_case) for f in filters)
+    return frozenset((f.column.lower(), f.op, f.values, f.any_case) for f in map(_lowered, filters))
 
 
 def _no_rows(v: Value, reason: str) -> Value:

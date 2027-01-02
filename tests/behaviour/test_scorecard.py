@@ -195,7 +195,7 @@ def test_a_case_is_asked_again_without_the_ruling_it_led_to():
     before, after = util.iso(util.parse_ts(decided) - timedelta(days=1)), util.iso(util.parse_ts(decided) + timedelta(days=1))
     for name, binding, at, cases in (("earlier", True, before, ["x"]), ("no cases named", True, before, None), ("not binding", False, before, ["x"]), ("later", True, after, ["x"]), ("of that moment", True, decided, ["x"]), ("its own", True, before, ["x", c["case_id"]])):
         b.add("precedents", precedent_id=name, pattern_key="k", scope="pattern", state="active", binding=binding, decided_at=at, cases=cases, decision="d")
-    b.add("findings", case_id=c["case_id"], agent="verifier", claim="answer_incorrect", value={"x": 1}, confidence=0.9)
+    b.add("findings", case_id=c["case_id"], agent="verifier", claim="dual_definition", value={"verdict": "org_disagrees", "confidence": 0.9}, confidence=0.9)
     evals.freeze(b.store, b.cfg)
     assert {p["precedent_id"] for p in b.store.select("eval_set")[0]["precedents"]} == {"earlier", "no cases named"}
 

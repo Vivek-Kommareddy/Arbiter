@@ -290,9 +290,16 @@ def _plainly(x):
     return sorted(json.dumps(y, default=_plainly, ensure_ascii=False) for y in x) if isinstance(x, (set, frozenset)) else str(x)
 
 
+def _named(x):
+    """The same value with every key of a dictionary that JSON cannot hold, such as a pair, written out."""
+    if isinstance(x, dict):
+        return {k if k is None or isinstance(k, (str, int, float)) else str(k): _named(v) for k, v in x.items()}
+    return [_named(v) for v in x] if isinstance(x, (list, tuple)) else x
+
+
 def record() -> dict[str, dict[str, str]]:
     from tests.record import boards
-    return {section: value if " GET " in section else lines(value) for section, value in json.loads(json.dumps({**played(), **investigated(), **told(), **clicked(), **read_out(), **boards.decided(), **boards.reckoned(), **boards.worded()}, default=_plainly)).items()}
+    return {section: value if " GET " in section else lines(value) for section, value in json.loads(json.dumps(_named({**played(), **investigated(), **told(), **clicked(), **read_out(), **boards.decided(), **boards.reckoned(), **boards.worded()}), default=_plainly)).items()}
 
 
 def differences(old: dict, new: dict) -> list[str]:

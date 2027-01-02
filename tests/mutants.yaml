@@ -21,12 +21,20 @@ mutants:
   old: return truth_is_higher == (exp["direction"] == "higher")
   new: return truth_is_higher != (exp["direction"] == "higher")
   source: review
-- name: failure_region_never_counts_against
-  file: rules/engine.py
-  about: a failure that does not repeat no longer lowers confidence
-  old: '                    against.append("failure_region")'
-  new: '                    pass'
-  source: review
+- name: reach_mapped_whatever_the_verdict
+  file: agents/friday/agent.py
+  about: related questions are asked again although the answer was not at fault
+  old: '    if verdict["verdict"] != "ai_wrong":'
+  new: '    if False:'
+  tests: [tests/behaviour/test_supervised.py]
+  source: attack
+- name: second_cause_never_tested
+  file: agents/sceptic/agent.py
+  about: the Sceptic leaves every cause but the leading one untested
+  old: '                for sub, asset in self._also(ctx, lead) if'
+  new: '                for sub, asset in [] if'
+  tests: [tests/investigators/test_b2_sceptic.py]
+  source: attack
 - name: contradiction_penalty_zero
   file: rules/rules.yaml
   about: a finding that disagrees costs nothing
@@ -414,11 +422,18 @@ mutants:
   tests:
   - tests/test_stage5_living.py
   - tests/test_depth.py
+- name: feed_before_a_holiday_shows_a_stop
+  file: agents/lineage/agent.py
+  about: a feed that loaded once more on the evening before a holiday shows that loads stopped
+  old: ' and (self.at - timedelta(hours=a)).date() > day for a in ages)'
+  new: ' for a in ages)'
+  tests: [tests/investigators/test_b2_lineage.py]
+  source: review
 - name: superseded_precedent_used
   file: rules/precedents.py
   about: a ruling that was replaced still decides
-  old: '{"pattern_key": case["pattern_key"], "state": "active"}) if p["scope"] != "metric"] if case.get("pattern_key") else []'
-  new: '{"pattern_key": case["pattern_key"]}) if p["scope"] != "metric"] if case.get("pattern_key") else []'
+  old: '{"pattern_key": pattern_key, "state": "active", "binding": True})'
+  new: '{"pattern_key": pattern_key, "binding": True})'
 - name: overturned_case_still_teaches
   file: core/learning.py
   about: an overturned verdict is learned as the truth

@@ -47,7 +47,8 @@ def test_about_the_day_of_the_question(store, cfg, monkeypatch, statement):
         agent().run(ctx)
         seen[agent.__name__] = set(Recorded.days)
     days = {(n, d) for s in seen.values() for n, d in s}
-    assert {n for n, _ in days} >= {"verify", "asset_health"} and {d for _, d in days} == {util.iso(AT)}
+    assert {n for n, _ in days} >= {"verify", "asset_health"} and {d for n, d in days if n != "asset_health"} == {util.iso(AT)}
+    assert util.iso(AT) in {d for n, d in days if n == "asset_health"} <= {util.iso(AT), util.iso(AT + util.timedelta(hours=2))}, "the health of a table is asked once more, two hours after the answer"
     assert any(n == "verify" for n, _ in seen["Diagnoser"]) is (statement is None), "without a statement it compares with the figures of the questions nearby"
 
 
@@ -56,4 +57,4 @@ def test_a_change_is_just_before_the_answer_for_one_day(store, cfg, hours, just_
     """As shipped: the rows were replaced by others a stated number of hours before the question."""
     before = [(hours + 24 * k, "data_load", rows()) for k in range(1, 5)]
     found = ran(Lineage(), scene(store, cfg, None, 100.0, [right()], health=flagged(hours), versions=loads((hours, "data_load", doubled()), *before)))
-    assert [(s["check"], s["material"]) for s in values(found, "source_unhealthy")] == ([("changed_just_before", "yes")] if just_before else [])
+    assert [(s["check"], "figure_before" in s) for s in values(found, "source_unhealthy")] == ([("changed_just_before", True)] if just_before else [])

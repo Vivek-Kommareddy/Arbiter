@@ -47,8 +47,9 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - `GET /api/overview`: `first[]` has one row for each metric and cause, with `metric` and `alike` (how many more cases are like it).
     `controls.shipped` is how the switches are delivered, and `controls.demo` whether the demo turned some on.
   - The agent board: `live` is `{"now", "waiting", "held_up", "usual_ms"}`, the investigations that run at this moment. One investigation has `story`:
-    `turns`, `exchanges`, `turning` (where the leading cause changed and through what) and `quiet` (agents with nothing to report, and what they looked at).
+    `turns`, `exchanges`, `turning` (where another explanation came to stand out, above 30% and ten points ahead of the next, and through what), `ends` (a sentence when nothing stands out at the end, or nothing changed) and `quiet` (agents with nothing to report, and what they looked at).
   - `GET /api/friday`: `contribution` for each agent: `cases`, `used`, `against`, `turned`, `claims`.
+    `runs` for each agent is now the number of cases it worked (a case worked again counts once), counted from the messages it sent, and `strikes` and `violations` are counted from the recorded events.
   - `GET /api/learning`: `learned.from` (the cases something was learned from, each with a `sentence`, `taught` and `since`), `learned.effects`, and a
     `sentence` for each of `priors`.
   - `GET /api/governance/metrics`: `questions_settled`: rulings on one exact question, which leave the metric open.
@@ -273,7 +274,11 @@ One item per metric, whatever the number of cases. `GET /api/contested` stays as
 
 `domain: null` covers every subject area. Reply 202: `{"state": "waiting", "precedent_id": "prec_1", "proposal_id": "prop_1", "sentence": "An admin has to approve it before it decides anything."}`.
 400 when one is waiting already. An admin decides it on the learning page (`metric_ruling`).
-For `kind: "pattern"` use `POST /api/contested/{case_id}/decide` as before.
+For `kind: "pattern"` use `POST /api/contested/{case_id}/decide` with `decision`, `reason` and, if the ruling is to end, `expires_at`. The reply
+is the same as above, with status 200: a ruling on one question waits for an admin too. In the proposal, `change.case_id` names the case it was made on.
+
+`POST /api/governance/rulings/{precedent_id}/end` (admin): `{"reason": "..."}` takes a ruling of either kind out of force. Reply `{"ended": "prec_1", "sentence": "..."}`, where the sentence says which other ruling applies from then on, if one does;
+400 when it is not in force. `questions_settled` now has `precedent_id` and `expires_at`.
 
 ## Overview: `GET /api/overview` (staff)
 

@@ -10,6 +10,7 @@ from datetime import timedelta
 import pytest
 
 from agents.base import Ctx
+from agents.friday import agent as friday_agent
 from core import approvals, fixes, pipeline, util
 from core.config import Config
 from core.databricks_platform import DatabricksPlatform
@@ -133,7 +134,7 @@ def test_an_outage_puts_a_case_off_or_changes_nothing(company, workspace):
         out[got] += 1
         if ruling(store, case_id) != want:
             odd.append((s, kind, part, lasting, got, ruling(store, case_id), want))
-        if any(h["strikes"] for h in store.select("agent_health")):
+        if any(h["strikes"] for h in friday_agent.healths(store).values()):
             odd.append((s, kind, part, "an agent was blamed for an outage"))
     assert not odd, (len(odd), odd[:5])
     assert out["clean"] >= len(plans) // 8 and out["postponed"] >= len(plans) // 8, out

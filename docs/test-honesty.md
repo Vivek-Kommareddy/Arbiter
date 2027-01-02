@@ -87,16 +87,12 @@ These tests are marked as expected failures that must be unmarked when the fault
 | --- | --- |
 | `app/backend/governance.py` | the figure of a contested definition is the one of the oldest case, not of the latest |
 | `core/databricks_platform.py` | a change whose time the feed does not give is taken for a change of this moment |
-| `core/answer.py` | "$5M (about €4.6M)" is taken for one amount; a metric that is called a loss is not known as one |
-| `core/sqlshape.py` | `upper(region) = 'WEST' GROUP BY region` can give two groups and is read as one; so can a group by a column of an optional table |
-| `core/sqlshape.py` | `lower(region) = 'west' AND upper(region) = 'WEST'` is taken for a condition no row meets |
 | `app/backend/main.py` | the learning page withholds a lesson when a case of fewer than five people is among the first twenty it names, and shows the verdict of every case behind it: a lesson of more than twenty cases can give one away |
 | `core/erasure.py` | the reasons given for a legal hold are kept for ever once it was lifted |
-| `core/sqlshape.py` | a UNION ALL of a whole table and a part of it ends the reading; a name from WITH that only a condition uses is not followed to its table |
 
 ## The planted faults
 
-`tests/mutants.yaml` holds 93 faults that reviews and this work planted by hand. On 2 January 2027 the tests noticed 90 of them, three by the kept record alone.
+`tests/mutants.yaml` holds 94 faults that reviews and this work planted by hand. On 2 January 2027, when they were 93, the tests noticed 90 of them, three by the kept record alone. Since then one lost its place and two came in, and the tests notice both.
 Two of the other three have a written reason why nothing can notice them. The third (a change a hundred days ago counts as just before the
 answer) was a real gap: `tests/behaviour/test_the_day_it_was_asked.py` has closed it since. This number says less than the one above: whoever wrote
 the tests had seen these faults.

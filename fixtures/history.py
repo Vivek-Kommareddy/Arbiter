@@ -39,10 +39,24 @@ APPROVE = ["Proof passed on every failing question and the benchmark held. Appro
 REJECT = ["The draft names the wrong owner team; route it to the data platform team instead.",
           "This overlaps with a page already in review. Rejected to avoid two definitions.",
           "The reply promises a date we cannot keep. Reword without the date."]
-CONFIRM = ["The recomputed figure and the SQL comparison both support this verdict.",
-           "Checked the lineage: the source was stale on the day of the answer. Verdict stands.",
-           "I asked the person; they had the older definition in mind. Verdict stands.",
-           "Two independent findings agree and nothing contradicts them."]
+CONFIRM = {       # what somebody writes who agrees, by the cause or the verdict they agree with: a comment must not speak of another one
+    "data_wrong": ["Checked the lineage: the table behind the answer was not sound that day. Verdict stands.", "The owner of the table confirmed the trouble with the load. Verdict stands."],
+    "belief_wrong": ["I asked the person; they had the older definition in mind. Verdict stands.", "Worked the figure out again: it is right. The person expected another one."],
+    "org_disagrees": ["Both definitions are certified and each team uses its own. Verdict stands.", "Checked with both teams: they mean different things by this metric."],
+    "unresolved": ["I could not settle this one either. It stays open until there is more to go on.", "Nothing on the board tells the explanations apart. Verdict stands."],
+    "wrong_metric_definition": ["Compared the statement with the certified definition: it added up another measure.", "The definition page and the statement do not match on the measure. Verdict stands."],
+    "wrong_time_window": ["Checked the dates in the statement: it is not the period that was asked for.", "The period in the statement is the wrong one. Verdict stands."],
+    "wrong_source": ["Checked the statement: it read a table that is not the certified one. Verdict stands.", "The certified table gives another figure than the one that was read."],
+    "wrong_agent": ["This question belongs to another agent. Verdict stands.", "Checked the agents' descriptions: the one that answered does not own this metric."],
+    "missing_knowledge": ["Looked for a definition page and found none. Verdict stands.", "The metric is not written down anywhere Genie One can read."],
+    "should_have_asked": ["The term has two meanings here. Genie One should have asked.", "I read the question both ways: each gives its own figure. Verdict stands."],
+    "access_gap": ["The error is a refused permission. Verdict stands.", "Checked the error text: the person's group may not read that table."],
+    "tool_error": ["The error comes from the tool and not from the question. Verdict stands.", "Checked the error text: the tool failed before there was an answer."],
+    "wrong_filter": ["Compared the conditions with the certified definition: they are not the same.", "The statement keeps rows it should leave out, or the other way round. Verdict stands."],
+    "wrong_join_grain": ["The join counts some rows more than once. Verdict stands.", "Checked the join: the rows do not match one to one."],
+    "wrong_aggregation": ["Compared the statement with the certified definition: it is added up another way.", "The column is right and the way it is added up is not. Verdict stands."],
+    "presentation_error": ["The figure behind the answer is right and its unit is not. Verdict stands.", "Compared the unit in the answer with the certified one: they differ."],
+    "lost_context": ["Read the earlier questions: the answer left out what they had set.", "The answer does not follow the conversation. Verdict stands."]}
 OVERTURN = {"data_wrong": "This is a data problem, not the AI: the source was stale or had just changed when the answer was given.",
             "belief_wrong": "The figure is right. The person had an older definition in mind; I confirmed it with their team lead.",
             "org_disagrees": "Two teams hold different certified definitions. This is for the owners to settle, not a fault in the answer.",
@@ -54,6 +68,11 @@ OVERTURN = {"data_wrong": "This is a data problem, not the AI: the source was st
             "should_have_asked": "The term has two meanings here and Genie One should have asked which one was meant.",
             "access_gap": "The run failed on a permission error for the person's group, not on the question.",
             "tool_error": "The run timed out in the SQL tool. Nothing is wrong with the definition."}
+
+
+def _agrees(rng, case: dict) -> str:
+    said = CONFIRM.get(case["sub_cause"] or case["cause"]) or ["The evidence on the board supports this verdict."]
+    return said[rng.randrange(4) % len(said)]
 
 
 def _why(truth) -> str:
@@ -118,7 +137,7 @@ def _staff(store, cfg, platform, rng, day: int, away: float = 0.0) -> dict:
             elif rng.random() < 0.06:
                 pipeline.review(store, cfg, platform, c["case_id"], who, "closed_no_action", "A one-off: the person has what they need and nothing in the system should change.")
             else:
-                pipeline.review(store, cfg, platform, c["case_id"], who, "confirmed", rng.choice(CONFIRM))
+                pipeline.review(store, cfg, platform, c["case_id"], who, "confirmed", _agrees(rng, c))
             out["reviewed"] += 1
         except ValueError:
             continue

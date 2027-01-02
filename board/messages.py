@@ -71,8 +71,8 @@ def post(store, case_id: str | None, sender: str, recipient: str, kind: str, pay
     for k, v in payload.items():
         _check(k, v)
     mid = util.new_id("msg")
-    buf = getattr(_local, "buffers", {}).get((id(store), case_id))
-    seq = len(buf) if buf is not None else store.count("messages", {"case_id": case_id}) if case_id else 0
+    start, buf = getattr(_local, "buffers", {}).get((id(store), case_id)) or (0, None)
+    seq = start + len(buf) if buf is not None else store.count("messages", {"case_id": case_id}) if case_id else 0
     row = {"message_id": mid, "case_id": case_id, "seq": seq, "time": util.iso(), "sender": sender, "recipient": recipient,
            "kind": kind, "payload": payload, "confidence": confidence, "cost": round(cost, 4), "reply_to": reply_to}
     if buf is not None:
@@ -86,8 +86,8 @@ _local = threading.local()
 
 
 @contextmanager
-def buffered(store, case_id: str):
-    """Hold one investigation's messages in memory and write them in a single statement.
+def buffered(store, case_id: str, start: int = 0):
+    """Hold one investigation's messages in memory and write them in a single statement. `start`: how many the case has already.
 
     An investigation posts 20 to 30 messages. Written one at a time that is 50 or more round trips to
     the warehouse; buffered it is one. The buffer is per thread, so parallel workers do not mix threads.
@@ -95,16 +95,16 @@ def buffered(store, case_id: str):
     if not hasattr(_local, "buffers"):
         _local.buffers = {}
     key = (id(store), case_id)
-    _local.buffers[key] = []
+    _local.buffers[key] = start, []
     try:
         yield
     except BaseException as exc:
-        rows = _local.buffers.pop(key)
+        rows = _local.buffers.pop(key)[1]
         if type(exc).__name__ != "LostLease":       # a worker that lost the case writes nothing more about it
             store.insert("messages", rows)
         raise
     else:
-        store.insert("messages", _local.buffers.pop(key))
+        store.insert("messages", _local.buffers.pop(key)[1])
 
 
 def _w(v) -> str:
@@ -125,6 +125,8 @@ def render(m: dict) -> str:
         why = {"playbook": "a playbook learned from earlier cases like this", "information_gain": "expected information gain per unit of cost",
                "precedent": "a binding precedent", "known_pattern": "a fix that already shipped for this pattern"}.get(p.get("reason"), "expected information gain")
         return f"Plan: {', '.join(_w(s) for s in p.get('steps', []))}. Ordered by {why}. Leading prior: {_w(p.get('top'))} at {_pct(p.get('p'))}."
+    if k == "dispatch" and p.get("after") == "verdict":
+        return f"{_w(m['recipient']).capitalize()}, the verdict stands: find out how far this reaches, for at most {p.get('cost') or 0:.2f} cost units."
     if k == "dispatch":
         if (p.get("gain") or 0) < 0.005:
             return f"{_w(m['recipient']).capitalize()}, run for the record: it will not change the leading cause, but the case file needs what you find." + (f" About {p.get('cost', 0):.2f} cost units." if p.get("cost") else "")

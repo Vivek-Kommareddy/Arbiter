@@ -19,7 +19,8 @@ def _msg(m: dict, found: dict | None = None) -> dict:
     if m["kind"] == "report" and found is not None:
         claims = set((m.get("payload") or {}).get("claims") or [])
         mine = [f for f in found.get((m["case_id"], m["sender"]), []) if f["claim"] in claims]
-        lines = [dossier.describe(f, found.get((m["case_id"], "diagnoser"), ())) for f in mine if f["claim"] != "experiment"]
+        among = [f for (case, _), of in found.items() if case == m["case_id"] for f in of]
+        lines = [dossier.describe(f, among) for f in mine if f["claim"] != "experiment"]
         trials = [dossier.trial(f["value"] or {}) for f in mine if f["claim"] == "experiment"]
         if lines or trials:
             out["text"] = " ".join(lines) or f"{dossier.many(len(trials), 'trial')}."
@@ -89,8 +90,9 @@ def console(store, cfg) -> dict:
     spend = defaultdict(float)
     for f in store.select("findings", columns=["agent", "cost"]):
         spend[f["agent"]] += f["cost"] or 0
+    healths = friday.healths(store, AGENT_ORDER)
     for name in AGENT_ORDER:
-        ch, h, cal = friday.charter(name), friday.health(store, name), cals.get(name)
+        ch, h, cal = friday.charter(name), healths[name], cals.get(name)
         roster.append({"agent": name, "role": ch.get("role"), "claims": ch["claims"], "max_cost": ch["max_cost"], "reruns": ch.get("reruns", False),
                        "model": (llm.endpoint_for(cfg, name if name != "friday" else "brief") if ch.get("model") and cfg.flag("hosted_models") else None),
                        "may_call_model": bool(ch.get("model")), "identity": cfg.get(f"identities.{ch.get('identity')}") if isinstance(cfg.get(f"identities.{ch.get('identity')}"), str) else ch.get("identity"),
@@ -176,6 +178,8 @@ def proposal_sentence(p: dict) -> str:
         return f"{'Go back to' if c.get('back') else 'Decide with'} rule set {c.get('to')} instead of {c.get('from')}.{seen}"
     if p["kind"] == "metric_ruling":
         when = (f" from {c['effective_from'][:10]}" if c.get("effective_from") else "") + (f" until {c['expires_at'][:10]}" if c.get("expires_at") else "")
+        if c.get("case_id"):
+            return f"Settle which definition answers one exact question, the one of case {c['case_id'][5:13]}." + (f" It holds{when}." if when else "")
         return f"Settle what {dossier.W(c.get('metric'))} means{' in ' + dossier.W(c['domain']) if c.get('domain') else ' in every subject area'}{when}."
     if p["kind"] == "threshold":
         return f"Send a verdict to a person when its confidence is below {c.get('to')}, instead of {c.get('from')}."

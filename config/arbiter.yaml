@@ -271,6 +271,7 @@ budget:
   cost_per_model_call: 0.02
   cost_per_recompute: 0.02
   case_cost_cap: 8.0              # FRIDAY stops paying for experiments on one case past this
+  reach_cost_cap: 2.0             # what the Hunter may spend on one map, after the verdict: eight related questions at the prices above
   quiet_hours_utc: [1, 5]         # reruns only inside this window; [] means any time
   enforce_quiet_hours: false
 
@@ -317,6 +318,8 @@ verify:
   # `adds_up: true` says that the measure of a metric view is a sum. A metric view does not say so itself, and customers of
   # two weeks are not the customers of both: without it, a rule with `by` or `sub_periods` does nothing on a metric view.
   metric_identities: {}
+freshness:
+  closed_days: []                # days the business was closed, for example ["2026-12-25"]: a table that loaded nothing on them is not late. A year with no day here is not known
 lineage:
   table_location: ""             # for example system.access.table_lineage; empty = lineage is not known
   column_location: ""

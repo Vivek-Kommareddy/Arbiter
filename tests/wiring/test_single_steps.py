@@ -1013,8 +1013,11 @@ def test_the_patterns_are_made_again_without_a_withheld_case(store):
     gate = privacy.Gate(store, {"roles": set()}, 5)
     gate.closed_cases = lambda where=None: {"case_0": {}}
     for n, (sub, cases) in enumerate((("wrong_source", ["case_0", "case_1"]), ("wrong_source", ["case_0"]), ("wrong_filter", ["case_2"]))):
-        store.insert("precedents", {"precedent_id": f"p{n}", "state": "active", "domain": "claims", "verdict": "ai_wrong", "sub_cause": sub, "pattern_key": f"k{n}", "cases": cases})
-    assert gate.patterns([{"as": "counted at night"}]) == [{"domain": "claims", "verdict": "ai_wrong", "sub_cause": s, "signatures": [k], "cases": 1} for s, k in (("wrong_filter", "k2"), ("wrong_source", "k0"))]
+        store.insert("precedents", {"precedent_id": f"p{n}", "state": "active", "domain": "claims", "verdict": "ai_wrong", "sub_cause": sub, "pattern_key": f"k{n}", "cases": cases, "last_seen": f"2026-07-0{n + 1}T09:00:00.000Z"})
+    for n, (scope, key) in enumerate((("pattern", "k2"), ("metric", None))):          # rulings settle no case, and one on a metric has no question
+        store.insert("precedents", {"precedent_id": f"r{n}", "state": "active", "binding": True, "scope": scope, "domain": "claims", "verdict": "ai_wrong", "sub_cause": "wrong_filter", "pattern_key": key, "cases": []})
+    last = {"wrong_filter": "2026-07-03T09:00:00.000Z", "wrong_source": None}          # when the withheld case was last seen is not told
+    assert gate.patterns([{"as": "counted at night"}]) == [{"domain": "claims", "verdict": "ai_wrong", "sub_cause": s, "signatures": [k], "cases": 1, "last_seen": last[s]} for s, k in (("wrong_filter", "k2"), ("wrong_source", "k0"))]
 
 
 def test_a_draft_whose_text_changed_on_the_desk_is_never_passed_by_the_policy(make_world, monkeypatch):

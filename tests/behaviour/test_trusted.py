@@ -115,18 +115,18 @@ def ruling(b, n=0, **kw):
     return settled(b, n, **{"scope": "metric", "pattern_key": None, "metric": "net_revenue", "binding": True, "verdict": "org_disagrees", "sub_cause": None, **kw})
 
 
-def test_earlier_cases_binding_ones_first(monkeypatch):
+def test_rulings_come_first_and_only_where_the_evidence_is_a_dispute(monkeypatch):
     b = Board()
     case = b.case(metric="net_revenue")
     late, early, bound = settled(b, 5), settled(b, 1), settled(b, 9, binding=True)
     settled(b, 0, state="superseded"), settled(b, 0, pattern_key="other"), (rule := ruling(b, pattern_key="revenue"))
     ids = lambda c: [p["precedent_id"] for p in precedents.for_case(b.store, c)]  # noqa: E731
-    want = [bound["precedent_id"], early["precedent_id"], late["precedent_id"]]
+    want, rulings = [early["precedent_id"], late["precedent_id"]], [bound["precedent_id"], rule["precedent_id"]]
     assert ids(case) == want and ids({**case, "pattern_key": None}) == []
     b.add("findings", case_id=case["case_id"], claim="x", value={})
-    for verdict, more in (("org_disagrees", [rule["precedent_id"]]), ("data_wrong", [])):
+    for verdict, more in (("org_disagrees", rulings), ("data_wrong", [])):
         monkeypatch.setattr(engine, "decide", lambda *a, v=verdict, **k: {"verdict": v})
-        assert ids(case) == want + more
+        assert ids(case) == more + want
     monkeypatch.setattr(engine, "decide", lambda *a, **k: {"verdict": "org_disagrees"})
     assert ids(b.case(metric="net_revenue", pattern_key="zz")) == [], "no evidence, no dispute"
 
@@ -154,17 +154,17 @@ def test_a_settled_case_becomes_or_strengthens_a_precedent():
     assert precedents.record(b.store, two, v(two), "") == pid == precedents.record(b.store, two, v(two), "")
     p = b.store.get("precedents", pid)
     assert (p["cases"], p["case_count"], p["decision"], p["binding"], p["last_seen"]) == (sorted([one["case_id"], two["case_id"]]), 2, "Read the gold table.", False, util.iso())
-    assert precedents.record(b.store, two, v(two), "New words.", binding=True) == pid and b.store.get("precedents", pid)["binding"] and b.store.get("precedents", pid)["decision"] == "New words."
+    assert precedents.record(b.store, two, v(two), "New words.") == pid and b.store.get("precedents", pid)["decision"] == "New words."
     new = precedents.record(b.store, other, {"verdict": "data_wrong", "sub_cause": None}, "It was stale.")
     assert b.store.get("precedents", pid)["state"] == "superseded" and b.store.get("precedents", new)["supersedes"] == pid and b.store.count("precedents", {"state": "active"}) == 1
-    again = precedents.record(b.store, {**one, "pattern_key": "revenue"}, {"verdict": "data_wrong", "sub_cause": "x"}, "", binding=True)
+    again = precedents.record(b.store, {**one, "pattern_key": "revenue"}, {"verdict": "data_wrong", "sub_cause": "x"}, "")
     assert again != new, "another cause is another ruling"
 
 
 def test_a_case_that_settled_nothing_is_no_precedent():
     b = Board()
     c = ruled(b, outcome="overturned")
-    assert precedents.record(b.store, c, {"verdict": "unresolved"}, "d") is None and b.store.count("precedents") == 0 and precedents.record(b.store, c, {"verdict": "ai_wrong"}, "d", binding=True)
+    assert precedents.record(b.store, c, {"verdict": "unresolved"}, "d") is None and b.store.count("precedents") == 0
 
 
 def test_a_precedent_loses_the_case_that_says_something_else_now():
@@ -213,7 +213,7 @@ def test_what_is_retired():
     b = Board()
     old = lambda d: util.iso(START - timedelta(days=d))  # noqa: E731
     rows = [settled(b, last_seen=old(121)), settled(b, last_seen=old(120)), settled(b, last_seen=old(999), binding=True), ruling(b, expires_at=util.iso()), ruling(b, expires_at=old(-1)), settled(b, last_seen=None), settled(b, expires_at=old(1))]
-    assert precedents.retire_stale(b.store) == 3 and [b.get(r, "precedents")["state"] for r in rows] == ["retired", "active", "active", "expired", "active", "retired", "active"] and len(b.log("precedent.retired")) == 3 and precedents.retire_stale(b.store, 120) == 0
+    assert precedents.retire_stale(b.store) == 4 and [b.get(r, "precedents")["state"] for r in rows] == ["retired", "active", "active", "expired", "active", "retired", "expired"] and len(b.log("precedent.retired")) == 4 and precedents.retire_stale(b.store, 120) == 0
 
 
 # ---- the ledger --------------------------------------------------------------------------------------------------------------------------

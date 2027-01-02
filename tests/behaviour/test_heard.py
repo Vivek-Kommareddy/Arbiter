@@ -97,10 +97,10 @@ def test_an_agent_is_asked_while_it_could_change_something():
     rules = engine.load_rules()
     could = lambda agent, *board, **kw: worth.could_matter(agent, list(board), rules, [], 0.7, [], **kw)  # noqa: E731
     wrong, right = found("verifier", "answer_incorrect", verified_value=1.0, answer_value=2.0), found("verifier", "answer_correct", verified_value=1.0, answer_value=1.0)
-    assert could("diagnoser", wrong) and could("hunter", right) and could("somebody new", right) and could("diagnoser", right), "its question may yet arise"
+    assert could("diagnoser", wrong) and could("tracer", right) and could("somebody new", right) and could("diagnoser", right), "its question may yet arise"
     settled = [wrong, found("diagnoser", "context_cause", 0.95, sub_cause="wrong_source", basis="experiment", experiment="access_removed", asset="a.b")]
     assert could("diagnoser", wrong, failed=True) and could("diagnoser", right, failed=True)
-    assert worth._answers("repairer", {"answer_incorrect"}, False) and worth._answers("repairer", {"answer_correct"}, False) is None and worth._answers("diagnoser", {"answer_correct"}, False) is None and len(worth._answers("diagnoser", set(), True)) == 2 and worth._answers("hunter", set(), True) and worth._answers("hunter", set(), False) is None
+    assert worth._answers("repairer", {"answer_incorrect"}, False) and worth._answers("repairer", {"answer_correct"}, False) is None and worth._answers("diagnoser", {"answer_correct"}, False) is None and len(worth._answers("diagnoser", set(), True)) == 2
     with_cause, without = worth._answers("analyst", {"context_cause"}, False), worth._answers("analyst", set(), False)
     assert len(without) - len(with_cause) == len(worth.SUB_CAUSES) and len(worth._answers("reconciler", set(), True)) == 1 < len(worth._answers("reconciler", set(), False)) and could("sceptic", *settled) in (True, False)
 

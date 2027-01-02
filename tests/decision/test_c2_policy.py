@@ -85,9 +85,9 @@ def policy(b: dict, v2: bool) -> dict:
     else:
         verdict, base = "unresolved", 30
     shown = SHOWS[b["sql"]]
-    agree = {"ai_wrong": [figure == "incorrect" and b["expects"] == "higher", b["reach"] == "wide", bool(shown)],
+    agree = {"ai_wrong": [figure == "incorrect" and b["expects"] == "higher", bool(shown)],
              "data_wrong": [b["expects"] != "nothing"]}.get(verdict, [])
-    against = {"ai_wrong": [figure == "incorrect" and b["expects"] == "lower", b["reach"] == "none", sick], "data_wrong": [lead is not None],
+    against = {"ai_wrong": [figure == "incorrect" and b["expects"] == "lower", sick], "data_wrong": [lead is not None],
                "org_disagrees": [sick], "belief_wrong": [b["teams"] == "split"]}.get(verdict, [])
     percent = min(99, max(5, base + min(8, 4 * sum(agree)) - 15 * sum(against))) if verdict != "unresolved" else 30
     causes = {lead} if lead else set()

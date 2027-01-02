@@ -259,8 +259,9 @@ def test_no_ruling_is_in_force_that_the_log_does_not_name(bare, cfg, monkeypatch
     for n, s in cut_short(bare, monkeypatch, rule, lambda s: None):
         cuts += 1
         assert s.count("precedents", {"binding": True}) <= logged(s, "governance.decided")
-        rule(s)                         # the person presses again
-        assert s.count("precedents", {"binding": True, "state": "active"}) == 1
+        if not s.count("proposals", {"state": "proposed"}):
+            rule(s)                     # the person presses again
+        assert s.count("proposals", {"state": "proposed"}) == 1 and not s.count("precedents", {"binding": True, "state": "active"}), "one waits for an admin, and none is in force before that"
     assert cuts >= 4
     pid = rule(bare)
     said = bare.select("activity_log", {"action": "governance.decided"})[0]
@@ -273,7 +274,7 @@ def test_no_ruling_is_in_force_that_the_log_does_not_name(bare, cfg, monkeypatch
 
 
 def test_the_button_rules_by_the_step_that_logs_first(make_world):
-    """The same through the app: where the log cannot be written, the click fails and nothing binds. Pressed again, one ruling binds."""
+    """The same through the app: where the log cannot be written, the click fails and nothing is asked for. Pressed again, one ruling waits."""
     from tests.control.people import GOV, Api
     s = make_world(investigate=True).store
     case, api, real = s.select("cases", {"cause": "org_disagrees"})[0]["case_id"], Api(s), s.insert
@@ -290,7 +291,7 @@ def test_the_button_rules_by_the_step_that_logs_first(make_world):
         pid = press().json()["precedent_id"]
         said = s.select("activity_log", {"action": "governance.decided"})
         assert [a["actor"] for a in said] == [GOV] and s.get("precedents", pid)["decision"] == said[0]["detail"]["decision"] and s.count("precedents", {"binding": True}) == 1
-        assert press().status_code == 200 and s.count("precedents", {"binding": True, "state": "active"}) == 1, "ruled again, the new ruling replaces the old"
+        assert press().status_code == 400 and s.count("proposals", {"state": "proposed", "kind": "metric_ruling"}) == 1, "one is waiting, and an admin decides on it first"
     finally:
         s.insert = real
         api.close()

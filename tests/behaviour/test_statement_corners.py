@@ -35,9 +35,10 @@ def test_the_tables_a_condition_looks_into():
     assert "c" not in names(f"WITH c AS (SELECT id FROM s.customers) {A} WHERE cid IN (SELECT id FROM c)") and names(f"WITH c AS (SELECT id FROM s.customers) {A} WHERE cid IN (SELECT id FROM s.c)") == ["s.c"] and names(f"{A} WHERE cid IN (SELECT id FROM c)") == ["c"] and names(A) == []
 
 
-@pytest.mark.xfail(strict=True, reason="a name from WITH that only a condition uses is not followed to the table behind it")
 def test_a_table_behind_a_name_that_only_a_condition_uses():
     assert "s.customers" in one(f"WITH c AS (SELECT id FROM s.customers) {A} WHERE cid IN (SELECT id FROM c)")[1].tables
+    assert one(f"WITH a AS (SELECT id FROM s.x), b AS (SELECT id FROM a JOIN s.y USING (id)) {A} WHERE EXISTS (SELECT 1 FROM b)")[1].tables == ["s.orders", "s.x", "s.y"]
+    assert one(f"{A} WHERE cid IN (WITH c AS (SELECT id FROM s.customers) SELECT id FROM c)")[1].tables == ["s.orders", "s.customers"]
 
 
 @pytest.mark.parametrize("sql", ["(SELECT SUM(amount) FROM s.orders) LIMIT 5", "SELECT 1 LATERAL VIEW explode(array(1)) t AS x", "SELECT SUM(a) FROM s.orders AS t(a, b)", "SELECT SUM(o.amount) FROM s.orders o JOIN (SELECT MAX(d) AS d FROM s.cal) m ON o.d = m.d"])
@@ -172,7 +173,6 @@ def test_a_group_held_to_one_value():
     assert one(joined.format(""))[0]["keys"] == []
 
 
-@pytest.mark.xfail(strict=True, reason="the rows without a customer make a second group, with an empty region, and the reader says there is one")
 def test_a_group_by_a_column_of_an_optional_table():
     assert one("SELECT SUM(o.amount) FROM s.orders o LEFT JOIN s.customers c ON o.cid = c.id AND c.region = 'west' GROUP BY c.region")[0]["keys"] == [col("region")]
 

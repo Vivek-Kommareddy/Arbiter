@@ -11,6 +11,7 @@ from core import approvals, controls, ledger, living, outcome, privacy, truth, u
 
 FLOOR = 5       # set from privacy.min_group_size when the app starts
 from core.log import activity, setting
+from rules import precedents
 
 OPEN = ("open", "enrich", "investigate", "verdict", "review", "act", "prove")
 
@@ -321,7 +322,7 @@ def contested(store, cfg) -> dict:
         for f in store.select("findings", {"case_id": ("in", there), "claim": ("in", ["rating_split", "dual_definition"])}, order="created_at asc", columns=["case_id", "claim", "value"]):
             board[f["case_id"]][f["claim"]] = f["value"]
         briefs = {f["case_id"]: f for f in store.select("fixes", {"case_id": ("in", there), "type": "decision_brief"}, order="created_at asc")}
-        ruled = {p["pattern_key"]: p for p in store.select("precedents", {"pattern_key": ("in", sorted({k for k in keys.values() if k})), "state": "active"}) if p["binding"]} if any(keys.values()) else {}
+        ruled = precedents.on_questions(store, {k for k in keys.values() if k})
     out, ok = [], lambda teams: [t for t in teams or [] if sizes.get(t, 0) >= floor]     # noqa: E731
     for c in case_rows(store, some):
         split, dual = board[c["case_id"]].get("rating_split") or {}, board[c["case_id"]].get("dual_definition") or {}

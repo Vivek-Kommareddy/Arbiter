@@ -105,7 +105,8 @@ def test_a_new_ruling_replaces_the_one_on_the_same_metric(store, cfg):
 def test_a_precedent_loses_the_case_whose_verdict_was_replaced(store):
     for cid in ("a", "b"):
         precedents.record(store, {"case_id": cid, "pattern_key": "p", "domain": "d"}, {"verdict": "data_wrong"}, "refreshed")
-    bound = precedents.record(store, {"case_id": "a", "pattern_key": "q", "domain": "d"}, {"verdict": "org_disagrees"}, "Finance decides.", binding=True)
+    store.insert("precedents", {"precedent_id": "bound", "cases": ["a"], "pattern_key": "q", "scope": "pattern", "verdict": "org_disagrees", "decision": "Finance decides.", "binding": True, "state": "active"})
+    bound = "bound"
     assert precedents.withdraw(store, "a", "data_wrong", None) == 0
     assert precedents.withdraw(store, "a", "ai_wrong", "wrong_source") == 1
     p = store.select("precedents", {"pattern_key": "p"})[0]

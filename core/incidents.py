@@ -517,7 +517,9 @@ def _agents(store, bucket, by_action, alerts) -> None:
         b, row = bucket("agent_suspended", agent), health.get(agent) or {}
         b.agents[agent] = None
         b.active = row.get("state") == "suspended"
-        b.fallback = row.get("updated_at") if b.active else None
+        # The row keeps no time of a suspension, only that of the last reinstatement. The log does.
+        told = store.select("activity_log", {"action": "agent.suspended", "subject": agent}, order="time desc", limit=1, columns=["time"]) if b.active else []
+        b.fallback = told[0]["time"] if told else row.get("updated_at") if b.active else None
         for a in [g for g in guard if (g["detail"] or {}).get("agent") == agent][-40:]:
             took = (a["detail"] or {}).get("action") == "suspended"
             if _is_case(a["subject"]):

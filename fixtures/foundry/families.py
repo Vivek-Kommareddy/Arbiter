@@ -21,7 +21,7 @@ from typing import Callable
 
 from fixtures.foundry import calendar as cal
 from fixtures.foundry import oracle, plan, render, spec, world
-from fixtures.foundry.spec import AI, DATA, FAILED, FAULTS, LAYERS, METRICS, SEGMENTS, Fault, Scenario, problem
+from fixtures.foundry.spec import AI, CORRECTED, DATA, FAILED, FAULTS, LAYERS, METRICS, SEGMENTS, Fault, Scenario, problem
 
 ENV = "ARBITER_FAMILIES"
 CORE = ("source", "agent", "measure", "window", "knowledge", "ask") + FAILED                 # causes in use today
@@ -121,6 +121,7 @@ FAMILIES: dict[str, Family] = {
     "checker_wrong_too": Family("the answer was wrong, and so was the checker", _faults(CORE[:6], checker=ERRORS), "9"),
     "checker_silent": Family("nothing to check the answer against", _faults(STEADY + DAMAGE, checker="none"), "1"),
     "harmless_change": Family("a right answer, and a harmless operation on the table that morning", _none(change=LAYERS["change"][1:]), "8", "06 benign rebuild"),
+    "figure_corrected": Family("a right answer, and that morning the owner of the table corrected its amounts", _none(change=CORRECTED, metric=("net_amount", "avg_amount")), "8"),
     "other_table_stale": Family("a right answer, and a stale table that does not feed it", _none(decoy=LAYERS["decoy"][1:]), "8", "07 second cited table"),
     "fault_beside_decoys": Family("a fault in the answer, beside a harmless change or an unrelated stale table", _faults(STEADY, change=LAYERS["change"], decoy=LAYERS["decoy"][1:]), "8"),
     "upstream": Family("the table behind the table stopped loading", lambda r: {"faults": pick(r, "upstream_stale"), "decoy": r.choice(LAYERS["decoy"][:2] + LAYERS["decoy"][3:])}, "8"),

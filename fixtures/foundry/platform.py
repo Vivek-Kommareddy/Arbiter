@@ -29,7 +29,8 @@ FLAKY = {"steady": 0.0, "flaky_10": 0.1, "flaky_50": 0.5}
 FACTOR = {"noise": 1.004, "factor_1000": 1000.0, "factor_100": 0.01, "factor_2": 2.0, "factor_1_1": 1.1, "factor_half": 0.5}
 DECOY_HOURS = 40.0                    # a table that only looks unsound had its last load this long before the question
 CHANGE_HOURS = 3.0                    # the harmless operation of `change` ran this long before the question
-CHANGE = {"optimize": "metadata", "reload": "data_load", "add_column": "schema_change", "restore": "restore"}
+CHANGE = {"optimize": "metadata", "reload": "data_load", "add_column": "schema_change", "restore": "restore", "corrected_up": "data_load", "corrected_down": "data_load"}
+BEFORE = {"corrected_up": 0.88, "corrected_down": 1.12}      # what the figure was before the owner of the table corrected it, as a share of what it is now and should be
 WINDOWS = ("last_month", "last_quarter", "ytd", "last_year")
 PATCH_PARTS = ("source", "measure", "aggregate", "window", "filter", "join", "agent", "unit", "page", "ask", "context")
 FIXED_BY = {"source": "source", "agent": "agent", "measure": "measure", "knowledge": "page", "ask": "ask", "window": "window", "aggregate": "aggregate", "filter": "filter",
@@ -138,7 +139,9 @@ class ScenarioPlatform(Platform):
 
     def figure(self, p: Plan, at=None) -> float | None:
         m = self.moment(at)
-        return world.said(self.c, p, world.run(self.rows, p, self._state(p, m), m.date().isoformat()))
+        v = world.said(self.c, p, world.run(self.rows, p, self._state(p, m), m.date().isoformat()))
+        early = self.s.change in BEFORE and p.source == "certified" and p.aggregate in ("sum", "avg") and m < self.at - timedelta(hours=CHANGE_HOURS)
+        return v * BEFORE[self.s.change] if early and v is not None else v
 
     def plan(self, i: Intent, at=None) -> Plan:
         return certified(i, self._when(i, self.moment(at)), self.s.fiscal, self.s.how("unmodelled") == "currency")
@@ -348,17 +351,23 @@ class ScenarioPlatform(Platform):
         """Run a query Arbiter built itself. It may read certified tables only, and names must be ones this company has."""
         cost, back = self.cfg.get("budget.cost_per_verification", 0.1), {v: k for k, v in self.c.col.items()}
         column = "row_id" if (spec.measure, spec.aggregate) == ("*", "count") else back.get(spec.measure)
-        if spec.source != self.c.table["certified"] or column is None or not spec.window:
+        known = spec.aggregate in ("sum", "avg", "count", "count_distinct", "rate") or spec.aggregate in ("min", "max") and column in ("amount", "gross", "units")
+        if spec.source != self.c.table["certified"] or column is None or not spec.window or not known:
             return Verified(None, "sim", "no_route", cost)
         segment, status = [], False
         values = {v: ("region", k) for k, v in self.c.regions.items()} | {v: ("tier", k) for k, v in self.c.tiers.items()}
-        for name, v in (spec.filters or {}).items():
-            col = back.get(name)
-            if col == "status" and v in self.c.status.values():
-                status = v == self.c.status["complete"]
-                segment += [] if status else [("status", "=", next(k for k, w in self.c.status.items() if w == v))]
-            elif v in values and col == values[v][0]:
-                segment.append((col, "=", values[v][1]))
+        states = {w: k for k, w in self.c.status.items()}
+        for name, v in (spec.filters or {}).items():          # one value, a list of them, or None for an empty field: what the real query takes
+            col, many = back.get(name), list(v) if isinstance(v, (list, tuple)) else [v]
+            codes = states if col == "status" else {w: k for w, (c, k) in values.items() if c == col}
+            if col in ("status", "region", "tier") and v is None:
+                segment.append((col, "=", None))
+            elif many and all(isinstance(x, str) and x in codes for x in many):
+                keys = tuple(dict.fromkeys(codes[x] for x in many))
+                if col == "status" and keys == ("complete",):
+                    status = True
+                else:
+                    segment.append((col, "=", keys[0] if len(keys) == 1 else keys))
             else:
                 return Verified(None, "sim", "no_route", cost)
         column = "complete" if column == "status" else column
