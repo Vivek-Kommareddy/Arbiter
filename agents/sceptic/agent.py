@@ -1,9 +1,10 @@
 """Sceptic: what would prove the leading explanation wrong?
 
-It takes only the name of the leading explanation from the board, not the evidence behind it. It lists the tests whose
+Its job is to catch another agent that names a cause which is not there. It takes only the name of the leading explanation
+from the board, not the evidence behind it. It lists the tests whose
 result could overturn that explanation, leaves out the ones that were already run, and runs the cheapest of the rest.
 
-- `definition` (free): is the thing the explanation rests on there at all? A cause in the period, when the statement has the
+- `definition` (free, and for every other cause that was named as well): is the thing the explanation rests on there at all? A cause in the period, when the statement has the
   certified period; a missing definition, when a certified one is on record.
 - `clause_repair`: put the blamed clause right and leave everything else as it was. A figure that does not move clears it.
 - `second_route`: ask the certified source itself for the figure. An answer said to be wrong that the source gives back is
@@ -49,10 +50,16 @@ class Sceptic(Agent):
             if got is not None:
                 outcome, test = "survived" if got else "broke", name
                 break
-        if test is None:
-            return [Finding(self.name, "skipped", {"reason": "settled"})]        # every test that could overturn it has been run
-        out = Finding(self.name, "sceptic_test", {"against": lead[0], "test": test, "outcome": outcome}, ev, 0.85, round(bench.cost + spent, 4))
-        return [out, *figures.gaps(ctx)]
+        out = [Finding(self.name, "sceptic_test", {"against": lead[0], "test": test, "outcome": outcome}, ev, 0.85, round(bench.cost + spent, 4))] if test else []
+        out += [Finding(self.name, "sceptic_test", {"against": sub, "test": "definition", "outcome": "broke"}, ev, 0.85)
+                for sub, asset in self._also(ctx, lead) if self._definition(ctx, (sub, asset), r, bench) is False]
+        return [*out, *figures.gaps(ctx)] if out else [Finding(self.name, "skipped", {"reason": "settled"})]        # every test that could overturn it has been run
+
+    @staticmethod
+    def _also(ctx: Ctx, lead) -> list[tuple[str, str | None]]:
+        """Every other cause on the board that the free test can speak about. Each of them would get a correction of its own."""
+        other = {c["sub_cause"]: c.get("asset") for c in ctx.all("context_cause")}
+        return sorted((s, a) for s, a in other.items() if s != lead[0] and (s in CLAUSE or s in ("missing_knowledge", "wrong_agent")))
 
     @staticmethod
     def _lead(ctx: Ctx) -> tuple[str, str | None] | None:
@@ -60,7 +67,7 @@ class Sceptic(Agent):
         if ctx.failed_turn():
             return None                  # the platform said itself that it failed
         cause = max(ctx.all("context_cause"), key=lambda c: standing(c, c["_confidence"]), default=None)
-        if cause and ctx.first("answer_incorrect"):
+        if cause and (ctx.first("answer_incorrect") or ctx.first("unit_or_scale_mismatch")):
             return cause["sub_cause"], cause.get("asset")
         if ctx.first("answer_correct"):
             sick = max(ctx.all("source_unhealthy"), key=lambda s: (s.get("material") == "yes", s["_confidence"]), default=None)
