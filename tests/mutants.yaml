@@ -422,6 +422,13 @@ mutants:
   tests:
   - tests/test_stage5_living.py
   - tests/test_depth.py
+- name: feed_before_a_holiday_shows_a_stop
+  file: agents/lineage/agent.py
+  about: a feed that loaded once more on the evening before a holiday shows that loads stopped
+  old: ' and (self.at - timedelta(hours=a)).date() > day for a in ages)'
+  new: ' for a in ages)'
+  tests: [tests/investigators/test_b2_lineage.py]
+  source: review
 - name: superseded_precedent_used
   file: rules/precedents.py
   about: a ruling that was replaced still decides
