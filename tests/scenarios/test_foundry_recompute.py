@@ -46,3 +46,8 @@ def test_what_the_company_does_not_have_is_no_route_and_never_a_crash(asked):
     for got in (ask("sum", region="Nowhere"), ask("sum", region=[c.regions["a"], "Nowhere"]), ask("sum", region=[]), ask("sum", region=[None]), ask("sum", region={"a": 1}), ask("sum", region=7), ask("max", "region"), ask("measure"), ask("median"),
                 ask("sum", customer_id=[1, 2])):
         assert got.value is None and got.reason == "no_route"
+
+
+def test_a_rate_is_still_asked_for_by_its_own_name(asked):
+    ask, c = asked
+    assert 0 < ask("rate", "status").value < 100 and ask("rate", "status", region=list(c.regions.values())).value == ask("rate", "status").value
