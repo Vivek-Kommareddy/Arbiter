@@ -115,13 +115,12 @@ def test_the_same_question_is_covered_without_a_region(b):
 def test_what_a_verdict_leads_to(b, monkeypatch, v, state, reasons):
     set_setting(b.store, "rules.always_review", ["watched"], "admin")
     c = asked(b, "verdict", turn_ids=["t1", "t2"], assets=["main.sales.orders"])
-    b.add("findings", case_id=c["case_id"], claim="failure_region", value={"failed": 5, "assets": ["main.gold.revenue"]})
     b.add("findings", case_id=c["case_id"], claim="impact", value={"tier": 2})
     decided(monkeypatch, contributing=[{"cause": "x", "asset": "main.a.b"}, {"cause": "y"}], **v)
     assert step(b, c) is (state == "act")
     now, row = b.get(c, "cases"), approvals.current_verdict(b.store, c["case_id"])
     want = v.get("verdict", "ai_wrong")
-    assert (now["state"], now["cause"], now["sub_cause"], now["confidence"], now["reach"], now["impact"]) == (state, want, v.get("sub_cause", "wrong_source"), 0.9, 5, 2) and now["assets"] == ["main.a.b", "main.gold.revenue", "main.sales.orders"] and now["priority"] == pipeline.priority(want, 5, 2, 2)
+    assert (now["state"], now["cause"], now["sub_cause"], now["confidence"], now["reach"], now["impact"]) == (state, want, v.get("sub_cause", "wrong_source"), 0.9, 0, 2) and now["assets"] == ["main.a.b", "main.sales.orders"] and now["priority"] == pipeline.priority(want, 0, 2, 2), "how far it reaches is not known yet"
     assert (row["review_reasons"], row["skipped_review"], row["rule"], row["basis"], row["support"]["for"], row["superseded"]) == (reasons, not reasons, v.get("rule", "r1"), "experiment", ["x"], False)
     entry, = b.log("verdict.issued")
     assert entry["actor"] == "rules" and entry["detail"] == {"verdict": want, "sub_cause": v.get("sub_cause", "wrong_source"), "confidence": 0.9, "rule": v.get("rule", "r1")}

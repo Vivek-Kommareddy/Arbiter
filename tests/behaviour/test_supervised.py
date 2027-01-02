@@ -62,10 +62,10 @@ def before(order, a, b):
 def test_who_is_sent_and_when(monkeypatch):
     r = Room(monkeypatch, verifier=[WRONG], lineage=[HEALTHY], diagnoser=[CAUSE])
     out = r.go()
-    assert set(r.sent) >= {"context_keeper", "access_steward", "reader", "forensic", "tracer", "verifier", "lineage", "diagnoser", "hunter"} and len(r.sent) == len(set(r.sent)) == out["steps"]
+    assert set(r.sent) >= {"context_keeper", "access_steward", "reader", "forensic", "tracer", "verifier", "lineage", "diagnoser"} and "hunter" not in r.sent and len(r.sent) == len(set(r.sent)) == out["steps"]
     assert all(before(r.sent, d, a) for a in r.sent for d in reasoning.EXPERIMENTS[a]["after"] if d in r.sent) and out["cost"] == pytest.approx(0.3) and out["settled"] is None and out["known"] is None
     plan, = r.said("plan")
-    assert plan["payload"]["reason"] == "information_gain" and sorted(plan["payload"]["steps"]) == sorted(friday.ROSTER) and [m["recipient"] for m in r.said("dispatch")] == r.sent and [m["payload"]["step"] for m in r.said("dispatch")] == list(range(1, len(r.sent) + 1))
+    assert plan["payload"]["reason"] == "information_gain" and sorted(plan["payload"]["steps"]) == sorted(set(friday.ROSTER) - set(friday.AFTER_VERDICT)) and [m["recipient"] for m in r.said("dispatch")] == r.sent and [m["payload"]["step"] for m in r.said("dispatch")] == list(range(1, len(r.sent) + 1))
     reports = {m["sender"]: m for m in r.said("report")}
     assert reports["verifier"]["payload"] == {"claims": ["answer_incorrect"], "detail": ""} and reports["diagnoser"]["payload"]["detail"] == "wrong_source" and (reports["diagnoser"]["cost"], reports["diagnoser"]["confidence"]) == (0.2, 0.9) and reports["reader"]["payload"]["detail"] == "not_applicable"
     trail = r.store.select("beliefs", {"case_id": r.c["case_id"]}, order="step asc")
@@ -82,7 +82,7 @@ def test_the_order_of_what_is_worth_running():
     order = friday._order(b, list(friday.ROSTER), None)
     assert sorted(order) == sorted(friday.ROSTER) and all(before(order, d, a) for a in order for d in reasoning.EXPERIMENTS[a]["after"]) and reasoning.EXPERIMENTS[order[0]]["cost"] == 0
     free = [a for a in order if not reasoning.EXPERIMENTS[a]["after"]]
-    assert free == sorted(free, key=lambda a: -b.gain(a)) and friday._order(b, list(friday.ROSTER), free[-1])[0] == free[-1] and friday._order(b, ["hunter", "verifier"], "hunter") == ["verifier", "hunter"] and friday._order(b, [], None) == []
+    assert free == sorted(free, key=lambda a: -b.gain(a)) and friday._order(b, list(friday.ROSTER), free[-1])[0] == free[-1] and friday._order(b, ["diagnoser", "verifier"], "diagnoser") == ["verifier", "diagnoser"] and friday._order(b, [], None) == []
 
 
 def test_an_agent_that_falls_over(monkeypatch):
@@ -104,10 +104,10 @@ def test_an_outage_is_nobodys_fault(monkeypatch, error):
 def test_who_is_left_out_and_why(monkeypatch):
     r = Room(monkeypatch, verifier=[F("answer_correct", verified_value=1.0, answer_value=1.0)], lineage=[HEALTHY])
     r.go()
-    assert r.skipped()["hunter"] == "nothing_to_map" and "hunter" not in r.sent
+    assert "hunter" not in r.skipped() and "hunter" not in r.sent, "how far a fault reaches is asked once it is settled"
     r = Room(monkeypatch, {"budget": {"case_cost_cap": 0.05}}, verifier=[WRONG])
     r.go()
-    assert "verifier" in r.sent and {r.skipped()[a] for a in ("reconciler", "diagnoser", "hunter") if a in r.skipped()} == {"case_budget_reached"} and "reader" in r.sent
+    assert "verifier" in r.sent and {r.skipped()[a] for a in ("reconciler", "diagnoser") if a in r.skipped()} == {"case_budget_reached"} and "reader" in r.sent
     r = Room(monkeypatch, verifier=[WRONG])
     friday.suspend(r.store, "verifier", "ann", "It reads the wrong table.")
     out = r.go()
@@ -147,7 +147,6 @@ def test_when_another_look_is_worth_it():
     assert why("analyst") == "cause_already_settled" and why("analyst", "answer_incorrect") is None and why("analyst", "answer_incorrect", "context_cause") == "cause_already_settled" and why("analyst", p=below) == "cause_already_settled" and why("analyst", p=below - 0.01) is None and why("analyst", e=much) == "cause_already_settled" and why("analyst", e=much + 0.01) is None
     real = type(b.cfg)({**b.cfg.data, "deployment": {**b.cfg.data["deployment"], "mode": "databricks"}})
     assert [why("analyst", "answer_incorrect", cfg=real.with_overrides({"features": {"hosted_models": False, "genie_code_task": False, **f}})) for f in ({}, {"hosted_models": True}, {"genie_code_task": True})] == ["no_model_or_genie_code", None, None]
-    assert [why("hunter", *c, failed=x) for c, x in ((["answer_incorrect"], False), ([], True), ([], False))] == [None, None, "nothing_to_map"]
     cap = float(b.cfg.get("budget.case_cost_cap", 8.0))
     assert why("reconciler", spent=cap - 1.2) is None and why("reconciler", spent=cap - 1.1) == "case_budget_reached" and why("verifier", spent=cap) is None and why("reconciler", spent=cap, est=0) is None
 
@@ -284,3 +283,43 @@ def test_a_brief_only_from_a_model_that_may_be_used(monkeypatch):
     r.go()
     g = [x for x in r.store.select("guard_events") if x["rule"] == "model_output_injection"]
     assert [k for k, _ in asked] == ["brief"] and "answer_incorrect" in asked[0][1]["claims"] and len(asked[0][1]["belief"]) == 4 and [(x["agent"], x["severity"]) for x in g] == [("friday", "note")]
+
+
+# ---- after the verdict: how far does it reach ------------------------------------------------------------------------------
+REGION = F("failure_region", 0.8, 1.5, tested=6, failed=4, failing_keys=["k1", "revenue"], passing_keys=[], failing_kinds=["segment"], assets=["a.b"], rounds=2)
+MAPPED = {"verdict": "ai_wrong", "sub_cause": "wrong_source", "rule": "ai_wrong", "contributing": []}
+
+
+def hunted(monkeypatch, verdict=MAPPED, says=(REGION,), over=None, before=None):
+    r = Room(monkeypatch, over, verifier=[WRONG], diagnoser=[CAUSE], hunter=says)
+    r.go()
+    r.sent.clear()
+    if before:
+        before(r)
+    return r, friday.map_reach(r.store, r.cfg, Quiet(r.cfg, r.store), r.c, verdict)
+
+
+def test_the_reach_is_mapped_once_the_fault_is_settled(monkeypatch):
+    r, got = hunted(monkeypatch)
+    assert r.sent == ["hunter"] and (got["tested"], got["failed"]) == (6, 4)
+    assert r.said("dispatch")[-1]["recipient"] == "hunter" and r.said("dispatch")[-1]["payload"]["after"] == "verdict"
+    assert r.said("report")[-1]["sender"] == "hunter" and r.said("report")[-1]["cost"] == 1.5 and friday.health(r.store, "hunter")["runs"] == 1
+    again = friday.map_reach(r.store, r.cfg, Quiet(r.cfg, r.store), r.c, MAPPED)
+    assert again == got and r.sent == ["hunter"], "a step that is tried again pays for one map"
+
+
+@pytest.mark.parametrize("verdict, over, before, reason", [
+    ({**MAPPED, "verdict": "data_wrong", "sub_cause": None}, None, None, "nothing_to_map"), ({**MAPPED, "verdict": "org_disagrees"}, None, None, "nothing_to_map"),
+    (MAPPED, None, lambda r: friday.suspend(r.store, "hunter", "ann", "It asks the wrong questions."), "agent_suspended"), (MAPPED, None, lambda r: controls.set_stop(r.store, True, "ann", "Stop for now."), "stop_switch_on"),
+    (MAPPED, {"budget": {"case_cost_cap": 2.2}}, None, "case_budget_reached"), ({**MAPPED, "rule": "known_pattern"}, None, None, None), (None, None, None, None)])
+def test_no_reach_is_mapped_where_nobody_would_use_it_or_nobody_may_pay(monkeypatch, verdict, over, before, reason):
+    r, got = hunted(monkeypatch, verdict, over=over, before=before)
+    assert got == {} and "hunter" not in r.sent and r.skipped().get("hunter") == reason
+
+
+def test_a_verdict_stands_when_the_map_falls_over(monkeypatch):
+    r, got = hunted(monkeypatch, says=KeyError("x"))
+    g, = r.store.select("guard_events")
+    assert got == {} and (g["agent"], g["rule"]) == ("hunter", "crashed") and not r.store.count("findings", {"agent": "hunter"})
+    with pytest.raises(TRANSIENT[0]):
+        hunted(monkeypatch, says=TRANSIENT[0]("x"))

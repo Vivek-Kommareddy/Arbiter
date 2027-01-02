@@ -65,6 +65,8 @@ def says(m: dict, findings=()) -> str:
     if k == "plan":
         why = {"playbook": "what settled earlier cases like this one comes first", "precedent": "a ruling covers this case, so only what the record needs is run", "known_pattern": "a fix for this was sent before, so only what the record needs is run"}
         return f"{many(len(p.get('steps') or []), 'agent')} in the plan, {the((p.get('steps') or ['nobody'])[0])} first: {why.get(p.get('reason'), 'the test that should settle most for its cost comes first')}. At the start {_q(p.get('top'))} is the likeliest, with {_pc(p.get('p'))}."
+    if k == "dispatch" and p.get("after") == "verdict":
+        return f"Goes to {the(m['recipient'])}. The verdict stands, and it is to find out how far the fault reaches."
     if k == "dispatch":
         return f"Goes to {the(m['recipient'])}. " + ("No change to the explanation in front is expected from it, and the record needs what it finds." if (p.get("gain") or 0) < 0.005 else "Its test should remove some of the doubt.")
     if k == "belief":

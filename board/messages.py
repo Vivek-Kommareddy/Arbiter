@@ -125,6 +125,8 @@ def render(m: dict) -> str:
         why = {"playbook": "a playbook learned from earlier cases like this", "information_gain": "expected information gain per unit of cost",
                "precedent": "a binding precedent", "known_pattern": "a fix that already shipped for this pattern"}.get(p.get("reason"), "expected information gain")
         return f"Plan: {', '.join(_w(s) for s in p.get('steps', []))}. Ordered by {why}. Leading prior: {_w(p.get('top'))} at {_pct(p.get('p'))}."
+    if k == "dispatch" and p.get("after") == "verdict":
+        return f"{_w(m['recipient']).capitalize()}, the verdict stands: find out how far this reaches, for at most {p.get('cost') or 0:.2f} cost units."
     if k == "dispatch":
         if (p.get("gain") or 0) < 0.005:
             return f"{_w(m['recipient']).capitalize()}, run for the record: it will not change the leading cause, but the case file needs what you find." + (f" About {p.get('cost', 0):.2f} cost units." if p.get("cost") else "")

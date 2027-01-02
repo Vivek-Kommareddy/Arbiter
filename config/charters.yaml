@@ -20,6 +20,6 @@ agents:
   repairer:  {claims: [minimal_repair, no_single_repair, gap_part, experiment, could_not_check, skipped], max_cost: 1.0, reruns: false, model: false, identity: verifier, role: "Which one change puts it right?"}
   sceptic:   {claims: [sceptic_test, could_not_check, skipped], max_cost: 0.5, reruns: true, model: false, identity: hunter, role: "What would prove the explanation wrong?"}
   analyst:   {claims: [deep_dive, context_cause, could_not_check, skipped], max_cost: 2.0, reruns: false, model: true, identity: verifier, role: "What has everyone else missed?"}
-  hunter:    {claims: [failure_region, identity_differs, could_not_check, skipped], max_cost: 6.0, reruns: true, model: false, identity: hunter, role: "How far does it reach?"}
+  hunter:    {claims: [failure_region, identity_differs, could_not_check, skipped], max_cost: 2.5, reruns: true, model: false, identity: hunter, role: "How far does it reach?"}
   tracer:    {claims: [impact, rating_split, could_not_check, skipped], max_cost: 0.0, reruns: false, model: false, identity: app, role: "Who relied on it?"}
   steward:   {claims: [fix_conflict, blast_radius, could_not_check, skipped], max_cost: 0.2, reruns: false, model: false, identity: app, role: "What should happen now?"}

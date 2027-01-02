@@ -29,6 +29,8 @@ For one case FRIDAY does this, and every step lands on the agent board:
    the reason (`holds.py`).
 7. **Compare with the rules.** The fixed rules decide the verdict. If FRIDAY's
    belief strongly favours a different cause, a person decides.
+8. **Ask how far it reaches, last.** Once a fault in the answer is settled, by
+   the rules or by a person, the Hunter maps it (`map_reach`).
 
 Guardrails, checked on every agent run:
 
@@ -78,7 +80,8 @@ NAME, VERSION = "friday", "1"
 CHARTERS = yaml.safe_load((Path(__file__).resolve().parents[2] / "config" / "charters.yaml").read_text())
 ROSTER = {a.name: a for a in (ContextKeeper(), AccessSteward(), Reader(), Forensic(), Tracer(), Verifier(), Lineage(), Reconciler(), Diagnoser(),
                                Repairer(), Sceptic(), Analyst(), Hunter())}
-SETTLED_SKIPS = ("context_keeper", "access_steward", "verifier", "lineage", "reconciler", "diagnoser", "repairer", "sceptic", "hunter", "analyst")      # immune memory: a settled pattern is not re-investigated
+AFTER_VERDICT = ("hunter",)          # how far a fault reaches is no evidence about what it is: mapped once the fault is settled (`map_reach`)
+SETTLED_SKIPS = ("context_keeper", "access_steward", "verifier", "lineage", "reconciler", "diagnoser", "repairer", "sceptic", "analyst")      # immune memory: a settled pattern is not re-investigated
 CONTRADICTIONS = [("answer_correct", "answer_incorrect"), ("source_healthy", "source_unhealthy"), ("stated_expectation", "no_expectation")]
 BRIEF_SCHEMA = {"summary": "text:600", "risk": "enum:low|medium|high"}
 PROMPT = Path(__file__).with_name("prompt.md")
@@ -215,7 +218,7 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     step, hold, total_cost = 0, [], 0.0
     _snapshot(store, case_id, step, "prior", belief)
 
-    remaining = [a for a in ROSTER if not (settled and a in SETTLED_SKIPS)]
+    remaining = [a for a in ROSTER if a not in AFTER_VERDICT and not (settled and a in SETTLED_SKIPS)]
     idle = [a for a in remaining if not ROSTER[a].built]
     remaining = [a for a in remaining if a not in idle]
     # An agent that is not built yet is on record as such and stays off the board: no step, no message, no belief.
@@ -292,7 +295,7 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     crossexam.post(store, case_id, findings)
     if not settled:
         told = {a for a in ran_ok if any(v in belief.seen for v in reasoning.EXPERIMENTS[a]["variables"])}
-        hold += _challenge(store, case_id, belief, [a for a in ROSTER if ROSTER[a].built and a not in told], _broken(findings))
+        hold += _challenge(store, case_id, belief, [a for a in ROSTER if ROSTER[a].built and a not in told and a not in AFTER_VERDICT], _broken(findings))
     decided = engine.decide(findings, rules, precedents=ruled, review_threshold=threshold)
     if not settled:      # a ruling or a shipped fix that covers this case was made by people who saw its evidence
         hold += holds.reasons(findings, decided, approved, **_about(ctx))
@@ -309,6 +312,46 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
         store.update("agent_health", {"agent": a}, {"runs": known_health[a]["runs"] + 1, "updated_at": util.iso()})
     activity(store, NAME, "investigation.closed", case_id, {"steps": step, "hold": hold, "top": belief.ranked()[0][0], "entropy": round(belief.entropy(), 3)}, total_cost)
     return {"settled": settled, "known": known, "steps": step, "cost": total_cost, "hold": hold}
+
+
+def map_reach(store, cfg, platform, case: dict, verdict: dict | None) -> dict:
+    """After the verdict: how far does the fault reach? Returns the map (`failure_region`), or {} where none was made.
+
+    The Hunter asks Genie One the related questions again, which costs more than all the rest of a case. So it runs once the
+    fault is settled, by the rules or by a person, and only for a fault in how Genie One answered: the correction is proved and
+    watched on the questions the map names, and the recall looks for past answers to them. It has a budget of its own."""
+    case_id, agent = case["case_id"], "hunter"
+    done = lambda: next((f["value"] for f in store.select("findings", {"case_id": case_id, "claim": "failure_region"})), {})      # noqa: E731
+    if not verdict or verdict.get("rule") == "known_pattern":          # a known fix has the map of its own case
+        return {}
+    if region := done():             # a step that is tried again
+        return region
+    spent = sum(f["cost"] or 0 for f in store.select("findings", {"case_id": case_id}, columns=["cost"]))
+    est, skip = float(cfg.get("budget.reach_cost_cap", 2.0)), None
+    if verdict["verdict"] != "ai_wrong":
+        skip = "nothing_to_map"
+    elif health(store, agent)["state"] != "active":
+        skip = "agent_suspended"
+    elif controls.halted(store):
+        skip = "stop_switch_on"
+    elif spent + est > float(cfg.get("budget.case_cost_cap", 8.0)):
+        skip = "case_budget_reached"
+    if skip:
+        messages.post(store, case_id, NAME, agent, "skip", {"agent": agent, "reason": skip})
+        return {}
+    sent = messages.post(store, case_id, NAME, agent, "dispatch", {"cost": est, "after": "verdict"})
+    try:
+        rows = inspect(store, case_id, agent, ROSTER[agent].execute(Ctx(store, cfg, platform, case)))
+    except (*TRANSIENT, LostLease, WriteConflict):
+        raise
+    except Exception as exc:          # the verdict stands without a map: the draft says that the reach was not measured
+        store.delete("findings", {"case_id": case_id, "agent": agent})
+        strike(store, case_id, agent, "crashed", "run_discarded", {"error": type(exc).__name__})
+        return {}
+    messages.post(store, case_id, agent, NAME, "report", {"claims": [r["claim"] for r in rows], "detail": _detail(rows)},
+                  confidence=max([r["confidence"] for r in rows], default=None), cost=sum(r["cost"] or 0 for r in rows), reply_to=sent)
+    _save(store, {**health(store, agent), "runs": health(store, agent)["runs"] + 1})
+    return done()
 
 
 def _order(belief, agents: list[str], favourite: str | None) -> list[str]:
@@ -331,8 +374,6 @@ def _skip_reason(store, cfg, ctx, belief, agent: str, spent: float, est: float) 
         return "stop_switch_on"
     if est > 0 and spent + est > float(cfg.get("budget.case_cost_cap", 8.0)) and agent != "verifier":
         return "case_budget_reached"
-    if agent == "hunter" and not ctx.first("answer_incorrect") and not ctx.failed_turn():
-        return "nothing_to_map"
     if agent == "analyst":
         (_, p) = belief.ranked()[0]
         open_cause = bool(ctx.first("answer_incorrect")) and not ctx.first("context_cause")
@@ -364,7 +405,7 @@ def _challenge(store, case_id: str, belief, open_to_run: list[str], broken: bool
     `broken`: the Sceptic's test overturned the leading explanation, so nothing is ruled out in its favour. A test it survived
     clears nothing by itself: it is one attempt that failed.
     `open_to_run` are the agents that have settled nothing yet: only their experiments could still tell two causes apart."""
-    could_show = ["status"] + [v for a in ROSTER if ROSTER[a].built for v in reasoning.EXPERIMENTS[a]["variables"]]
+    could_show = ["status"] + [v for a in ROSTER if ROSTER[a].built if a not in AFTER_VERDICT for v in reasoning.EXPERIMENTS[a]["variables"]]
     ranked = belief.ranked()
     leader = ranked[0][0]
     for alt, p_alt in ranked[1:3]:

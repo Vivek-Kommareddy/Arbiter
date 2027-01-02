@@ -14,7 +14,7 @@ from agents.repairer.agent import Repairer
 from agents.sceptic.agent import Sceptic
 from core import controls
 from core.config import Config
-from core.platform import Edge, Health, QuestionContext, Variant
+from core.platform import Answer, Edge, Health, QuestionContext, Variant
 from core.store import SqliteStore
 from tests.behaviour.desk import BASE
 from tests.investigators.test_b2_figures import AT, FEED, JUNE, LINES, OLD, OWN, RIGHT, STATEMENTS, T, ran, right, rows, scene, spec, total, values, wrong
@@ -270,6 +270,23 @@ def test_how_far_a_failure_reaches():
         assert values(board(Hunter, None, 7.0, rows_, flags=flags, turn=turn)[0], "skipped") == [{"reason": reason}]
 
 
+@pytest.mark.parametrize("cause, works, failed, claimed", [("access_gap", True, 0, True), ("access_gap", False, 1, False), ("tool_error", True, 0, False), ("tool_error", False, 1, False)])
+def test_a_question_that_failed_is_only_asked_again(cause, works, failed, claimed):
+    """There is no wrong figure that could spread. That a broken tool works again says nothing about who asks."""
+    rows_ = [("diagnoser", "context_cause", {"sub_cause": cause, "experiment": "status"}, 0.9)]
+    found, ctx = board(Hunter, None, 7.0, rows_, flags=["reruns"], turn={"status": "error", "error": "it failed"}, context=near(*[(k, "x") for k in Hunter.KINDS]), genie=lambda lacks: works)
+    if not works:
+        ctx.platform.ask = lambda *a, **k: Answer("", None, [], None, "error", None, False, 0.05)
+        found = Hunter().run(ctx)
+    v = values(found, "failure_region")[0]
+    assert (v["tested"], v["failed"], v["rounds"]) == (1, failed, 1) and bool(values(found, "identity_differs")) is claimed
+
+
+def test_a_round_in_which_nothing_can_be_checked_ends_the_hunt():
+    found, ctx = board(Hunter, None, 7.0, [wrong(7.0, 100.0)], flags=["reruns"], checker=lambda q: None, context=near(*[(k, w) for k in Hunter.KINDS for w in ("a", "b", "c")]))
+    assert (values(found, "failure_region")[0]["rounds"], values(found, "failure_region")[0]["tested"]) == (1, 0)
+
+
 def test_the_hunt_ends_when_the_boundary_stands_still():
     words = [chr(97 + n) * 4 for n in range(12)]
     found, _ = board(Hunter, None, 7.0, [wrong(7.0, 100.0)], flags=["reruns"], checker=lambda q: 100.0, genie=lambda lacks: True, context=near(*[(k, w) for k in Hunter.KINDS for w in words]))
@@ -277,7 +294,7 @@ def test_the_hunt_ends_when_the_boundary_stands_still():
     assert (v["rounds"], v["tested"]) == (int(BASE.threshold("hunter_stable_rounds", 2)), 4 * int(BASE.threshold("hunter_stable_rounds", 2)))
     found, _ = board(Hunter, None, 7.0, [wrong(7.0, 100.0)], flags=["reruns"], checker=lambda q: 100.0, genie=lambda lacks: False, context=near(*[(k, w) for k in Hunter.KINDS for w in words]))
     v = values(found, "failure_region")[0]
-    assert v["tested"] <= BASE.threshold("hunter_max_variants", 24) and 5.5 < found[-1].cost <= 5.8, "every round moved it: the money ends it"
+    assert v["tested"] <= BASE.threshold("hunter_max_variants", 24) and 1.75 < found[-1].cost <= BASE.get("budget.reach_cost_cap"), "every round moved it: the money ends it"
 
 
 # ---- the Analyst ----------------------------------------------------------------------------------------------------------------------------------------------

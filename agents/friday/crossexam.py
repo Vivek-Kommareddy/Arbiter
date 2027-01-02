@@ -62,12 +62,6 @@ def examine(findings: list[dict]) -> list[dict]:
     if cause and kind in SQL_CAUSES and SQL_CAUSES[kind] != cause:
         shown = any(t.get("outcome") == "supports" and str(t.get("points_to") or "").endswith(cause) for t in trials)
         raise_("forensic", "context_cause", "sql_shows_another_cause", "upheld" if shown else "open", "an_experiment_showed_it" if shown else "not_explained", kind=kind, cause=cause)
-    region = v("failure_region")
-    if cause and region.get("tested") and not region.get("failed"):
-        base = next((t for t in trials if t.get("name") == "baseline"), {})
-        shown = base.get("outcome") == "supports"
-        raise_("hunter", "context_cause", "failure_does_not_spread", "upheld" if shown else "open", "it_repeats_on_this_question" if shown else "it_did_not_repeat",
-               tested=region["tested"], cause=cause)
     return out
 
 

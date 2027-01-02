@@ -21,9 +21,9 @@ it may spend on one case, and an identity it runs as.
 | Reconciler | Does the figure agree with its own parts and definitions? | No | No |
 | Diagnoser | What caused it? | No | Yes |
 | Repairer | Which single change to the query gives the right figure? | No | No |
-| Sceptic | What would prove the leading explanation wrong? | No | Yes |
+| Sceptic | Is a cause named that is not there? | No | Yes |
 | Analyst | What has everyone else missed? | Yes | No (uses the Genie Code task) |
-| Hunter | How far does it reach? | No | Yes |
+| Hunter | How far does it reach? Asked after the verdict. | No | Yes |
 | Tracer | Who relied on it? | No | No |
 
 Four more work around the cases and post no evidence about a cause:
@@ -44,11 +44,11 @@ Four more work around the cases and post no evidence about a cause:
 | Reader | What the person said they expected: higher, lower, another figure. | That a wish for another period, source or format means the figure was wrong. |
 | Forensic | Each part of the SQL against the certified route: the same, different, or cannot be told. | That a statement it could not read in full is fine. |
 | Verifier | The answer matches the certified figure, does not, or could not be checked. | That an answer is right because no check was possible. |
-| Lineage | What was wrong with a table at the time of the answer, and whether that changed the figure when that can be shown. | That a stale table explains a wrong figure, only because it was stale. |
+| Lineage | What was wrong with a table at the time of the answer, and whether that changed the figure when that can be shown. A table that was still on time then and turned out late within two hours, with nothing loaded in between, is reported as such. | That a stale table explains a wrong figure, only because it was stale. |
 | Reconciler | Whether the answer and the certified figure agree with their own parts, and what each certified definition gives. | Which of two certified definitions is the right one. People rule on that. |
 | Diagnoser | A cause shown by experiment, and which experiment. | A cause it only suspects, as if it were shown. |
 | Repairer | One change that gives the certified figure, and how the difference splits over the parts. | A cause when two changes fit equally well. What it cannot recompute it reports as unexplained. |
-| Sceptic | Whether the leading explanation held against a test meant to break it. | That an explanation is right. Its result can send a case to a person and is never evidence for a cause. |
+| Sceptic | Whether the leading explanation held against a test meant to break it, and every other named cause that the statement itself clears. | That an explanation is right. Its result can send a case to a person and is never evidence for a cause. |
 | Analyst | A hypothesis a model proposed and the platform tested. | A cause a person need not look at. Without a checker it can show that a question should have been asked back. That a metric has no page is then only a coincidence, and a person looks. |
 | Hunter | How many related questions fail the same way, and which kinds. | Anything about questions it did not ask. |
 | Tracer | Follow-ups, shares, schedules and notices that rest on the answer, and how teams rated it. | Who a person is. Small teams are not named. |
@@ -78,10 +78,18 @@ Read it as it stands. Four agents carry the verdicts. Two keep wrong ones from c
 
 - The **Hunter** and the **Tracer** say how far a failure reaches and who relied on it. That goes into the fix, the recalls and the
   order of work, not into the verdict.
-- The **Access Steward** decides whether a reply may show a figure. The generator of faults cannot put a row filter and a fault
-  in one case, so what it protects against is not measured.
-- The **Sceptic** tries to break the leading explanation. Taking it out changed neither an outcome nor a
-  reason for asking a person. One of its tests needs reruns, which were off. So far nothing shows that it earns its cost (0.006 units a case).
+  The Hunter now runs after the verdict, so it cannot change one (see "After the verdict").
+- The **Access Steward** and the **Tracer** have never changed an outcome in any measurement, and nobody should expect it of them. In 600
+  cases the Access Steward changed the written reasons of 14 and the Tracer the contributing causes of 6. What they add is for
+  the reader: the Access Steward says that a cited table has a row filter, a mask or a dynamic view, and a reply then leaves the certified
+  figure out. The Tracer lists who else built on the answer, which sets the order of work and who gets a notice, and says whether ratings
+  split along team lines. Both are free. The generator of faults cannot put a row filter and a fault
+  in one case, so what the Access Steward protects against is not measured.
+- The **Sceptic** has never broken an explanation while every other agent works as it should: none in about 1,950 cases. It is there for
+  the day one does not. With a Diagnoser that was made to name the wrong cause every time, 22 of 180 cases closed wrong
+  and unread without the Sceptic, 9 with the Sceptic as it was, and 2 since it tests every cause that is named and not only the leading one.
+  It wrongly stopped none that was right. With the Verifier, the Forensic or the Lineage agent lying, other checks caught every case
+  and the Sceptic added nothing. Reruns were off, rules approved, seed 5104. It costs 0.007 units a case.
 
 Without the Reconciler fewer cases go to a person. Those are cases in which the checker and a certified definition disagree: it finds
 that, and a person settles it. The Analyst adds little here: hosted models were off, as
@@ -165,6 +173,19 @@ is not on the list, or that has stopped being true, holds it back.
    favours a different cause, or the evidence matches a verdict that was
    overturned before, the case goes to a person.
 
+### After the verdict
+
+Once the fault is settled, by the rules or by a person, and the cause lies in how Genie One answered, FRIDAY sends the **Hunter**. It asks
+the related questions again and maps which of them fail too. The fix is proved and watched on those questions, the recall looks for
+past answers to them, and the priority of the case follows the number that fail. It has a budget of its own
+(`budget.reach_cost_cap`, 2 units a case) and runs only while reruns are on. For a question that failed outright there is no wrong
+figure that could spread, so only the question itself is asked again. The map is no evidence about the cause: it used to
+move the confidence of a verdict, and no longer does. A case that waits for a person has no map until the person has confirmed it.
+
+Before, the Hunter ran during the investigation of every wrong answer and made three quarters of the cost of a case.
+On the same 992 invented cases, with reruns on, a case cost 2.13 units before and 0.96 after, of which the Hunter is 0.40. Had a person
+confirmed every cause that waited for one, it would be about 1.2. Not one verdict, cause or request for a person changed.
+
 ### When a person has to look
 
 An agent is skipped only if nothing it could find would change the verdict, the causes, or whether a person is asked.
@@ -174,6 +195,7 @@ Beyond the rules and the confidence they ask for, these send a case to a person 
 - **The checked figure is in doubt.** The checker and a certified route differ, or the figure was read from a table shown to be unsound.
 - **A label stood for the period.** The question named a period by a label on a table that is not the certified one, and no rerun without that table came right.
 - **A part of the statement could not be read,** or more than one fault is likely and only some are named.
+- **Both a wrong metric and a wrong way of adding up are named.** One slip looks like both, and the second label was often false.
 - **The explanation did not hold,** or FRIDAY's belief favours another one.
 
 SQL forensics deserves a note. `core/sqlshape.py` reads the SQL a Genie agent ran
@@ -194,7 +216,7 @@ verdict rests on, not what is likely.
 
 Agents do not read each other's reasoning. They see the findings on the board, and FRIDAY puts a question to one of them
 where two findings do not fit (`agents/friday/crossexam.py`): the SQL follows the certified route and the answer is still
-wrong; a cause is named and none of the related questions fail. The one that is asked answers from the board: it stands by
+wrong; an answer was judged wrong and comes out right when it is asked again. The one that is asked answers from the board: it stands by
 what it found and says what bears it out, it gives way, or the question stays open. An open question is shown as a gap on
 the case page and can send the case to a person.
 

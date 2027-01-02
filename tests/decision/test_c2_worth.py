@@ -34,8 +34,7 @@ UNCHECKED = f("answer_unverifiable", reason="no_number")
     ("repairer", [WRONG, f("context_cause", 0.85, sub_cause="wrong_time_window", experiment="window_match")], [], False, True),
     ("diagnoser", [WRONG, SURE], ["agent_crashed"], False, True),      # a second cause changes no verdict, and is one more thing to fix
     ("diagnoser", [WRONG], ["agent_crashed"], False, True), ("diagnoser", [], [], True, True),
-    ("reconciler", [WRONG, PROVEN], [], False, True), ("reconciler", [RIGHT], [], False, True), ("reconciler", [FAILED], [], True, False),
-    ("hunter", [WRONG, PROVEN], ["compound_cause"], False, True)])      # how far it reaches is written into the fix
+    ("reconciler", [WRONG, PROVEN], [], False, True), ("reconciler", [RIGHT], [], False, True), ("reconciler", [FAILED], [], True, False)])
 @pytest.mark.parametrize("which", list(RULES))
 def test_what_is_worth_paying_for(agent, board, held, failed, worthwhile, which):
     assert worth.could_matter(agent, board, RULES[which], [], 0.7, held, failed) is worthwhile
@@ -91,7 +90,7 @@ def test_every_paid_agent_but_the_verifier_has_its_answers_listed_and_each_fits_
     from board.findings import Finding
     for agent, e in reasoning.EXPERIMENTS.items():
         answers = worth._answers(agent, {"answer_incorrect"}, False)
-        assert (answers is None) == (e["cost"] == 0 or agent == "verifier"), agent
+        assert (answers is None) == (e["cost"] == 0 or agent == "verifier" or agent in friday.AFTER_VERDICT), agent
         for f_ in [f_ for a in answers or [] for f_ in a]:
             assert f_["claim"] in friday.charter(agent)["claims"]
             Finding(agent, f_["claim"], f_["value"], [], f_["confidence"]).validate()

@@ -39,11 +39,11 @@ def on(*claims):
 @pytest.mark.parametrize("board, agree, disagree", [
     ((WRONG, CAUSE), 0, 0),
     ((WRONG, CAUSE, says("higher")), 1, 0), ((WRONG, CAUSE, says("lower")), 0, 1), ((WRONG, CAUSE, says("different")), 0, 0), ((WRONG, CAUSE, says("none")), 0, 0),
-    ((WRONG, CAUSE, region(4, 2)), 1, 0), ((WRONG, CAUSE, region(4, 0)), 0, 1), ((WRONG, CAUSE, region(0, 0)), 0, 0),
+    ((WRONG, CAUSE, region(4, 2)), 0, 0), ((WRONG, CAUSE, region(4, 0)), 0, 0), ((WRONG, CAUSE, region(0, 0)), 0, 0),
     ((WRONG, CAUSE, region(4, 0), ("identity_differs", {"identity": "x"}, 0.8)), 0, 0),
     ((WRONG, CAUSE, SICK), 0, 1), ((WRONG, CAUSE, SQL), 1, 0), ((WRONG, ("context_cause", {**CAUSE[1], "experiment": "sql_forensics"}, 0.8), SQL), 0, 0),
     ((WRONG, CAUSE, ("sql_diff", {"kind": "none"}, 0.8)), 0, 0), ((WRONG, CAUSE, ("sql_diff", {"kind": "unclear"}, 0.8)), 0, 0),
-    ((WRONG, CAUSE, SQL, says("higher")), 2, 0), ((WRONG, CAUSE, SQL, says("higher"), region(4, 1)), 3, 0), ((WRONG, CAUSE, SICK, says("lower")), 0, 2), ((WRONG, CAUSE, SQL, SICK), 1, 1),
+    ((WRONG, CAUSE, SQL, says("higher")), 2, 0), ((WRONG, CAUSE, SQL, says("higher"), region(4, 1)), 2, 0), ((WRONG, CAUSE, SICK, says("lower")), 0, 2), ((WRONG, CAUSE, SQL, SICK), 1, 1),
     ((RIGHT, SICK), 0, 0), ((RIGHT, SICK, says("lower")), 1, 0), ((RIGHT, SICK, CAUSE), 0, 1), ((RIGHT, SICK, CAUSE, says("lower")), 1, 1),
     ((SPLIT,), 0, 0), ((DUAL,), 0, 0), ((SPLIT, DUAL), 1, 0), ((SPLIT, SICK), 0, 1), ((SPLIT, DUAL, SICK), 1, 1),
     ((RIGHT, WELL, says("lower")), 0, 0), ((RIGHT, WELL, says("lower"), ("rating_split", {"follows_team_lines": False}, 0.8)), 0, 1)])

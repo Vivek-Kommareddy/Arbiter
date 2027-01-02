@@ -21,12 +21,20 @@ mutants:
   old: return truth_is_higher == (exp["direction"] == "higher")
   new: return truth_is_higher != (exp["direction"] == "higher")
   source: review
-- name: failure_region_never_counts_against
-  file: rules/engine.py
-  about: a failure that does not repeat no longer lowers confidence
-  old: '                    against.append("failure_region")'
-  new: '                    pass'
-  source: review
+- name: reach_mapped_whatever_the_verdict
+  file: agents/friday/agent.py
+  about: related questions are asked again although the answer was not at fault
+  old: '    if verdict["verdict"] != "ai_wrong":'
+  new: '    if False:'
+  tests: [tests/behaviour/test_supervised.py]
+  source: attack
+- name: second_cause_never_tested
+  file: agents/sceptic/agent.py
+  about: the Sceptic leaves every cause but the leading one untested
+  old: '                for sub, asset in self._also(ctx, lead) if'
+  new: '                for sub, asset in [] if'
+  tests: [tests/investigators/test_b2_sceptic.py]
+  source: attack
 - name: contradiction_penalty_zero
   file: rules/rules.yaml
   about: a finding that disagrees costs nothing

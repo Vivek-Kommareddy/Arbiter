@@ -808,6 +808,8 @@ def _belief(r, m):
 
 
 _is(rf"(\d+) agents? in the plan, ({WHO}) first: (.*)\. At the start {Q} is the likeliest, with (\d+)%\.", _plan)
+_is(rf"Goes to ({WHO})\. The verdict stands, and it is to find out how far the fault reaches\.", lambda r, m: agent_of(m[1]) == r.msg["recipient"] and r.msg["payload"].get("after") == "verdict"
+    and any(v["verdict"] == "ai_wrong" and v["created_at"] <= r.msg["time"] for v in r.verdicts))
 _is(rf"Goes to ({WHO})\. (?:(No change to the explanation in front is expected from it, and the record needs what it finds)|Its test should remove some of the doubt)\.", lambda r, m: agent_of(m[1]) == r.msg["recipient"] and bool(m[2]) == ((r.msg["payload"].get("gain") or 0) < 0.005))
 _is(rf"In front: {Q} with (\d+)%, then {Q} with (\d+)%\.", _belief)
 _is(rf"({WHO}) is not sent: (.*)\.", lambda r, m: agent_of(m[1]) == r.msg["payload"]["agent"] and m[2] == {"cannot_change_the_outcome": "nothing it could find would change the outcome", "agent_suspended": "it is suspended", "case_budget_reached": "the budget for this case is spent", "stop_switch_on": "everything is stopped",

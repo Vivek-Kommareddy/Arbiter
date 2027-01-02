@@ -1,5 +1,5 @@
 """Stage 3 exit test: one real fix shows a measured improvement and no regression."""
-from core import approvals, controls, fixes as fixlib
+from core import approvals, controls, fixes as fixlib, pipeline, review
 from agents.base import Ctx
 
 
@@ -37,6 +37,20 @@ def test_the_hunter_maps_a_region_with_three_runs_per_variant(stage3):
     assert "main.finance.bookings_raw" in region["assets"]
     hunts = stage3.store.select("reruns", {"case_id": case["case_id"], "purpose": "hunt"})
     assert len(hunts) == region["tested"] * 3
+
+
+def test_related_questions_are_asked_only_after_the_verdict_and_only_for_a_settled_fault(make_world):
+    """A case that waits for a person has no map yet. The moment the person agrees, it gets one, and the order of work follows it."""
+    w = make_world(reruns=True, investigate=True)
+    hunts = lambda c: w.store.count("reruns", {"case_id": c["case_id"], "purpose": "hunt"})       # noqa: E731
+    waiting = [c for c, _, v in w.labelled() if c["state"] == "review"]
+    assert waiting and not any(hunts(c) for c in waiting) and any(hunts(c) for c, _, v in w.labelled() if c["state"] == "prove")
+    case = next(c for c, e, v in w.labelled() if c["state"] == "review" and (v["verdict"], v["sub_cause"]) == ("ai_wrong", "missing_knowledge") == (e["verdict"], e["sub_cause"]))
+    review.review(w.store, w.cfg, w.platform, case["case_id"], "reviewer@example.invalid", "confirmed", "The page is missing, as the evidence says.")
+    pipeline.carry_on(w.store, w.base, w.platform, case["case_id"])
+    now, region = w.store.get("cases", case["case_id"]), next(f["value"] for f in w.store.select("findings", {"case_id": case["case_id"], "claim": "failure_region"}))
+    assert hunts(case) == 3 * region["tested"] and now["reach"] == region["failed"] > 0 and now["priority"] > case["priority"]
+    assert sum(f["cost"] for f in w.store.select("findings", {"case_id": case["case_id"], "agent": "hunter"})) <= w.cfg.get("budget.reach_cost_cap")
 
 
 def test_the_diagnoser_proves_the_cause_by_removing_access(stage3):

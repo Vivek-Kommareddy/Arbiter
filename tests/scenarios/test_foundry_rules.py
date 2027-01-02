@@ -35,7 +35,7 @@ def decide(rules, *findings):
 
 
 @BOTH
-@pytest.mark.parametrize("doubt", [SICK, LOWER, ALONE], ids=["bad_table", "expected_the_other_way", "does_not_repeat"])
+@pytest.mark.parametrize("doubt", [SICK, LOWER], ids=["bad_table", "expected_the_other_way"])
 def test_a_finding_that_disagrees_lowers_the_confidence_or_brings_a_person(rules, doubt):
     before, after = decide(rules, WRONG, CAUSE), decide(rules, WRONG, CAUSE, doubt)
     assert before["verdict"] == "ai_wrong"
@@ -43,9 +43,15 @@ def test_a_finding_that_disagrees_lowers_the_confidence_or_brings_a_person(rules
 
 
 @BOTH
-@pytest.mark.parametrize("more", [HIGHER, SPREADS, SQL], ids=["expected_the_same_way", "repeats", "sql_agrees"])
+@pytest.mark.parametrize("more", [HIGHER, SQL], ids=["expected_the_same_way", "sql_agrees"])
 def test_a_finding_that_agrees_lifts_it(rules, more):
     assert decide(rules, WRONG, CAUSE, more)["confidence"] > decide(rules, WRONG, CAUSE)["confidence"]
+
+
+@BOTH
+def test_how_far_a_fault_reaches_says_nothing_about_the_verdict(rules):
+    """It is asked after the verdict, and must not move one that is decided again."""
+    assert decide(rules, WRONG, CAUSE) == decide(rules, WRONG, CAUSE, SPREADS) == decide(rules, WRONG, CAUSE, ALONE)
 
 
 @BOTH

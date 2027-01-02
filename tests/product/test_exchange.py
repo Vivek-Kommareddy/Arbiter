@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 
 import pytest
 
+from agents.friday import agent as friday
 from app.backend import exchange
 from core import reasoning
 from product.test_case_words import CODES
@@ -63,6 +64,9 @@ def test_what_moved_the_belief_is_counted_from_the_belief(stage3):
         assert [t["agent"] for t in out["turns"]] == [m["sender"] for m in rows if m["kind"] == "report"]
         now = {b["after"]: b for b in beliefs}
         for t in out["turns"]:
+            if t["agent"] not in now:           # it was sent after the verdict, and moved no belief
+                assert t["agent"] in friday.AFTER_VERDICT and (t["before"], t["moved"], t["changed"], t["sentence"]) == (None, 0.0, False, None) and t["found"]
+                continue
             b, a = now[t["agent"]], beliefs[now[t["agent"]]["step"] - 1]
             shift = sum(max(0.0, b["posterior"][h] - a["posterior"][h]) for h in b["posterior"])          # what one side gained is what the other lost
             assert abs(t["moved"] - shift) < 0.006 and t["changed"] == (a["top"] != b["top"]) and t["found"], t

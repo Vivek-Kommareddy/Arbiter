@@ -99,8 +99,6 @@ LIKELIHOOD: dict[str, dict[str, dict]] = {
     "reconcile": {"answer_side": _answer, "check_side": _check, "holds": _holds, "untested": _rest(_answer, _check, _holds)},
     "expectation": {"stated": _table(0.25, belief_wrong=0.85, data_wrong=0.4), "none": _table(0.75, belief_wrong=0.15, data_wrong=0.6)},
     "split": {"team_lines": _table(0.02, org_disagrees=0.7), "none": _table(0.98, org_disagrees=0.3)},
-    "region": {"wide": _table(0.02, wrong_number=0.7, should_have_asked=0.4), "narrow": _table(0.03, wrong_number=0.2, should_have_asked=0.3),
-               "clean": _table(0.95, wrong_number=0.1, should_have_asked=0.3)},
     "repair": {**_repairs, "none_match": _no_repair, "untested": _rest(*_repairs.values(), _no_repair)},
     "variation": _two("intermittent", "steady", _table(0.10, unmodelled=0.4, no_fault=0.3)),
     "deep": {**{"supports:" + h: _table(0.02, **{h: 0.6}) for h in HYPOTHESES if h != "unmodelled"}, "inconclusive": _table(0.18)},
@@ -127,7 +125,7 @@ EXPERIMENTS = {
     "repairer": {"variables": ["repair"], "cost": 0.6, "after": ["diagnoser", "access_steward"]},
     "sceptic": {"variables": [], "cost": 0.3, "after": ["repairer"]},       # it tests the leading cause and is never evidence for one
     "analyst": {"variables": ["deep"], "cost": 1.2, "after": ["repairer"]},
-    "hunter": {"variables": ["region"], "cost": 3.5, "after": ["diagnoser"]},
+    "hunter": {"variables": [], "cost": 2.0, "after": []},                 # runs after the verdict: how far a fault reaches is no evidence about what it is
 }
 # Experiments that only read another finding again. A cause they name says nothing the board did not say already.
 READ_OFF = {"sql_forensics": "sql_forensics", "status": "status", "deep_dive": "deep_dive"}
@@ -234,10 +232,6 @@ def observe(findings: list[dict], turn: dict | None = None) -> dict[str, str]:
         o["split"] = "team_lines"
     elif "tracer" in agents or "rating_split" in by:
         o["split"] = "none"
-    if "failure_region" in by and set(val("failure_region").get("failing_kinds") or []) != {"rewording"}:      # the same question in other words
-        v = by["failure_region"]["value"]                                                                      # repeats the checker's figure
-        failed, tested = v.get("failed") or 0, v.get("tested") or 0
-        o["region"] = "clean" if not failed else "wide" if failed >= 3 and failed >= 0.4 * max(tested, 1) else "narrow"
     dives = [f["value"] for f in findings if f["claim"] == "deep_dive"]
     deep = [v for v in dives if v.get("outcome") == "supports" and "supports:" + str(v.get("hypothesis")) in LIKELIHOOD["deep"] and v.get("probe") != "recompute"]
     if deep:

@@ -2,7 +2,7 @@
 
 **Question it answers:** How far does it reach?
 
-**What it does:** Maps where the failure ends and stops when the boundary stops moving.
+**What it does:** Runs after the verdict, on a fault in how Genie One answered, within a budget of its own. Maps where the failure ends and stops when the boundary stops moving.
 
 **Reads:** The question and its variants (rewording, time window, segment, neighbouring metric).
 

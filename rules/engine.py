@@ -343,12 +343,6 @@ def decide(findings: list[dict], rules: dict | None = None, precedents: list[dic
                 support.append("stated_expectation")
             elif agrees is False:
                 against.append("stated_expectation")
-            region = b.get("failure_region")
-            if region and region.get("tested"):
-                if region.get("failed"):
-                    support.append("failure_region")
-                elif "identity_differs" not in b:     # a service identity that sees other data proves nothing
-                    against.append("failure_region")
             if "source_unhealthy" in b:
                 against.append("source_unhealthy")
             if "sql_diff.found" in b and b.get("context_cause", {}).get("experiment") != "sql_forensics":
