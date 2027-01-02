@@ -1,6 +1,7 @@
 """How a planted break is counted (`jobs.mutate`): a known fault that a break hides was not noticed, and a name that fits nothing
 is refused and not measured."""
 import json
+import os
 
 import pytest
 
@@ -38,7 +39,7 @@ def test_a_known_fault_that_a_break_hides_is_not_noticed(tmp_path, known, plain,
 def test_a_record_that_is_red_already_notices_nothing(tmp_path, monkeypatch, expects, result, said):
     """The played record is asked last. After a change nobody recorded it fails with and without a break."""
     for name, text in (("core/__init__.py", ""), ("core/thing.py", "def unused():\n    return 7\n"), ("tests/record/test_record.py", f"from core import thing\n\n\ndef test_it():\n    assert thing.unused() == ({expects}) or {expects == '7 or 1'}\n")):
-        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True), (tmp_path / name).write_text(text)
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True), (tmp_path / name).write_text(text), os.utime(tmp_path / name, (1e9, 1e9))       # written long ago, as a checkout is
     monkeypatch.setattr(mutate, "ROOT", tmp_path), monkeypatch.setattr(mutate, "meets", lambda *x: ([], 0, "line"))
     lines, places = [], [b | {"file": "core/thing.py", "name": "core/thing.py:2", "source": "random", "about": b["new"]} for b in mutate.breakable("def unused():\n    return 7\n")]
     got, = mutate.by_chance(places, None, 1, 60, say=lambda text, **kw: lines.append(text))
