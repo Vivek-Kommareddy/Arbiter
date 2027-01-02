@@ -6,6 +6,8 @@ import pytest
 
 from core import approvals, benchmark, certified, controls, effect, erasure, intents, pipeline, privacy, queue, util
 from core.config import Config
+from core.log import setting
+from core.store import WriteConflict
 from tests.behaviour.desk import WHO, WHY, Board
 from tests.behaviour.test_desk import approved, decide, failing, release, waiting
 from tests.behaviour.test_erased import ANN, BOB, asked_by
@@ -43,6 +45,25 @@ def test_a_fix_sent_again_starts_its_time_anew():
     assert out["state"] == "approved" and out["undo"] == {"handoff_tries": 0, "kept": 1}
     b, _, fix = failing(TimeoutError())
     assert b.get(fix)["state"] == "check_at_target" and release(b) == 0 and len(b.target.sent) == 1
+
+
+def test_of_two_workers_that_see_an_approved_fix_one_sends_it(monkeypatch):
+    """Both have read it as approved; the other is a moment ahead, or the table refuses the second of two writers."""
+    for other in ("ahead", "conflict"):
+        b, _, fix = approved()
+        claim, late = type(b.store).claim, []
+
+        def claimed(store, table, *a):
+            if table == "fixes" and not late:
+                late.append(1)
+                if other == "conflict":
+                    raise WriteConflict("another writer")
+                approvals.handoff(store, b.cfg, b.target, fix["fix_id"])
+            return claim(store, table, *a)
+        monkeypatch.setattr(type(b.store), "claim", claimed)
+        release(b)
+        monkeypatch.undo()
+        assert late and len(b.target.sent) == (1 if other == "ahead" else 0) and b.get(fix)["state"] == ("watching" if other == "ahead" else "approved") and len(b.log("fix.sent")) == len(b.target.sent)
 
 
 @pytest.mark.parametrize("undoes", [True, False])
@@ -156,3 +177,11 @@ def test_an_erasure_takes_no_subject_of_another_person():
 def test_the_longest_certified_text_that_is_read():
     doc = json.dumps({"source": "main.s.orders", "measures": [{"name": "total", "expr": "SUM(amount)"}]})
     assert certified.view(doc.ljust(200_000)).source == "main.s.orders" and certified.view(doc.ljust(200_001)) is None
+
+
+def test_an_erasure_invents_no_word_counts():
+    b = Board()
+    asked_by(b, ANN)
+    b.store.delete("settings", {"key": "cluster.words"})
+    erasure.erase(b.store, b.cfg, ANN, "admin")
+    assert setting(b.store, "cluster.words") is None
