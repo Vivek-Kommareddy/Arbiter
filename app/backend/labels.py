@@ -7,7 +7,7 @@ from core.dossier import CAUSE, FIX_STATE, FIX_TYPE, GAP_PART, SQL_PART, VERDICT
 
 CLAIM = {
     "answer_incorrect": "The answer does not match the certified figure", "answer_correct": "The answer matches the certified figure", "answer_unverifiable": "The answer could not be checked",
-    "context_cause": "The cause is named", "no_context_cause": "No cause was found in the context", "intermittent": "The answer varies from run to run",
+    "context_cause": "The cause is named", "no_context_cause": "Something was left without a cause", "intermittent": "The answer varies from run to run",
     "source_unhealthy": "Something was wrong with a table", "source_healthy": "The tables were sound", "source_changed": "A table was changed before the answer", "source_unknown": "The state of a table is not known",
     "dual_definition": "More than one certified definition exists", "definition_match": "The figure under another definition", "rating_split": "Ratings differ by team",
     "stated_expectation": "The person said what they expected", "no_expectation": "The person did not say what they expected",

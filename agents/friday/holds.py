@@ -122,7 +122,8 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
     seen, verdict = engine.departures(b), v["verdict"]
     right, wrong = b.get("answer_correct"), b.get("answer_incorrect")
     hold = []
-    if _compound(b, v, approved):
+    open_ = {c.get("observation") for c in b.lists.get("no_context_cause", [])} - {None, "none"}
+    if _compound(b, v, approved) or verdict == "ai_wrong" and "unclear_sql" in open_:      # what could not be read may hold a second cause. It is not evidence of an unknown one
         hold.append("compound_cause")
     split = b.get("rating_split.team_lines")
     clear = split and right and (split.get("strength") or ("clear" if (split.get("ratings") or 0) >= CLEAR_RATINGS else "unclear")) == "clear"
@@ -155,7 +156,7 @@ def reasons(findings: list[dict], v: dict, approved=CORE_SUB_CAUSES, turn: dict 
     dropped = wrong and not said and (turns_used > 1 and set(seen) & {"measure", "window", "filter"} and "resolved_request" not in b
                                       or b.get("resolved_request", {}).get("changed") and "window" in seen and not own_period)
     if set(seen) & {"grain", "rows"} or dropped or verdict == "ai_wrong" and (
-            "no_single_repair" in b or _unexplained(b, v) or any(c.get("observation") not in (None, "none") for c in b.lists.get("no_context_cause", []))):
+            "no_single_repair" in b or _unexplained(b, v) or open_ - {"unclear_sql"}):
         hold.append("unmodelled_evidence")
     if follows_other and (verdict != "org_disagrees" or wrong and "measure" in seen and not split) or "dual_definition" in b and "measure" in seen and not b.lists.get("definition_match"):
         hold.append("answer_matches_other_definition")

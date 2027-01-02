@@ -184,6 +184,7 @@ BOARDS = {
     "another table, and nobody could try the certified one": (SOURCE + [("gap_part", {"part": "unexplained", "share": 1.0}, 0.9)], {"unmodelled_evidence"}),
     "one of two changes would do, and a part unexplained": (SOURCE + [("gap_part", {"part": "unexplained", "share": 1.0}, 0.9), ("minimal_repair", {"clause": "source", "matches": True, "alternatives": 2}, 0.9)], {"unmodelled_evidence"}),
     "a named cause, and something seen that has no name": (WINDOW + [("no_context_cause", {"observation": "rows"}, 0.7)], {"unmodelled_evidence"}),
+    "a named cause, and a part of the SQL nobody could read": (WINDOW + [("no_context_cause", {"observation": "unclear_sql"}, 0.7)], {"compound_cause"}),
     "a named cause, and nothing else seen": (WINDOW + [("no_context_cause", {"observation": "none"}, 0.7)], set()),
     "part of the gap nobody can explain": (WINDOW + [("gap_part", {"part": "unexplained", "share": 0.4}, 0.9)], {"unmodelled_evidence"}),
     "the figure of another certified definition": (WINDOW[:1] + [cause("wrong_metric_definition", "access_removed")] + OTHER, {"compound_cause", "answer_matches_other_definition"}),

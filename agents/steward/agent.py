@@ -45,7 +45,7 @@ FOR_EACH = ("data_wrong", "access_gap")  # each of the tables has an owner, so e
 TRANSIENT = ("page", "ask")             # adding these takes nothing away from a question that is right today
 
 
-IN_DOUBT = {"disputed": "two checks of it gave different figures", "unsound": "a table it is worked out from was not right at that time"}
+IN_DOUBT = {"disputed": "two checks of it gave different figures", "unsound": "a table it is worked out from may not have been right at that time"}
 
 
 def _figures(wrong: dict, scoped: bool, doubt: str | None = None) -> str:
@@ -260,7 +260,7 @@ def _brief(ctx: Ctx, b: dict, told: dict, q: str) -> tuple:
     if shifted:
         lines.append(f"\nBefore you rule: {_and(shifted)} changed before the answer was given, and the figures moved with it. That may be a fault or a correction. They say nothing about the definitions until the owner of the data has said which.")
     if open_:
-        lines.append(f"\nBefore you rule: {_and(open_)} {'was' if len(open_) == 1 else 'were'} not sound when the answer was given. Whether that changed the figures is not known.")
+        lines.append(f"\nBefore you rule: {_and(open_)} may not have been sound when the answer was given. Whether that made the figures wrong is not known.")
     return ("decision_brief", "Data governance", f"Decision brief: {W(metric) if metric else 'metric not known'}",
             f"# Contested definition: {metric or 'this metric'}\n\n" + (" ".join(said) or f"The answer to {q} follows a definition that not everybody shares.") + ("\n\n" + "\n".join(lines) if lines else "")
             + (f"\n\nThe answer that was given: {truth.num(figure)}." if figure is not None else "")

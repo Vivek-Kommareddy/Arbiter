@@ -23,7 +23,7 @@ BROKEN_AFTER = 12       # so many runs without the fix, and fewer than a third o
 CHANGES = (*approvals.PROVABLE, "access_request", "data_incident")      # what is sent to change answers; the other types only tell somebody something
 
 IN_DOUBT = {"disputed": "Two checks gave different figures for this question. The reruns are held against one of them, so a wrong answer can have passed here. ",
-            "unsound": "A table the checked figure is worked out from was not right when this was asked. If it still is not, a wrong answer can have passed here. "}
+            "unsound": "A table the checked figure is worked out from may not have been right when this was asked. If it still is not, a wrong answer can have passed here. "}
 
 
 def prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:

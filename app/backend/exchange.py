@@ -129,7 +129,7 @@ def story(rows: list[dict], beliefs: list[dict], findings: list[dict]) -> dict:
         if m["kind"] != "report":
             continue
         agent = m["sender"]
-        news = [dossier.describe(f) for f in of[agent] if f["claim"] not in (*ROUTINE, "experiment", "sql_part", "gap_part")]
+        news = [dossier.describe(f, findings) for f in of[agent] if f["claim"] not in (*ROUTINE, "experiment", "sql_part", "gap_part")]
         rest = [dossier.describe(f, findings) for f in of[agent] if f["claim"] in ROUTINE]
         trials = [{"sentence": dossier.trial(f["value"] or {}), "outcome": (f["value"] or {}).get("outcome")} for f in of[agent] if f["claim"] == "experiment"]
         t = {"message_id": m["message_id"], "agent": agent, "found": news or rest[:1], "trials": trials, "cost": m["cost"] or 0.0, "time": m["time"], "before": None, "after": None, "moved": 0.0, "changed": False}
@@ -188,7 +188,7 @@ def live(store) -> dict:
     now = []
     for cid, c in cases.items():
         done = list(dict.fromkeys(f["agent"] for f in found[cid]))
-        last = next((dossier.describe(f) for f in reversed(found[cid]) if f["claim"] not in (*ROUTINE, "sql_part", "gap_part")), None)
+        last = next((dossier.describe(f, found[cid]) for f in reversed(found[cid]) if f["claim"] not in (*ROUTINE, "sql_part", "gap_part")), None)
         now.append({"case_id": cid, "state": c["state"], "domain": c["domain"], "trigger": c["trigger"], "since": at_work[cid]["updated_at"], "attempts": at_work[cid]["attempts"], "agents": done, "last": last})
     queued = [r for r in rows if r["state"] == "queued"]
     took = sorted(r["duration_ms"] or 0 for r in store.select("work_runs", {"finished_at": (">=", util.ago(days=7)), "result": ("!=", "postponed")}, columns=["duration_ms", "statements"]) if (r["statements"] or 0) > 50)

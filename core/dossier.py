@@ -139,6 +139,10 @@ ABOUT = {"stated_expectation": "what the person expected", "answer_unverifiable"
          "gap_part": "the gap", "failure_region": "related questions", "impact": "who relied on the answer", "rating_split": "the ratings", "sql_diff": "the SQL", "skipped": "an agent that did not run"}
 
 
+def _all(names: list[str]) -> str:
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
 def describe(f: dict, among=()) -> str:
     """One sentence for one finding, from its typed values. `among`: what else was found in the case, where that decides what is true."""
     v, c = f.get("value") or {}, f["claim"]
@@ -177,6 +181,11 @@ def describe(f: dict, among=()) -> str:
         how = {"coincidence": "Hinted at by", "elimination": "Left over after"}.get(v.get("basis"), "Shown by")
         return called(v.get("sub_cause")) + (f": {v['asset']}" if v.get("asset") else "") + f". {how} the trial \"{EXPERIMENT.get(v.get('experiment'), (W(v.get('experiment') or 'not named'),))[0]}\"."
     if c == "no_context_cause":
+        if any(x["claim"] == "context_cause" for x in among):          # a cause stands beside this: it says what that cause leaves open
+            parts = [SQL_PART[p].lower() for p in SQL_PART if any(x["claim"] == "sql_part" and (x["value"] or {}).get("part") == p and x["value"].get("outcome") == "cannot_tell" for x in among)]
+            if v.get("observation") == "unclear_sql":
+                return (f"{_all(['the ' + p for p in parts]).capitalize()} could not be read from the SQL" if parts else "Part of the SQL could not be read") + ", so a second cause cannot be ruled out."
+            return (OBSERVED[v["observation"]] if v.get("observation") in OBSERVED else "Part of the difference has no name.") + " The cause that was found does not cover that."
         return ("No cause was found, and no trial could be run." if not v["experiments"] else f"{many(v['experiments'], 'trial')} found no cause.") + (f" {OBSERVED[v['observation']]}" if v.get("observation") in OBSERVED else "")
     if c == "intermittent":
         return f"The answer is not the same every time: right in {v['passes']} of {many(v['runs'], 'run')}" + \
@@ -308,7 +317,7 @@ def trial(v: dict) -> str:
                 "refutes": "Nothing in the statement departs from the certified route in a way that changes the figure."}.get(out, "Whether the statement departs from the certified route in a way that matters could not be told.")
     if name == "source_health":
         what = about or "A table"
-        return {"supports": f"{what} was not sound when the answer was given, and that changed the figure.", "refutes": f"The state of {about or 'the table'} does not explain the figure."}.get(out, f"{what} was not sound when the answer was given. Whether that changed the figure is not known.")
+        return {"supports": f"{what} was not sound when the answer was given, and that changed the figure.", "refutes": f"The state of {about or 'the table'} does not explain the figure."}.get(out, f"{what} may not have been sound when the answer was given. Whether it made the figure wrong is not known.")
     if name == "ontology_lookup":
         what = W(about) or "this metric"
         return {"supports": f"The ontology holds no definition of {what}.", "refutes": f"The ontology holds a definition of {what}, so a missing one is not the cause."}.get(out, f"Whether the ontology holds a definition of {what} could not be told.")
@@ -404,7 +413,7 @@ def visibility(by: dict) -> dict:
     """What a text may say about the certified figure, given who may see the tables."""
     f = {"findings": [x for rows in by.values() for x in rows]}
     if truth.sees_all(f) and (doubt := truth.doubt(f)):
-        return {"state": "full", "sentence": "No policy limits who sees this figure. A reply leaves it out all the same, because " + {"disputed": "two checks of it gave different figures.", "unsound": "a table it is worked out from was not right."}[doubt]}
+        return {"state": "full", "sentence": "No policy limits who sees this figure. A reply leaves it out all the same, because " + {"disputed": "two checks of it gave different figures.", "unsound": "a table it is worked out from may not have been right."}[doubt]}
     if truth.sees_all(f):
         return {"state": "full", "sentence": "No policy limits who sees this figure, so a reply may give it."}
     scoped = by.get("visibility_scoped")
@@ -482,7 +491,7 @@ def build(store, cfg, case: dict, findings: list[dict], verdicts: list[dict], fi
     backs = {s.split(".")[0] for s in support.get("for") or []}
     weighs = {s.split(".")[0] for s in support.get("against") or []}
 
-    statements = [{"agent": f["agent"], "claim": f["claim"], "sentence": describe(f), "confidence": f["confidence"], "cost": f["cost"],
+    statements = [{"agent": f["agent"], "claim": f["claim"], "sentence": describe(f, findings), "confidence": f["confidence"], "cost": f["cost"],
                    "stance": "for" if f["claim"] in backs else "against" if f["claim"] in weighs else "context"}
                   for f in findings if f["claim"] not in ("experiment", "skipped")]
 

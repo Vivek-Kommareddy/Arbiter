@@ -166,12 +166,12 @@ def test_a_brief_for_data_governance():
     assert "2" in one("org_disagrees", findings=found[2:4])["draft"] and "`" not in one("org_disagrees")["draft"].replace("`What", "")
 
 
-@pytest.mark.parametrize("material, said", [("yes", "and that changed the figures"), ("unknown", "Whether that changed the figures is not known"), ("no", None)])
+@pytest.mark.parametrize("material, said", [("yes", "and that changed the figures"), ("unknown", "Whether that made the figures wrong is not known"), ("no", None)])
 def test_a_brief_says_when_a_table_behind_the_figures_was_broken(material, said):
     sick = ("lineage", "source_unhealthy", {"asset": "main.gold.feed", "check": "quality", "age_hours": 3.0, "depth": 1, "cited": TABLE, "material": material, "at_turn": True})
     found = [("reconciler", "definition_match", {"definition": n, "value": v, "matches": False, "is_default": v == 1000.0}) for n, v in (("net", 1000.0), ("gross", 1500.0))]
     text = one("org_disagrees", findings=[*found, sick])["draft"]
-    assert ("Before you rule: `main.gold.feed` was not sound when the answer was given" in text) is bool(said) and (said or "`net`") in text
+    assert (f"Before you rule: `main.gold.feed` {'was not' if material == 'yes' else 'may not have been'} sound when the answer was given" in text) is bool(said) and (said or "`net`") in text
     assert "Before you rule" not in one("org_disagrees", findings=found)["draft"]
 
 
