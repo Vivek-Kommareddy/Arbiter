@@ -271,7 +271,7 @@ def test_both_sides_are_as_long_as_the_watch():
 def test_days_shared_with_another_fix_are_left_out(day, state, before, after, others):
     w = Watched().talk(-8, 3, 1, key="margin").talk(-2, 2, 1, key="margin").talk(2, 2, 1).talk(8, 4, 1)
     c = w.b.case("learn", pattern_key="margin")
-    w.b.fix(c, state=state, handed_off_at=util.iso(w.sent + timedelta(days=day)), watch_until="2030-01-01T00:00:00.000Z")
+    w.b.fix(c, title="Something else", state=state, handed_off_at=util.iso(w.sent + timedelta(days=day)), watch_until="2030-01-01T00:00:00.000Z")
     r = w.watch()
     assert (r["turns_before"], r["turns_after"], r["other_fixes"]) == (before, after, others)
     if day == 5:
@@ -290,7 +290,7 @@ def test_questions_another_fix_touched_are_no_comparison():
 
 def test_an_undone_fix_ends_the_days_that_can_be_compared():
     w = Watched().talk(-8, 3, 1, key="margin").talk(-2, 2, 1, key="margin").talk(2, 2, 1)
-    f = w.b.fix(w.b.case("learn", pattern_key="margin"), state="reverted", handed_off_at=util.iso(w.sent - timedelta(days=30)))
+    f = w.b.fix(w.b.case("learn", pattern_key="margin"), title="Something else", state="reverted", handed_off_at=util.iso(w.sent - timedelta(days=30)))
     w.b.add("activity_log", action="fix.rolled_back", subject=f["fix_id"], time=util.iso(w.sent - timedelta(days=5)), detail={})
     assert w.watch()["turns_before"] == 2
 

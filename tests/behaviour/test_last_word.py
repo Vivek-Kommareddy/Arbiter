@@ -131,7 +131,7 @@ def test_the_days_the_ledger_counts():
     """From its first moment on, up to its last and not with it."""
     b = Board()
     for n, minutes in enumerate((-1, 0, 30, 60, 61)):
-        b.add("turns_redacted", turn_id=f"t{n}", time=at(minutes=minutes), cited_assets=["a.b"], agent="agent:x", person_hash=None if n == 2 else "p", conversation_id="c", pattern_key="k", domain=None), b.add("scores", turn_id=f"t{n}", satisfaction=0.5, basis={})
+        b.add("turns_redacted", turn_id=f"t{n}", time=at(minutes=minutes), cited_assets=["a.b"], agent="agent:x", person_hash=None if n == 2 else "p", conversation_id="c", pattern_key="k", domain=None), b.add("scores", turn_id=f"t{n}", scored_at=at(minutes=minutes), satisfaction=0.5, basis={})
     b.add("turns_redacted", turn_id="silent", time=at(minutes=10)), b.add("turns_redacted", turn_id="none", time=at(minutes=10)), b.add("scores", turn_id="none", satisfaction=None, basis={})
     rows = ledger._rows(b.store, at(), at(minutes=60))
     assert [r["time"] for r in rows] == [at(), at(minutes=30)] and rows[0]["assets"] == ["a.b", "agent:x"] and rows[0]["domain"] == "unknown" and [r["voice"] for r in rows] == [("p", "k"), ("c", "k")]
