@@ -79,8 +79,9 @@ Read it as it stands. Four agents carry the verdicts. Two keep wrong ones from c
 - The **Hunter** and the **Tracer** say how far a failure reaches and who relied on it. That goes into the fix, the recalls and the
   order of work, not into the verdict.
   The Hunter now runs after the verdict, so it cannot change one (see "After the verdict").
-- The **Access Steward** and the **Tracer** have never changed an outcome in any measurement, and nobody should expect it of them. In 600
-  cases the Access Steward changed the written reasons of 14 and the Tracer the contributing causes of 6. What they add is for
+- The **Access Steward** and the **Tracer** have changed no outcome in any measurement, also not in 60 more cases from the six kinds of fault that
+  turn on ratings and access, under the rules as shipped and under the proposed ones. The rules do read whether ratings split along team lines. So far
+  something else settled the same case, or a person had it anyway. In 600 cases the Access Steward changed the written reasons of 14 and the Tracer the contributing causes of 6. What they add is for
   the reader: the Access Steward says that a cited table has a row filter, a mask or a dynamic view, and a reply then leaves the certified
   figure out. The Tracer lists who else built on the answer, which sets the order of work and who gets a notice, and says whether ratings
   split along team lines. Both are free. The generator of faults cannot put a row filter and a fault
