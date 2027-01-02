@@ -146,8 +146,8 @@ mutants:
 - name: weaker_cause_wins
   file: rules/engine.py
   about: of two causes the worse evidenced one stands
-  old: b["context_cause"]["_confidence"] > f["confidence"]
-  new: b["context_cause"]["_confidence"] < f["confidence"]
+  old: 'b["context_cause"]["_confidence"]) > standing('
+  new: 'b["context_cause"]["_confidence"]) < standing('
 - name: sub_cause_gate_open
   file: core/pipeline.py
   about: a cause no admin has approved is acted on
