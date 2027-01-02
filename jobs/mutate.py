@@ -3,15 +3,16 @@
     python -m jobs.mutate --jobs 4 --out mutants.json
     python -m jobs.mutate --only quality_check_removed --full
     python -m jobs.mutate --random 120 --seed 3 --jobs 4
+    python -m jobs.mutate --every --within core/seal.py --by tests/behaviour/test_seals.py
 
 Takes the faults of tests/mutants.yaml one at a time. Each is put into a fresh copy of the code outside the repository,
 and the tests run there and stop at the first failure: the scenario tests, and the test files the fault names. With
 `--full` a fault they miss meets the whole suite. A fault that no test notices survives, and needs a written reason (`survives`) in that file.
 
 Only a failing test counts as noticing. A fault that happens to hide a known failure has not been noticed: the tests run
-with ARBITER_PLANTED=1, and then a known failure that does not show is no reason to fail (fixtures/foundry/run.py). Code
-that cannot be imported, a fault whose place in the code is gone, and a suite that already fails without any fault are
-reported as such and count for nothing. Needs no workspace and no network.
+with ARBITER_PLANTED=1, and then a known failure that does not show is no reason to fail (fixtures/foundry/run.py), nor is
+a test marked `xfail(strict=True)` that passes. Code that cannot be imported, a fault whose place in the code is gone, and a
+suite that already fails without any fault are reported as such and count for nothing. Needs no workspace and no network.
 
 The list was written, or added to, by people who then wrote tests for it, so its rate says how well the tests hold what is on
 the list and not how good they are. `--random` answers that: it draws places in the product's code by chance and breaks each
@@ -19,11 +20,15 @@ the list and not how good they are. `--random` answers that: it draws places in 
 meets only the tests that run its line, by the record of `jobs.suite night --map`: the quickest and most pointed of every test
 file first, then more, for at most `--each` seconds of processor time. Some breaks change nothing anybody could see and some tests are never reached,
 so the rate is a lower bound. Every survivor is printed with its line, and how many of the tests that run it were tried.
+
+`--every` is for who writes tests: it breaks every place of the files named with `--within`, and with `--by` each break meets
+the tests of those files only, by the lines they run today. It says what these tests hold on their own, in minutes, and is no rate for the product.
 """
 from __future__ import annotations
 
 import argparse
 import ast
+import compileall
 import json
 import os
 import queue
@@ -41,6 +46,7 @@ from pathlib import Path
 
 import yaml
 
+from core.stats import binom_interval
 from jobs import suite
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +68,8 @@ TOOLS = ("jobs/mutate.py", "jobs/suite.py", "jobs/touched.py", "jobs/loadtest.py
 OPPOSITE = {ast.Lt: "<=", ast.LtE: "<", ast.Gt: ">=", ast.GtE: ">", ast.Eq: "!=", ast.NotEq: "==", ast.In: "not in", ast.NotIn: "in", ast.Is: "is not", ast.IsNot: "is"}
 
 
+# Where a silent break hurts most: what decides, what asks for a person, what leaves, what is kept and sealed, what is read and compared.
+CRITICAL = ("rules/engine.py", "agents/friday/holds.py", "board/", *(f"core/{n}.py" for n in ("approvals", "privacy", "truth", "pipeline", "queue", "recalls", "seal", "erasure", "fixes", "certified", "sqldiff", "sqlshape", "answer")))
 LAST = "tests/record/"      # says that something changed, not that it is wrong: met last, and counted apart
 
 
@@ -94,16 +102,31 @@ def breakable(text: str) -> list[dict]:
     return out
 
 
-def drawn(n: int, seed: int, root: Path = ROOT) -> list[dict]:
-    """`n` places in the product's code, each place as likely as any other. The same seed on the same code gives the same places."""
+def drawn(n: int | None, seed: int, root: Path = ROOT, within: tuple = ()) -> list[dict]:
+    """`n` places in the product's code, each place as likely as any other, or every place without `n`. The same seed on the same
+    code gives the same places. `within`: only in files whose names start so."""
     places = []
     for name in suite.product_files(root):
-        if name not in TOOLS:
+        if name not in TOOLS and name.startswith(tuple(within) or ""):
             places += [{**b, "file": name} for b in breakable((root / name).read_text())]
-    out = []
-    for b in random.Random(seed).sample(places, n):
-        out.append({**b, "name": f"{b['file']}:{b['line']}", "source": "random", "about": f"{b['kind']}: {b['new'][:80]}"})
-    return out
+    return [{**b, "name": f"{b['file']}:{b['line']}", "source": "random", "about": f"{b['kind']}: {b['new'][:80]}"} for b in (places if n is None else random.Random(seed).sample(places, min(n, len(places))))]
+
+
+def measured(files: list[str]) -> suite.Record:
+    """What these test files run today, line by line: the record of `jobs.suite night --map`, of them alone and with every test."""
+    with tempfile.TemporaryDirectory(prefix="arbiter-by-") as tmp:
+        parts = suite.run([[f] for f in files], 1, record=True, where=ROOT)[2]
+        suite.Record(suite.joined(parts, keep=10**6)).save(Path(tmp) / "map.json.gz")
+        return suite.Record.load(Path(tmp) / "map.json.gz")
+
+
+# pytest, for which a test that was expected to fail and passes is no failure: the break has hidden what it waits for.
+PYTEST = """import sys, pytest
+class Hidden:
+    def pytest_collection_modifyitems(self, items):
+        for mark in (m for i in items for m in i.iter_markers("xfail")):
+            mark.kwargs["strict"] = False
+sys.exit(pytest.main(sys.argv[1:], plugins=[Hidden()]))"""
 
 
 def planted(text: str, m: dict) -> str | None:
@@ -124,7 +147,7 @@ def _pytest(where: str, files: list[str], seconds: float, only: list[str] | None
     env = {**os.environ, **({"ARBITER_ONLY": str(ids)} if only is not None else {}), "PYTHONPATH": where, "ARBITER_MODE": "sim", "ARBITER_PLANTED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     env.pop("ARBITER_DEEP", None)
     try:
-        r = subprocess.run(["sh", "-c", f'ulimit -t {int(seconds) + 1}; exec "$@"', "sh", sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--rootdir", where, *files], cwd=where, env=env, capture_output=True, text=True, timeout=10 * seconds)
+        r = subprocess.run(["sh", "-c", f'ulimit -t {int(seconds) + 1}; exec "$@"', "sh", sys.executable, "-c", PYTEST, "-q", "-x", "-p", "no:cacheprovider", "--rootdir", where, *files], cwd=where, env=env, capture_output=True, text=True, timeout=10 * seconds)
     except subprocess.TimeoutExpired:
         return "hung", f"no end after {10 * seconds:.0f}s"
     if r.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
@@ -167,31 +190,51 @@ def meets(m: dict, rec: suite.Record, each: float) -> tuple[list[list[str]], int
     """The tests a break drawn by chance meets, in steps of growing size, how many tests run its line at all, and how well that is known."""
     text = (ROOT / m["file"]).read_text()
     first = m["line"] if "line" in m else 1 + len(text[:text.index(m["old"])].splitlines()) - (not text[:text.index(m["old"])].endswith("\n") and text.index(m["old"]) > 0)
-    could, how = rec.of_line(m["file"], first, suite.functions(text))
-    steps, spent, size, broad, nth = [[]], 0.0, 10.0, rec.breadth(), Counter()
+    now = suite.functions(text)
+    could, how = rec.of_line(m["file"], first, now)
+    if how == "line" and not could:          # a value in the head of a function is set when the file is loaded, and used whenever the function runs
+        for name, (a, b, _) in now.items():
+            f = rec.data["files"][m["file"]]["functions"].get(name)
+            if a <= first <= b and f and first - a < min(map(int, f[3]), default=0):
+                could, how = rec.of_function(m["file"], name), "function"
+    if "broad" not in vars(rec):
+        rec.broad = rec.breadth()                                   # the same for every break: counted once
+    steps, spent, size, broad, nth = [[]], 0.0, 4.0, rec.broad, Counter()
     cost, ranked = {t: 0.05 + rec.seconds([t]) + broad[t] / 200 for t in could - rec.failed if not t.startswith(LAST)}, []
     for t in sorted(cost, key=lambda t: (cost[t], t)):              # the quick and the pointed first, and not all from one file
         nth[t.split("::")[0]] += 1
         ranked.append((cost[t] * nth[t.split("::")[0]], t))
+    begun, ready = 0.0, set()                                       # of the step that is being filled: its seconds, and what its tests share
     for _, t in sorted(ranked):
-        if spent + rec.cpu[t] > each:
+        takes = rec.seconds([t], ready)                             # what several tests share is set up once in a step, and counts
+        new = steps[-1] and begun + takes > size
+        if new:
+            takes = rec.seconds([t])
+        if spent + takes > each:
             continue
-        if steps[-1] and sum(rec.cpu[x] for x in steps[-1]) + rec.cpu[t] > size:
+        if new:
             steps.append([])
-            size *= 2
+            size, begun, ready = size * 2, 0.0, set()
         steps[-1].append(t)
-        spent += rec.cpu[t]
+        ready |= set(rec.shares[t])
+        spent, begun = spent + takes, begun + takes
     return [s for s in steps if s], len(could), how
 
 
-def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, say=print, also: list[str] = ()) -> list[dict]:
+def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, say=print, also: list[str] = (), sure: bool = True) -> list[dict]:
     """Every break in turn, each worker in a copy of its own, which is put right again afterwards. `also`: test files the
-    record does not know yet. What they miss as well meets the played record."""
+    record does not know yet. What they miss as well meets the played record.
+    Without `sure` a test that fails is believed at once, and the record is left out: for who writes tests and wants an answer soon."""
     with tempfile.TemporaryDirectory(prefix="arbiter-chance-") as tmp:
         spare = queue.Queue()
         for k in range(jobs):
             shutil.copytree(ROOT, Path(tmp) / str(k), ignore=LEAVE)
+            compileall.compile_dir(Path(tmp) / str(k), quiet=2)             # once, not before every test run. A file that was written since is compiled anew
             spare.put(Path(tmp) / str(k))
+        record = [LAST] if sure and (Path(tmp) / "0" / LAST).exists() else []
+        if record and mutants and _pytest(str(Path(tmp) / "0"), record, 900)[0] != "green":      # asked once: the record plays in a process of its own, always the same
+            say(f"{LAST} fails without any break, so it is left out: build it again", flush=True)
+            record = []
 
         def one(m):
             steps, could, how = meets(m, rec, each)
@@ -199,7 +242,7 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
             try:
                 whole = (copy / m["file"]).read_text()
                 (copy / m["file"]).write_text(planted(whole, m))
-                met = lambda ids: _pytest(str(copy), sorted({t.split("::")[0] for t in ids}), 60 + 6 * rec.seconds(ids), ids)  # noqa: E731
+                met = lambda ids: _pytest(str(copy), sorted({t.split("::")[0] for t in ids}), (60 if sure else 15) + 6 * rec.seconds(ids), ids)  # noqa: E731
                 result, why, tried, never = "green", "", 0, set()
                 for ids in steps:
                     while ids := [t for t in ids if t not in never]:
@@ -212,7 +255,7 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
                                 never.update(ids)
                                 result = "green"
                                 continue
-                        if result != "killed":
+                        if result != "killed" or not sure:
                             break
                         by = max((t for t in ids if why.startswith((f"FAILED {t}", f"ERROR {t}"))), key=len, default=None)
                         if by is None:
@@ -232,10 +275,10 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
                     tried += len(ids)
                     if result != "green":
                         break
-                for files in ([f for f in also if not f.startswith(LAST)], [LAST] if (copy / LAST).exists() else []):
+                for files in ([f for f in also if not f.startswith(LAST)], record):
                     if result == "green" and files:
                         result, why = _pytest(str(copy), files, 900)
-                        if result == "killed" and files != [LAST]:         # the same question. The record plays in a process of its own, always the same
+                        if result == "killed" and files != record:         # the same question
                             again = _pytest(str(copy), files, 900)[0]
                             (copy / m["file"]).write_text(whole)
                             if again != "killed" or _pytest(str(copy), files, 900)[0] != "green":
@@ -253,11 +296,20 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
     return results
 
 
+def rates(results: list[dict]) -> dict:
+    """How many were noticed in all and where a silent break hurts most, each with the range the true rate lies in (95%)."""
+    out = {}
+    for name, rows in (("all", results), ("critical", [r for r in results if r["name"].startswith(CRITICAL)])):
+        k = sum(r["result"] in CAUGHT for r in rows)
+        out[name] = {"noticed": k, "tried": len(rows), "rate": round(k / len(rows), 4) if rows else None, "range": [round(x, 3) for x in binom_interval(k, len(rows))]}
+    return out
+
+
 def summary(results: list[dict]) -> dict:
     count = {k: sum(r["result"] == k for r in results) for k in ("killed", "hung", "survived", "broken", "gone")}
     caught, tried = count["killed"] + count["hung"], len(results)
     silent = [r["name"] for r in results if r["result"] == "survived" and not r["why"]]
-    return {**count, "tried": tried, "kill_rate": round(caught / tried, 4) if tried else 0.0, "by_the_record_only": sum(r["result"] == "killed" and r["why"].startswith(f"FAILED {LAST}") for r in results), "survivors_without_a_reason": silent, "met": tried > 0 and caught / tried >= NEEDED and not silent}
+    return {**count, "tried": tried, "kill_rate": round(caught / tried, 4) if tried else 0.0, "by_the_record_only": sum(r["result"] == "killed" and r["why"].startswith(f"FAILED {LAST}") for r in results), "rates": rates(results), "survivors_without_a_reason": silent, "met": tried > 0 and caught / tried >= NEEDED and not silent}
 
 
 def main(argv=None) -> int:
@@ -269,6 +321,10 @@ def main(argv=None) -> int:
     a.add_argument("--each", type=float, default=240, help="--random: processor seconds of tests one break may meet")
     a.add_argument("--also", action="append", default=[], metavar="FILE", help="--random: a test file the record does not know yet; may be repeated")
     a.add_argument("--seed", type=int, default=0, help="which places --random draws")
+    a.add_argument("--within", action="append", default=[], metavar="PATH", help="--random, --every: only places in files whose names start so; may be repeated")
+    a.add_argument("--every", action="store_true", help="break every place of the files named with --within")
+    a.add_argument("--by", action="append", default=[], metavar="FILE", help="--random, --every: meet the tests of this file alone; may be repeated")
+    a.add_argument("--left", metavar="JSON", help="--random, --every: only the breaks that survived in this earlier result (--out) on the same code")
     a.add_argument("--full", action="store_true", help="a fault the quick tests miss meets the whole suite")
     a.add_argument("--seconds", type=float, default=1800, help="processor seconds one step may take before it counts as hung")
     a.add_argument("--out", help="write the results as JSON")
@@ -277,11 +333,25 @@ def main(argv=None) -> int:
     if o.only and len(mutants) != len(set(o.only)):
         a.error("no such fault: " + ", ".join(sorted(set(o.only) - {m["name"] for m in mutants})))
     rec = suite.Record.load(Path(o.map)) if Path(o.map).exists() else None
-    if o.random:
-        if rec is None:
+    if o.every and not o.within:
+        a.error("--every needs --within: every place of the whole product would take days")
+    if o.random or o.every:
+        code, tests = [n for n in suite.product_files(ROOT) if n not in TOOLS], suite.test_files(ROOT)
+        unknown = [f"--within {w}: no such file of the product" for w in o.within if not any(n.startswith(w) for n in code)]
+        unknown += [f"{name} {f}: no such test file" for name, given in (("--by", o.by), ("--also", o.also)) for f in given if not any(t == f or t.startswith(f.rstrip("/") + "/") for t in tests)]
+        if unknown:                            # a rate of nothing would look like one
+            a.error("; ".join(unknown))
+        if rec is None and not o.by:
             a.error("no record of which test runs which line: python -m jobs.suite night --map")
-        results = by_chance(drawn(o.random, o.seed), rec, o.jobs, o.each, also=o.also)
-        rep = {"measured": date.today().isoformat(), "record": rec.data["made"], "places": f"random, seed {o.seed}", "each": o.each, **summary(results), "results": results}
+        places = drawn(None if o.every else o.random, o.seed, within=tuple(o.within))
+        if not places:
+            a.error("nothing to break there")
+        rec = measured(o.by) if o.by else rec
+        if o.left:
+            left = {(r["name"], r["start"], r["about"]) for r in json.loads(Path(o.left).read_text())["results"] if r["result"] not in CAUGHT}
+            places = [p for p in places if (p["name"], p["start"], p["about"]) in left]
+        results = [{**r, "start": p["start"]} for p, r in zip(places, by_chance(places, rec, o.jobs, o.each, also=o.also, sure=not o.by))]
+        rep = {"measured": date.today().isoformat(), "record": rec.data["made"], "places": "every" if o.every else f"random, seed {o.seed}", "within": o.within, "by": o.by, "each": o.each, **summary(results), "results": results}
         print(json.dumps({k: v for k, v in rep.items() if k != "results"}))
         if o.out:
             Path(o.out).write_text(json.dumps(rep, indent=1))
