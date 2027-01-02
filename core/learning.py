@@ -32,7 +32,7 @@ import weakref
 from collections import Counter, defaultdict
 
 from board import messages
-from core import intents, reasoning, stats, util
+from core import intents, privacy, reasoning, stats, util
 from core.log import activity, set_setting, setting
 
 ACTOR = "friday"
@@ -375,9 +375,12 @@ def propose(store, cfg) -> int:
     made = 0
     issued = [v for v in store.select("verdicts") if v["rule"] not in NOT_BY_RULES]
     looked = [v for v in issued if v["skipped_review"] and v["review_outcome"] in ("confirmed", "overturned")]
+    closed = privacy.Gate(store, {}, cfg.setting("privacy.min_group_size")).closed_cases()
+    left = lambda rows: [v for v in rows if v["case_id"] not in closed]     # noqa: E731
     change = _threshold_change(store, cfg, issued, looked)
     if change:
-        made += _propose(store, "threshold", "review_confidence", *change)
+        found, seen = change
+        made += _propose(store, "threshold", "review_confidence", found, *seen(issued, looked), openly=seen(left(issued), left(looked)) if closed else None)
     by_rule = defaultdict(lambda: [0, 0])
     for v in looked:
         by_rule[v["rule"]][0] += 1
@@ -385,13 +388,19 @@ def propose(store, cfg) -> int:
     standing = setting(store, "rules.always_review", []) or []
     for rule, (n, bad) in by_rule.items():
         if n >= 4 and bad >= 2 and bad / n >= cfg.threshold("overturn_alarm", 0.2) and rule not in standing:
-            made += _propose(store, "rule_review", rule, {"always_review": True}, {"reviewed": n, "overturned": bad},
-                             {"cases": n, "extra_reviews": sum(1 for v in issued if v["rule"] == rule and v["skipped_review"]), "overturns_caught": bad, "overturns_seen": bad})
+            made += _propose(store, "rule_review", rule, {"always_review": True}, *_under_review(rule, issued, looked), openly=_under_review(rule, left(issued), left(looked)) if closed else None)
     return made
 
 
-def _threshold_change(store, cfg, issued: list[dict], looked: list[dict]) -> tuple[dict, dict, dict] | None:
-    """(change, evidence, replay) for the review threshold, or None.
+def _under_review(rule: str, issued: list[dict], looked: list[dict]) -> tuple[dict, dict]:
+    """(evidence, replay) for reading every verdict of one rule."""
+    read = [v["review_outcome"] == "overturned" for v in looked if v["rule"] == rule]
+    return {"reviewed": len(read), "overturned": sum(read)}, \
+        {"cases": len(read), "extra_reviews": sum(1 for v in issued if v["rule"] == rule and v["skipped_review"]), "overturns_caught": sum(read), "overturns_seen": sum(read)}
+
+
+def _threshold_change(store, cfg, issued: list[dict], looked: list[dict]) -> tuple | None:
+    """The change of the review threshold, and a function that gives (evidence, replay) for it over any of the verdicts. None for no change.
 
     Raising it takes two escapes: the new value is the lowest that would leave an estimated error rate within the target.
     Lowering it takes proof: at each step down, the verdicts that would skip review must be shown (95% sure) to be wrong
@@ -400,28 +409,29 @@ def _threshold_change(store, cfg, issued: list[dict], looked: list[dict]) -> tup
     only because their confidence was low."""
     now, target = cfg.threshold("review_confidence", 0.7), cfg.threshold("escape_target", ESCAPE_TARGET)
     drawn = {s["verdict_id"]: s["probability"] for s in store.select("audit_samples", columns=["verdict_id", "probability"])}
-    known = [(v["confidence"], v["review_outcome"] == "overturned", 1 / drawn[v["verdict_id"]]) for v in looked if drawn.get(v["verdict_id"])]
-    known = known or [(v["confidence"], v["review_outcome"] == "overturned", 1.0) for v in looked]
-    escaped = [v for v in looked if v["review_outcome"] == "overturned" and now <= v["confidence"] < 0.95]
-    replay = lambda to: {"cases": len(issued), "extra_reviews": (1 if to > now else -1) * sum(1 for v in issued if min(now, to) <= v["confidence"] < max(now, to) and bool(v["skipped_review"]) == (to > now)),  # noqa: E731
-                         "overturns_caught": sum(1 for v in escaped if v["confidence"] < to), "overturns_seen": len(escaped), "target": target}
+    weighed = lambda looked: [(v["confidence"], v["review_outcome"] == "overturned", 1 / drawn[v["verdict_id"]]) for v in looked if drawn.get(v["verdict_id"])] or [(v["confidence"], v["review_outcome"] == "overturned", 1.0) for v in looked]  # noqa: E731
+    slipped = lambda looked: [v for v in looked if v["review_outcome"] == "overturned" and now <= v["confidence"] < 0.95]  # noqa: E731
+    replay = lambda to, issued, looked: {"cases": len(issued), "extra_reviews": (1 if to > now else -1) * sum(1 for v in issued if min(now, to) <= v["confidence"] < max(now, to) and bool(v["skipped_review"]) == (to > now)),  # noqa: E731
+                                         "overturns_caught": sum(1 for v in slipped(looked) if v["confidence"] < to), "overturns_seen": len(slipped(looked)), "target": target}
+    known, escaped = weighed(looked), slipped(looked)
     if len(escaped) >= 2:
         steps = sorted({round(min(0.95, v["confidence"] + 0.01), 2) for v in escaped})
         to = next((t for t in steps if weighted_rate([(bad, w) for c, bad, w in known if c >= t])["rate"] <= target), steps[-1])
-        return ({"from": now, "to": to}, {"escaped_overturns": [v["case_id"] for v in escaped][:10], "looked_at": len(looked)}, replay(to)) if to > now else None
+        return ({"from": now, "to": to}, lambda issued, looked: ({"escaped_overturns": [v["case_id"] for v in slipped(looked)][:10], "looked_at": len(looked)}, replay(to, issued, looked))) if to > now else None
     if not drawn:
         return None
     from rules import engine
     always = engine.active_rules(store).get("always_review") or []
-    spare = [v for v in issued if v["skipped_review"] is False and not v["review_reasons"] and v["verdict"] not in always and v["review_outcome"] in ("confirmed", "overturned")]
-    to, shown = now, None
+    read = lambda issued: [v for v in issued if v["skipped_review"] is False and not v["review_reasons"] and v["verdict"] not in always and v["review_outcome"] in ("confirmed", "overturned")]  # noqa: E731
+    rate = lambda t, issued, looked: weighted_rate([(bad, w) for _, bad, w in weighed(looked)] + [(v["review_outcome"] == "overturned", 1.0) for v in read(issued) if t <= v["confidence"] < now])  # noqa: E731
+    spare, to, shown = read(issued), now, None
     for t in [round(now - 0.05 * k, 2) for k in range(1, 10) if now - 0.05 * k >= 0.5]:
-        e = weighted_rate([(bad, w) for _, bad, w in known] + [(v["review_outcome"] == "overturned", 1.0) for v in spare if t <= v["confidence"] < now])
+        e = rate(t, issued, looked)
         if e["upper"] > target:
             break
         if any(t <= v["confidence"] < to for v in spare):        # a step nothing was seen on is no evidence for taking it
             to, shown = t, e
-    return ({"from": now, "to": to}, {"shown": shown, "target": target}, replay(to)) if shown else None
+    return ({"from": now, "to": to}, lambda issued, looked: ({"shown": rate(to, issued, looked), "target": target}, replay(to, issued, looked))) if shown else None
 
 
 def weighted_rate(rows: list[tuple[bool, float]]) -> dict:
@@ -447,14 +457,21 @@ def propose_rule_set(store, cfg, rules: dict, by: str = ACTOR, sub_causes: list[
     if rules.get("version") == now.get("version"):
         raise ValueError("this rule set is already the one in use")
     evals.freeze(store, cfg)
-    m = evals.run(store, cfg, f"Scoring rule set {rules.get('version')}", "what_if", rules=rules, sub_causes=causes, by=by, save=False)
-    keep = ("n", "accuracy", "cause_accuracy", "escaped", "escaped_upper", "review_rate")
-    evidence = {"version": rules.get("version"), "now": {k: (m["baseline"] or {}).get(k) for k in keep}, "then": {k: m["metrics"].get(k) for k in keep},
-                "passed": m["passed"], "reasons": m["reasons"]}
-    changes = m.get("changes") or []
+    score = lambda store: evals.run(store, cfg, f"Scoring rule set {rules.get('version')}", "what_if", rules=rules, sub_causes=causes, by=by, save=False)  # noqa: E731
+    m, seen = score(store), privacy.Gate(store, {}, cfg.setting("privacy.min_group_size")).view()
+    openly = None if seen is store else score(seen)
+    if openly:          # what was decided is one thing for everybody. The reasons may count cases that not everybody may see
+        openly |= {"passed": m["passed"], "reasons": openly["reasons"] if openly["passed"] == m["passed"] else [evals.LEFT_OUT]}
     return _propose(store, "rule_set", str(rules.get("version")), {"from": now.get("version"), "to": rules.get("version"), "rules": rules, "sub_causes": causes, "back": back},
-                    evidence, {"cases": m["metrics"]["n"], "extra_reviews": sum(c["review"] - c["review_now"] for c in changes), "overturns_caught": sum(c["escapes_now"] and not c["escapes"] for c in changes),
-                               "overturns_seen": sum(c["escapes_now"] for c in changes), "changes": changes[:200]}, by)
+                    *_scored(rules, m), by, openly and _scored(rules, openly))
+
+
+def _scored(rules: dict, m: dict) -> tuple[dict, dict]:
+    """(evidence, replay) for another rule set, from its run on the labelled cases."""
+    keep, changes = ("n", "accuracy", "cause_accuracy", "escaped", "escaped_upper", "review_rate"), m.get("changes") or []
+    return {"version": rules.get("version"), "now": {k: (m["baseline"] or {}).get(k) for k in keep}, "then": {k: m["metrics"].get(k) for k in keep}, "passed": m["passed"], "reasons": m["reasons"]}, \
+        {"cases": m["metrics"]["n"], "extra_reviews": sum(c["review"] - c["review_now"] for c in changes), "overturns_caught": sum(c["escapes_now"] and not c["escapes"] for c in changes),
+         "overturns_seen": sum(c["escapes_now"] for c in changes), "changes": changes[:200]}
 
 
 def propose_rollback(store, cfg, by: str = ACTOR) -> int:
@@ -477,17 +494,20 @@ def _activate(store, change: dict, by: str) -> None:
         raise ValueError("this version of Arbiter cannot switch rule sets yet: nothing was changed")
 
 
-def _propose(store, kind: str, target: str, change: dict, evidence: dict, replay: dict, by: str = ACTOR) -> int:
-    """Put a change before an admin. Returns 0 when it is waiting already. What the nightly search found is not brought back
+def _propose(store, kind: str, target: str, change: dict, evidence: dict, replay: dict, by: str = ACTOR, openly: tuple[dict, dict] | None = None) -> int:
+    """Put a change before an admin. `openly`: the same evidence and replay without the cases that not everybody may see, where
+    there are some. Whoever may not see them reads that (core/privacy.py View). Returns 0 when it is waiting already. What the nightly search found is not brought back
     after a decision on it. A rule set is asked for by a person, who may ask again: the way back must stay open."""
     asked = kind == "rule_set"
     for p in store.select("proposals", {"kind": kind, "target": target}):
         if p["state"] == "proposed" and (not asked or p["change"] == change) or (not asked and p["change"] == change and p["state"] in ("approved", "rejected")):
             return 0
     pid = util.new_id("prop")
+    if openly:
+        evidence = {**evidence, "openly": {"evidence": openly[0], "replay": openly[1]}}
     store.insert("proposals", {"proposal_id": pid, "kind": kind, "target": target, "change": change, "evidence": evidence, "replay": replay, "state": "proposed",
                                "proposed_by": by, "decided_by": None, "reason": None, "created_at": util.iso(), "decided_at": None})
-    messages.post(store, None, ACTOR, "admin", "learn", {"what": "proposal", "scope": target, "n": replay.get("cases", 0)})
+    messages.post(store, None, ACTOR, "admin", "learn", {"what": "proposal", "scope": target, "n": (openly[1] if openly else replay).get("cases", 0)})
     activity(store, by, "proposal.made", pid, {"kind": kind, "target": target, "change": {k: v for k, v in change.items() if k != "rules"}})
     return 1
 

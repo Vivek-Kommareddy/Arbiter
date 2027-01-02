@@ -83,9 +83,10 @@ def withdraw(store, case_id: str, verdict: str | None, sub_cause: str | None, ac
 
 
 # ---- rulings on a whole metric ---------------------------------------------------------------------
-def record_ruling(store, metric: str, domain: str | None, decision: str, by: str, reason: str, effective_from: str | None = None, expires_at: str | None = None) -> str:
+def record_ruling(store, metric: str, domain: str | None, decision: str, by: str, reason: str, effective_from: str | None = None, expires_at: str | None = None, seen=None) -> str:
     """A governance lead rules which definition of a metric stands. It waits as a proposal of the kind `metric_ruling` and
-    decides nothing until an admin approves it (core/learning.py)."""
+    decides nothing until an admin approves it (core/learning.py). `seen`: the store without the cases that not everybody may
+    see. Only those are counted, or the count would say how many of the others are such a dispute."""
     from core import learning
     start = util.iso(effective_from) if effective_from else util.iso()
     if expires_at and util.iso(expires_at) <= start:
@@ -99,7 +100,7 @@ def record_ruling(store, metric: str, domain: str | None, decision: str, by: str
                                 "effective_from": start, "expires_at": expires_at})
     activity(store, by, "precedent.ruling", pid, {"metric": metric, "reason": reason})
     learning._propose(store, "metric_ruling", target, {"precedent_id": pid, "metric": metric, "domain": domain, "decision": decision, "effective_from": start, "expires_at": expires_at},
-                      {"reason": reason}, {"cases": len(disputes(store, metric, domain))}, by)
+                      {"reason": reason}, {"cases": len(disputes(seen or store, metric, domain))}, by)
     return pid
 
 

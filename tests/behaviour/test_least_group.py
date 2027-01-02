@@ -83,3 +83,54 @@ def test_nor_rule_on_the_metric_they_disputed():
     with pytest.raises(duties.NotAllowed, match="complaints"):
         rule(REV)
     assert rule("gov.two@example.invalid")["state"] == "waiting"
+
+
+@pytest.fixture(scope="module")
+def few():
+    """Twelve verdicts on the labelled set, two of them about a subject one person asked about. Those two were wrong."""
+    from behaviour.desk import Board
+    from core import util
+    b = Board()
+    for n in range(6):
+        b.add("turns_redacted", domain="many", person_hash=f"p{n}", question="q", time="2026-01-01T00:00:00.000Z")
+    for n in range(12):
+        wrong = n >= 8
+        c = b.add("cases", case_id=f"case_{n}", domain="few" if n >= 10 else "many", state="learn", cause="ai_wrong", sub_cause="wrong_source", turn_id=f"t{n}", turn_ids=[f"t{n}"], planted=False, metric="net_revenue", related_cases=[], assets=[])
+        b.add("verdicts", verdict_id=f"v{n}", case_id=c["case_id"], verdict="ai_wrong", sub_cause="wrong_source", rule="r1", confidence=0.8, skipped_review=True, review_outcome="overturned" if wrong else "confirmed", superseded=False, review_reasons=[])
+        b.add("eval_set", item_id=f"evi{n}", case_id=c["case_id"], label="data_wrong" if n >= 10 else "ai_wrong:wrong_source", source="reviewed", domain=c["domain"], findings=[
+            {"agent": "verifier", "claim": "answer_incorrect", "value": {"answer_value": 1.0, "verified_value": 2.0}, "confidence": 0.95}, {"agent": "diagnoser", "claim": "context_cause", "value": {"sub_cause": "wrong_source", "basis": "experiment"}, "confidence": 0.95}])
+    return b
+
+
+def _shown(b, kind, roles=()):
+    from app.backend import agents_view
+    view = privacy.Gate(b.store, {"roles": list(roles)}).view()
+    return next(p for p in agents_view.learning(view, b.cfg)["proposals"] if p["kind"] == kind)
+
+
+def test_a_proposal_gives_no_figure_from_which_a_withheld_verdict_follows(few):
+    """The evaluation page leaves the cases of small groups out. The same counts stood under each proposal with them in it, so one
+    less the other was what had been withheld."""
+    from core import learning
+    from rules import engine, precedents
+    b, store = few, few.store
+    assert set(privacy.Gate(store, {}).closed_cases()) == {"case_10", "case_11"}
+    assert learning.propose(store, b.cfg) == 2
+    learning.propose_rule_set(store, b.cfg, {**engine.load_rules(engine.RULES_PATH.with_name("challenger.yaml")), "version": "another"}, "ann@example.invalid")
+    precedents.record_ruling(store, "net_revenue", None, "The gold table.", "gov@example.invalid", "both agreed", seen=privacy.Gate(store, {}).view())
+    rule, bar, rules = (_shown(b, k) for k in ("rule_review", "threshold", "rule_set"))
+    assert (rule["evidence"], rule["replay"]["cases"], rule["replay"]["overturns_seen"]) == ({"reviewed": 10, "overturned": 2}, 10, 2)
+    assert bar["evidence"] == {"escaped_overturns": ["case_8", "case_9"], "looked_at": 10} and bar["replay"]["cases"] == 10 and bar["replay"]["overturns_seen"] == 2
+    assert rules["evidence"]["then"]["n"] == rules["evidence"]["now"]["n"] == rules["replay"]["cases"] == 10 and "On 10 labelled cases" in rules["sentence"]
+    assert not {"case_10", "case_11"} & {c["case_id"] for c in rules["replay"]["changes"]} and _shown(b, "metric_ruling")["replay"] == {"cases": 10}
+    assert {m["payload"]["n"] for m in store.select("messages", {"kind": "learn"})} == {10}
+    whole = {p["kind"]: p for p in store.select("proposals")}           # the decision itself rests on every case
+    assert whole["rule_review"]["evidence"]["reviewed"] == 12 and whole["rule_set"]["evidence"]["then"]["n"] == 12 and whole["threshold"]["replay"]["overturns_seen"] == 4
+
+
+def test_who_proposed_a_change_is_kept_beside_the_figures_for_all(few):
+    store = few.store
+    p = store.select("proposals", {"kind": "rule_review"})[0]
+    store.update("proposals", {"proposal_id": p["proposal_id"]}, {"proposed_by": "ann@example.invalid"})
+    duties.asked_by_admin(store, p["proposal_id"], {"email": "ann@example.invalid", "roles": ["admin"]})
+    assert _shown(few, "rule_review")["evidence"] == {"reviewed": 10, "overturned": 2, "asked_by_admin": True}

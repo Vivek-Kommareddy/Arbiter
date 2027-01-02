@@ -180,7 +180,8 @@ asked or what the verdict was, and comparing every answer
 - Figures about agents (calibration, uncertainty) and the scores of the nightly
   evaluation are over all cases. They move a little with each one. The evaluation
   page shows a viewer only figures worked out without the cases withheld from them. An
-  evaluation from before that was kept shows none. The comparison above runs the nightly
+  evaluation from before that was kept shows none. So do the figures under a proposal:
+  whoever may not see every case reads them worked out without those cases. The comparison above runs the nightly
   evaluation in both of the two organisations. The calibration of the agents is still
   over all cases, and is the one thing left open here.
 - A cell of the beliefs screen appears when a fifth mistaken person joins it. Whoever

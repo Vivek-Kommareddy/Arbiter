@@ -161,7 +161,7 @@ def rule(store, seen, base, user: dict, metric: str, domain: str | None, decisio
             duties.check(store, "case.rule", c["case_id"], user["email"], base)
     subject = f"metric:{metric}"
     pid = precedents.record_ruling(store, metric, domain, privacy.staff_text(store, subject, user["email"], decision), user["email"], privacy.staff_text(store, subject, user["email"], reason),
-                                   _date(effective_from), _date(expires_at))
+                                   _date(effective_from), _date(expires_at), privacy.Gate(store, {}, base.setting("privacy.min_group_size")).view())
     made = next(p for p in store.select("proposals", {"kind": "metric_ruling", "state": "proposed"}, order="created_at desc") if (p["change"] or {}).get("precedent_id") == pid)
     duties.asked_by_admin(store, made["proposal_id"], user)
     return {"state": "waiting", "precedent_id": pid, "proposal_id": made["proposal_id"], "sentence": f"{'An admin has' if not duties.two_person(base) else 'Another admin has' if 'admin' in user['roles'] else 'Two admins have'} to approve it before it decides anything."}

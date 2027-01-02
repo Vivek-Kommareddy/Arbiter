@@ -831,6 +831,15 @@ def shown_to_all(run: dict) -> dict:
     return {**run, **{k: v for k, v in (openly or {"metrics": {}, "reasons": [NOT_LISTED]}).items() if k in run}, **({"baseline": None} if "baseline" in run else {})}
 
 
+def proposal_to_all(p: dict) -> dict:
+    """A proposal with the figures it has over the cases everybody may see. What it decides on, and who asked, is kept."""
+    openly = (p.get("evidence") or {}).get("openly")
+    if not openly:
+        return p
+    kept = {k: v for k, v in p["evidence"].items() if k == "asked_by_admin"}
+    return {**p, "evidence": {**openly["evidence"], **kept}, **({"replay": openly["replay"]} if "replay" in p else {})}
+
+
 class View:
     """A store to read from in which some cases were never settled: they have no verdict, no fix, no notice and no log entry
     about them. What one person may not see on a case must not be found by subtracting one total from another, by a filter
@@ -859,6 +868,8 @@ class View:
             return None if r["action"] not in KEPT_ENTRIES and self._names_one(self._gate._names([r])) else {**r, "detail": uncounted(r["detail"])} if r["action"] in COUNTED else r
         if table == "eval_runs":
             return shown_to_all(r)
+        if table == "proposals":
+            return proposal_to_all(r)
         if table == "precedents":
             left = [c for c in r["cases"] or [] if c not in self._cases]
             return r if len(left) == len(r["cases"] or []) else {**r, "cases": left, **({"case_count": len(left)} if "case_count" in r else {})} if left or r.get("binding") else None
@@ -866,11 +877,11 @@ class View:
         return None if about in self._cases or (about.startswith("fix_") and self._names_one([about])) else r
 
     def _need(self, table: str, columns) -> list | None:
-        more = {"cases": ["case_id", "opened_at"], "activity_log": ["action", "subject", "detail"], "precedents": ["cases", "binding"], "eval_runs": ["metrics"]}.get(table) or [ABOUT.get(table)]
+        more = {"cases": ["case_id", "opened_at"], "activity_log": ["action", "subject", "detail"], "precedents": ["cases", "binding"], "eval_runs": ["metrics"], "proposals": ["evidence"]}.get(table) or [ABOUT.get(table)]
         return columns and list(dict.fromkeys([*columns, *more]))
 
     def _touched(self, table: str) -> bool:
-        return table == self._only if self._only else table in ("cases", "eval_runs") or table in ABOUT
+        return table == self._only if self._only else table in ("cases", "eval_runs", "proposals") or table in ABOUT
 
     def select(self, table, where=None, order=None, limit=None, columns=None, offset=None):
         if not self._touched(table):
@@ -896,7 +907,7 @@ class View:
     def _apart(self, table, where) -> dict | None:
         """The same condition for the rows that name a withheld case, where the database can tell them from the others. Then a
         figure is everything less these, and no screen reads a hundred thousand rows to leave twenty out."""
-        if self._only or table in ("activity_log", "alerts", "precedents", "memory", "eval_runs"):
+        if self._only or table in ("activity_log", "alerts", "precedents", "memory", "eval_runs", "proposals"):
             return None
         column = ABOUT.get(table, "case_id")
         return None if column in (where or {}) else {**(where or {}), column: ("in", sorted(self._cases))}

@@ -156,7 +156,7 @@ def learning(store, cfg) -> dict:
                            "share": round(max(m["value"]["decisive"].values()) / m["value"]["n"], 2), "truth": max(m["value"]["truth"].items(), key=lambda kv: kv[1])[0]} for m in mem["playbook"]],
             "lessons": [{"signature": m["scope"], **m["value"], "updated_at": m["updated_at"]} for m in mem["lesson"]],
             "calibration": [{"agent": m["scope"], **_calibration(m["value"])} for m in mem["calibration"]],
-            "proposals": [{**p, "sentence": proposal_sentence(p)} for p in store.select("proposals", order="created_at desc")],
+            "proposals": [proposal_row(p) for p in store.select("proposals", order="created_at desc")],
             "recent": [_msg(m) for m in store.select("messages", {"kind": "learn"}, order="time desc", limit=20)],
             # What the nightly evaluation measured over time, and every event that changed what the system knows or how it decides.
             "trend": [{"time": r["time"], "n": r["metrics"].get("n"), "accuracy": r["metrics"].get("accuracy"), "review_rate": r["metrics"].get("review_rate"),
@@ -167,6 +167,11 @@ def learning(store, cfg) -> dict:
                         for a in store.select("activity_log", {"action": ("in", ["proposal.made", "proposal.approved", "proposal.rejected", "verdict.overturned",
                                                                                  "agent.reinstated", "agent.suspended", "approval_mode.changed"])}, order="time desc", limit=30)],
             "thresholds": {"review_confidence": cfg.threshold("review_confidence")}}
+
+
+def proposal_row(p: dict) -> dict:
+    """A proposal as a page shows it. Which figures it holds depends on the store it was read from (core/privacy.py View)."""
+    return {**p, "evidence": {k: v for k, v in (p["evidence"] or {}).items() if k != "openly"}, "sentence": proposal_sentence(p)}
 
 
 def proposal_sentence(p: dict) -> str:
