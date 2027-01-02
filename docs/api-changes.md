@@ -273,7 +273,11 @@ One item per metric, whatever the number of cases. `GET /api/contested` stays as
 
 `domain: null` covers every subject area. Reply 202: `{"state": "waiting", "precedent_id": "prec_1", "proposal_id": "prop_1", "sentence": "An admin has to approve it before it decides anything."}`.
 400 when one is waiting already. An admin decides it on the learning page (`metric_ruling`).
-For `kind: "pattern"` use `POST /api/contested/{case_id}/decide` as before.
+For `kind: "pattern"` use `POST /api/contested/{case_id}/decide` with `decision`, `reason` and, if the ruling is to end, `expires_at`. The reply
+is the same as above, with status 200: a ruling on one question waits for an admin too. In the proposal, `change.case_id` names the case it was made on.
+
+`POST /api/governance/rulings/{precedent_id}/end` (admin): `{"reason": "..."}` takes a ruling of either kind out of force. Reply `{"ended": "prec_1"}`;
+400 when it is not in force. `questions_settled` now has `precedent_id` and `expires_at`.
 
 ## Overview: `GET /api/overview` (staff)
 

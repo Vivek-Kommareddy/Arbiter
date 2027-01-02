@@ -266,11 +266,11 @@ def test_what_a_report_says_of_a_finding():
     assert d(None, {"kind": ""}, {"reason": "no_route", "kind": "window"}) == "window" and d({"sub_cause": "x", "kind": "y"}) == "x" and d({"kind": 5}) == "" and d() == "" and d({"direction": "higher"}) == "higher"
 
 
-def test_a_settled_pattern_is_not_investigated_again(monkeypatch):
+def test_a_ruling_on_the_question_does_not_keep_the_agents_from_looking(monkeypatch):
     r = Room(monkeypatch, verifier=[WRONG])
     r.add("precedents", state="active", binding=True, pattern_key="revenue", verdict="org_disagrees", sub_cause=None, cases=["x"], case_count=1, metric="revenue", domain="sales")
     out = r.go()
-    assert out["settled"] == "precedent" and not set(r.sent) & set(friday.SETTLED_SKIPS) and r.said("plan")[0]["payload"]["reason"] == "precedent" and r.said("challenge") == []
+    assert out["settled"] is None and {"verifier", "lineage"} <= set(r.sent) and r.said("plan")[0]["payload"]["reason"] == "information_gain" and r.said("challenge")
 
 
 def test_a_brief_only_from_a_model_that_may_be_used(monkeypatch):

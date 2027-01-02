@@ -32,6 +32,7 @@ ASKED = [
     ("POST /cases/{case_id}/second-look", (R, D), lambda w: {"agrees": True, **REASON}, lambda w: w.drawn["case_id"]),
     ("POST /contested/{case_id}/decide", (G, D), lambda w: {"decision": "Net revenue is after refunds.", **REASON}, lambda w: w.contested["case_id"]),
     ("POST /governance/rulings", (G, D), lambda w: {"metric": "margin", "decision": "Net revenue is after refunds.", **REASON}),
+    ("POST /governance/rulings/{precedent_id}/end", (D,), lambda w: REASON, lambda w: w.ruling["precedent_id"]),
     ("POST /fixes/{fix_id}/decide", (A, D), lambda w: {"decision": "approved", "digest": approvals.digest(w.waits[0]), **REASON}, lambda w: w.waits[0]["fix_id"]),
     ("POST /desk/decide-group", (A, D), lambda w: {"items": list(map(read, w.waits)), "decision": "approved", **REASON}),
     ("POST /fixes/{fix_id}/retry-handoff", (A, D), None, lambda w: w.failed["fix_id"]),
@@ -86,6 +87,7 @@ def world(a, monkeypatch):  # noqa: F811
     for x in (a.doubtful, a.drawn, c):
         b.verdict(x)
     b.verdict(a.contested, "org_disagrees", None), set_setting(b.store, "audit.queue", [a.drawn["case_id"]], "auditor")
+    a.ruling = b.add("precedents", pattern_key="a ruled question", state="active", scope="pattern", binding=True, verdict="org_disagrees")
     a.waits = [b.fix(c, state="awaiting_approval") for _ in range(2)]
     a.failed, a.unsure, a.sent, a.taken_back = (b.fix(c, state=s, handoff_ref=r) for s, r in (("failed", None), ("check_at_target", None), ("watching", "ref-1"), ("reverted", "ref-2")))
     a.lent = b.add("delegations", person=A2, delegate=OTHER, role="approver", starts_at=util.ago(days=1), ends_at=util.ago(days=-1), granted_by=A2, state="open")

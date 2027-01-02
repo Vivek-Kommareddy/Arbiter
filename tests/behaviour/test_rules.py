@@ -53,7 +53,7 @@ def test_each_finding_that_agrees_adds_a_little_and_each_that_disagrees_takes_mo
     assert len(v["support"]["against"]) == disagree and len(v["support"]["for"]) >= 1 + agree
     alone = decide(*board, precedents=[{"precedent_id": "p", "verdict": "nothing like it"}])
     backed = decide(*board, precedents=[{"precedent_id": "p", "verdict": v["verdict"]}, {"precedent_id": "q", "verdict": v["verdict"]}])
-    assert alone["confidence"] == v["confidence"] and backed["confidence"] == pytest.approx(v["confidence"] + SUM["precedent_bonus"]), "precedents count once, however many"
+    assert alone["confidence"] == v["confidence"] and backed["confidence"] == pytest.approx(v["confidence"] + SUM["precedent_bonus"] * (v["confidence"] >= 0.7)), "precedents count once, however many, and never lift a verdict over the bar for a review"
     assert backed["precedents"] == ["p", "q"]
 
 
@@ -83,13 +83,15 @@ def test_the_persons_expectation_speaks_only_where_both_figures_are_known():
         assert ("stated_expectation" in v["support"]["for"]) == ((checked > said) == (way == "higher")) != ("stated_expectation" in v["support"]["against"])
 
 
-def test_a_binding_precedent_that_is_in_force_decides_alone():
-    p = {"precedent_id": "p", "binding": True, "state": "active", "verdict": "data_wrong", "sub_cause": None}
-    v = decide(WRONG, CAUSE, precedents=[p])
-    assert (v["verdict"], v["rule"], v["confidence"], v["needs_review"]) == ("data_wrong", "binding_precedent", SUM["binding_precedent"], False)
+def test_a_ruling_in_force_settles_the_dispute_the_evidence_shows_and_nothing_else():
+    p = {"precedent_id": "p", "binding": True, "state": "active", "verdict": "org_disagrees", "sub_cause": None}
+    plain, v = (decide((*DUAL[:2], 0.5), precedents=x) for x in ([], [p]))
+    assert (plain["verdict"], plain["needs_review"]) == ("org_disagrees", True) and (v["verdict"], v["rule"], v["confidence"], v["needs_review"]) == ("org_disagrees", "binding_precedent", SUM["binding_precedent"], False)
     for other in ({**p, "binding": False}, {**p, "state": "proposed"}):
-        assert decide(WRONG, CAUSE, precedents=[other])["verdict"] == "ai_wrong"
-    assert decide(precedents=[{**p, "verdict": "ai_wrong", "sub_cause": "wrong_source"}])["sub_cause"] == "wrong_source"
+        assert decide((*DUAL[:2], 0.5), precedents=[other])["needs_review"]
+    for board in ((), (WRONG, CAUSE), (RIGHT, SICK), (DUAL, SICK), (DUAL, ("source_unhealthy", {"asset": "t", "material": "yes"}, 0.8))):       # another cause, or one beside the dispute
+        alone, ruled = decide(*board), decide(*board, precedents=[p])
+        assert {k: w for k, w in ruled.items() if k != "precedents"} | {"confidence": 0} == {k: w for k, w in alone.items() if k != "precedents"} | {"confidence": 0} and ruled["rule"] != "binding_precedent"
 
 
 def test_what_speaks_against_a_rule_stops_it():

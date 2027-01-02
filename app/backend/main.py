@@ -196,6 +196,7 @@ class GateUpdate(Body):
 class Ruling(Body):
     decision: Text
     reason: Text
+    expires_at: Name | None = None
 
 
 class Hold(Body):
@@ -509,14 +510,15 @@ def undone_by_hand(fix_id: str, body: Reason, user=Depends(current_user)):
 
 @app.post("/api/contested/{case_id}/decide")
 def rule_on_definition(case_id: str, body: Ruling, user=Depends(current_user)):
-    """Data governance settles a contested definition. The decision binds later cases."""
+    """Data governance says which definition answers this exact question. Like every ruling it decides nothing before it is approved."""
     need(user, "governance", "admin")
     privacy.reason_given(body.decision)
     privacy.reason_given(body.reason)
     c = STORE.get("cases", case_id)
     if not c or c["cause"] != "org_disagrees":
         raise HTTPException(404, "No contested definition under that case.")
-    return {"precedent_id": review_work.rule_on_definition(STORE, BASE, case_id, user["email"], body.decision, body.reason)}
+    pid = review_work.rule_on_definition(STORE, BASE, case_id, user["email"], body.decision, body.reason, product.governance._date(body.expires_at))
+    return product.governance.waiting(STORE, BASE, pid)
 
 
 # ---- operations -------------------------------------------------------------------

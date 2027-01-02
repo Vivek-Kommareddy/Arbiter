@@ -155,8 +155,9 @@ def second_look(store, cfg, case_id: str, reviewer: str, agrees: bool, reason: s
     learning.propose(store, cfg)
 
 
-def rule_on_definition(store, cfg, case_id: str, by: str, decision: str, reason: str) -> str:
-    """Data governance settles a contested definition, and later cases are bound by it. Returns the precedent's id.
+def rule_on_definition(store, cfg, case_id: str, by: str, decision: str, reason: str, expires_at: str | None = None) -> str:
+    """Data governance says which definition answers the exact question of a case. It waits for an admin like a ruling on a whole
+    metric, and until then it decides nothing. Returns the precedent's id.
 
     The log hears of it first, as of every decision: cut short after that, the ruling is taken again by the same click, and no
     ruling is ever in force that the log does not name."""
@@ -166,7 +167,12 @@ def rule_on_definition(store, cfg, case_id: str, by: str, decision: str, reason:
     case = store.get("cases", case_id)
     if not case or case["cause"] != "org_disagrees":
         raise ValueError("there is no contested definition under that case")
+    if not case["pattern_key"]:
+        raise ValueError("this case has no question a ruling could be tied to")
     duties.check(store, "case.rule", case_id, by, cfg)
+    if store.select("proposals", {"kind": "metric_ruling", "target": precedents.about_question(case["pattern_key"]), "state": "proposed"}, limit=1):
+        raise ValueError("a ruling on this question is already waiting for an admin")
     said = privacy.staff_text(store, case_id, by, decision)
-    activity(store, by, "governance.decided", case_id, {"decision": said, "reason": privacy.staff_text(store, case_id, by, reason)})
-    return precedents.record(store, case, {"verdict": "org_disagrees", "sub_cause": None}, said, binding=True, actor=by)
+    why = privacy.staff_text(store, case_id, by, reason)
+    activity(store, by, "governance.decided", case_id, {"decision": said, "reason": why})
+    return precedents.record_ruling(store, case["metric"], case["domain"], said, by, why, expires_at=expires_at, question=case)

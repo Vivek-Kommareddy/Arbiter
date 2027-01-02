@@ -314,7 +314,11 @@ def decide(findings: list[dict], rules: dict | None = None, precedents: list[dic
 
     `contributing` lists every other cause the evidence carries: [{cause, asset, basis, confidence}], a cause written as
     `ai_wrong:<sub-cause>` or as the verdict alone. `basis` says how the verdict's own cause was established, None where
-    nothing says. `review_reasons` names the rule set's own `review_if` conditions that hold; the live rules have none."""
+    nothing says. `review_reasons` names the rule set's own `review_if` conditions that hold; the live rules have none.
+
+    Earlier cases never give a verdict. A binding ruling says which definition stands, so it settles a dispute the evidence of this
+    case shows by itself, and only where nothing else is wrong beside it. Earlier cases that merely ended the same way may add a little
+    confidence, but never the part that would keep a person from reading this one: nobody approved that."""
     rules = rules or load_rules()
     b = board(findings)
     causes = _causes(b, "answer_correct" in b)
@@ -322,11 +326,6 @@ def decide(findings: list[dict], rules: dict | None = None, precedents: list[dic
     conf = rules.get("confidence", {})
     precedents = precedents or []
     cited = [p["precedent_id"] for p in precedents]
-
-    binding = next((p for p in precedents if p.get("binding") and p.get("state") == "active"), None)
-    if binding:
-        return _result(binding["verdict"], binding.get("sub_cause"), conf.get("binding_precedent", 0.95), "binding_precedent",
-                       rules, cited, ["precedent"], [], review_threshold, asks, [])
 
     for name in rules["order"]:
         rule = rules["rules"][name]
@@ -364,10 +363,13 @@ def decide(findings: list[dict], rules: dict | None = None, precedents: list[dic
         confidence = base + min(conf.get("max_bonus", 0.08), extra * conf.get("corroboration_bonus", 0.04))
         confidence -= len(against) * conf.get("contradiction_penalty", 0.15)
         same = [p for p in precedents if p.get("verdict") == verdict]
-        if same:
+        if any(not p.get("binding") for p in same) and confidence >= review_threshold:
             confidence += conf.get("precedent_bonus", 0.03)
         sub = rule.get("sub_cause") or b.get("context_cause", {}).get("sub_cause") if verdict == "ai_wrong" else None
-        return _result(verdict, sub, confidence, name, rules, cited, support, against, review_threshold, asks, causes)
+        out = _result(verdict, sub, confidence, name, rules, cited, support, against, review_threshold, asks, causes)
+        if any(p.get("binding") and p.get("state") == "active" for p in same) and not against and not out["contributing"]:
+            return _result(verdict, sub, max(confidence, conf.get("binding_precedent", 0.95)), "binding_precedent", rules, cited, support + ["precedent"], [], review_threshold, asks, causes)
+        return out
 
     return _result("unresolved", None, 0.3, "none", rules, cited, [], [], review_threshold, asks, causes)
 

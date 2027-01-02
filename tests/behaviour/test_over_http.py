@@ -181,7 +181,15 @@ def test_ruling_on_what_is_not_contested(a):
     a.b.verdict(d, "org_disagrees", None)
     rule = lambda x, **kw: a("POST", f"/contested/{x}/decide", "governance", body={"decision": "Net revenue is after refunds.", "reason": WHY, **kw})  # noqa: E731
     assert told(rule(c["case_id"]), 404) and told(rule("none"), 404) and rule(d["case_id"], decision="Net").status_code == 400 and rule(d["case_id"], reason="So.").status_code == 400 and a.b.store.count("precedents") == 0
-    assert rule(d["case_id"]).json()["precedent_id"] == a.b.store.select("precedents")[0]["precedent_id"]
+    made, held = rule(d["case_id"]).json(), a.b.store.select("precedents")[0]
+    assert (made["precedent_id"], made["state"], held["state"]) == (held["precedent_id"], "waiting", "proposed") and "approve" in made["sentence"] and rule(d["case_id"]).status_code == 400, "one is waiting already"
+
+
+def test_ending_a_ruling_takes_an_admin(a):
+    a.b.add("precedents", precedent_id="p1", pattern_key="revenue", state="active", scope="pattern", binding=True, verdict="org_disagrees")
+    end = lambda role="admin", pid="p1", **body: a("POST", f"/governance/rulings/{pid}/end", role, body={"reason": WHY, **body}).status_code  # noqa: E731
+    assert end("governance") == 403 and end(reason="So.") == 400 and end(pid="none") == 400 and a.b.store.get("precedents", "p1")["state"] == "active"
+    assert end() == 200 and a.b.store.get("precedents", "p1")["state"] == "withdrawn" and end() == 400
 
 
 def test_stopping_is_for_everybody_and_starting_takes_two(a):

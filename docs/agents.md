@@ -264,6 +264,11 @@ answer or a person.
 | Playbooks | Which experiment to run first |
 | Lessons from overturned verdicts | Sending look-alike cases to a person |
 
+What was learned may send a case to a person. It never keeps one from a person: FRIDAY also holds the belief it would have
+without it, and a case waits where either of the two disagrees with the rules. One confirmation is one click, and no admin approved
+what follows from it. For the same reason an earlier case with the same verdict adds confidence only to a verdict that was
+already sure enough to go without a review.
+
 The learning page lists what was learned case by case: what a person decided, what that taught, and how often it has
 counted since. It names a case only to somebody who may see it.
 
@@ -272,7 +277,11 @@ counted since. It names a case only to somebody who may see it.
 | Raising the confidence below which verdicts are reviewed |
 | Putting one rule's verdicts under standing review |
 | Deciding with another set of rules, or going back to the one before |
-| A ruling on which definition of a metric stands |
+| A ruling on which definition of a metric stands, or on which one answers one exact question |
+
+A ruling settles a dispute about definitions and nothing else. The case is investigated like any other. Only when its own evidence
+comes out as such a dispute, with no other cause beside it, does the verdict rest on the ruling. A late table or a wrong
+filter under the same question is found as before. A ruling can have an end, an admin can end it, and no case that closes changes it.
 
 ## The model judge
 

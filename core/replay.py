@@ -62,8 +62,6 @@ def shortest(findings: list[dict], verdict: dict, rules: dict, precedents: list[
     now = decide(findings)
     if verdict.get("rule") == "known_pattern":
         return None, "This verdict was taken over from an earlier case with the same problem."
-    if now["rule"] == "binding_precedent":
-        return None, "A ruling decides this case, whatever the evidence says. It would take another ruling."
     if _key(now) != (verdict["verdict"], verdict["sub_cause"]):
         return None, "The rules in use today would decide this case differently from when it was decided."
     singles = _changes(findings, [s.split(".")[0] for s in now["support"]["for"]])

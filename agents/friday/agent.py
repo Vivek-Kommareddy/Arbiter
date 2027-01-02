@@ -204,17 +204,21 @@ def supervise(store, cfg, platform, case: dict) -> dict:
 def _supervise(store, cfg, platform, case: dict) -> dict:
     case_id, ctx = case["case_id"], Ctx(store, cfg, platform, case)
     turn = store.get("turns", case["turn_id"]) or {}
-    ruled = precedents.for_case(store, case)
-    binding = [p for p in ruled if p["binding"]]
     rules, approved, threshold = engine.active_rules(store), active_sub_causes(store), cfg.threshold("review_confidence", 0.7)      # one reading for the whole case
     from core.pipeline import covering_case
     known = None if case["planted"] else covering_case(store, case)
-    settled = "precedent" if binding else "known_pattern" if known else None
+    # A ruling on a definition settles nothing here: whether this case is that dispute at all is what the investigation has to show.
+    settled = "known_pattern" if known else None
     if not settled:      # a case investigated again starts from an empty board: old findings are not evidence about the new failure
         store.delete("findings", {"case_id": case_id})
+    ruled = precedents.for_case(store, case)
 
     belief = reasoning.Belief(learning.load(store), case.get("domain"))
-    belief.update(reasoning.observe([], turn))
+    # The same belief without what confirmed cases taught. What was learned may send a case to a person, and may not keep one from a person
+    # where the belief Arbiter was built with would have sent it: a confirmation is one click, and no admin approved what follows from it.
+    plain, taught = reasoning.Belief(), any(belief.learned.values())
+    for b in (belief, plain):
+        b.update(reasoning.observe([], turn))
     step, hold, total_cost = 0, [], 0.0
     _snapshot(store, case_id, step, "prior", belief)
 
@@ -229,11 +233,12 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     messages.post(store, case_id, NAME, "all", "plan", {"steps": order, "reason": settled or ("playbook" if favourite else "information_gain"), "top": top, "p": round(p, 3),
                                                          "budget": float(cfg.get("budget.case_cost_cap", 8.0))})
     board = ctx.findings()      # read again after each agent that ran, and only then
-    worthless = lambda a: not settled and reasoning.EXPERIMENTS[a]["cost"] > 0 and a != "verifier" and not worth.could_matter(  # noqa: E731
+    worthless = lambda a, beliefs=(belief, plain) if taught else (belief,): not settled and reasoning.EXPERIMENTS[a]["cost"] > 0 and a != "verifier" and not worth.could_matter(  # noqa: E731
         a, board, rules, ruled, threshold, hold, ctx.failed_turn(), approved,
-        lambda found, v: _doubted(cfg, belief.with_more(reasoning.observe(found, turn)), v, _broken(found)), **_about(ctx))
+        lambda found, v: any(_doubted(cfg, b.with_more(reasoning.observe(found, turn)), v, _broken(found)) for b in beliefs), **_about(ctx))
     suspended = {h["agent"] for h in store.select("agent_health") if h["state"] != "active"}      # as the case begins: an agent runs once in it
     ran: set[str] = set(idle)
+    extra: set[str] = set()      # sent only because of what was learned. What they find is no news to the belief without it
     there: dict = {}
     ran_ok: list[str] = []
     while remaining and step < 2 * len(ROSTER):
@@ -248,6 +253,8 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
         ran.add(agent)
         gain, est = belief.gain(agent), reasoning.EXPERIMENTS[agent]["cost"]
         skip = "agent_suspended" if agent in suspended else _skip_reason(store, cfg, ctx, belief, agent, total_cost, est)
+        if taught and skip == "cause_already_settled":
+            skip = _skip_reason(store, cfg, ctx, plain, agent, total_cost, est)
         if useless and not skip:
             skip = "cannot_change_the_outcome"
         if skip:
@@ -255,6 +262,8 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
             if skip == "agent_suspended":
                 hold.append("agent_suspended")
             continue
+        if taught and (_skip_reason(store, cfg, ctx, plain, agent, total_cost, est) or worthless(agent, (plain,))):
+            extra.add(agent)
         step += 1
         sent = messages.post(store, case_id, NAME, agent, "dispatch", {"gain": gain, "cost": est, "step": step})
         before = belief.entropy()
@@ -283,6 +292,7 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
                       confidence=max([r["confidence"] for r in rows], default=None), cost=cost, reply_to=sent)
         board = ctx.findings()
         belief.update(reasoning.observe(board, turn))
+        plain.update(reasoning.observe([f for f in board if f["agent"] not in extra] if extra else board, turn))
         _snapshot(store, case_id, step, agent, belief)
         (top, p), (second, p2) = belief.ranked()[:2]
         messages.post(store, case_id, NAME, "all", "belief", {"top": top, "p": round(p, 3), "runner_up": second, "p2": round(p2, 3),
@@ -295,11 +305,12 @@ def _supervise(store, cfg, platform, case: dict) -> dict:
     crossexam.post(store, case_id, findings)
     if not settled:
         told = {a for a in ran_ok if any(v in belief.seen for v in reasoning.EXPERIMENTS[a]["variables"])}
-        hold += _challenge(store, case_id, belief, [a for a in ROSTER if ROSTER[a].built and a not in told and a not in AFTER_VERDICT], _broken(findings))
-    decided = engine.decide(findings, rules, precedents=ruled, review_threshold=threshold)
-    if not settled:      # a ruling or a shipped fix that covers this case was made by people who saw its evidence
+        open_one = plain if _still_open(plain, _broken(findings)) and not _still_open(belief, _broken(findings)) else belief
+        hold += _challenge(store, case_id, open_one, [a for a in ROSTER if ROSTER[a].built and a not in told and a not in AFTER_VERDICT], _broken(findings))
+    decided = engine.decide(findings, rules, precedents=precedents.for_case(store, case), review_threshold=threshold)
+    if not settled:      # a shipped fix that covers this case was made by people who saw its evidence
         hold += holds.reasons(findings, decided, approved, **_about(ctx))
-    hold += _compare(store, cfg, case, belief, findings, settled, decided)
+    hold += _compare(store, cfg, case, belief, findings, settled, decided, plain)
     _brief(store, cfg, platform, case_id, belief, findings, hold)
     hold = list(dict.fromkeys(hold))
     if set(hold) - set(HOLD_REASONS):
@@ -456,10 +467,13 @@ def _about(ctx) -> dict:
     return {"turn": ctx.turn, "metric": ctx.context().metric, "segment": ctx.asked().segment or ctx.context().segment, "turns_used": ctx.asked().turns_used or 1, "own_period": ctx.names_its_period() is True}
 
 
-def _compare(store, cfg, case, belief, findings, settled, decided: dict | None = None) -> list[str]:
-    """The rules decide. FRIDAY only says whether its belief agrees, and sends real disagreement to a person."""
+def _compare(store, cfg, case, belief, findings, settled, decided: dict | None = None, plain=None) -> list[str]:
+    """The rules decide. FRIDAY only says whether its belief agrees, and sends real disagreement to a person. `plain` is the belief
+    without what was learned: where only that one disagrees, it is the one that speaks."""
     v = decided or engine.decide(findings, engine.active_rules(store), precedents=precedents.for_case(store, case), review_threshold=cfg.threshold("review_confidence", 0.7))
     said = reasoning.said_by_rules(v["verdict"], v["sub_cause"])
+    if plain is not None and _agrees(cfg, belief, v) and not _agrees(cfg, plain, v):
+        belief = plain
     top, p = belief.ranked()[0]
     hold = []
     if settled or _agrees(cfg, belief, v):

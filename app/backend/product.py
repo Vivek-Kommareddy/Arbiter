@@ -245,6 +245,18 @@ def governance_ruling(body: MetricRuling, user=Depends(current_user)):
         raise HTTPException(404, str(exc)) from None
 
 
+class EndRuling(Body):
+    reason: Text
+
+
+@router.post("/governance/rulings/{precedent_id}/end")
+def governance_ruling_end(precedent_id: str, body: EndRuling, user=Depends(current_user)):
+    """Take a ruling on a metric or on a question out of force. The disputes it settled go to a person again."""
+    main = _main()
+    main.need(user, "admin")
+    return governance.end(main.STORE, user, precedent_id, body.reason)
+
+
 # ---- what people say back -------------------------------------------------------------------------------------------------
 class StillWrong(Body):
     about: Literal["period", "filter", "source", "definition", "figure", "unanswered"]

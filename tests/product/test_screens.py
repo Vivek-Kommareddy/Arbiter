@@ -5,6 +5,7 @@ import pytest
 from control.people import A1, A2, GOV, REV, WHY, Api
 from core import privacy, util
 from product import stores
+from rules import precedents
 
 AT = "2026-12-01T10:00:00.000Z"
 RULING = {"decision": "Net revenue is after refunds.", "reason": WHY}
@@ -49,7 +50,12 @@ def test_one_item_for_each_metric_with_what_a_ruling_would_reach(api):
 def test_a_ruling_on_one_question_leaves_a_trace_where_it_was_made(api):
     case = next(c for c in api.store.select("cases") if c["metric"] == "net_revenue" and c["state"] != "review")
     assert api("POST", f"/contested/{case['case_id']}/decide", "governance", GOV, RULING).status_code == 200
-    m = next(x for x in api("GET", "/governance/metrics", "governance", GOV).json()["metrics"] if x["metric"] == "net_revenue")
+    seen = lambda: next(x for x in api("GET", "/governance/metrics", "governance", GOV).json()["metrics"] if x["metric"] == "net_revenue")  # noqa: E731
+    m = seen()
+    assert m["questions_settled"] == [] and m["waiting"]["decision"] == RULING["decision"]                  # nothing is settled before it is approved
+    api.store.update("proposals", {"proposal_id": m["waiting"]["proposal_id"]}, {"state": "approved"})
+    precedents.put_in_force(api.store, api.store.select("precedents", {"binding": True})[0]["precedent_id"], A1)
+    m = seen()
     assert m["ruling"] is None and [(x["case_id"], x["decision"]) for x in m["questions_settled"]] == [(case["case_id"], RULING["decision"])]      # the metric is still open, and one question is not
 
 

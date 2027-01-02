@@ -46,6 +46,7 @@ POLICY = {
     ("POST", "/api/delegations/{delegation_id}/end"): ((R, A, D), None),
     ("GET", "/api/governance/metrics"): (STAFF, None),
     ("POST", "/api/governance/rulings"): ((G, D), {"metric": "no_such_metric", "decision": "Net revenue is after refunds.", **REASON}),
+    ("POST", "/api/governance/rulings/{precedent_id}/end"): ((D,), REASON),
     ("POST", "/api/my-feedback/{turn_id}/still-wrong"): (ANYONE, {"about": "period"}),      # about their own question; anybody else's is 404
     ("GET", "/api/board"): (STAFF, None),
     ("GET", "/api/friday"): (STAFF, None),

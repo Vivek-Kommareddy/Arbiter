@@ -169,8 +169,8 @@ def test_a_figure_keeps_its_sign_and_size_and_a_year_is_not_a_figure(text, value
 
 def test_a_ruling_that_was_replaced_no_longer_decides(store):
     case = {"case_id": "c1", "pattern_key": "net value", "domain": "sales"}
-    old = precedents.record(store, case, {"verdict": "ai_wrong", "sub_cause": "wrong_source"}, "one", binding=True)
-    new = precedents.record(store, case, {"verdict": "org_disagrees", "sub_cause": None}, "two", binding=True)
+    old = precedents.record(store, case, {"verdict": "ai_wrong", "sub_cause": "wrong_source"}, "one")
+    new = precedents.record(store, case, {"verdict": "org_disagrees", "sub_cause": None}, "two")
     assert [p["precedent_id"] for p in precedents.for_case(store, case)] == [new] != [old]
 
 

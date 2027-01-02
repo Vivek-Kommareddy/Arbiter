@@ -398,12 +398,12 @@ def test_friday_tells_the_holds_which_causes_an_admin_approved(monkeypatch):
     assert "compound_cause" not in _worked(monkeypatch, two, prepare=approve)[1]
 
 
-def test_a_case_that_a_ruling_covers_is_not_held_for_what_people_have_judged_already(monkeypatch):
+def test_a_ruling_on_definitions_says_nothing_about_a_wrong_period(monkeypatch):
     from rules import precedents
     ruling = [{"precedent_id": "p1", "binding": True, "state": "active", "verdict": "org_disagrees", "sub_cause": None, "decided_at": "2020-01-01T00:00:00Z"}]
     monkeypatch.setattr(precedents, "for_case", lambda store, case: ruling)
     said, why = _worked(monkeypatch)
-    assert said.verdict == "org_disagrees" and not why and not said.reviewed
+    assert said.verdict == "ai_wrong" and said.sub_cause == "wrong_time_window"
 
 
 def test_an_answer_on_the_other_definition_may_be_the_wrong_column_or_a_team_that_means_it():
