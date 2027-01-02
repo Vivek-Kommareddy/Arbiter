@@ -301,6 +301,17 @@ def test_a_business_that_was_closed_looks_like_loads_that_stopped(store, cfg, fe
     assert [(s["asset"], s["material"]) for s in values(found, "source_unhealthy")] == ([(T, material)] if material else [])
 
 
+@pytest.mark.parametrize("others, material", [(False, "yes"), (True, "unknown")])
+def test_a_quiet_day_of_a_small_group_is_not_a_load_that_stopped(store, cfg, others, material):
+    """A table that feeds this one stopped and another went on. North has no rows since. Where the other regions have some, the loads went on, and north may have had quiet days."""
+    last = AT.date() - timedelta(days=4)
+    change, sql = _running(AT.date())
+    held = [r for r in rows() if r["sold_on"] <= last or others and r["region"] != "north"]
+    found = ran(Lineage(), scene(store, cfg, sql, 100.0, [right()], edges=CHAIN[:1], health={T: Health(True, False, 96.0), FEED: Health(True, True, 5.0)},
+                                 versions=loads(*((96 + 24 * k, "data_load", held) for k in range(4))), **change))
+    assert [(s["asset"], s["material"]) for s in values(found, "source_unhealthy")] == [(T, material)]
+
+
 def test_a_rate_that_cannot_be_asked_for_still_shows_a_hole_by_its_rows(store, cfg):
     route = CertifiedRoute(T, "status", "share_paid", JULY, {"region": "north"}, "north", None, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
     found = ran(Lineage(), scene(store, cfg, "SELECT", 100.0, [right()], route=route, health={T: STALE}, versions=loads((24 * 25, "data_load", without_last(25)))))

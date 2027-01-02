@@ -17,6 +17,7 @@ alone. So before a table is blamed the figure itself is asked for again, on the 
 - after loads that stopped, for the days since then and for the same weekdays before: none now and some then. A business that was
   closed looks the same. So either a table that feeds this one went on, or it has been still for longer than a holiday takes, or
   the calendar of closed days an admin keeps (`freshness.closed_days`) says that some of these were working days.
+  Where the answer counts only some of the rows, the whole table must hold none for those days: a small group may have a quiet day.
 
 `material: yes` means that rows are missing for days that had some, `no` that the figure is the same over every day asked for. All else
 is `unknown`, posted below the review threshold: a person looks. So is a figure that moved at one change and stayed there. A bad load
@@ -334,6 +335,12 @@ class _Look:
         ages = [self.ctx.platform.asset_health(a, self.ctx.turn["time"]).age_hours for a, _ in self.upstream(table)[0][:MOST]]
         return any(a is not None and a < hours - 1 for a in ages)
 
+    def _quiet_part(self, days: Interval, now: str) -> bool:
+        """Does the table hold rows of these days for others than the answer counts? Then the loads did not stop for all of it, and a small
+        group of customers may simply have had a quiet day. Not known counts as the same."""
+        mine = self._mine(days)
+        return bool(mine.get("filter") or mine.get("join")) and self.bench.empty({**mine, "filter": {}, "join": {}, "measure": self.bench._key() or "*", "aggregate": "count"}, now) is not True
+
     def _missing(self, table: str, hours: float | None, window: Interval | None) -> str:
         """A table that stopped loading holds nothing after its last load. The figure asks for those days, or it does not."""
         now = util.iso(self.at)
@@ -351,6 +358,8 @@ class _Look:
             if not open_:
                 return "no"                # closed on every one of them: there was nothing to load
             shown = any(self.bench.empty(self._mine(Interval(d.start - back, d.end - back)), now) is False for d in open_)
+            if shown and self._quiet_part(days, now):
+                return "unknown"
             return "yes" if shown and (kept or (self.at.date() - after).days > HOLIDAY or self._went_on(table, hours)) else "unknown"
         early = max(last - timedelta(hours=48), datetime.combine(window.end, last.timetz()).replace(hour=12, minute=0, second=0))
         if window.end > last.date() or early >= last:
