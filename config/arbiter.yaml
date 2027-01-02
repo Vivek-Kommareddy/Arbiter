@@ -319,7 +319,7 @@ verify:
   # two weeks are not the customers of both: without it, a rule with `by` or `sub_periods` does nothing on a metric view.
   metric_identities: {}
 freshness:
-  closed_days: []                # days the business was closed, for example ["2026-12-25"]: a table that loaded nothing on them is not late
+  closed_days: []                # days the business was closed, for example ["2026-12-25"]: a table that loaded nothing on them is not late. A year with no day here is not known
 lineage:
   table_location: ""             # for example system.access.table_lineage; empty = lineage is not known
   column_location: ""

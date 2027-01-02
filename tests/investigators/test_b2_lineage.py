@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import pytest
 
+from agents.lineage import agent as lineage
 from agents.lineage.agent import Lineage
 from core import util
 from core.platform import CertifiedRoute, Edge, Health, Interval, QuestionContext, Unavailable, Verified
@@ -284,6 +285,7 @@ def test_stopped_loads_count_only_where_they_left_a_hole(store, cfg):
     (None, [], 20, "yes"),                                          # no holiday lasts that long
     (26.0 + 24 * 3, [], 4, "unknown"),                              # the feed stopped with it
     (5.0, [], 4, "yes"),                                            # the feed went on, and this table did not take it
+    (80.0, [], 4, "unknown"),                                       # the feed had one more load on the evening the business closed, and none on a day that is missing
     (None, "all", 4, None),                                         # the calendar says it was closed: nothing is missing
     (None, "all but one", 4, "yes"),                                # open on one of these days, and nothing of that day is there
     (None, ["2024-08-11", "2024-08-12"], 4, "unknown")])            # last year's calendar says nothing about this year
@@ -299,6 +301,16 @@ def test_a_business_that_was_closed_looks_like_loads_that_stopped(store, cfg, fe
     found = ran(Lineage(), scene(store, cfg, sql, 100.0, [right()], edges=CHAIN[:1], health={T: Health(True, False, hours), FEED: Health(True, True, fed) if fed else Health(True, True, None)},
                                  versions=loads(*((hours + 24 * k, "data_load", held) for k in range(4))), **change))
     assert [(s["asset"], s["material"]) for s in values(found, "source_unhealthy")] == ([(T, material)] if material else [])
+
+
+def test_a_calendar_of_the_new_year_says_nothing_about_the_old_one():
+    """Closed from Christmas to the first working day. The calendar in the settings starts with January, so the days in December are not told."""
+    from datetime import date
+    look = object.__new__(lineage._Look)
+    for shut, known in (([], False), (["2026-01-01"], False), (["2025-12-25"], False), (["2025-12-25", "2026-01-01"], True)):
+        look._shut = set(shut)
+        assert look._told(Interval(date(2025, 12, 25), date(2026, 1, 3))) is known
+        assert look._told(Interval(date(2025, 12, 25), date(2026, 1, 1))) is ("2025-12-25" in shut), "the day a period ends on is not part of it"
 
 
 @pytest.mark.parametrize("others, material", [(False, "yes"), (True, "unknown")])

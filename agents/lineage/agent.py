@@ -330,10 +330,15 @@ class _Look:
             out = [*out[:-1], Interval(out[-1].start, day + one)] if out and out[-1].end == day else [*out, Interval(day, day + one)]
         return out
 
-    def _went_on(self, table: str, hours: float) -> bool:
-        """Was a table that feeds this one loaded after the loads stopped? Then there was something to load."""
+    def _told(self, days: Interval) -> bool:
+        """Does the calendar cover these days? One that names no day of a year says nothing about that year."""
+        return {str(y) for y in range(days.start.year, (days.end - timedelta(days=1)).year + 1)} <= {d[:4] for d in self._shut}
+
+    def _went_on(self, table: str, hours: float, day) -> bool:
+        """Was a table that feeds this one loaded after the loads stopped, and once `day` was over, the first one that is missing? Then there
+        was something to load. One more load on the evening before a holiday shows nothing about the holiday."""
         ages = [self.ctx.platform.asset_health(a, self.ctx.turn["time"]).age_hours for a, _ in self.upstream(table)[0][:MOST]]
-        return any(a is not None and a < hours - 1 for a in ages)
+        return any(a is not None and a < hours - 1 and (self.at - timedelta(hours=a)).date() > day for a in ages)
 
     def _quiet_part(self, days: Interval, now: str) -> bool:
         """Does the table hold rows of these days for others than the answer counts? Then the loads did not stop for all of it, and a small
@@ -353,14 +358,14 @@ class _Look:
             back = timedelta(days=7 * -(-(end - after).days // 7))          # the same weekdays, from before the last load: a shop that is shut on Sundays misses nothing
             if self.bench.empty(self._mine(days), now) is not True:
                 return "unknown"           # rows for days after the last load: they came some other way, and the age is not the whole story
-            kept = str(end - timedelta(days=1))[:4] in {d[:4] for d in self._shut}      # a calendar of another year says nothing about these days
+            kept = self._told(days)
             open_ = self._open(days) if kept else [days]
             if not open_:
                 return "no"                # closed on every one of them: there was nothing to load
             shown = any(self.bench.empty(self._mine(Interval(d.start - back, d.end - back)), now) is False for d in open_)
             if shown and self._quiet_part(days, now):
                 return "unknown"
-            return "yes" if shown and (kept or (self.at.date() - after).days > HOLIDAY or self._went_on(table, hours)) else "unknown"
+            return "yes" if shown and (kept or (self.at.date() - after).days > HOLIDAY or self._went_on(table, hours, days.start)) else "unknown"
         early = max(last - timedelta(hours=48), datetime.combine(window.end, last.timetz()).replace(hour=12, minute=0, second=0))
         if window.end > last.date() or early >= last:
             return "unknown"
