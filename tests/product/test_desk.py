@@ -130,12 +130,12 @@ def test_due_times_assignment_and_delegation():
 # ---- through the app ------------------------------------------------------------------------------------------------------
 @pytest.fixture()
 def api():
-    s = stores.empty()
-    s.insert("cases", [{"case_id": f"c{i}", "state": "prove", "turn_id": f"t{i}_0", "turn_ids": [f"t{i}_{k}" for k in range(6)], "cause": "data_wrong", "priority": 1.0, "assets": ["a"], "opened_at": util.iso(), "planted": False} for i in range(6)])
-    s.insert("turns_redacted", [{"turn_id": f"t{i}_{k}", "time": util.iso(), "person_hash": f"p_{k}", "team": "a", "question": "What was it?", "answer": "5."} for i in range(6) for k in range(6)])      # enough people that nothing is withheld
-    s.insert("verdicts", [{"verdict_id": f"v{i}", "case_id": f"c{i}", "verdict": "data_wrong", "confidence": 0.9, "superseded": False, "created_at": util.iso()} for i in range(6)])
-    s.insert("fixes", [{"fix_id": f"f{i}", "case_id": f"c{i}", "type": "data_incident" if i < 5 else "recall_notice", "state": "awaiting_approval", "draft": f"Table {i}.", "title": "t", "target": "owner", "created_at": util.iso()} for i in range(6)])
-    s.insert("fixes", {"fix_id": "f6", "case_id": "c5", "type": "recall_notice", "state": "awaiting_approval", "draft": "Table 6.", "title": "t", "target": "owner", "created_at": util.iso()})
+    s, now = stores.empty(), util.iso()       # one moment for all: a case opened a millisecond before its fifth person asked is withheld
+    s.insert("cases", [{"case_id": f"c{i}", "state": "prove", "turn_id": f"t{i}_0", "turn_ids": [f"t{i}_{k}" for k in range(6)], "cause": "data_wrong", "priority": 1.0, "assets": ["a"], "opened_at": now, "planted": False} for i in range(6)])
+    s.insert("turns_redacted", [{"turn_id": f"t{i}_{k}", "time": now, "person_hash": f"p_{k}", "team": "a", "question": "What was it?", "answer": "5."} for i in range(6) for k in range(6)])      # enough people that nothing is withheld
+    s.insert("verdicts", [{"verdict_id": f"v{i}", "case_id": f"c{i}", "verdict": "data_wrong", "confidence": 0.9, "superseded": False, "created_at": now} for i in range(6)])
+    s.insert("fixes", [{"fix_id": f"f{i}", "case_id": f"c{i}", "type": "data_incident" if i < 5 else "recall_notice", "state": "awaiting_approval", "draft": f"Table {i}.", "title": "t", "target": "owner", "created_at": now} for i in range(6)])
+    s.insert("fixes", {"fix_id": "f6", "case_id": "c5", "type": "recall_notice", "state": "awaiting_approval", "draft": "Table 6.", "title": "t", "target": "owner", "created_at": now})
     a = Api(s)
     from app.backend import guard
     guard.RATES.buckets.clear()
