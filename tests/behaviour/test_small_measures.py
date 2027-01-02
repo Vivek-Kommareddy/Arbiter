@@ -55,7 +55,7 @@ def test_what_came_after_the_ruling_was_not_in_front_of_the_person():
 
 def test_another_fix_sent_in_the_same_moment_leaves_no_days_after():
     w = Watched().talk(-8, 3, 1, key="margin").talk(-2, 2, 1, key="margin").talk(2, 2, 1)
-    w.b.fix(w.b.case("learn", pattern_key="margin"), state="watching", handed_off_at=util.iso(w.sent), watch_until="2030-01-01T00:00:00.000Z")
+    w.b.fix(w.b.case("learn", pattern_key="margin"), title="Something else", state="watching", handed_off_at=util.iso(w.sent), watch_until="2030-01-01T00:00:00.000Z")
     r = w.watch()
     assert (r["turns_before"], r["turns_after"], r["other_fixes"]) == (5, 0, 1)
 

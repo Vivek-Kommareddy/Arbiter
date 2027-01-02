@@ -592,7 +592,8 @@ def test_the_export_carries_the_same_filters_in_both_formats_and_is_itself_logge
     logged = w.store.select("activity_log", {"action": "audit.exported", "actor": who}, order="time asc")
     assert [a["detail"]["format"] for a in logged] == ["csv", "jsonl"]         # who, and which filters
     assert logged[0]["detail"]["filters"] == {"action": "case."} and logged[0]["detail"]["rows"] == len(want) and logged[0]["detail"]["truncated"] is False
-    assert logged[1]["detail"]["filters"] == {"action": "case.", "q": "trigger"}
+    typed = logged[1]["detail"]["filters"]              # what somebody typed may name a person: the log that is never deleted holds its id, the words are kept beside it
+    assert typed["action"] == "case." and typed["q"].startswith("note_") and w.store.get("staff_notes", typed["q"])["text"] == "trigger"
 
 
 def test_an_export_stops_at_its_cap_and_says_so(api, monkeypatch):
