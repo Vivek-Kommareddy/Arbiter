@@ -200,7 +200,7 @@ def run(store, cfg, label: str, subject: str = "current", rules: dict | None = N
         # is worked out once more without the cases of small groups, and whoever may not see those gets that (`privacy.View`).
         closed = privacy.Gate(store, {}, cfg.setting("privacy.min_group_size")).closed_cases()
         left = [it for it in items if it["case_id"] not in closed]
-        if candidate or len(left) == len(items):
+        if candidate or not closed:
             m["openly"] = None if closed else True
         else:
             part = score(left, use_rules, use_threshold, use_review)

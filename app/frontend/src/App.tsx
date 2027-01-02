@@ -89,7 +89,7 @@ const Who = ({ me }: { me: any }) => (
 /* Said once for every page: which parts of it came in a form the app does not know. They are left empty, and the rest is as it is. */
 function Unread() {
   const lost = useUnread();
-  return lost.length ? <div style={{ marginBottom: 16 }}><Banner tone="warning" live><b>{count(lost.length, "part")} of this page could not be read:</b> {lost.map((x) => words(x)).join(", ")}. What you see there as empty is not known. The rest is as it was sent. The app and the server may be of different versions.</Banner></div> : null;
+  return lost.length ? <div style={{ marginBottom: 16 }}><Banner tone="warning" live><b>{count(lost.length, "part")} of this page could not be read:</b> {lost.map((x) => words(x)).join(", ")}. What you see there as empty is not known. The rest is as it was sent. Tell whoever runs Arbiter which page it was.</Banner></div> : null;
 }
 
 export function App() {

@@ -191,6 +191,10 @@ def _run_kind(run: dict) -> str:
     return {"current": "current", "what_if": "what_if", "evidence": "evidence"}.get(run["subject"], "proposal")
 
 
+# What a run writes only when it applies. The page gets the key every time, empty where it does not.
+SOMETIMES = {"needs_labels": None, "never_right": None, "never_right_skipping_review": None, "regressed": []}
+
+
 def quality(store, cfg) -> dict:
     """The labelled set, the latest scorecard, the history of runs, and what a different threshold would do."""
     from app.backend.product import rule_sets
@@ -212,7 +216,7 @@ def quality(store, cfg) -> dict:
     return {
         "set": {"size": len(items), "min_items": evals.MIN_ITEMS, "labels": [{"label": k, "n": v} for k, v in labels.most_common()],
                 "sources": [{"source": k, "n": v} for k, v in sources.most_common()], "newest": max((i["frozen_at"] for i in items), default=None)},
-        "current": current and {"time": current["time"], "passed": current["passed"], "reasons": current["reasons"], "metrics": current["metrics"] or None, "candidate": current["candidate"]},
+        "current": current and {"time": current["time"], "passed": current["passed"], "reasons": current["reasons"], "metrics": {**SOMETIMES, **current["metrics"]} if current["metrics"] else None, "candidate": current["candidate"]},
         "history": [{"run_id": r["run_id"], "time": r["time"], "label": r["label"], "kind": _run_kind(r), "passed": r["passed"], "reasons": r["reasons"], "by": r["by"],
                      **{k: r["metrics"].get(k) for k in ("n", "accuracy", "cause_accuracy", "escaped", "review_rate", "calibration_error")}} for r in runs],
         "rule_sets": rule_sets(store), "evidence_asked": {"by": asked["by"], "at": asked.get("at")} if asked.get("by") else None, "may_go_back": bool((setting(store, "rules.active", None) or {}).get("previous")),
