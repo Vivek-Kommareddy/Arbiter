@@ -10,9 +10,9 @@ and the tests run there and stop at the first failure: the scenario tests, and t
 `--full` a fault they miss meets the whole suite. A fault that no test notices survives, and needs a written reason (`survives`) in that file.
 
 Only a failing test counts as noticing. A fault that happens to hide a known failure has not been noticed: the tests run
-with ARBITER_PLANTED=1, and then a known failure that does not show is no reason to fail (fixtures/foundry/run.py). Code
-that cannot be imported, a fault whose place in the code is gone, and a suite that already fails without any fault are
-reported as such and count for nothing. Needs no workspace and no network.
+with ARBITER_PLANTED=1, and then a known failure that does not show is no reason to fail (fixtures/foundry/run.py), nor is
+a test marked `xfail(strict=True)` that passes. Code that cannot be imported, a fault whose place in the code is gone, and a
+suite that already fails without any fault are reported as such and count for nothing. Needs no workspace and no network.
 
 The list was written, or added to, by people who then wrote tests for it, so its rate says how well the tests hold what is on
 the list and not how good they are. `--random` answers that: it draws places in the product's code by chance and breaks each
@@ -120,6 +120,15 @@ def measured(files: list[str]) -> suite.Record:
         return suite.Record.load(Path(tmp) / "map.json.gz")
 
 
+# pytest, for which a test that was expected to fail and passes is no failure: the break has hidden what it waits for.
+PYTEST = """import sys, pytest
+class Hidden:
+    def pytest_collection_modifyitems(self, items):
+        for mark in (m for i in items for m in i.iter_markers("xfail")):
+            mark.kwargs["strict"] = False
+sys.exit(pytest.main(sys.argv[1:], plugins=[Hidden()]))"""
+
+
 def planted(text: str, m: dict) -> str | None:
     """The file with the fault in it, or None when its place is gone or no longer unique."""
     if "start" in m:
@@ -138,7 +147,7 @@ def _pytest(where: str, files: list[str], seconds: float, only: list[str] | None
     env = {**os.environ, **({"ARBITER_ONLY": str(ids)} if only is not None else {}), "PYTHONPATH": where, "ARBITER_MODE": "sim", "ARBITER_PLANTED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     env.pop("ARBITER_DEEP", None)
     try:
-        r = subprocess.run(["sh", "-c", f'ulimit -t {int(seconds) + 1}; exec "$@"', "sh", sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--rootdir", where, *files], cwd=where, env=env, capture_output=True, text=True, timeout=10 * seconds)
+        r = subprocess.run(["sh", "-c", f'ulimit -t {int(seconds) + 1}; exec "$@"', "sh", sys.executable, "-c", PYTEST, "-q", "-x", "-p", "no:cacheprovider", "--rootdir", where, *files], cwd=where, env=env, capture_output=True, text=True, timeout=10 * seconds)
     except subprocess.TimeoutExpired:
         return "hung", f"no end after {10 * seconds:.0f}s"
     if r.returncode in (-signal.SIGXCPU, -signal.SIGKILL):
@@ -222,6 +231,10 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
             shutil.copytree(ROOT, Path(tmp) / str(k), ignore=LEAVE)
             compileall.compile_dir(Path(tmp) / str(k), quiet=2)             # once, not before every test run. A file that was written since is compiled anew
             spare.put(Path(tmp) / str(k))
+        record = [LAST] if sure and (Path(tmp) / "0" / LAST).exists() else []
+        if record and mutants and _pytest(str(Path(tmp) / "0"), record, 900)[0] != "green":      # asked once: the record plays in a process of its own, always the same
+            say(f"{LAST} fails without any break, so it is left out: build it again", flush=True)
+            record = []
 
         def one(m):
             steps, could, how = meets(m, rec, each)
@@ -262,10 +275,10 @@ def by_chance(mutants: list[dict], rec: suite.Record, jobs: int, each: float, sa
                     tried += len(ids)
                     if result != "green":
                         break
-                for files in ([f for f in also if not f.startswith(LAST)], [LAST] if sure and (copy / LAST).exists() else []):
+                for files in ([f for f in also if not f.startswith(LAST)], record):
                     if result == "green" and files:
                         result, why = _pytest(str(copy), files, 900)
-                        if result == "killed" and files != [LAST]:         # the same question. The record plays in a process of its own, always the same
+                        if result == "killed" and files != record:         # the same question
                             again = _pytest(str(copy), files, 900)[0]
                             (copy / m["file"]).write_text(whole)
                             if again != "killed" or _pytest(str(copy), files, 900)[0] != "green":
@@ -323,10 +336,17 @@ def main(argv=None) -> int:
     if o.every and not o.within:
         a.error("--every needs --within: every place of the whole product would take days")
     if o.random or o.every:
+        code, tests = [n for n in suite.product_files(ROOT) if n not in TOOLS], suite.test_files(ROOT)
+        unknown = [f"--within {w}: no such file of the product" for w in o.within if not any(n.startswith(w) for n in code)]
+        unknown += [f"{name} {f}: no such test file" for name, given in (("--by", o.by), ("--also", o.also)) for f in given if not any(t == f or t.startswith(f.rstrip("/") + "/") for t in tests)]
+        if unknown:                            # a rate of nothing would look like one
+            a.error("; ".join(unknown))
         if rec is None and not o.by:
             a.error("no record of which test runs which line: python -m jobs.suite night --map")
-        rec = measured(o.by) if o.by else rec
         places = drawn(None if o.every else o.random, o.seed, within=tuple(o.within))
+        if not places:
+            a.error("nothing to break there")
+        rec = measured(o.by) if o.by else rec
         if o.left:
             left = {(r["name"], r["start"], r["about"]) for r in json.loads(Path(o.left).read_text())["results"] if r["result"] not in CAUGHT}
             places = [p for p in places if (p["name"], p["start"], p["about"]) in left]
