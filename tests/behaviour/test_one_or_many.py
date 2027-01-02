@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.backend import main, records
-from core import pipeline, privacy, queue, reconcile, seal, util
+from core import learning, obs, pipeline, privacy, queue, reconcile, seal, util
 from core.databricks_platform import DatabricksPlatform
 from core.platform import Verified
 from core.store import Store, StoreError
@@ -198,3 +198,50 @@ def test_what_the_page_says_about_the_log_has_the_words_of_the_admin():
     b.later(), seal.settle(b.store, "ann@example.invalid", "The restore on Monday wrote it again.", "c")
     got = records.seals(b.store)["settled"]
     assert (got["note"], got["by"], got["differences"]) == ("The restore on Monday wrote it again.", "ann@example.invalid", 2)
+
+
+# ---- what the sample of seed 271828 left ------------------------------------------------------------------------------------------------
+def test_an_agent_whose_finding_was_turned_away_is_not_a_suspended_agent():
+    """FRIDAY turns away a finding many times a day. Only an agent that was suspended is an incident."""
+    d = Desk()
+    d.add("activity_log", time=d.at(3), actor="friday", action="guard.finding", subject="c", detail={"action": "rejected", "agent": "diagnoser"})
+    assert d.read(kind="agent_suspended") == []
+    d.add("activity_log", time=d.at(4), actor="friday", action="guard.finding", subject="c", detail={"action": "suspended", "agent": "analyst"})
+    assert [i["key"] for i in d.read(kind="agent_suspended")] == ["analyst"]
+
+
+def test_a_verdict_a_person_has_only_opened_is_not_ruled_on():
+    b = Board()
+    c = b.case()
+    ruled = b.verdict(c, reviewer="ann", review_outcome="confirmed", reviewed_at=util.iso())
+    b.later(), b.verdict(c, reviewer="bob", review_outcome=None, reviewed_at=util.iso()), b.verdict(c, reviewer=None, review_outcome="confirmed", reviewed_at=util.iso())
+    assert learning.last_ruled(b.store, c["case_id"])["verdict_id"] == ruled["verdict_id"]
+
+
+def test_the_step_a_failure_names_itself_is_the_one_in_the_log(caplog):
+    import json
+    b = Board()
+    with pytest.raises(RuntimeError), obs.attempt(b.store, {"work_id": "w", "subject": "c", "attempts": 2}) as t:
+        t["step"] = "the step around it"
+        for named, want in (("its own", "its own"), (None, "the step around it")):
+            error = RuntimeError("x")
+            error.step = named
+            obs.failure(error)
+            assert json.loads(caplog.records[-1].message)["step"] == want
+        raise error
+
+
+def test_yes_and_no_come_back_from_the_store_as_yes_and_no():
+    b = Board()
+    assert [b.add("alerts", kind="k", message="m", seen=v)["seen"] for v in (True, False, None)] == [True, False, None] and b.store.first("alerts", {"seen": True})["seen"] is True
+
+
+def test_the_demo_is_built_once_and_only_where_nothing_is_yet(monkeypatch):
+    b, built = Board(), []
+    monkeypatch.setattr(main, "STORE", b.store), monkeypatch.setattr(main, "BASE", b.cfg), monkeypatch.setattr(main, "demo_seed", lambda: built.append(1))
+    monkeypatch.setenv("ARBITER_NO_SEED", "1"), main.startup()
+    assert built == []
+    monkeypatch.delenv("ARBITER_NO_SEED"), main.startup()
+    assert built == [1]
+    b.case(), main.startup()
+    assert built == [1]

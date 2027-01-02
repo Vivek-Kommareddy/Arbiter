@@ -5,8 +5,8 @@ the fixes that did not hold."""
 def run(store) -> int:
     n = 0
     for c in store.select("cases", {"reopened": (">", 0), "reopened_at": None}, columns=["case_id"]):
-        last = store.select("activity_log", {"action": "case.reopened", "subject": c["case_id"]}, columns=["time"], order="time desc", limit=1)
+        last = store.first("activity_log", {"action": "case.reopened", "subject": c["case_id"]}, columns=["time"], order="time desc")
         if last:
-            store.update("cases", {"case_id": c["case_id"], "reopened_at": None}, {"reopened_at": last[0]["time"]})
+            store.update("cases", {"case_id": c["case_id"], "reopened_at": None}, {"reopened_at": last["time"]})
             n += 1
     return n
