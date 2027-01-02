@@ -14,6 +14,7 @@ import json
 
 from agents.base import Ctx
 from agents.steward import agent as steward
+from board import messages
 from board.cases import clear_written, last_written, priority, set_state
 from board.schema import SUB_CAUSES, active_sub_causes
 from core import approvals, breaker, controls, fixes as fixlib, intents, obs, recalls, truth, util
@@ -249,7 +250,8 @@ def _reach(store, cfg, platform, case) -> dict:
     """The verdict is settled: map how far the fault reaches, where that is worth it, before the fix is drafted. Returns the case as it now stands."""
     from agents.friday import agent as friday
     verdict = approvals.current_verdict(store, case["case_id"])
-    region = friday.map_reach(store, cfg, platform, case, verdict)
+    with messages.buffered(store, case["case_id"], start=store.count("messages", {"case_id": case["case_id"]})):
+        region = friday.map_reach(store, cfg, platform, case, verdict)
     if region:
         reach = int(region.get("failed") or 0)
         more = {"reach": reach, "priority": priority(verdict["verdict"], reach, int(case["impact"] or 0), len(case["turn_ids"] or [])),

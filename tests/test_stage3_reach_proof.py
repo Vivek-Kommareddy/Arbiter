@@ -50,6 +50,8 @@ def test_related_questions_are_asked_only_after_the_verdict_and_only_for_a_settl
     pipeline.carry_on(w.store, w.base, w.platform, case["case_id"])
     now, region = w.store.get("cases", case["case_id"]), next(f["value"] for f in w.store.select("findings", {"case_id": case["case_id"], "claim": "failure_region"}))
     assert hunts(case) == 3 * region["tested"] and now["reach"] == region["failed"] > 0 and now["priority"] > case["priority"]
+    order = [m["seq"] for m in w.store.select("messages", {"case_id": case["case_id"]}, order="seq asc")]
+    assert order == list(range(len(order))), "the map goes on where the thread of the investigation ended"
     assert sum(f["cost"] for f in w.store.select("findings", {"case_id": case["case_id"], "agent": "hunter"})) <= w.cfg.get("budget.reach_cost_cap")
 
 

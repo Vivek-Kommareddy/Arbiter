@@ -123,7 +123,7 @@ def test_an_investigation_writes_its_thread_in_one_statement(world):
     world.store._run = lambda sql, params: (seen.append(sql), raw(sql, params))[1]
     pipeline.advance(world.store, world.base, world.platform, case["case_id"])
     world.store._run = raw
-    assert sum(1 for s in seen if s.startswith("INSERT INTO messages")) == 1
+    assert sum(1 for s in seen if s.startswith("INSERT INTO messages")) == 2, "one for the investigation, and one for the map after the verdict"
     assert sum(1 for s in seen if s.startswith("INSERT INTO beliefs")) == 1
     assert world.store.count("messages", {"case_id": case["case_id"]}) > 10
     assert len(seen) < 330, len(seen)        # was about 560 before batching and the settings cache
