@@ -351,3 +351,26 @@ def test_the_figure_an_answer_is_held_against_is_never_the_answer(owner):
                                          ("Net revenue reached $2.4M.", 2.4e6), ("Net revenue hit $2.4M last month.", 2.4e6), ("Net revenue: $2.4M (March's figure).", 2.4e6), ("Net revenue came to $2.4M, from 12 stores.", 2.4e6)])
 def test_a_figure_that_is_the_answer_is_still_read(text, value):
     assert reading.read(text, "What was net revenue last month?", "net_revenue", "usd").value == value
+
+
+@pytest.mark.parametrize("text", ["Net revenue was $2.4M on budget.", "Net revenue was $2.4M from March's orders.", "Net revenue was $2.4M on last month's 812 orders.", "Net revenue was $2.4M from last month's 812 orders.",
+                                  "Net revenue was $2.4M over the year's 12 months."])
+def test_words_that_say_where_a_figure_came_from_hold_it_against_nothing(text):
+    """"On budget" says how it went and "from March's orders" where it came from. Neither makes the figure a distance from another one."""
+    assert reading.read(text, "What was net revenue last month?", "net_revenue", "usd").value == 2.4e6
+
+
+@pytest.mark.parametrize("text", ["Net revenue was $0.3M from plan.", "Net revenue came in $0.3M past the $2.1M plan.", "Net revenue was $0.3M from last year's total $2.7M.", "Net revenue never got past $2.7M.",
+                                  "Net revenue came within $0.3M of $2.7M.", "Net revenue fell from a high of $2.7M."])
+def test_a_distance_from_a_plan_or_a_mark_is_not_the_answer(text):
+    assert reading.read(text, "What was net revenue last month?", "net_revenue", "usd").value is None
+
+
+def test_what_was_missed_is_a_count_when_things_that_were_missed_are_asked_about():
+    asked = ("How many deliveries did we miss last month?", "missed_deliveries", "count")
+    assert reading.read("We missed 41 deliveries last month.", *asked).value == 41
+    assert reading.read("Of 900 deliveries we missed 41.", *asked).value != 900
+
+
+def test_a_negative_balance_on_a_date_is_read_beside_a_count():
+    assert reading.read("The balance was -$0.2M on 31 March at 12 banks.", "What was the balance last month?", "balance", "usd").value == -2e5
