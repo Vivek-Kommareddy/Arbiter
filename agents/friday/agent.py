@@ -441,7 +441,7 @@ def _brief(store, cfg, platform, case_id, belief, findings, hold) -> float:
     _, info = llm.ask(store, cfg, platform, NAME, case_id, "brief", PROMPT.read_text(), facts, BRIEF_SCHEMA)
     if info["status"] in ("injection", "off_schema", "unparsed"):
         strike(store, case_id, NAME, "model_output_" + info["status"], "output_discarded", {"model": info["model"]}, severity="note")
-    return float(info["cost"] or 0)
+    return float(info.get("cost") or 0)
 
 
 def must_review(store, case_id: str) -> list[str]:

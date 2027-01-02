@@ -233,7 +233,10 @@ STAFF = ("reviewer", "approver", "governance", "admin")      # a signed-in perso
 
 @app.get("/api/livez", include_in_schema=False)
 def livez():
-    """Liveness only: no data, no sign-in. Says the process is up and whether its store answers."""
+    """Liveness only: no data, no sign-in. Says the process is up and whether its store answers. While every connection is at
+    work the process is alive and busy: it does not stand in the queue to say so, or the platform would restart it then."""
+    if STORE.busy:
+        return {"ok": True}
     try:
         version = (STORE.get("settings", "schema.version") or {}).get("value") or {}
     except Exception as exc:

@@ -739,6 +739,20 @@ class Store:
         sql = f"DELETE FROM {self._table(table)}" + self._where(table, where, params)
         self._again(lambda _: self._run(sql, params))
 
+    def delete_left(self, table: str, parent: str, column: str = "turn_id") -> int:
+        """Remove the rows whose parent is gone. Returns how many there were. The database finds them: both tables can be large."""
+        for t in (table, parent):
+            self._touched(t) if t == table else self._read(t)
+            if column not in TABLES[t]["columns"]:
+                raise StoreError(f"{t} has no column {column}")
+        if TABLES[table].get("append_only"):
+            raise StoreError(f"{table} is append-only")
+        name, rest = self._table(table), f" WHERE {column} NOT IN (SELECT {column} FROM {self._table(parent)} WHERE {column} IS NOT NULL)"
+        n = int(self._ask(f"SELECT COUNT(*) AS n FROM {name}{rest}", [])[0]["n"])
+        if n:
+            self._again(lambda _: self._run(f"DELETE FROM {name}{rest}", []))
+        return n
+
     # -- sources: read-only ---------------------------------------------------
     def describe_source(self, location: str) -> list[dict]:
         raise NotImplementedError
@@ -771,6 +785,7 @@ def day_column(table: str) -> str | None:
 
 class SqliteStore(Store):
     dialect = "sqlite"
+    busy = False
 
     def __init__(self, path: str = ":memory:"):
         self.path = path
@@ -867,8 +882,22 @@ class DatabricksStore(Store):
         self.catalog = cfg.get("catalog")
         self.schemas = cfg.get("schemas")
         self._token = access_token
-        self._lock = threading.RLock()
-        self._conn = None
+        self._pool()
+
+    POOL = 8                # connections held at once: a warehouse answers them side by side, and one slow page must not hold up the others
+    SLOT_WAIT = 60.0        # seconds to wait for a free one
+
+    def _pool(self) -> None:
+        self._lock = threading.Lock()                   # held to count, or to take or return a connection; never while a statement runs
+        self._idle: list = []
+        self._slots = threading.BoundedSemaphore(self.POOL)
+
+    @property
+    def busy(self) -> bool:
+        """Whether every connection is at work at this moment."""
+        if free := self._slots.acquire(blocking=False):
+            self._slots.release()
+        return not free
 
     def with_token(self, access_token: str) -> "DatabricksStore":
         """A store that reads with the signed-in person's own rights (restricted tier)."""
@@ -876,12 +905,12 @@ class DatabricksStore(Store):
 
     def close(self) -> None:
         with self._lock:
-            conn, self._conn = self._conn, None
-        try:
-            if conn is not None:
+            idle, self._idle = self._idle, []
+        for conn in idle:
+            try:
                 conn.close()
-        except Exception:
-            pass
+            except Exception:
+                pass
 
     def __enter__(self):
         return self
@@ -906,21 +935,29 @@ class DatabricksStore(Store):
         self._ask(f"INSERT OVERWRITE {name} ({cols}) SELECT {cols} FROM {copy}")       # one commit: the table is never seen empty
 
     def _connect(self):
-        if self._conn is None:
-            from databricks import sql  # type: ignore
-            from databricks.sdk.core import Config as SdkConfig  # type: ignore
-            sdk = SdkConfig()
-            wid = os.environ.get(self.cfg.get("warehouse_id_env", "DATABRICKS_WAREHOUSE_ID"), "")
-            if not wid:
-                raise StoreError("no SQL warehouse id in the environment")
-            kw = {"server_hostname": sdk.host.replace("https://", ""), "http_path": f"/sql/1.0/warehouses/{wid}"}
-            if self._token:
-                kw["access_token"] = self._token
-            else:
-                kw["credentials_provider"] = lambda: sdk.authenticate
-            # The connector would go on trying one request for 15 minutes, half a worker's lease. The store tries again itself.
-            self._conn = sql.connect(**kw, _retry_stop_after_attempts_duration=60, _socket_timeout=300)
-        return self._conn
+        """A new connection."""
+        from databricks import sql  # type: ignore
+        from databricks.sdk.core import Config as SdkConfig  # type: ignore
+        sdk = SdkConfig()
+        wid = os.environ.get(self.cfg.get("warehouse_id_env", "DATABRICKS_WAREHOUSE_ID"), "")
+        if not wid:
+            raise StoreError("no SQL warehouse id in the environment")
+        kw = {"server_hostname": sdk.host.replace("https://", ""), "http_path": f"/sql/1.0/warehouses/{wid}"}
+        if self._token:
+            kw["access_token"] = self._token
+        else:
+            kw["credentials_provider"] = lambda: sdk.authenticate
+        # The connector would go on trying one request for 15 minutes, half a worker's lease. The store tries again itself.
+        return sql.connect(**kw, _retry_stop_after_attempts_duration=60, _socket_timeout=300)
+
+    @staticmethod
+    def _bound(params: list):
+        """The values as the connector takes them. Left to itself it sends a decimal number in single precision (0.7 arrives as
+        0.699999988), so a number with decimals says that it is a double."""
+        if not any(type(v) is float for v in params):
+            return {f"p{i}": v for i, v in enumerate(params)}
+        from databricks.sql.parameters import native  # type: ignore
+        return [(native.DoubleParameter if type(v) is float else native.dbsql_parameter_from_primitive)(value=v, name=f"p{i}") for i, v in enumerate(params)]
 
     def _table(self, table: str) -> str:
         return f"`{self.catalog}`.`{self.schemas[TABLES[table]['tier']]}`.`{table}`"
@@ -933,27 +970,45 @@ class DatabricksStore(Store):
 
     def _run(self, sql: str, params: list) -> list[dict]:
         reading = sql.lstrip()[:8].upper().startswith(("SELECT", "DESCRIBE", "SHOW"))
-        with self._lock:
-            self.statements += 1
+        if not self._slots.acquire(timeout=self.SLOT_WAIT):
+            raise StoreUnavailable("every connection is in use", maybe_applied=False)
+        conn, sent, keep = None, False, True
+        try:
+            with self._lock:
+                self.statements += 1
+                conn = self._idle.pop() if self._idle else None
             _mine.n = getattr(_mine, "n", 0) + 1
-            sent = False
-            try:
-                with self._connect().cursor() as cur:
-                    sent = True
-                    cur.execute(sql, {f"p{i}": v for i, v in enumerate(params)})
-                    if not cur.description:
-                        return []
-                    names = [d[0] for d in cur.description]
-                    return [dict(zip(names, [self._plain(v) for v in row])) for row in cur.fetchall()]
-            except Exception as exc:
-                if conflict(exc):       # the commit lost a race with another writer and was not applied
-                    raise WriteConflict(type(exc).__name__) from exc
-                if not _lost_connection(exc):
-                    raise
-                # The warehouse restarted, the session expired or the network failed: a new connection next time. Only
-                # the kind of error is passed on, because its text can quote the statement.
-                self._conn = None
-                raise StoreUnavailable(type(exc).__name__, maybe_applied=sent and not reading) from exc
+            bound = self._bound(params)
+            conn = conn or self._connect()
+            with conn.cursor() as cur:
+                sent = True
+                cur.execute(sql, bound)
+                if not cur.description:
+                    return []
+                names = [d[0] for d in cur.description]
+                return [dict(zip(names, [self._plain(v) for v in row])) for row in cur.fetchall()]
+        except Exception as exc:
+            if conflict(exc):       # the commit lost a race with another writer and was not applied
+                raise WriteConflict(type(exc).__name__) from exc
+            if not _lost_connection(exc):
+                raise
+            # The warehouse restarted, the session expired or the network failed. The idle connections are as old as this one:
+            # all of them are let go, and the next statement opens a new one. Only the kind of error is passed on, because its
+            # text can quote the statement.
+            keep = False
+            self.close()
+            raise StoreUnavailable(type(exc).__name__, maybe_applied=sent and not reading) from exc
+        finally:
+            if conn is not None:
+                if keep:
+                    with self._lock:
+                        self._idle.append(conn)
+                else:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+            self._slots.release()
 
     def _columns(self, table: str) -> list[str]:
         return self._described(self._table(table))

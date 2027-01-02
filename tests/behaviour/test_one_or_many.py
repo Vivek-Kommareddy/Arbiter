@@ -38,7 +38,7 @@ def test_the_first_row_is_the_first_one_this_viewer_may_see(only):
 def test_a_viewer_reads_every_table_through_the_view():
     """Every way to read rows that the store has is one the view has too; otherwise it would answer with what is withheld."""
     reads = {"select", "first", "get", "count", "total", "group", "asked"}
-    writes = {"insert", "insert_absent", "update", "claim", "update_setting", "upsert", "upsert_many", "delete"}
+    writes = {"insert", "insert_absent", "update", "claim", "update_setting", "upsert", "upsert_many", "delete", "delete_left"}
     upkeep = {"ensure_schema", "copy_out", "copies", "copy_add", "copy_drop", "copy_count", "copy_rows", "copy_back", "gathering", "describe_source", "read_source", "count_source", "my_statements", "select_any"}
     public = {n for n, f in vars(Store).items() if callable(getattr(f, "__func__", f)) and not n.startswith("_")}
     assert public <= reads | writes | upkeep and reads <= set(vars(privacy.View))

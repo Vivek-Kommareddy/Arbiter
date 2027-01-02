@@ -490,12 +490,13 @@ def test_a_statement_that_fails_says_whether_the_warehouse_may_have_it(cfg, monk
 
     def fails(*a):
         raise error
-    monkeypatch.setattr(store, "_connect", fails if at == "connect" else lambda: types.SimpleNamespace(cursor=lambda: nullcontext(types.SimpleNamespace(execute=fails))))
-    store._conn = "open"
+    conn = types.SimpleNamespace(cursor=lambda: nullcontext(types.SimpleNamespace(execute=fails)), close=lambda: None)
+    monkeypatch.setattr(store, "_connect", fails)
+    store._idle = [] if at == "connect" else [types.SimpleNamespace(close=lambda: None), conn]
     with pytest.raises(Exception) as e:
         store._run(sql, [])
     assert type(e.value).__name__ == raised and getattr(e.value, "maybe_applied", None) in ((applied,) if applied is not None else (None, False))
-    assert store._conn == (None if raised == "StoreUnavailable" else "open")
+    assert len(store._idle) == (0 if raised == "StoreUnavailable" else 2) and not store.busy, "connections as old as one that was lost are all let go"
 
 
 def test_a_question_that_was_withheld_or_names_somebody_opens_no_cluster(store):
@@ -549,9 +550,9 @@ def test_closing_the_store_closes_its_connection_once_and_never_fails(cfg, monke
         if fails:
             raise OSError("already gone")
     with DatabricksStore(cfg) as store:
-        store._conn = types.SimpleNamespace(close=close)
+        store._idle = [types.SimpleNamespace(close=close)]
     store.close()
-    assert closed == [1] and store._conn is None
+    assert closed == [1] and store._idle == []
 
 
 def test_a_model_reply_that_was_refused_is_a_strike_against_the_agent(monkeypatch):
@@ -1014,7 +1015,7 @@ def test_the_patterns_are_made_again_without_a_withheld_case(store):
     gate.closed_cases = lambda where=None: {"case_0": {}}
     for n, (sub, cases) in enumerate((("wrong_source", ["case_0", "case_1"]), ("wrong_source", ["case_0"]), ("wrong_filter", ["case_2"]))):
         store.insert("precedents", {"precedent_id": f"p{n}", "state": "active", "domain": "claims", "verdict": "ai_wrong", "sub_cause": sub, "pattern_key": f"k{n}", "cases": cases})
-    assert gate.patterns([{"as": "counted at night"}]) == [{"domain": "claims", "verdict": "ai_wrong", "sub_cause": s, "signatures": [k], "cases": 1} for s, k in (("wrong_filter", "k2"), ("wrong_source", "k0"))]
+    assert gate.patterns([{"as": "counted at night"}]) == [{"domain": "claims", "verdict": "ai_wrong", "sub_cause": s, "signatures": [k], "cases": 1, "last_seen": None} for s, k in (("wrong_filter", "k2"), ("wrong_source", "k0"))]
 
 
 def test_a_draft_whose_text_changed_on_the_desk_is_never_passed_by_the_policy(make_world, monkeypatch):

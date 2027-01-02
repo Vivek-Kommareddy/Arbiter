@@ -25,7 +25,7 @@ FALSE_ALARMS = 0.02     # the share of reported falls that may be chance each ti
 def _rows(store, start: str, end: str) -> list[dict]:
     """Every answer of a period with what it used, how satisfied people were, and whether it failed (None: nobody reacted)."""
     turns = [t for t in store.select("turns_redacted", {"time": (">=", start)}, columns=["turn_id", "time", "cited_assets", "agent", "domain", "person_hash", "conversation_id", "pattern_key"], order="time asc") if t["time"] < end]
-    scores = {s["turn_id"]: s for s in store.select("scores", columns=["turn_id", "satisfaction", "basis"])}
+    scores = {s["turn_id"]: s for s in store.select("scores", {"scored_at": (">=", start)}, columns=["turn_id", "satisfaction", "basis"])}
     return [{"time": t["time"], "domain": t["domain"] or "unknown", "voice": (t["person_hash"] or t["conversation_id"] or t["turn_id"], t["pattern_key"]), "assets": sorted({*(t["cited_assets"] or []), *([t["agent"]] if t["agent"] else [])}),
              "satisfaction": scores[t["turn_id"]]["satisfaction"], "failed": effect.outcome(scores[t["turn_id"]]["basis"])}
             for t in turns if t["turn_id"] in scores and scores[t["turn_id"]]["satisfaction"] is not None]

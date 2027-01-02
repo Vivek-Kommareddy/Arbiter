@@ -10,7 +10,7 @@ import hashlib
 from datetime import timedelta
 
 from board.cases import domain_of, open_case
-from board.schema import TABLES as SCHEMA
+from board.schema import CASE_STATES, TABLES as SCHEMA
 from core import privacy, util
 from core.config import effective
 from core.log import activity, set_setting, setting
@@ -266,6 +266,14 @@ def retention(store, cfg) -> dict:
     for table, col in (("turns", "time"), ("turns_redacted", "time"), ("findings", "created_at"), ("reruns", "created_at"), ("deliberations", "time"),
                        ("spans", "started_at")):
         drop(table, {col: ("<", cutoff)})
+    # What was said about a question goes with it: a thumb or a score of nothing tells nobody anything, and only slows the pages.
+    for table in ("signals", "scores"):
+        removed[table] = store.delete_left(table, "turns_redacted")
+    # The steps of an investigation go as its findings did, once the case is closed.
+    working = {c["case_id"] for c in store.select("cases", {"state": ("in", [s for s in CASE_STATES if s not in ("learn", "close")])}, columns=["case_id"])}
+    steps = store.select("beliefs", {"time": ("<", cutoff)}, columns=["belief_id", "case_id"])
+    kept = working | set((hold or {}).get("cases") or [])
+    drop("beliefs", {"belief_id": ("in", [s["belief_id"] for s in steps if s["case_id"] not in kept])})
     # Operational history that only grows: attempts, read alerts, the spend ledger, finished agent threads, steps that
     # were carried out, measurements and the shares behind old signals.
     for table, col, where in (("work_runs", "finished_at", {}), ("alerts", "time", {"seen": True}), ("spend", "time", {}), ("messages", "time", {}),

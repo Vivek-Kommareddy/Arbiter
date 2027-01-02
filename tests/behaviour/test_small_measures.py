@@ -159,7 +159,7 @@ def test_a_warehouse_is_reached_only_by_its_id(warehouse, monkeypatch):
     with pytest.raises(StoreError, match="no SQL warehouse id"):
         warehouse._connect()
     monkeypatch.setenv(env, "w1")
-    assert warehouse._connect() == warehouse._connect() == "open" and len(asked) == 1
+    assert warehouse._connect() == "open" and len(asked) == 1
     assert (asked[0]["server_hostname"], asked[0]["http_path"]) == ("example.invalid", "/sql/1.0/warehouses/w1") and "access_token" not in asked[0] and callable(asked[0]["credentials_provider"])
-    warehouse._conn, warehouse._token = None, "t"
+    warehouse._token = "t"
     assert warehouse._connect() == "open" and asked[1]["access_token"] == "t" and "credentials_provider" not in asked[1]
