@@ -67,6 +67,8 @@ class Config:
         if overrides:
             data = _merge(data, overrides)
         floor = (data.get("privacy") or {}).get("min_group_size")
+        if floor is None and data.get("privacy"):           # a floor left blank is no floor of nothing: it is as if the line were not there
+            data = {**data, "privacy": {k: v for k, v in data["privacy"].items() if k != "min_group_size"}}
         if floor is not None and (type(floor) is not int or floor < LEAST_GROUP):       # left out, the shipped number holds
             raise ValueError(f"privacy.min_group_size must be a whole number of {LEAST_GROUP} or more: no figure may be about fewer people")
         return cls(data, p)
@@ -96,9 +98,8 @@ class Config:
         return self.get(f"features.{name}", False) is True
 
     def setting(self, dotted: str) -> Any:
-        """A setting, or what the file in the repository says where this configuration leaves it out or blank. The code holds no second copy of a number."""
-        value = self.get(dotted)
-        return SHIPPED.get(dotted) if value is None else value
+        """A setting, or what the file in the repository says where this configuration leaves it out. Left blank it is nothing, such as no limit. The code holds no second copy of a number."""
+        return self.get(dotted, SHIPPED.get(dotted))
 
     def nonzero(self, dotted: str) -> Any:
         """The same for a number that means nothing at zero, such as a number of days to keep a text."""
