@@ -395,7 +395,7 @@ def facts(store, fix: dict) -> dict:
 def _back_to_the_desk(store, fix: dict, state: str, why: str) -> dict:
     """An approved fix that may not leave. Its approval no longer counts: a person reads it again and decides again."""
     here = {"fix_id": fix["fix_id"], "state": state, "decision_token": fix["decision_token"]}
-    if store.claim("fixes", here, {"state": "awaiting_approval", "mode": "manual", "decision_token": None, "approver": None, "reason": None, "decided_at": None, "handoff_ref": None,
+    if store.claim("fixes", here, {"state": "awaiting_approval", "mode": "manual", "decision_token": None, "approver": None, "reason": None, "decided_at": None,
                                    "digest": digest(fix)}, "handoff_ref"):
         activity(store, "outbound", "fix.not_sent", fix["fix_id"], {"why": why, "digest": digest(fix)})
         alert(store, "approval_text_changed", f"An approved fix was not sent: {why}. It is back at the approval desk and needs a new decision.", fix["fix_id"])
@@ -421,9 +421,7 @@ def handoff(store, cfg, platform, fix_id: str) -> dict:
     """Send an approved fix to its target. Waits while outbound is off or the stop switch is on."""
     cfg = effective(cfg, store)
     fix = store.get("fixes", fix_id)
-    if fix["state"] != "approved":
-        return fix
-    if not cfg.flag("outbound") or controls.halted(store):
+    if fix["state"] != "approved" or not cfg.flag("outbound") or controls.halted(store):
         return fix    # approved and held: it leaves when outbound is switched on
     if _overtaken(store, fix):
         return store.get("fixes", fix_id)

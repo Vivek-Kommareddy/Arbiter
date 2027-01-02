@@ -713,11 +713,11 @@ class Store:
         params: list = []
         sql = f"SELECT * FROM {location}"
         if time_column and since:
-            if not _NAME.match(time_column):
+            if not _NAME.fullmatch(time_column):
                 raise StoreError("time column must be a top-level column")
             params.append(self._enc("ts", since))
             sql += f" WHERE {time_column} > {self._ph(0)}"
-        if time_column and _NAME.match(time_column):
+        if time_column and _NAME.fullmatch(time_column):
             sql += f" ORDER BY {time_column}"
         if limit:
             sql += f" LIMIT {int(limit)}"

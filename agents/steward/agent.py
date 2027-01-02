@@ -320,7 +320,7 @@ def draft_follow_up(ctx: Ctx) -> dict:
     return row
 
 
-def draft_recall_notice(store, case: dict, recall: dict, question: str) -> dict:
+def draft_recall_notice(store, case: dict, recall: dict) -> dict:
     """What somebody is told whose answer is taken back. The figure they were given is theirs; the corrected one is written
     only where it is established that everybody may see it."""
     row = _row(case, "recall_notice", "A person who used the answer", "Recall notice", "")

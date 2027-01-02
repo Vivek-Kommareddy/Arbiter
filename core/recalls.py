@@ -50,8 +50,7 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
     noticed = {(f.get("undo") or {}).get("recall_id") for f in store.select("fixes", {"case_id": case["case_id"], "type": "recall_notice"})}
     for r in store.select("recalls", {"case_id": case["case_id"], "state": "awaiting_signoff"}):
         if r["recall_id"] not in noticed:       # an earlier attempt died between the recall and its notice
-            turn = store.get("turns", r["turn_id"]) or {}
-            _notice(store, cfg, platform, case, r, turn.get("question") or "")
+            _notice(store, cfg, platform, case, r)
 
     if case["cause"] == "ai_wrong":
         keys = set((board.get("failure_region") or {}).get("failing_keys") or []) | {case["pattern_key"]}
@@ -118,15 +117,15 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
         store.insert("recalls", recall)
         if tier >= min_tier:
             # A notice names the answer, what was wrong and the corrected figure. It waits for an owner's sign-off.
-            _notice(store, cfg, platform, case, recall, turn["question"])
+            _notice(store, cfg, platform, case, recall)
         out.append(recall)
     activity(store, "tracer", "recall.sweep", case["case_id"],
              {"found": len(out), "to_notify": sum(r["state"] == "awaiting_signoff" for r in out), "checked": checked}, cost)
     return out
 
 
-def _notice(store, cfg, platform, case, recall, question) -> None:
-    notice = steward.draft_recall_notice(store, case, recall, question)
+def _notice(store, cfg, platform, case, recall) -> None:
+    notice = steward.draft_recall_notice(store, case, recall)
     store.update("fixes", {"fix_id": notice["fix_id"]}, {"undo": {"recall_id": recall["recall_id"]}, "handoff_ref": None})
     approvals.submit(store, cfg, platform, notice["fix_id"])
 

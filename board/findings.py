@@ -137,10 +137,10 @@ def _check(kind: str, name: str, v):
         if not isinstance(v, bool):
             raise FindingError(f"{name}: expected a boolean")
     elif kind == "id":
-        if not isinstance(v, str) or not _ID.match(v):
+        if not isinstance(v, str) or not _ID.fullmatch(v):
             raise FindingError(f"{name}: expected an identifier, not free text")
     elif kind == "ids":
-        if not isinstance(v, list) or any(not isinstance(x, str) or not _ID.match(x) for x in v):
+        if not isinstance(v, list) or any(not isinstance(x, str) or not _ID.fullmatch(x) for x in v):
             raise FindingError(f"{name}: expected a list of identifiers")
     elif kind == "name":
         if not _is_name(v):
@@ -180,7 +180,7 @@ class Finding:
                 raise FindingError(f"{self.claim}: unexpected field {k!r}")
             _check(shape[k], k, v)
         for p in self.evidence:
-            if not isinstance(p, dict) or set(p) - {"table", "id"} or any(not _ID.match(str(x)) for x in p.values()):
+            if not isinstance(p, dict) or set(p) - {"table", "id"} or any(not _ID.fullmatch(str(x)) for x in p.values()):
                 raise FindingError("evidence must be pointers of the form {table, id}")
         if not 0.0 <= float(self.confidence) <= 1.0:
             raise FindingError("confidence must be between 0 and 1")

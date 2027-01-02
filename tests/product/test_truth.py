@@ -360,11 +360,11 @@ def test_a_recall_notice_says_what_is_known_and_nothing_else(stage2, reason, cor
         s.insert("findings", {"finding_id": "x", "case_id": "case_1", "agent": "access_steward", "claim": sight, "value": {}, "confidence": 1.0, "created_at": AT})
     recall = {"recall_id": "rcl_1", "case_id": "case_1", "turn_id": "t1", "person_hash": "p_1", "state": "awaiting_signoff", "wrong_value": 120.0, "corrected_value": corrected, "reason": reason, "created_at": AT}
     s.insert("recalls", recall)
-    row = steward.draft_recall_notice(s, s.get("cases", "case_1"), recall, "raw text nobody may quote")
+    row = steward.draft_recall_notice(s, s.get("cases", "case_1"), recall)
     s.update("fixes", {"fix_id": row["fix_id"]}, {"undo": {"recall_id": "rcl_1"}, "handoff_ref": None})
     f = s.get("fixes", row["fix_id"])
     assert not by_hand.lies(f["draft"], by_hand.of(s, f)) and truth.check(f["draft"], truth.facts(s, f)) is True and not by_hand.blanks(f["draft"])
-    assert "Corrected figure" in f["draft"] and ("90" in f["draft"]) == (corrected is not None and sight == "visibility_full") and "raw text" not in f["draft"] and "2025" in f["draft"]
+    assert "Corrected figure" in f["draft"] and ("90" in f["draft"]) == (corrected is not None and sight == "visibility_full") and "2025" in f["draft"]
 
 
 def _recalled(s, n, check, age, before=100, reason="source_was_stale", verdict="data_wrong", corrected=None, sight=None):
@@ -377,7 +377,7 @@ def _recalled(s, n, check, age, before=100, reason="source_was_stale", verdict="
                           {"finding_id": f"w{n}", "case_id": f"c{n}", "agent": "access_steward", "claim": sight or "visibility_unknown", "value": {}, "confidence": 0.9, "created_at": noon}])
     recall = {"recall_id": f"rcl{n}", "case_id": f"c{n}", "turn_id": f"r{n}", "person_hash": "p_r", "state": "awaiting_signoff", "wrong_value": 120.0, "corrected_value": corrected, "reason": reason, "created_at": noon}
     s.insert("recalls", recall)
-    row = steward.draft_recall_notice(s, s.get("cases", f"c{n}"), recall, "raw")
+    row = steward.draft_recall_notice(s, s.get("cases", f"c{n}"), recall)
     s.update("fixes", {"fix_id": row["fix_id"]}, {"undo": {"recall_id": f"rcl{n}"}, "handoff_ref": None})
     return s.get("fixes", row["fix_id"])
 

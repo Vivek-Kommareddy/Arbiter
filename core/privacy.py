@@ -129,7 +129,7 @@ def _spans(text: str) -> list[tuple[int, int, str]]:
         standing next to "Blue Shield" is still removed."""
         parts = [(a, b)]
         for x, y in sorted(shield):
-            parts = [piece for p, q in parts for piece in ((p, min(q, x)), (max(p, y), q)) if piece[0] < piece[1]] if any(p < y and x < q for p, q in parts) else parts
+            parts = [piece for p, q in parts for piece in ((p, min(q, x)), (max(p, y), q)) if piece[0] < piece[1]]
         for p, q in parts:
             while p < q and not text[p].isalnum() and text[p] not in "+(":
                 p += 1
@@ -177,9 +177,9 @@ def _spans(text: str) -> list[tuple[int, int, str]]:
         if not named:
             # trim plain words off both ends ("Show Okafor Mbeki claims" keeps "Show"); what is left must be two unknown capitalised words
             lo, hi = 0, len(words)
-            while lo < hi and _plain(words[lo]):
+            while _plain(words[lo]):                                 # one of them is not plain, so both ends stop there
                 lo += 1
-            while hi > lo and _plain(words[hi - 1]):
+            while _plain(words[hi - 1]):
                 hi -= 1
             if hi - lo < 2 or any(_plain(w) for w in words[lo:hi]):
                 continue
