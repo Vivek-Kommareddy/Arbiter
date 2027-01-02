@@ -29,9 +29,8 @@ def champion_challenger(store, challenger: dict, champion: dict | None = None) -
         out["challenger"]["agree"] += b == known
         if a != b:
             out["changed"].append({"case_id": case_id, "known": known, "champion": a, "challenger": b})
-    n = max(len(truth), 1)
-    out["champion"]["rate"] = round(out["champion"]["agree"] / n, 3)
-    out["challenger"]["rate"] = round(out["challenger"]["agree"] / n, 3)
+    for side in ("champion", "challenger"):
+        out[side]["rate"] = util.share(out[side]["agree"], len(truth)) or 0.0
     out["promote"] = len(truth) >= 10 and out["challenger"]["rate"] > out["champion"]["rate"]
     activity(store, "auditor", "challenger.run", str(challenger.get("version")), {k: out[k] for k in ("cases", "champion", "challenger", "promote")})
     return out
@@ -55,7 +54,7 @@ def forecast(store, cfg, platform) -> list[dict]:
         d["planned_changes"] += sum(1 for p in planned if p.get("asset") == r["asset"])
     out = []
     for d in by_domain.values():
-        d["trend"], d["trust"] = round(d["trend"] / d["assets"], 3), round(d["trust"] / d["assets"], 3)
+        d["trend"], d["trust"] = util.share(d["trend"], d["assets"]), util.share(d["trust"], d["assets"])
         risk = max(0.0, -d["trend"]) * 2.5 + (1 - d["trust"]) * 0.6 + 0.18 * d["recent_changes"] + 0.22 * d["planned_changes"]
         d["risk"] = round(min(1.0, risk), 3)
         d["level"] = "high" if d["risk"] >= 0.6 else "medium" if d["risk"] >= 0.35 else "low"
@@ -134,7 +133,7 @@ def known_issue(store, cfg, question: str) -> dict:
                 s = util.similarity(c["pattern_key"], key)
                 if s > score:
                     best, score = c, s
-    found = bool(best) and score >= cfg.threshold("region_similarity", 0.6) + 0.15
+    found = bool(best) and score >= cfg.threshold("region_similarity") + 0.15
     activity(store, "known_issue", "known_issue.lookup", "", {"matched": found})
     if not found:
         return {"known_issue": False}

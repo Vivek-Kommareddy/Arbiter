@@ -129,7 +129,7 @@ def find(store, cfg, question: str, domain: str | None, platform=None) -> tuple[
             continue
         v = v or vector(question, cfg, platform, df)
         sim = cosine(v, c["centroid"] or [])
-        if sim >= cfg.threshold("cluster_similarity", 0.8) and (best is None or sim > best[1]):
+        if sim >= cfg.threshold("cluster_similarity") and (best is None or sim > best[1]):
             best = (c, round(sim, 3))
     return best
 

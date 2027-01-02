@@ -148,7 +148,7 @@ def accept_evidence(store, cfg, platform) -> dict:
 
 def _seconds(cfg) -> float:
     """How long a worker may go on starting cases. The bundle sets it below the schedule, so runs do not skip each other."""
-    return float(os.environ.get("ARBITER_RUN_SECONDS") or cfg.get("queue.run_seconds", 600))
+    return float(os.environ.get("ARBITER_RUN_SECONDS") or cfg.setting("queue.run_seconds"))
 
 
 def job(name: str, store, cfg) -> dict:

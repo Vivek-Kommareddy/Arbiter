@@ -38,7 +38,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 from core import benchmark, breaker, controls, intents, obs, util
-from core.config import effective
+from core.config import SHIPPED, effective
 from core.log import activity
 from core.platform import TRANSIENT, Unavailable
 from core.store import StoreUnavailable, WriteConflict
@@ -67,13 +67,13 @@ class NotNow(Unavailable):
         self.dependency = reason
 
 
-def _cfg(cfg, name, default):
-    return cfg.get(f"queue.{name}", default)
+def _cfg(cfg, name):
+    return (cfg or SHIPPED).setting(f"queue.{name}")
 
 
 def _pause_after(cfg, kind: str, attempts: int) -> int:
     """Seconds until a failed attempt is tried again; doubles each time."""
-    return int(RETRY_AFTER.get(kind) or (_cfg(cfg, "backoff_seconds", 30) if cfg is not None else 30)) * 2 ** (attempts - 1)
+    return int(RETRY_AFTER.get(kind) or _cfg(cfg, "backoff_seconds")) * 2 ** (attempts - 1)
 
 
 def work_id(kind: str, subject: str) -> str:
@@ -147,7 +147,7 @@ def _set_aside(store, w: dict, values: dict, attempts: int, why: str, first: lis
 
 def reap(store, cfg=None) -> int:
     """Return work whose worker stopped answering to the queue. A case that keeps killing its worker is set aside."""
-    n, most, now = 0, int(_cfg(cfg, "max_attempts", 4)) if cfg is not None else 4, util.iso()
+    n, most, now = 0, int(_cfg(cfg, "max_attempts")), util.iso()
     for w in store.select("work", {"state": "leased", "lease_until": ("<", now)}):
         attempts = w["attempts"] or 1
         dead = attempts >= most
@@ -242,7 +242,7 @@ def claim(store, cfg, worker: str, want: int = 1) -> list[dict]:
             if len(got) >= want:
                 break
             token = f"{worker}:{util.new_id('l')}"
-            until = util.iso(util.now() + timedelta(seconds=int(_cfg(cfg, "lease_seconds", 1800))))
+            until = util.iso(util.now() + timedelta(seconds=int(_cfg(cfg, "lease_seconds"))))
             held = {"state": "leased", "lease_owner": token, "lease_until": until, "attempts": (w["attempts"] or 0) + 1, "waiting_on": None, "updated_at": util.iso()}
             try:
                 if not _quietly(store.update, "work", {"work_id": w["work_id"], "state": "queued"}, held):
@@ -261,7 +261,7 @@ def claim(store, cfg, worker: str, want: int = 1) -> list[dict]:
 def claim_one(store, cfg, worker: str, wid: str) -> dict | None:
     """Lease one named row if it is free. Used when a person's decision should be carried on at once."""
     token = f"{worker}:{util.new_id('l')}"
-    until = util.iso(util.now() + timedelta(seconds=int(_cfg(cfg, "lease_seconds", 1800))))
+    until = util.iso(util.now() + timedelta(seconds=int(_cfg(cfg, "lease_seconds"))))
     if not _quietly(store.update, "work", {"work_id": wid, "state": "queued"}, {"state": "leased", "lease_owner": token, "lease_until": until, "attempts": 1, "waiting_on": None, "updated_at": util.iso()}):
         return None
     mine = store.get("work", wid)
@@ -272,7 +272,7 @@ def renew(store, cfg, item: dict) -> None:
     """Called between steps. Extends the lease, or raises if the case is no longer this worker's."""
     mine = {"work_id": item["work_id"], "lease_owner": item["lease_owner"], "state": "leased"}
     try:
-        n = store.update("work", mine, {"lease_until": util.iso(util.now() + timedelta(seconds=int(_cfg(cfg, "lease_seconds", 1800))))})
+        n = store.update("work", mine, {"lease_until": util.iso(util.now() + timedelta(seconds=int(_cfg(cfg, "lease_seconds"))))})
     except WriteConflict:
         n = None
     if n == 0 or (n is None and not store.count("work", mine)):         # None: the backend does not say how many rows it changed
@@ -283,7 +283,7 @@ def heartbeat(store, cfg, item: dict):
     """A function to call before every step and every platform call. It proves, at most once every twelfth of the
     lease, that the case is still this worker's, and raises LostLease if it is not. A single platform call is
     capped well under the lease (core/databricks_platform.py), so no write can follow a lost lease."""
-    lease = int(_cfg(cfg, "lease_seconds", 1800))
+    lease = int(_cfg(cfg, "lease_seconds"))
     last = [time.time()]
 
     def beat(force: bool = False):
@@ -328,7 +328,7 @@ def fail(store, cfg, item: dict, error: str, started: float, seen: str | None = 
     now = store.get("work", item["work_id"])
     if not now or now["lease_owner"] != item["lease_owner"]:
         return "lost"
-    attempts, most = item["attempts"] or 1, int(_cfg(cfg, "max_attempts", 4))
+    attempts, most = item["attempts"] or 1, int(_cfg(cfg, "max_attempts"))
     dead = attempts >= most
     wait = _pause_after(cfg, item["kind"], attempts)
     values = {"state": "dead" if dead else "queued", "error": error[:120], "error_ref": ref, "lease_owner": None, "lease_until": None, "seen": seen if dead else None,
@@ -354,7 +354,7 @@ def postpone(store, cfg, item: dict, exc: Exception, started: float) -> str:
     times = (int(told[1]) if len(told) == 2 and told[0] == "postponed" and told[1].isdigit() else 0) + 1
     closed = isinstance(exc, NotNow)
     out = closed or dep in breaker.status(store)
-    wait = min(LONGEST_PAUSE, int(_cfg(cfg, "backoff_seconds", 30)) * 2 ** min(times - 1, 10))
+    wait = min(LONGEST_PAUSE, int(_cfg(cfg, "backoff_seconds")) * 2 ** min(times - 1, 10))
     mine = {"work_id": item["work_id"], "lease_owner": item["lease_owner"]}
     if store.update("work", mine, {"state": "queued", "attempts": max(0, (item["attempts"] or 1) - 1), "lease_owner": None, "lease_until": None, "result": f"postponed {times}",
                                    "error": type(exc).__name__[:120], "error_ref": ref, "waiting_on": dep if out else None,

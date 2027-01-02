@@ -35,7 +35,7 @@ app = FastAPI(title="Arbiter", docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(product.router)
 app.include_router(enterprise.router)       # before the interface's catch-all route at the end of this file
 BASE = Config.load()
-views.FLOOR = int(BASE.get("privacy.min_group_size", 5) or 5)
+views.FLOOR = int(BASE.nonzero("privacy.min_group_size"))
 STORE = open_store(BASE)
 app.state.cfg = lambda: effective(BASE, STORE)
 app.add_middleware(Guard, store=lambda: STORE, floor=lambda: views.FLOOR, dist=ROOT / "app" / "frontend" / "dist")

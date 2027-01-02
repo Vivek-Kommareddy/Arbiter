@@ -120,6 +120,11 @@ def extract_number(text: str | None) -> float | None:
     return answer.read(text).value
 
 
+def share(part: float, whole: float) -> float | None:
+    """A part of a whole as a page shows it, to three places. Nothing has no share."""
+    return round(part / whole, 3) if whole else None
+
+
 def same_number(a: float | None, b: float | None, tolerance: float) -> bool | None:
     if a is None or b is None:
         return None

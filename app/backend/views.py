@@ -92,7 +92,7 @@ def overview(store, cfg, platform) -> dict:
         thumb = thumbs.get(t["turn_id"])
         d["down"] += thumb == "down"
         d["up"] += thumb == "up"
-    trend = [{"date": d["date"], "turns": d["turns"], "satisfaction": round(d["sum"] / d["scored"], 3) if d["scored"] else None, "down": d["down"], "up": d["up"]} for d in per_day.values()]
+    trend = [{"date": d["date"], "turns": d["turns"], "satisfaction": util.share(d["sum"], d["scored"]), "down": d["down"], "up": d["up"]} for d in per_day.values()]
 
     this = date.fromisoformat(_week(util.iso(now)))
     weeks = {(this - timedelta(weeks=n)).isoformat(): Counter() for n in range(7, -1, -1)}
@@ -110,7 +110,7 @@ def overview(store, cfg, platform) -> dict:
     first = _first_in_line(store, [c for c in real if c["state"] in OPEN])
     approved = lambda mode: store.count("approvals", {"mode": mode, "decision": "approved", "time": (">=", since)})      # noqa: E731
     return {
-        "kpis": {"turns": len(turns), "satisfaction": round(sum(scores.values()) / len(scores), 3) if scores else None,
+        "kpis": {"turns": len(turns), "satisfaction": util.share(sum(scores.values()), len(scores)),
                  "thumbs_down": sum(1 for t in thumbs.values() if t == "down"), "thumbs_up": sum(1 for t in thumbs.values() if t == "up"),
                  "proposals_waiting": store.count("proposals", {"state": "proposed"}),
                  "open_cases": sum(states[x] for x in OPEN), "awaiting_review": states["review"],
@@ -218,7 +218,7 @@ def ledger_view(store, cfg, platform) -> dict:
         owners[r["asset"]] = h.owner
         assets.append({**r, "owner": h.owner, "fresh": _fresh(h), "age_hours": h.age_hours, "history": history[r["asset"]][-8:]})
     return {"assets": assets, "demand": ledger.demand_map(store, cfg), "alerts": setting(store, "ledger.alerts", []) or [],
-            "forecast": living.forecast(store, cfg, platform), "floor": cfg.get("privacy.min_group_size", 5)}
+            "forecast": living.forecast(store, cfg, platform), "floor": cfg.setting("privacy.min_group_size")}
 
 
 def regions(store) -> list[dict]:
@@ -272,7 +272,7 @@ def _team_sizes(store) -> dict[str, int]:
 
 def beliefs(store, cfg) -> dict:
     """Where expectations contradict verified data, by team and topic. Never per person."""
-    floor = int(cfg.get("privacy.min_group_size", 5))
+    floor = int(cfg.setting("privacy.min_group_size"))
     sizes = _team_sizes(store)
     verdicts = {v["case_id"]: v for v in store.select("verdicts", {"superseded": False, "verdict": "belief_wrong"}, order="created_at asc", columns=["case_id", "verdict", "review_outcome"])}
     cases = store.select("cases", {"case_id": ("in", sorted(verdicts)), "planted": False}, columns=["case_id", "turn_ids", "domain"]) if verdicts else []
@@ -310,7 +310,7 @@ LONG = 200             # rows of a list that has no pages; what is over it is co
 
 def contested(store, cfg) -> dict:
     """Cases about a contested definition, the open ones first. The governance page groups them: GET /api/governance/metrics."""
-    floor, sizes = int(cfg.get("privacy.min_group_size", 5)), _team_sizes(store)
+    floor, sizes = int(cfg.setting("privacy.min_group_size")), _team_sizes(store)
     ids = sorted({v["case_id"] for v in store.select("verdicts", {"superseded": False, "verdict": "org_disagrees"}, columns=["case_id"])})
     every = store.select("cases", {"case_id": ("in", ids)}) if ids else []
     every.sort(key=lambda c: (c["state"] not in OPEN, -util.parse_ts(c["opened_at"]).timestamp() if c["opened_at"] else 0, c["case_id"]))

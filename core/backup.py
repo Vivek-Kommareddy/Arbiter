@@ -81,7 +81,7 @@ def clear(store, cfg) -> int:
     """Remove the copies that are not needed any more: a copy holds question text. Also those that were cut short.
     The newest one is kept past a week, in case backups have stopped, but never past the retention period."""
     whole, parts = _look(store)
-    days = float(cfg.get("privacy.retention_days", 90) or 90)
+    days = float(cfg.nonzero("privacy.retention_days"))
     week, late = util.ago(days=min(KEEP, days)), util.ago(days=days)
     old = [b["backup_id"] for n, b in enumerate(whole) if n >= KEEP or b["at"] < (week if n else late)]
     dead = [c for c in parts if _made(c) < util.ago(hours=UNFINISHED_HOURS)]
@@ -198,7 +198,7 @@ def _settle_sends(store, cfg, made: str, by: str, log_kept: bool) -> dict:
         if u:
             values |= {"state": "reverted", "undo": {**values["undo"], "undone_at_target": None, **gone}}
         elif f["type"] in approvals.PROVABLE:
-            values |= {"state": "watching", "watch_until": util.iso(util.parse_ts(s["time"]) + timedelta(days=float(cfg.threshold("watch_days", 14))))}
+            values |= {"state": "watching", "watch_until": util.iso(util.parse_ts(s["time"]) + timedelta(days=float(cfg.threshold("watch_days"))))}
         store.update("fixes", {"fix_id": fix_id}, values)
         (back if u else late).append(fix_id)
     # The case of a fix that was rolled back is open: a person decides what follows, as they had to before the restore.

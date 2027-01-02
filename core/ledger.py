@@ -111,7 +111,7 @@ def compute(store, cfg, platform=None, days: int = 14) -> dict:
     rows = [{"trust_id": util.new_id("tr"), "asset": asset, "asset_type": "agent" if asset.startswith("agent:") else "table", "domain": v["domain"], "period": label, "trust": v["trust"],
              "low": v["low"], "high": v["high"], "volume": v["volume"], "trend": trend[asset], "computed_at": end} for asset, v in current.items()]
     alerts = []
-    for f in falls(seen, mid, cfg.threshold("trust_drop", 0.15)):
+    for f in falls(seen, mid, cfg.threshold("trust_drop")):
         near = sorted(changes.get(f["asset"], []), key=lambda c: str(c.get("time")), reverse=True)[:1]
         change = {"type": near[0].get("change_type"), "time": util.iso(near[0]["time"]) if near[0].get("time") else None} if near else None
         points = f"{f['rise'] * 100:.0f} points"
@@ -132,7 +132,7 @@ def compute(store, cfg, platform=None, days: int = 14) -> dict:
 
 def demand_map(store, cfg, days: int = 30) -> list[dict]:
     """Domains by demand and trust: busy domains with low trust, and questions nothing answers."""
-    floor = int(cfg.get("privacy.min_group_size", 5))
+    floor = int(cfg.setting("privacy.min_group_size"))
     turns = store.select("turns_redacted", {"time": (">=", util.ago(days=days))}, columns=["turn_id", "domain", "person_hash", "status", "cited_assets"])
     scores = {s["turn_id"]: s for s in store.select("scores", columns=["turn_id", "satisfaction", "low", "high"])}
     open_cases: dict[str, int] = {}

@@ -28,7 +28,7 @@ def _raters(store, cases: list[dict]) -> dict[str, dict[str, set]]:
 
 
 def metrics(store, cfg, platform, some_withheld: bool = False) -> dict:
-    floor = max(1, int(cfg.get("privacy.min_group_size", 5)))
+    floor = max(1, int(cfg.setting("privacy.min_group_size")))
     cases = [c for c in store.select("cases", {"cause": "org_disagrees", "planted": False}, order="opened_at desc")]
     ids = [c["case_id"] for c in cases]
     board: dict[str, list] = defaultdict(list)

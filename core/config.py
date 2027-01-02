@@ -91,12 +91,25 @@ class Config:
         """A switch is on only when its value is exactly true. The text "true", 1 or "false" switches nothing on."""
         return self.get(f"features.{name}", False) is True
 
-    def threshold(self, name: str, default: float = 0.0) -> float:
-        return self.get(f"thresholds.{name}", default)
+    def setting(self, dotted: str) -> Any:
+        """A setting, or what the file in the repository says where this configuration leaves it out. The code holds no second copy of a number."""
+        value = self.get(dotted)
+        return SHIPPED.get(dotted) if value is None else value
+
+    def nonzero(self, dotted: str) -> Any:
+        """The same for a number that means nothing at zero, such as a number of days to keep a text."""
+        return self.get(dotted) or SHIPPED.get(dotted)
+
+    def threshold(self, name: str, default: float | None = None) -> float:
+        value = self.setting(f"thresholds.{name}")
+        return default if value is None else value
 
     def compliance(self) -> dict:
         p = ROOT / "config" / f"compliance.{self.cloud}.yaml"
         return yaml.safe_load(p.read_text()) if p.exists() else {}
+
+
+SHIPPED = Config(yaml.safe_load(DEFAULT_PATH.read_text()))
 
 
 def effective(cfg: Config, store) -> Config:

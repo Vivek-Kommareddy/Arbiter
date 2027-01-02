@@ -25,7 +25,7 @@ def _unsound(cfg, platform, origin: dict, sick: dict) -> tuple:
     turn, hours, asset = util.parse_ts(origin["time"]), sick.get("age_hours"), sick.get("asset")
     since = turn if hours is None else turn - timedelta(hours=float(hours))
     if sick.get("check") == "freshness" and hours is not None:
-        allowed = float((cfg.get("thresholds.expected_refresh_hours") or {}).get(asset, 24)) * cfg.threshold("freshness_grace", 1.5)
+        allowed = float((cfg.get("thresholds.expected_refresh_hours") or {}).get(asset, 24)) * cfg.threshold("freshness_grace")
         since = min(turn, since + timedelta(hours=allowed))
     for e in platform.history(asset) or []:
         if e.at <= util.iso(turn) or e.operation not in ("data_load", "unknown") or (e.operation == "data_load" and e.rows == 0):
@@ -38,7 +38,7 @@ def _unsound(cfg, platform, origin: dict, sick: dict) -> tuple:
 
 def sweep(store, cfg, platform, case: dict) -> list[dict]:
     """Find past answers in the failing region, recheck each, and register the recalls."""
-    min_tier = int(cfg.threshold("recall_min_tier", 2))
+    min_tier = int(cfg.threshold("recall_min_tier"))
     board = {f["claim"]: f["value"] for f in store.select("findings", {"case_id": case["case_id"]}, order="created_at asc")}
     members = set(case["turn_ids"] or [])
     mine = store.select("recalls", {"case_id": case["case_id"]})
@@ -105,7 +105,7 @@ def sweep(store, cfg, platform, case: dict) -> list[dict]:
         told.setdefault(r["turn_id"], []).append(r["corrected_value"])
     out = []
     for turn, wrong, corrected in candidates:
-        if turn["turn_id"] in told and (corrected is None or any(util.same_number(x, corrected, cfg.threshold("judge_tolerance", 0.02)) for x in told[turn["turn_id"]] if x is not None)):
+        if turn["turn_id"] in told and (corrected is None or any(util.same_number(x, corrected, cfg.threshold("judge_tolerance")) for x in told[turn["turn_id"]] if x is not None)):
             continue
         sig = signals.get(turn["turn_id"]) or {}
         if sig.get("thumb") == "down":

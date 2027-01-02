@@ -49,7 +49,7 @@ def _prove(ctx: Ctx, fix: dict, verdict: dict) -> dict:
     store, cfg = ctx.store, ctx.cfg
     candidate = {"type": fix["type"], "sub_cause": verdict.get("sub_cause"), "question": ctx.asked().question, "draft": fix["draft"], "patch": fix.get("patch")}
     asks = verdict.get("sub_cause") == "should_have_asked"
-    least = float(cfg.get("stats.min_effect", 0.1))
+    least = float(cfg.setting("stats.min_effect"))
 
     hunted = {}
     for r in store.select("reruns", {"case_id": ctx.case["case_id"], "purpose": "hunt", "judge": "fail"}):
@@ -328,14 +328,14 @@ def _measure(store, cfg, fix: dict, case: dict, shipped: list[dict], look: int) 
     if min(control[0][1], control[1][1]) < CONTROL_MIN:
         control, against = _counts(store, [t for t in asked({}) if t["pattern_key"] not in touched], sent), "workspace"
     # No comparison group gives the widest range, so nothing is claimed: the whole workspace may have moved.
-    e = effect.fix_effect(before, after, control[0], control[1], float(cfg.get("stats.min_effect", 0.1)), float(cfg.get("stats.alpha", 0.05)))
+    e = effect.fix_effect(before, after, control[0], control[1], float(cfg.setting("stats.min_effect")), float(cfg.setting("stats.alpha")))
     # Where nobody ever approves an answer, every reaction is a complaint before and after, whatever the fix did.
     only_complaints = before[0] == before[1] and after[0] == after[1]
     helped = True if e["verdict"] == "helped" else False if e["verdict"] == "harmed" or (e["no_use"] and not only_complaints) else None
     note = {True: "fewer failures than the untouched questions explain", False: "more failures than before" if e["verdict"] == "harmed" else "a useful improvement is ruled out",
             None: "another fix to the same questions came too close to tell the two apart" if others else "nobody reacted to an answer after the fix" if not after[1] else "people only complained, before and after" if only_complaints else "too few reactions to tell"}[helped]
-    return {**e, "helped": helped, "note": note, "before": _rate(before), "after": _rate(after), "turns_before": before[1], "turns_after": after[1], "silent_after": silent,
-            "control_before": _rate(control[0]), "control_after": _rate(control[1]), "compared_with": against if min(control[0][1], control[1][1]) else None,
+    return {**e, "helped": helped, "note": note, "before": util.share(*before), "after": util.share(*after), "turns_before": before[1], "turns_after": after[1], "silent_after": silent,
+            "control_before": util.share(*control[0]), "control_after": _rate(control[1]), "compared_with": against if min(control[0][1], control[1][1]) else None,
             "other_fixes": len(others),
             "look": look, "final": helped is not None or look >= WATCH_LOOKS or end < now}        # waiting adds nothing once another fix has taken over
 
@@ -369,7 +369,3 @@ def _counts(store, turns: list[dict], sent: str) -> tuple[tuple[int, int], tuple
     said = [(t["time"] >= sent, (t.get("person_hash") or t.get("conversation_id") or t["turn_id"], t["pattern_key"]), seen.get(t["turn_id"])) for t in turns]
     before, after = (effect.tally(effect.last_word((who, failed) for late, who, failed in said if late == side)) for side in (False, True))
     return before, after, sum(late and failed is None for late, _, failed in said)
-
-
-def _rate(pair: tuple[int, int]) -> float | None:
-    return round(pair[0] / pair[1], 3) if pair[1] else None

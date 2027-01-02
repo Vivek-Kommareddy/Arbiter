@@ -38,12 +38,12 @@ def _read(store, cfg, kind):
     # Rows land late: a trace stamped 10:02 can arrive after one stamped 10:05 was read. Reading strictly after
     # the checkpoint would lose it for good. So each run re-reads a window behind the checkpoint, and everything
     # downstream ignores what it has already taken (turns by id, thumbs by latest value, shares as a set).
-    back = float(cfg.get("intake.lookback_minutes", 30) or 0)
+    back = float(cfg.setting("intake.lookback_minutes") or 0)
     mark = util.iso(util.parse_ts(saved) - timedelta(minutes=back)) if saved and back else saved
     if not mark:
         # The first run never reads the whole history of a large table: it starts a fixed number of days back.
         # The invented company on the simulator has a month of history; a real first run is kept short on purpose.
-        mark = util.ago(days=45.0 if cfg.sim else float(cfg.get("intake.first_run_days", 3) or 3))
+        mark = util.ago(days=45.0 if cfg.sim else float(cfg.nonzero("intake.first_run_days")))
     rows = store.read_source(location, time_col, mark)
     out = [mapped(r, mapping) for r in rows]
     if mark and not time_col:      # nested time column: filter here
@@ -197,7 +197,7 @@ def run(store, cfg) -> dict:
             score = satisfaction(s, t["status"])
             score_rows.append({"turn_id": t["turn_id"], **score, "scored_at": util.iso()})
             newly_down = s["thumb"] == "down" and prev.get("thumb") != "down"
-            silent = (s["thumb"] is None and score["satisfaction"] < cfg.threshold("silent_failure_score", 0.25)
+            silent = (s["thumb"] is None and score["satisfaction"] < cfg.threshold("silent_failure_score")
                       and (not prev or t["turn_id"] in fresh_ids))
             if newly_down or silent:
                 opened.append((t, "thumbs_down" if newly_down else "silent_failure", s))
@@ -241,7 +241,7 @@ def retention(store, cfg) -> dict:
     hold covers stays (core/erasure.py)."""
     from core import backup, erasure
     cfg = effective(cfg, store)
-    days = cfg.get("privacy.retention_days", 90)
+    days = cfg.setting("privacy.retention_days")
     cutoff = util.ago(days=days)
     removed, hold = {}, erasure.on_hold(store)
     if hold and hold["all"]:

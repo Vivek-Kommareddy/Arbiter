@@ -72,7 +72,7 @@ def expire_notes(store, cfg, held_back: dict | None) -> int:
     stays, because the log, the approvals and the verdicts name it. Rows that say who asked are no notes: only an erasure
     removes those, or the person could not be found again. What still stands keeps its words: a hold, and a ruling that
     decides later cases."""
-    days = max(float(cfg.get("privacy.staff_notes_days", 365) or 365), float(cfg.get("privacy.retention_days", 90) or 90))
+    days = max(float(cfg.nonzero("privacy.staff_notes_days")), float(cfg.nonzero("privacy.retention_days")))
     old = [n for n in store.select("staff_notes", {"created_at": ("<", util.ago(days=days)), "erased": False}, columns=["note_id", "subject"]) if not n["note_id"].startswith(privacy.ASKER)]
     if not old:
         return 0

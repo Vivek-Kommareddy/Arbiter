@@ -326,7 +326,7 @@ def second_pass(texts: list[str], cfg, store, platform, batch: int = 20) -> tupl
                 reply = json.loads(raw[raw.index("{"):raw.rindex("}") + 1])
                 if isinstance(reply, dict) and set(reply) == {str(n + 1) for n in range(len(part))} and all(isinstance(v, list) for v in reply.values()):
                     found = reply
-                controls.spend(store, float(cfg.get("budget.cost_per_model_call", 0.02) or 0))
+                controls.spend(store, float(cfg.setting("budget.cost_per_model_call") or 0))
             except Exception as exc:
                 if type(exc).__name__ == "LostLease":
                     raise

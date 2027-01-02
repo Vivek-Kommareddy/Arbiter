@@ -160,7 +160,7 @@ def _investigate(store, cfg, platform, case) -> bool:
 def _verdict(store, cfg, platform, case) -> bool:
     ctx = Ctx(store, cfg, platform, case)
     findings = ctx.findings()
-    v = engine.decide(findings, engine.active_rules(store), precedents=precedents.for_case(store, case), review_threshold=cfg.threshold("review_confidence", 0.7))
+    v = engine.decide(findings, engine.active_rules(store), precedents=precedents.for_case(store, case), review_threshold=cfg.threshold("review_confidence"))
     if (case["note"] or "").startswith("known pattern") and case["related_cases"]:
         # The same failure was already ruled on and fixed. This answer was given before the fix shipped.
         earlier = approvals.current_verdict(store, case["related_cases"][0])
@@ -507,6 +507,6 @@ def run(store, cfg, platform, limit: int = 200, workers: int | None = None, seco
     def handle(item):
         return _handle(store, cfg, platform, item)
 
-    out = queue.drain(store, cfg, platform, handle, workers or int(cfg.get("queue.workers", 1)), limit, seconds)
+    out = queue.drain(store, cfg, platform, handle, workers or int(cfg.setting("queue.workers")), limit, seconds)
     part("log", lambda: activity(store, ACTOR, "pipeline.run", "", {**out, "queued": queued, **({"trouble": trouble} if trouble else {})}))
     return {**out, "trouble": len(trouble)} if trouble else out

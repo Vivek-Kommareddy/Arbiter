@@ -515,7 +515,7 @@ def _sent(store, cfg, fix, sent) -> dict:
               "undo": {**(fix.get("undo") or {}), **(sent.get("undo") or {})}}
     if fix["type"] in PROVABLE:
         values["state"] = "watching"
-        values["watch_until"] = util.iso(util.now() + _days(cfg.threshold("watch_days", 14)))
+        values["watch_until"] = util.iso(util.now() + _days(cfg.threshold("watch_days")))
     for attempt in (1, 2, 3):
         try:
             store.update("fixes", {"fix_id": fix_id, "state": "sending"}, values)
@@ -783,7 +783,7 @@ def rehearse_rollback(store, cfg, platform, ftype: str, by: str) -> bool:
 def earned_autonomy(store, cfg) -> list[dict]:
     """Which fix types have a long clean record. A recommendation only: the admin decides."""
     cfg = effective(cfg, store)
-    need = int(cfg.threshold("earned_autonomy_clean_runs", 20))
+    need = int(cfg.threshold("earned_autonomy_clean_runs"))
     overturned = {v["case_id"] for v in store.select("verdicts", {"review_outcome": "overturned"})}
     out = []
     for ftype in cfg.get("approval.types") or {}:

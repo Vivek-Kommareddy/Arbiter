@@ -7,7 +7,7 @@ from agents.friday import agent as friday
 from app.backend import exchange, learned
 from app.backend.labels import LABELS
 from board import messages
-from core import dossier, llm, reasoning
+from core import dossier, llm, reasoning, util
 from core.log import setting
 
 AGENT_ORDER = ["friday", "context_keeper", "access_steward", "reader", "forensic", "tracer", "verifier", "lineage", "reconciler", "diagnoser", "repairer", "sceptic", "analyst", "hunter"]
@@ -82,6 +82,12 @@ def investigation(store, case_id: str, restricted_store=None) -> dict:
     return out
 
 
+def _calibration(c: dict) -> dict:
+    """How often one agent was right, over the findings a person settled. A row is written with the first of them, so there is always one."""
+    return {"n": c["n"], "hit_rate": util.share(c["hits"], c["n"]), "brier": util.share(c["brier"], c["n"]),
+            "bins": [{"confidence": float(k), "n": n, "hit_rate": util.share(hits, n)} for k, (hits, n) in sorted(c["bins"].items())]}
+
+
 def console(store, cfg) -> dict:
     """FRIDAY's console: the roster with charters, health and calibration, and what the guardrails caught."""
     roster = []
@@ -95,9 +101,7 @@ def console(store, cfg) -> dict:
                        "model": (llm.endpoint_for(cfg, name if name != "friday" else "brief") if ch.get("model") and cfg.flag("hosted_models") else None),
                        "may_call_model": bool(ch.get("model")), "identity": cfg.get(f"identities.{ch.get('identity')}") if isinstance(cfg.get(f"identities.{ch.get('identity')}"), str) else ch.get("identity"),
                        "built": name not in friday.ROSTER or friday.ROSTER[name].built, "state": h["state"], "strikes": h["strikes"], "runs": h["runs"], "violations": h["violations"], "reason": h["reason"], "spent": round(spend[name], 2),
-                       "calibration": None if not cal or not cal["n"] else {"n": cal["n"], "hit_rate": round(cal["hits"] / cal["n"], 3), "brier": round(cal["brier"] / cal["n"], 3),
-                                                                            "ceiling": friday.learning.ceiling(store, name),
-                                                                            "bins": [{"confidence": float(k), "n": v[1], "hit_rate": round(v[0] / v[1], 3)} for k, v in sorted(cal["bins"].items()) if v[1]]}})
+                       "calibration": {**_calibration(cal), "ceiling": friday.learning.ceiling(store, name)} if cal else None})
     worth = exchange.contribution(store)
     for r in roster:
         r["contribution"] = worth.get(r["agent"])
@@ -124,7 +128,7 @@ def console(store, cfg) -> dict:
                       "challenges": store.count("messages", {"kind": "challenge"}), "objections": store.count("messages", {"kind": "objection"}), "model_calls": len(calls), "model_rejected": sum(1 for c in calls if c["screened"]),
                       "certainty": sorted(round(v, 3) for v in finals.values())},
             "holds": [{"reason": k, "count": v} for k, v in holds.most_common()], "skips": [{"reason": k, "count": v} for k, v in skips.most_common()],
-            "gain": [{"agent": a, "bits": round(sum(v) / len(v), 3), "runs": len(v), "cost": reasoning.EXPERIMENTS[a]["cost"]} for a, v in gains.items() if a in reasoning.EXPERIMENTS],
+            "gain": [{"agent": a, "bits": util.share(sum(v), len(v)), "runs": len(v), "cost": reasoning.EXPERIMENTS[a]["cost"]} for a, v in gains.items() if a in reasoning.EXPERIMENTS],
             "guard": store.select("guard_events", order="time desc", limit=60),
             "models": {"on": cfg.flag("hosted_models"), "endpoints": {k: (cfg.get(f"models.{k}") or "") for k in ("default", "analyst", "brief", "judge")}}}
 
@@ -138,7 +142,7 @@ def learning(store, cfg) -> dict:
         total = sum(m["value"].values()) or 1
         blended = reasoning.Belief({"prior": {m["scope"]: m["value"]}}, m["scope"]).prior
         priors.append({"domain": m["scope"], "cases": total, "counts": m["value"],
-                       "shift": sorted(({"hypothesis": h, "design": round(reasoning.PRIOR[h] / sum(reasoning.PRIOR.values()), 3), "learned": round(blended[h], 3)} for h in reasoning.HYPOTHESES),
+                       "shift": sorted(({"hypothesis": h, "design": util.share(reasoning.PRIOR[h], sum(reasoning.PRIOR.values())), "learned": round(blended[h], 3)} for h in reasoning.HYPOTHESES),
                                        key=lambda r: -abs(r["learned"] - r["design"]))[:5]})
     evidence = sum(sum(sum(c.values()) for c in m["value"].values()) for m in mem["likelihood"])
     absorbed = mem["absorbed"]
@@ -150,9 +154,7 @@ def learning(store, cfg) -> dict:
             "playbooks": [{"key": m["scope"], "cases": m["value"]["n"], "decisive": max(m["value"]["decisive"].items(), key=lambda kv: kv[1])[0],
                            "share": round(max(m["value"]["decisive"].values()) / m["value"]["n"], 2), "truth": max(m["value"]["truth"].items(), key=lambda kv: kv[1])[0]} for m in mem["playbook"]],
             "lessons": [{"signature": m["scope"], **m["value"], "updated_at": m["updated_at"]} for m in mem["lesson"]],
-            "calibration": [{"agent": m["scope"], "n": m["value"]["n"], "hit_rate": round(m["value"]["hits"] / m["value"]["n"], 3) if m["value"]["n"] else None,
-                             "brier": round(m["value"]["brier"] / m["value"]["n"], 3) if m["value"]["n"] else None,
-                             "bins": [{"confidence": float(k), "n": v[1], "hit_rate": round(v[0] / v[1], 3)} for k, v in sorted(m["value"]["bins"].items()) if v[1]]} for m in mem["calibration"]],
+            "calibration": [{"agent": m["scope"], **_calibration(m["value"])} for m in mem["calibration"]],
             "proposals": [{**p, "sentence": proposal_sentence(p)} for p in store.select("proposals", order="created_at desc")],
             "recent": [_msg(m) for m in store.select("messages", {"kind": "learn"}, order="time desc", limit=20)],
             # What the nightly evaluation measured over time, and every event that changed what the system knows or how it decides.
@@ -163,7 +165,7 @@ def learning(store, cfg) -> dict:
                          "detail": {k: v for k, v in (a["detail"] or {}).items() if k in ("from", "to", "kind", "target", "reason", "agent", "rule", "action")}}
                         for a in store.select("activity_log", {"action": ("in", ["proposal.made", "proposal.approved", "proposal.rejected", "verdict.overturned",
                                                                                  "agent.reinstated", "agent.suspended", "approval_mode.changed"])}, order="time desc", limit=30)],
-            "thresholds": {"review_confidence": cfg.threshold("review_confidence", 0.7)}}
+            "thresholds": {"review_confidence": cfg.threshold("review_confidence")}}
 
 
 def proposal_sentence(p: dict) -> str:
@@ -198,7 +200,7 @@ def quality(store, cfg) -> dict:
     for r in runs:                                  # the per-case lists are for the gate, not for the browser
         r["metrics"] = {k: v for k, v in (r["metrics"] or {}).items() if k not in ("right_ids", "escaped_ids", "ids", "labels", "was_right", "was_safe")}
     current = next((r for r in runs if r["subject"] == "current"), None)
-    threshold, asked = cfg.threshold("review_confidence", 0.7), setting(store, "evals.accept_asked", None) or {}        # written by jobs.run.ask_for_evidence, cleared by the job
+    threshold, asked = cfg.threshold("review_confidence"), setting(store, "evals.accept_asked", None) or {}        # written by jobs.run.ask_for_evidence, cleared by the job
     rules = engine.active_rules(store)
     sweep = []
     for t in (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95):

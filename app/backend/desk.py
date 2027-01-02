@@ -45,7 +45,7 @@ def short(store, cfg, name: str) -> list[dict]:
     # Due from the moment it came to the desk: a reply is written long before, and waits for its corrections.
     came = {a["subject"]: a["time"] for a in store.select("activity_log", {"action": "fix.submitted"}, order="time asc", columns=["subject", "time"])} if name == "waiting" else {}
     given = {a["item_id"]: a for a in store.select("assignments", {"item_type": "fix", "state": "open"})}
-    hours, now, out = float(cfg.get("slo.decide_hours", 48)), util.iso(), []
+    hours, now, out = float(cfg.setting("slo.decide_hours")), util.iso(), []
     for f in fixes:
         c, a = cases.get(f["case_id"]) or {}, given.get(f["fix_id"]) or {}
         since = came.get(f["fix_id"]) or f["created_at"]
@@ -105,7 +105,7 @@ def items(store, raw, cfg, user: dict, name: str = "waiting", page: int = 1, pag
                        "approved_by_person": count(mode="manual", decision="approved"), "approved_auto": count(mode="auto", decision="approved"), "rejected": count(decision="rejected"),
                        "sent_back": count(decision="sent_back")},
             "choices": {k: sorted({r[k] for r in every if r[k]}) for k in ("type", "verdict", "cause", "proof")},
-            "outbound": cfg.flag("outbound"), "auto_mode": cfg.flag("auto_mode"), "halted": "Everything is stopped." if controls.stopped(raw) else "Safe mode is on." if controls.safe_mode(raw) else None, "decide_hours": cfg.get("slo.decide_hours", 48),
+            "outbound": cfg.flag("outbound"), "auto_mode": cfg.flag("auto_mode"), "halted": "Everything is stopped." if controls.stopped(raw) else "Safe mode is on." if controls.safe_mode(raw) else None, "decide_hours": cfg.setting("slo.decide_hours"),
             "sent_back_reasons": list(approvals.SENT_BACK), "some_withheld": store is not raw}
 
 
@@ -177,10 +177,6 @@ def _may_decide(store, cfg, user: dict, f: dict) -> tuple[bool, str | None]:
     return why is None, why and why[0].upper() + why[1:] + "."
 
 
-def _rate(hits, n) -> float | None:
-    return round(hits / n, 3) if n else None
-
-
 def proof(p: dict | None) -> dict | None:
     """What the test of a fix showed, with its range. A test of few runs shows little, and the range says so."""
     if not p:
@@ -197,7 +193,7 @@ def proof(p: dict | None) -> dict | None:
         said += f" Of {b['total']} benchmark questions, {b.get('regressions') or 0} got worse" + (f" and {b['unclear']} could not be judged." if b.get("unclear") else ".")
         if n := b.get("unsettled"):
             said += f" For {n} of them the answers vary so much that the runs did not settle whether {'it' if n == 1 else 'they'} got worse."
-    return {"status": p.get("status") or "none", "sentence": said, "before": _rate(kb, nb), "after": _rate(ka, na), "runs": na, "low": low, "high": high, "gain": x.get("gain") if na else None,
+    return {"status": p.get("status") or "none", "sentence": said, "before": util.share(kb, nb), "after": util.share(ka, na), "runs": na, "low": low, "high": high, "gain": x.get("gain") if na else None,
             "gain_low": x.get("low") if na else None, "gain_high": x.get("high") if na else None, "p_value": x.get("p_value") if na else None,
             "benchmark": b and {"total": b.get("total") or 0, "before": b.get("before_pass"), "after": b.get("after_pass"), "regressions": b.get("regressions") or 0, "unclear": b.get("unclear") or 0, "unsettled": b.get("unsettled") or 0},
             "reason": p.get("reason"), "caution": p.get("caution"), "questions": len(p.get("questions") or []), "cost": p.get("cost")}

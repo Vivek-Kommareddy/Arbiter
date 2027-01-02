@@ -120,7 +120,7 @@ def snapshot(store, cfg, hours: int = 24) -> dict:
                     "work_p50_ms": _pct([w["duration_ms"] or 0 for w in worked], 0.5), "work_p95_ms": _pct([w["duration_ms"] or 0 for w in worked], 0.95)},
         "cost": {"investigations": len(handoffs), "per_investigation": round(sum(costs) / len(costs), 2) if costs else None, "total": round(sum(costs), 2),
                  "statements_p50": _pct([w["statements"] for w in worked], 0.5), "statements_p95": _pct([w["statements"] for w in worked], 0.95),
-                 "held_for_person_share": round(held / len(handoffs), 3) if handoffs else None},
+                 "held_for_person_share": util.share(held, len(handoffs))},
         "series": list(series.values()),
         "checks": _checks(store, cfg, sum(n for k, n in aside.items() if k != "advance")),
         "watches": {"ended_not_read": len(watching), "longest_hours": round(late, 1), "fixes": [f["fix_id"] for f in watching[:20]]},
@@ -151,20 +151,20 @@ def targets(cfg, snap: dict) -> list[dict]:
     # No reading is a miss, not a pass: intake that never ran, or is switched off, must not look healthy.
     age = snap["intake"]["minutes_since_last_run"] if snap["intake"]["ever_ran"] else 10 ** 6
     rows = [
-        ("Minutes since intake last read the sources", "minutes", None if cfg.sim else slo.get("intake_age_minutes"), age, "max"),
-        ("Time to a verdict, 95th percentile", "minutes", slo.get("time_to_verdict_p95_minutes"), snap["latency"]["time_to_verdict_p95_minutes_not_held_up"], "max"),
-        ("Oldest case waiting to be worked", "minutes", slo.get("oldest_queued_minutes"), snap["queue"]["oldest_queued_minutes"], "max"),
-        ("Longest a case has waited for something outside Arbiter", "hours", cfg.get("queue.max_wait_hours"), snap["queue"]["longest_on_a_dependency_hours"], "max"),
+        ("Minutes since intake last read the sources", "minutes", None if cfg.sim else slo.get("intake_age_minutes"), age),
+        ("Time to a verdict, 95th percentile", "minutes", slo.get("time_to_verdict_p95_minutes"), snap["latency"]["time_to_verdict_p95_minutes_not_held_up"]),
+        ("Oldest case waiting to be worked", "minutes", slo.get("oldest_queued_minutes"), snap["queue"]["oldest_queued_minutes"]),
+        ("Longest a case has waited for something outside Arbiter", "hours", cfg.get("queue.max_wait_hours"), snap["queue"]["longest_on_a_dependency_hours"]),
         # While reruns are off, or spent for the day, checks wait as they should. With reruns on they must be run, and a missing checker is a fault.
-        ("Longest a check of a benchmark question has waited", "hours", cfg.get("queue.max_wait_hours"), 0.0 if snap["checks"]["waiting_on"] not in (None, NO_CHECKER) else snap["checks"]["oldest_hours"], "max"),
-        ("Longest a fix has waited for its result after its watch ended", "hours", slo.get("watch_overdue_hours", 24), snap["watches"]["longest_hours"], "max"),
-        ("Records that do not agree and could not be repaired", "rules", 0, len(snap["reconciler"]["broken"]), "max"),
-        ("Cases set aside after every retry failed", "cases", slo.get("set_aside_max"), snap["queue"]["cases_set_aside"], "max"),
-        ("Checks of benchmark questions set aside after every retry failed", "checks", slo.get("set_aside_max"), snap["checks"]["set_aside"], "max"),
-        ("Share of investigations held for a person", "share", slo.get("held_for_person_share_max"), snap["cost"]["held_for_person_share"], "max"),
-        ("Peak responses in one hour, against the design rate", "per hour", slo.get("design_rate_per_hour"), snap["intake"]["per_hour_peak"], "max"),
+        ("Longest a check of a benchmark question has waited", "hours", cfg.get("queue.max_wait_hours"), 0.0 if snap["checks"]["waiting_on"] not in (None, NO_CHECKER) else snap["checks"]["oldest_hours"]),
+        ("Longest a fix has waited for its result after its watch ended", "hours", slo.get("watch_overdue_hours", 24), snap["watches"]["longest_hours"]),
+        ("Records that do not agree and could not be repaired", "rules", 0, len(snap["reconciler"]["broken"])),
+        ("Cases set aside after every retry failed", "cases", slo.get("set_aside_max"), snap["queue"]["cases_set_aside"]),
+        ("Checks of benchmark questions set aside after every retry failed", "checks", slo.get("set_aside_max"), snap["checks"]["set_aside"]),
+        ("Share of investigations held for a person", "share", slo.get("held_for_person_share_max"), snap["cost"]["held_for_person_share"]),
+        ("Peak responses in one hour, against the design rate", "per hour", slo.get("design_rate_per_hour"), snap["intake"]["per_hour_peak"]),
     ]
-    return [{"name": n, "unit": u, "target": t, "actual": a, "ok": None if a is None else a <= t} for n, u, t, a, _ in rows if t is not None]
+    return [{"name": n, "unit": u, "target": t, "actual": a, "ok": None if a is None else a <= t} for n, u, t, a in rows if t is not None]
 
 
 def check(store, cfg) -> dict:

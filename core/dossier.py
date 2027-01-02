@@ -579,7 +579,7 @@ def build(store, cfg, case: dict, findings: list[dict], verdicts: list[dict], fi
     cfg = effective(cfg, store)
     change, why = None, None
     if verdict:
-        change, why = replay.shortest(findings, verdict, engine.active_rules(store), precedents.for_case(store, case), cfg.threshold("review_confidence", 0.7))
+        change, why = replay.shortest(findings, verdict, engine.active_rules(store), precedents.for_case(store, case), cfg.threshold("review_confidence"))
         if change:
             change = {**{k: v for k, v in change.items() if k != "edits"}, "sentence": f"{change['sentence']}, the verdict would be: {called(change['sub_cause'] or change['verdict']).lower()}" + (", and a person would read it." if change["review"] else ".")}
     return {"causes": every_cause(verdict, fixes), "sql_parts": sql_parts([f["value"] or {} for f in by.get("sql_part", [])]), "gap": gap(check, [f["value"] or {} for f in by.get("gap_part", [])]),
