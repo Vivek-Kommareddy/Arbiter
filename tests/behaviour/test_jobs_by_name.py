@@ -208,6 +208,7 @@ def test_what_an_installer_may_overwrite():
     first = cfg(sources={"a": {"location": "x.a"}, "b": {"location": ""}, "c": None}, roles={"admin": "g1", "reviewer": "g2", "approver": ""}, models={"default": "m1", "judge": ""})
     assert sorted(run.install_settings(b.store, first)) == ["models", "roles", "sources"] and setting(b.store, "sources") == {"a": {"location": "x.a"}} and setting(b.store, "roles") == {"admin": "g1", "reviewer": "g2"} and setting(b.store, "models") == {"default": "m1"} and run.install_settings(b.store, first) == []
     set_setting(b.store, "sources", {"a": {"location": "y.a"}, "b": {"location": None}}, "ann"), set_setting(b.store, "models", {"default": "m2"}, "ann")
+    assert run.install_settings(b.store, cfg()) == [] and setting(b.store, "roles") == {"admin": "g1", "reviewer": "g2"}, "a deployment that names no roles takes nobody's away"
     run.install_settings(b.store, cfg(sources={"a": {"location": "x.a"}, "b": {"location": "x.b"}}, roles={"admin": "g1"}, models={"default": "m1", "judge": "m3"}))
     assert setting(b.store, "sources") == {"a": {"location": "y.a"}, "b": {"location": "x.b"}} and setting(b.store, "roles") == {"admin": "g1"} and setting(b.store, "models") == {"default": "m2", "judge": "m3"}
 

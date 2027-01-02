@@ -60,7 +60,7 @@ def test_what_an_observation_looks_like():
     for variable, outcomes in exchange.SEEN.items():
         assert len(set(outcomes.values())) == len(outcomes) and all(exchange.seen(variable, o) == words for o, words in outcomes.items())
     told = [exchange.seen("cause", "cause:x:data_wrong"), exchange.seen("cause", "none"), exchange.seen("deep", "inconclusive"), exchange.seen("deep", "supports:data_wrong"), exchange.seen("other", "thing")]
-    assert len(set(told)) == 5 and exchange.called("data_wrong") in told[0] and exchange.called("data_wrong") in told[3]
+    assert len(set(told)) == 5 and exchange.called("data_wrong") in told[0] and exchange.called("data_wrong") in told[3] and exchange.called("inconclusive") not in told[2]
 
 
 # ---- a case as a story --------------------------------------------------------------------------------------------------------------
@@ -155,6 +155,13 @@ def test_what_each_agent_was_worth():
 # ---- the pages -------------------------------------------------------------------------------------------------------------------------------
 def post(d, case, kind, minute=0, **more):
     return d.add("messages", **{"case_id": case["case_id"], "kind": kind, "sender": "friday", "recipient": "friday", "payload": {}, "seq": minute, "cost": 0.0, "time": util.iso(START + timedelta(minutes=minute)), **more})
+
+
+def test_a_report_says_what_was_found():
+    d = Board()
+    x = d.case("act")
+    post(d, x, "report", 2, sender="lineage", payload={"claims": ["source_unhealthy"]}), d.add("findings", case_id=x["case_id"], agent="lineage", claim="source_unhealthy", value={"asset": "a.b", "check": "quality"}, evidence=[], confidence=0.9)
+    assert all("a.b" in agents_view.board(d.store, c)["messages"][0]["text"] for c in (None, x["case_id"]))
 
 
 def test_the_board_of_messages():

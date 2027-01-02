@@ -292,3 +292,11 @@ def test_both_ways_of_finding_the_days_agree():
             except P.CannotTell:
                 continue
             assert [kept(P.atom(op, e, LIT(c), P.clock(AT)).days, d) for d in DAYS] == want, (e, op, c)
+
+
+@pytest.mark.parametrize("whole, parts", [(("2026-07-01", "2026-10-01"), ["2026-07-01", "2026-08-01", "2026-09-01"]), (("2026-07-10", "2026-09-05"), ["2026-07-10", "2026-08-01", "2026-09-01"]), (("2026-06-01", "2026-06-20"), ["2026-06-01", "2026-06-08", "2026-06-15"]), (("2026-06-02", "2026-06-05"), ["2026-06-02", "2026-06-03", "2026-06-04"])])
+def test_a_period_is_added_up_from_the_parts_a_person_would_take(whole, parts):
+    """Months of anything longer than one, weeks of a month, days of a week."""
+    from agents.reconciler.agent import _pieces
+    got = _pieces(iv(*whole))
+    assert [p.start.isoformat() for p in got] == parts and [p.end for p in got] == [p.start for p in got[1:]] + [iv(*whole).end]

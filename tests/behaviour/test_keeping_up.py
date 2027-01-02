@@ -65,6 +65,13 @@ def test_attempts_and_what_waits(owed):
     assert [(x["case_id"], x["label"]) for x in s["waiting_for"]] == [("c2", "Genie One"), ("c6", "odd_thing")] and [(x["label"], x["case_id"], x["attempts"], x["error"], x["error_ref"]) for x in s["set_aside"]] == [("c4", "c4", 3, "E", "r"), ("b2", "", None, None, None)] and [(d["name"], d["label"], d["cases_waiting"]) for d in s["dependencies"]] == [("genie_one", "Genie One", 1)]
 
 
+def test_what_has_waited_longest_for_somebody_else_comes_first(owed):
+    b = Ward()
+    for name, hours in (("a", 2), ("b", 9), ("c", 1), ("d", 5)):
+        b.add("work", kind="advance", state="queued", subject=name, waiting_on="genie_one", created_at=b.at(hours=hours), updated_at=b.at())
+    assert [x["case_id"] for x in b.snap()["waiting_for"]] == ["b", "d", "a", "c"]
+
+
 @pytest.mark.parametrize("state, work, counts", [("investigate", None, True), ("investigate", {"state": "queued"}, True), ("investigate", {"state": "leased"}, True), ("investigate", {"state": "dead"}, False), ("investigate", {"state": "done"}, False), ("investigate", {"state": "queued", "waiting_on": "models"}, False), ("open", None, True), ("close", None, True), ("learn", None, False), ("review", None, True), ("review", {"state": "queued"}, True), ("review", {"state": "done", "seen": "old"}, False), ("review", {"state": "queued", "waiting_on": "models"}, False),
                                                  ("prove", {"state": "done", "seen": "old"}, True), ("prove", {"state": "done", "seen": "now"}, False), ("prove", {"state": "dead", "seen": "old"}, False)])
 def test_the_oldest_case_that_should_be_moving(owed, state, work, counts):

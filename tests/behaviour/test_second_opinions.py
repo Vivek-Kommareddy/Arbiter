@@ -273,6 +273,16 @@ def test_how_many_verdicts_slip_through(b):
     assert auditor.escapes(b.store, loose)["needs"] == 0 and auditor.escapes(b.store, loose)["target"] == 0.99 and auditor.escapes(b.store, b.cfg)["target"] == b.cfg.threshold("escape_target", learning.ESCAPE_TARGET)
 
 
+def test_when_a_second_look_was_decided(b):
+    """What the sample says itself comes first, then the day of the review. While nobody has decided there is no day."""
+    drawn(b, ["confirmed", None, "closed_no_action"])
+    first, *_ = b.store.select("audit_samples")
+    day = lambda: {r["sample_id"]: r["decided_at"] for r in auditor._outcomes(b.store)}  # noqa: E731
+    assert sorted(filter(None, day().values())) == [util.iso()] and len(day()) == 3
+    b.store.update("audit_samples", {"sample_id": first["sample_id"]}, {"outcome": "overturned", "decided_at": util.ago(days=3)})
+    assert day()[first["sample_id"]] == util.ago(days=3) and next(r for r in auditor._outcomes(b.store) if r["sample_id"] == first["sample_id"])["outcome"] == "overturned"
+
+
 def read_(b, n, outcome, rule="r1", days=0, **kw):
     for _ in range(n):
         b.add("verdicts", reviewer="ann", review_outcome=outcome, reviewed_at=util.ago(days=days), rule=rule, superseded=False, confidence=0.9, **kw)

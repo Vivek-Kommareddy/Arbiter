@@ -59,6 +59,18 @@ def test_asking_twice_is_asking_once():
     assert queue.enqueue(b.store, "advance", "c2", None) and row(b, "c2")["priority"] == 0
 
 
+def test_two_workers_that_fill_the_line_at_once(monkeypatch):
+    """The one that comes second adds nothing, and says so."""
+    b = board()
+    b.case("act", case_id="c1"), b.case("act", case_id="c2")
+    b.add("work", kind="advance", subject="c1", state="done", seen="old")
+
+    def too_late(*x):
+        raise WriteConflict("somebody else was filling")
+    monkeypatch.setattr(b.store, "insert_absent", too_late)
+    assert queue.fill(b.store, ("act",)) == 1 and [w["state"] for w in b.store.select("work")] == ["queued"]
+
+
 def test_only_a_case_that_changed_is_worked_again():
     b = board()
     for i, state in enumerate(("open", "act", "review", "learn")):
