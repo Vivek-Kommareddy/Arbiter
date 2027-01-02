@@ -102,6 +102,53 @@ def test_beliefs_are_rounded_down(a):
     assert [(x["count"], x["confirmed"], x["people"]) for x in out["cells"]] == [(5, 5, 5)] and out["hidden_small_groups"] is None and out["rounded_down_to"] == 5
 
 
+LEAK = pytest.mark.xfail(strict=True, reason="app/backend/main.py _learning looks for small cases among the twenty a lesson names first (`cases`), and shows the verdict of every one (`by_case`)")
+
+
+@pytest.mark.parametrize("others", [0, 2, 19, pytest.param(20, marks=LEAK), pytest.param(40, marks=LEAK)])
+def test_what_was_learned_from_a_subject_few_ask_about(a, others):
+    """A lesson holds the verdict of every case behind it, and a count gives one away by what is missing. Each is withheld where a case
+    of fewer than five people is in it, and shown where none is."""
+    b = a.b
+    many, one = [f"case_a{k:02}" for k in range(others + 2)], "case_z"
+    for k, c in enumerate(many):
+        turn(b, f"t{k}", person=f"p{k % 9}", domain="sales", days=5), turn(b, f"u{k}", person=f"q{k % 9}", domain="sales", days=9)
+        case(b, f"t{k}", "learn", case_id=c, cause="ai_wrong", opened_at=util.ago(days=3))
+    for k in range(9):
+        turn(b, f"early{k}", person=f"early{k}", domain="sales", days=20)
+    turn(b, "lone", person="lone", domain="rare"), case(b, "lone", "learn", case_id=one, cause="belief_wrong", domain="rare")
+    lesson = lambda name, *ids: b.add("memory", kind="lesson", scope=name, weight=1.0, value={"rule": "r", "said": "ai_wrong", "truth": "data_wrong", "cases": sorted(ids)[:20], "by_case": {c: ["r", "ai_wrong", "data_wrong"] for c in ids}})  # noqa: E731
+    lesson("ordinary", *many[:2]), lesson("with the one", *many[:others], one)
+    for domain in ("sales", "rare", "*"):
+        b.add("memory", kind="prior", scope=domain, weight=4.0, value={"ai_wrong": 4}), b.add("memory", kind="playbook", scope=f"{domain}|thumbs_down|ok", weight=3.0, value={"n": 3, "decisive": {"lineage": 3}, "truth": {"ai_wrong": 3}})
+    for c in (many[0], one):
+        b.add("memory", kind="absorbed", scope=c, weight=1.0, value={"truth": "ai_wrong", "ruled": ["v", util.iso()]})
+    for role in ("governance", "approver", "reviewer", "admin"):
+        got = a("GET", "/learning", role).json()
+        assert {p["key"].split("|")[0]: p["truth"] for p in got["playbooks"]} == {"sales": "ai_wrong", "rare": None, "*": None}
+        assert {p["domain"]: (p["counts"], bool(p["shift"]), bool(p["sentence"])) for p in got["priors"]} == {"sales": ({"ai_wrong": 4}, True, True), "rare": (None, False, False), "*": (None, False, False)}
+        assert [x["case_id"] for x in got["learned"]["from"]] == [many[0]] and got["withheld"] == privacy.SMALL
+        assert [x["signature"] for x in got["lessons"]] == ["ordinary"] and not any(one in x["by_case"] for x in got["lessons"])
+
+
+def test_what_was_learned_is_shown_whole_where_enough_people_ask(a):
+    for k in range(6):
+        turn(a.b, f"t{k}", person=f"p{k}", domain="sales", days=9)
+    c = case(a.b, "t5", "learn", cause="ai_wrong")
+    a.b.add("memory", kind="lesson", scope="s", weight=1.0, value={"cases": [c["case_id"]], "by_case": {c["case_id"]: ["r", "ai_wrong", "data_wrong"]}}), a.b.add("memory", kind="prior", scope="*", weight=4.0, value={"ai_wrong": 4})
+    got = a("GET", "/learning", "governance").json()
+    assert "withheld" not in got and len(got["lessons"]) == 1 and got["priors"][0]["counts"] == {"ai_wrong": 4}
+
+
+def test_who_rated_a_question(a):
+    """A case counts the people of its own questions, and of every other question of the same pattern where it has one."""
+    for tid, team, thumb, pattern in (("t1", "alpha", "up", "k"), ("t2", "alpha", "up", "k"), ("t3", "beta", "down", "other")):
+        turn(a.b, tid, team=team, person=tid, pattern_key=pattern), a.b.add("signals", turn_id=tid, thumb=thumb)
+    told_by = lambda c: {k: len(v) for k, v in main._raters(c["case_id"]).items()}  # noqa: E731
+    assert told_by(case(a.b, "t1", pattern_key="k", turn_ids=["t1", "t3"])) == {("alpha", "up"): 2, ("beta", "down"): 1}
+    assert told_by(case(a.b, "t1", pattern_key=None, turn_ids=["t1", "t3"])) == {("alpha", "up"): 1, ("beta", "down"): 1} and told_by(case(a.b, "t1", pattern_key=None, turn_ids=None)) == {}
+
+
 # ---- changes, each refused with a reason ---------------------------------------------------------------------------------------------
 def test_deciding_over_http(a):
     b = a.b
