@@ -9,6 +9,7 @@ from typing import Any
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+LEAST_GROUP = 5         # the floor under the floor: no setting makes Arbiter speak about fewer people
 DEFAULT_PATH = ROOT / "config" / "arbiter.yaml"
 
 # Sections an admin may override at runtime (stored in the `settings` table).
@@ -65,6 +66,9 @@ class Config:
                 data.setdefault("models", {})[purpose] = os.environ[f"ARBITER_MODEL_{purpose.upper()}"].strip()
         if overrides:
             data = _merge(data, overrides)
+        floor = (data.get("privacy") or {}).get("min_group_size")
+        if floor is not None and (type(floor) is not int or floor < LEAST_GROUP):       # left out, the shipped number holds
+            raise ValueError(f"privacy.min_group_size must be a whole number of {LEAST_GROUP} or more: no figure may be about fewer people")
         return cls(data, p)
 
     def get(self, dotted: str, default: Any = None) -> Any:

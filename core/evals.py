@@ -31,7 +31,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from board.schema import CORE_SUB_CAUSES, active_sub_causes
-from core import approvals, learning, reasoning, stats, util
+from core import approvals, learning, privacy, reasoning, stats, util
 from core.log import activity, setting
 from rules import engine, precedents
 
@@ -40,6 +40,7 @@ KEPT = ("agent", "claim", "value", "confidence", "agent_version")      # what is
 TOLERANCE = 0.02
 UNSOLVED_MAX, UNSOLVED_MIN = 0.08, 3      # share and count of labelled cases never decided correctly that fail the night
 ESCAPE_LIMIT = 0.05         # new wrong verdicts that skip review: a change must be shown to stay under this (thresholds.escape_limit)
+LEFT_OUT = "the figures here leave out cases few people asked about: with them the run did not pass"
 REVIEW_TOLERANCE = 0.15     # a candidate that sends this much more of the set to a person says so in its result
 
 
@@ -135,10 +136,11 @@ def score(items: list[dict], rules: dict | None = None, threshold: float = 0.7, 
             "labels": {it["item_id"]: it["label"] for it in items}}
 
 
-def baseline(store, items: list[dict] | None = None) -> dict | None:
+def baseline(store, items: list[dict] | None = None, openly: bool = False) -> dict | None:
     """The reference for the nightly check: the best accepted run of the last thirty, so the bar cannot creep
-    down two points at a time, and a string of failed runs never becomes the new normal."""
+    down two points at a time, and a string of failed runs never becomes the new normal. `openly`: over the cases everybody may see."""
     rows = store.select("eval_runs", {"subject": "current", "passed": True}, order="time desc", limit=30)
+    rows = [privacy.shown_to_all(r) for r in rows] if openly else rows
     rows = [r["metrics"] for r in rows if (r["metrics"] or {}).get("n", 0) >= MIN_ITEMS]
     if not rows:
         return None
@@ -194,6 +196,17 @@ def run(store, cfg, label: str, subject: str = "current", rules: dict | None = N
     if save and not candidate and m["n"] < MIN_ITEMS:       # nothing was judged, so there is no run to compare with or to raise an alarm about
         activity(store, by, "eval.skipped", "", {"n": m["n"], "needed": MIN_ITEMS})
     elif save:
+        # Exact counts over all cases, less those over the cases a person may see, are the verdicts withheld from them. So the same
+        # is worked out once more without the cases of small groups, and whoever may not see those gets that (`privacy.View`).
+        closed = privacy.Gate(store, {}, cfg.setting("privacy.min_group_size")).closed_cases()
+        left = [it for it in items if it["case_id"] not in closed]
+        if candidate or len(left) == len(items):
+            m["openly"] = None if closed else True
+        else:
+            part = score(left, use_rules, use_threshold, use_review)
+            part.pop("decided_as")
+            well, why = _judge_night(part, baseline(store, left, openly=True), limit)
+            m["openly"] = {"metrics": part, "reasons": why if well == passed else [LEFT_OUT]}
         store.insert("eval_runs", out)
         activity(store, by, "eval.run", out["run_id"], {"subject": subject, "passed": passed, "accuracy": m["accuracy"], "escaped": m["escaped"], "escaped_upper": m["escaped_upper"], "n": m["n"]})
     return {**out, "changes": changes}
@@ -432,7 +445,7 @@ def nightly(store, cfg, platform=None) -> dict:
     frozen = freeze(store, cfg)
     result = run(store, cfg, "Nightly check of the current rules", "current", by="evals")
     if not result["passed"] and result["metrics"]["n"] >= MIN_ITEMS:
-        approvals.alert(store, "eval_regression", "The nightly evaluation did not pass: " + "; ".join(result["reasons"]) + ".", result["run_id"])
+        approvals.alert(store, "eval_regression", "The nightly evaluation did not pass. The page Quality says why.", result["run_id"])
     out = {"set": frozen, "passed": result["passed"], "accuracy": result["metrics"]["accuracy"], "escaped": result["metrics"]["escaped"], "reasons": result["reasons"]}
     if platform is not None:
         evidence = evidence_replay(store, cfg, platform)

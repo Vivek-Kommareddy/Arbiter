@@ -27,6 +27,25 @@ def _raters(store, cases: list[dict]) -> dict[str, dict[str, set]]:
     return out
 
 
+def raters_of(store, case_ids: list[str]) -> dict[str, dict[tuple, set]]:
+    """Who rated the answers behind each of these cases: {case: {(team, "up" or "down"): people}}. Read together, whatever their number."""
+    columns = ["turn_id", "team", "person_hash", "pattern_key"]
+    cases = store.select("cases", {"case_id": ("in", case_ids)}, columns=["case_id", "turn_ids", "pattern_key"]) if case_ids else []
+    keys, ids = sorted({c["pattern_key"] for c in cases if c["pattern_key"]}), sorted({t for c in cases for t in c["turn_ids"] or []})
+    turns = {t["turn_id"]: t for column, wanted in (("pattern_key", keys), ("turn_id", ids)) if wanted for t in store.select("turns_redacted", {column: ("in", wanted)}, columns=columns)}
+    alike, thumbs = defaultdict(set), defaultdict(set)
+    for t in turns.values():
+        alike[t["pattern_key"]].add(t["turn_id"])
+    for s in store.select("signals", {"turn_id": ("in", sorted(turns))}, columns=["turn_id", "thumb"]) if turns else []:
+        thumbs[s["turn_id"]].add(s["thumb"])
+    out: dict[str, dict[tuple, set]] = {i: defaultdict(set) for i in case_ids}
+    for c in cases:
+        for i in (alike[c["pattern_key"]] if c["pattern_key"] else set()) | set(c["turn_ids"] or []):
+            for thumb in thumbs[i] if i in turns else ():
+                out[c["case_id"]][(turns[i]["team"], thumb)].add(turns[i]["person_hash"])
+    return out
+
+
 def metrics(store, cfg, platform, some_withheld: bool = False) -> dict:
     floor = max(1, int(cfg.setting("privacy.min_group_size")))
     cases = [c for c in store.select("cases", {"cause": "org_disagrees", "planted": False}, order="opened_at desc")]
@@ -114,14 +133,16 @@ def rule(store, seen, base, user: dict, metric: str, domain: str | None, decisio
         raise LookupError("No dispute about that metric is on record, so there is nothing a ruling on it would settle.")
     who = privacy.hash_person(user["email"], base)
     own = {t["turn_id"] for t in store.select("turns_redacted", {"person_hash": who}, columns=["turn_id"])}
+    asked = {x["subject"] for x in privacy.asked_in(store, who)}            # the case remembers who asked after the question is gone
     for c in cases:
-        if own & set(c["turn_ids"] or []):          # nobody rules on their own complaint
+        if own & set(c["turn_ids"] or []) or c["case_id"] in asked:          # nobody rules on their own complaint
             duties.check(store, "case.rule", c["case_id"], user["email"], base)
     subject = f"metric:{metric}"
     pid = precedents.record_ruling(store, metric, domain, privacy.staff_text(store, subject, user["email"], decision), user["email"], privacy.staff_text(store, subject, user["email"], reason),
                                    _date(effective_from), _date(expires_at))
     made = next(p for p in store.select("proposals", {"kind": "metric_ruling", "state": "proposed"}, order="created_at desc") if (p["change"] or {}).get("precedent_id") == pid)
-    return {"state": "waiting", "precedent_id": pid, "proposal_id": made["proposal_id"], "sentence": f"{'Two admins have' if duties.two_person(base) else 'An admin has'} to approve it before it decides anything."}
+    duties.asked_by_admin(store, made["proposal_id"], user)
+    return {"state": "waiting", "precedent_id": pid, "proposal_id": made["proposal_id"], "sentence": f"{'An admin has' if not duties.two_person(base) else 'Another admin has' if 'admin' in user['roles'] else 'Two admins have'} to approve it before it decides anything."}
 
 
 def _date(text: str | None) -> str | None:

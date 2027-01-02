@@ -6,7 +6,7 @@ import urllib.error
 import pytest
 from fastapi import HTTPException
 
-from app.backend import auth, guard, main
+from app.backend import auth, governance, guard, main
 from core import approvals, controls, duties, erasure, privacy, util
 from core.log import set_setting, setting
 from tests.behaviour.desk import WHY, Board
@@ -87,7 +87,7 @@ def test_a_definition_teams_see_differently(a):
     b.verdict(c, "org_disagrees", None), b.add("findings", case_id=c["case_id"], claim="rating_split", value={"teams_up": ["alpha"], "teams_down": ["beta"], "ratings": 9})
     item, = a("GET", "/contested").json()["items"]
     assert (item["teams_accept"], item["teams_reject"]) == (["alpha"], [])
-    assert {k: len(v) for k, v in main._raters(c["case_id"]).items()} == {("alpha", "up"): 5, ("beta", "down"): 4} and main._raters("none") == {}
+    assert {k: len(v) for k, v in governance.raters_of(b.store, [c["case_id"]])[c["case_id"]].items()} == {("alpha", "up"): 5, ("beta", "down"): 4} and governance.raters_of(b.store, ["none"]) == {"none": {}} and governance.raters_of(b.store, []) == {}
 
 
 def test_beliefs_are_rounded_down(a):
@@ -141,7 +141,7 @@ def test_who_rated_a_question(a):
     """A case counts the people of its own questions, and of every other question of the same pattern where it has one."""
     for tid, team, thumb, pattern in (("t1", "alpha", "up", "k"), ("t2", "alpha", "up", "k"), ("t3", "beta", "down", "other")):
         turn(a.b, tid, team=team, person=tid, pattern_key=pattern), a.b.add("signals", turn_id=tid, thumb=thumb)
-    told_by = lambda c: {k: len(v) for k, v in main._raters(c["case_id"]).items()}  # noqa: E731
+    told_by = lambda c: {k: len(v) for k, v in governance.raters_of(a.b.store, [c["case_id"]])[c["case_id"]].items()}  # noqa: E731
     assert told_by(case(a.b, "t1", pattern_key="k", turn_ids=["t1", "t3"])) == {("alpha", "up"): 2, ("beta", "down"): 1}
     assert told_by(case(a.b, "t1", pattern_key=None, turn_ids=["t1", "t3"])) == {("alpha", "up"): 1, ("beta", "down"): 1} and told_by(case(a.b, "t1", pattern_key=None, turn_ids=None)) == {}
 
@@ -174,6 +174,12 @@ def test_a_second_look_only_at_what_was_drawn(a):
 
 
 def test_ruling_on_what_is_not_contested(a):
+    hidden = case(a.b, "t0", "review", cause="org_disagrees", metric="revenue")
+    a.b.verdict(hidden, "org_disagrees", None)
+    refused = a("POST", f"/contested/{hidden['case_id']}/decide", "governance", body={"decision": "Net revenue is after refunds.", "reason": WHY})
+    assert refused.status_code == 404 and refused.json() == a("POST", "/contested/none/decide", "governance", body={"decision": "Net revenue is after refunds.", "reason": WHY}).json()       # fewer than five people asked: the refusal must not tell the verdict
+    for k in range(6):
+        a.b.add("turns_redacted", turn_id=f"x{k}", domain=hidden["domain"] or "unknown", person_hash=f"p{k}", team="alpha", time=util.ago(days=40))
     c, d = case(a.b, "t1", "act", cause="ai_wrong"), case(a.b, "t2", "review", cause="org_disagrees", metric="revenue")
     a.b.verdict(d, "org_disagrees", None)
     rule = lambda x, **kw: a("POST", f"/contested/{x}/decide", "governance", body={"decision": "Net revenue is after refunds.", "reason": WHY, **kw})  # noqa: E731
@@ -217,9 +223,22 @@ def test_what_is_held_about_people(a):
     h = privacy.hash_person(person, a.b.cfg)
     assert main._hash(f" {h} ") == h == main._hash(person) and main._hash("p_123") != "p_123" and main._hash(h.upper()) != h.upper()
     assert a("GET", "/admin/privacy", "governance").json() == {"hold_everyone": None, "held_people": 0, "to_erase": 0}
-    assert a("POST", "/admin/privacy/hold", "admin", body={"on": True, "person": person, "reason": WHY}).json()["held_people"] == 1 and erasure.held(s, h)
+    for path, body in (("hold", {"on": True}), ("erase", {})):           # mistyped, or never seen: nobody could tell that from a hash
+        r = a("POST", f"/admin/privacy/{path}", body={**body, "person": person, "reason": WHY})
+        assert told(r, 409, "Nothing is on record") and erasure.held(s, h) is None and s.count("change_requests") == 0
+    assert a("POST", "/admin/privacy/hold", body={"on": True, "person": person, "reason": WHY, "confirm_none": True}).json()["questions"] == 0 and erasure.held(s, h)
+    lift = lambda who: a("POST", "/admin/privacy/hold", "governance", body={"on": False, "reason": WHY, **who})         # noqa: E731
+    assert lift({"person": person}).status_code == 200 and told(lift({"person": person}), 409, "No hold is in place") and told(lift({}), 409, "no hold on everyone") and len(a.b.log("privacy.hold_off")) == 1
+    turn(a.b, "held1", person=h), case(a.b, "held1")
+    a.b.store.update("turns_redacted", {"turn_id": "held1"}, {"person_hash": h})
+    r = a("POST", "/admin/privacy/hold", "admin", body={"on": True, "person": person, "reason": WHY}).json()
+    assert r["held_people"] == 1 and (r["questions"], r["cases"]) == (1, 1) and erasure.held(s, h)
     assert a("POST", "/admin/privacy/erase", body={"person": person, "reason": WHY}).status_code == 409 and a("POST", "/admin/privacy/hold", "approver", body={"on": False, "person": person, "reason": WHY}).status_code == 403
-    assert a("POST", "/admin/privacy/hold", "governance", body={"on": False, "person": person, "reason": WHY}).json()["held_people"] == 0 and a("POST", "/admin/privacy/erase", body={"person": person, "reason": WHY}).status_code == 202
+    assert a("POST", "/admin/privacy/hold", "governance", body={"on": False, "person": person, "reason": WHY}).json()["held_people"] == 0
+    asked = a("POST", "/admin/privacy/erase", email=A1, body={"person": person, "reason": WHY})
+    assert asked.status_code == 202 and asked.json()["questions"] == 1 and s.select("change_requests")[0]["change"] == {"person": h, "questions": 1, "cases": 1}      # what the second admin reads
+    done = a("POST", f"/changes/{asked.json()['request_id']}/decide", email=A2, body={"decision": "approved", "reason": WHY}).json()["request"]
+    assert done["state"] == "applied" and done["result"] == {"state": "erased", "questions": 1, "cases": 1, "waiting_for_a_hold": []} and s.count("turns_redacted", {"person_hash": h}) == 0
     assert a("POST", "/admin/privacy/hold", "governance", body={"on": True, "reason": WHY}).json()["hold_everyone"]
 
 
@@ -245,7 +264,7 @@ def test_jobs_by_hand(a, monkeypatch):
 def test_attaching_a_source(a):
     s = a.b.store
     a.b.add("turns", turn_id="q1", question="one", answer="", time=util.iso()), a.b.add("turns", turn_id="q2", question="two", answer="x", time=util.iso())
-    good = {"trace_id": "turn_id", "time": " time ", "question": "question", "answer": "answer", "team": ""}
+    good = {"trace_id": "turn_id", "time": " time ", "question": "question", "answer": "answer", "sql": ""}
     put = lambda kind="traces", location="turns", mapping=None: a("PUT", "/admin/sources", body={"kind": kind, "location": location, "mapping": mapping})  # noqa: E731
     assert told(put("nothing"), 400) and told(put(mapping={**good, "answer": ""}), 400, "answer") and told(put(mapping={**good, "answer": "no_such.part"}), 400, "no_such", "answer") and setting(s, "sources") is None
     r = put(mapping=good).json()
@@ -254,6 +273,30 @@ def test_attaching_a_source(a):
     set_setting(s, "intake.watermark.traces", "2026-01-01", "x")
     got = {x["kind"]: x for x in a("GET", "/admin/sources").json()["sources"]}
     assert set(got) == set(main.SOURCE_KINDS) and got["traces"]["location"] == "turns" and got["traces"]["watermark"] == "2026-01-01" and {k for k, x in got.items() if x["optional"]} == {"table_changes", "directory", "audit"} and got["annotations"]["required"] == ["trace_id", "value"] and got["annotations"]["mapping"] and got["annotations"]["fields"] == list(got["annotations"]["mapping"])
+
+
+def test_people_are_counted_by_a_column_one_admin_cannot_change(a):
+    """Pointed at a column that is different in every row, each question comes from somebody new, and no group is small any more."""
+    s = a.b.store
+    rows = lambda name, who: s.create_source(name, [{"id": f"t{k}", "at": util.iso(), "q": "one", "a": "x", "talk": f"c{k // 2}", "who": who(k), "other": f"team{k % 3}", "nr": str(k)} for k in range(300)])     # noqa: E731
+    rows("src_one", lambda k: f"person{k % 40}"), rows("src_two", lambda k: f"person{k % 40}")
+    good = {"trace_id": "id", "time": "at", "question": "q", "answer": "a", "person": "who", "conversation_id": "talk"}
+    put = lambda mapping=good, location="src_one", email=A1, kind="traces": a("PUT", "/admin/sources", email=email, body={"kind": kind, "location": location, "mapping": mapping, "reason": WHY})  # noqa: E731
+    for bad, word in (("nr", "different in each"), ("id", "trace id"), ("talk", "conversation id")):
+        assert told(put({**good, "person": bad}), 400, word) and setting(s, "sources") is None
+    assert told(put({**good, "Zebolin": "who"}), 400, "field is named") and "Zebolin" not in put({**good, "Zebolin": "who"}).text and told(put({**good, "question": "q.Jane Doe 12"}), 400, "written as its name")
+    first = put()
+    assert first.status_code == 200 and (first.json()["state"], first.json()["people"], first.json()["rows_tried"]) == ("applied", 40, 300) and a.b.log("source.attached")[0]["detail"]["people"] == 40
+    assert put({**good, "error": "nr"}).status_code == 200 and setting(s, "sources")["traces"]["mapping"]["error"] == "nr"          # says nothing about people: one admin
+    for change in ({"mapping": {**good, "person": "other"}}, {"location": "src_two"}):
+        r = put(**change)
+        assert r.status_code == 202 and r.json()["waiting"]["people"] and setting(s, "sources")["traces"]["location"] == "src_one" and setting(s, "sources")["traces"]["mapping"]["person"] == "who", r.text
+        assert a("POST", f"/changes/{r.json()['request_id']}/decide", email=A1, body={"decision": "approved", "reason": WHY}).status_code == 403
+    assert a.settle(r)["state"] == "applied" and setting(s, "sources")["traces"]["location"] == "src_two"
+    assert put(good, "").status_code == 200 and setting(s, "sources")["traces"]["location"] == ""                                   # away at once
+    assert put({**good, "person": "other"}).status_code == 202 and put(location="src_one").status_code == 202 and put(location="src_two").status_code == 200       # and back only as it was
+    with pytest.raises(ValueError, match="use the action source"):
+        duties.request(s, "setting", "sources", {"value": {}}, A1, WHY, a.b.cfg)
 
 
 def test_looking_at_a_source(a, monkeypatch):

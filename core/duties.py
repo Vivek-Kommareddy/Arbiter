@@ -4,7 +4,8 @@ Two rules that hold for every route, because the routes ask here and nowhere els
 
   * nobody judges their own complaint, approves a fix after overturning its verdict, or checks their own review;
   * a change that lets Arbiter do more by itself (outbound, auto mode, an unlock, a lower threshold, a cleared
-    compliance check, releasing the stop switch) is asked for by one admin and carried out by another.
+    compliance check, releasing the stop switch), or that changes how people are counted (another source table, another
+    column for the person or the team), is asked for by one admin and carried out by another.
 
 Turning something off is never held up: it happens at once, for one person.
 
@@ -259,7 +260,17 @@ def _proposal_parts(store, cfg, subject, change):
         return {"approve": False}, {}, []
     # A rule that sends more cases to a person makes Arbiter more careful, and so does a higher threshold. The rest does not.
     stricter = p["kind"] == "rule_review" or (p["kind"] == "threshold" and all(isinstance(c.get(k), (int, float)) and not isinstance(c.get(k), bool) for k in ("from", "to")) and c["to"] >= c["from"])
-    return ({"approve": True}, {}, []) if stricter else ({}, {"approve": True}, ["fewer verdicts would be checked by a person"])
+    # An admin who proposed it is the first of the two: the other one's yes completes the pair.
+    first = (p["evidence"] or {}).get("asked_by_admin") is True and two_person(cfg)
+    return ({"approve": True}, {}, []) if stricter or first else ({}, {"approve": True}, ["fewer verdicts would be checked by a person"])
+
+
+def asked_by_admin(store, proposal_id: str, user: dict) -> None:
+    """Write down that an admin made this proposal, so that it takes one more admin and not two: with two admins in all, a
+    proposal by one of them could never be approved."""
+    p = store.get("proposals", proposal_id)
+    if p and "admin" in (user.get("roles") or ()) and same_person(p["proposed_by"], user["email"]):
+        store.update("proposals", {"proposal_id": proposal_id}, {"evidence": {**(p["evidence"] or {}), "asked_by_admin": True}})
 
 
 def _proposal_apply(store, cfg, subject, change, by):
@@ -272,11 +283,40 @@ def _setting_apply(store, cfg, subject, change, by):
 
 def _erase_apply(store, cfg, subject, change, by):
     from core import erasure
-    erasure.approved(store, cfg, subject, by)
+    return erasure.approved(store, cfg, subject, by)
+
+
+# ---- where Arbiter reads from. Which column holds the person, and which their team, is what the floor counts by: pointed at a column
+# that is different in every row, each question would come from somebody new and nothing would be a small group any more.
+COUNTS_BY = ("person", "team")
+
+
+def _source_now(store, cfg, subject, change):
+    from core.config import effective
+    have = effective(cfg, store).get(f"sources.{subject}") or {}
+    return {"location": have.get("location") or "", "mapping": have.get("mapping") or {}}
+
+
+def _source_parts(store, cfg, subject, change):
+    have, last = _source_now(store, cfg, subject, change), (setting(store, "sources.last", {}) or {}).get(subject)
+    was = have if have["location"] else last
+    if not change["location"] or not was:           # taking a table away is at once, and so is the first one of its kind: nothing is there yet that it could uncover
+        return change, {}, []
+    why = ["Arbiter would read another table"] if change["location"] != was["location"] else []
+    why += [f"another column would say who the {'person' if f == 'person' else 'team'} is" for f in COUNTS_BY if (change["mapping"].get(f) or "") != (was["mapping"].get(f) or "")]
+    return ({}, change, why) if why else (change, {}, [])
+
+
+def _source_apply(store, cfg, subject, change, by):
+    have = _source_now(store, cfg, subject, change)
+    if change["location"] or have["location"]:
+        store.update_setting("sources.last", lambda old: {**(old or {}), subject: {k: change[k] for k in ("location", "mapping")} if change["location"] else have}, by)
+    change_setting(store, "sources", lambda old: {**(old or {}), subject: {"location": change["location"], "mapping": change["mapping"]}}, by)
+    activity(store, by, "source.attached" if change["location"] else "source.detached", subject, {"location": change["location"], **{k: change[k] for k in ("people", "rows_tried") if k in change}})
 
 
 # A setting that has its own action above is never changed by name, so that the rule cannot be walked around.
-OWN_ACTION = {"features": "features", "approval": "approval_mode", "compliance": "gate", "stop_switch": "stop_release", "thresholds": "proposal"}
+OWN_ACTION = {"features": "features", "approval": "approval_mode", "compliance": "gate", "stop_switch": "stop_release", "thresholds": "proposal", "sources": "source", "sources.last": "source"}
 
 
 def _setting_parts(store, cfg, subject, change):
@@ -294,6 +334,7 @@ ACTIONS = {
     "stop_release": (_stop_parts, lambda store, cfg, subject, change: setting(store, "stop_switch"), _stop_apply),
     "proposal": (_proposal_parts, lambda store, cfg, subject, change: (store.get("proposals", subject) or {}).get("state"), _proposal_apply),
     "setting": (_setting_parts, lambda store, cfg, subject, change: setting(store, subject), _setting_apply),
+    "source": (_source_parts, _source_now, _source_apply),
     "erase": (lambda store, cfg, subject, change: ({}, dict(change), ["a person's records would be removed for good"]), lambda store, cfg, subject, change: None, _erase_apply),
 }
 
@@ -313,15 +354,15 @@ def request(store, action: str, subject: str, change: dict, by: str, reason: str
     at_once, held, why = parts(store, cfg, subject, dict(change or {}))
     if held:
         privacy.reason_given(reason)
-    note = {"reason": reason} if action in ("stop_release", "proposal") else {}
+    note, result = {"reason": reason} if action in ("stop_release", "proposal") else {}, None
     if at_once:
-        apply(store, cfg, subject, {**at_once, **note}, by)
+        result = apply(store, cfg, subject, {**at_once, **note}, by)
     if not held:
-        return {"state": "applied", "request_id": None, "applied": at_once, "waiting": {}, "why": []}
+        return {"state": "applied", "request_id": None, "applied": at_once, "waiting": {}, "why": [], **_came(result)}
     if not two_person(cfg):
         _alone(store, by, "change.approve", f"{action}:{subject}".rstrip(":"), "; ".join(why))
-        apply(store, cfg, subject, {**held, **note}, by)
-        return {"state": "applied", "request_id": None, "applied": {**at_once, **held}, "waiting": {}, "why": why}
+        result = apply(store, cfg, subject, {**held, **note}, by)
+        return {"state": "applied", "request_id": None, "applied": {**at_once, **held}, "waiting": {}, "why": why, **_came(result)}
     rid, before = util.new_id("chg"), digest_of(now(store, cfg, subject, held))
     for r in store.select("change_requests", {"action": action, "subject": subject or "", "state": WAITING}):
         if r["change"] == held and r["before_digest"] == before and r["expires_at"] > util.iso():
@@ -332,6 +373,11 @@ def request(store, action: str, subject: str, change: dict, by: str, reason: str
                                      "created_at": util.iso(), "expires_at": util.iso(util.now() + timedelta(days=REQUEST_DAYS)), "decided_at": None})
     activity(store, by, "change.requested", rid, {"action": action, "subject": subject or "", "change": held, "why": why})
     return {"state": WAITING, "request_id": rid, "applied": at_once, "waiting": held, "why": why}
+
+
+def _came(result) -> dict:
+    """What a change did, for the one action that says so: an erasure may be done, wait for a hold, or wait for its job."""
+    return {"result": result} if isinstance(result, dict) else {}
 
 
 def waiting(store, state: str | None = WAITING, limit: int = 100) -> list[dict]:
@@ -354,6 +400,8 @@ def decide_request(store, request_id: str, by: str, approve: bool, reason: str, 
     privacy.reason_given(reason)
     if approve:
         check(store, "change.approve", request_id, by, cfg)
+        if r["action"] == "proposal":           # before anything is written: a yes that cannot count must not use the request up
+            check(store, "proposal.decide", r["subject"], by, cfg)
     _, now, apply = ACTIONS[r["action"]]
     here = {"request_id": request_id, "state": WAITING}
     if r["expires_at"] <= util.iso():
@@ -369,16 +417,17 @@ def decide_request(store, request_id: str, by: str, approve: bool, reason: str, 
         raise Moved(f"This request was already decided: {r['state']} by {r['decided_by']}")
     said = {"action": r["action"], "subject": r["subject"], "requested_by": r["requested_by"], "reason": note}
     activity(store, by, "change.approved" if approve else "change.rejected", request_id, said)
+    result = None
     if approve:
         try:
-            apply(store, cfg, r["subject"], {**r["change"], **({"reason": note} if r["action"] in ("stop_release", "proposal") else {})}, by)
+            result = apply(store, cfg, r["subject"], {**r["change"], **({"reason": note} if r["action"] in ("stop_release", "proposal") else {})}, by)
         except Exception as exc:
             store.update("change_requests", {"request_id": request_id}, {"state": "failed"})
             activity(store, by, "change.failed", request_id, {"action": r["action"], "error": type(exc).__name__})
             raise
         store.update("change_requests", {"request_id": request_id}, {"state": "applied"})
         activity(store, by, "change.applied", request_id, {"action": r["action"], "subject": r["subject"], "change": r["change"]})
-    return store.get("change_requests", request_id)
+    return {**store.get("change_requests", request_id), **_came(result)}
 
 
 # ---- proposals -----------------------------------------------------------------------------------------------------

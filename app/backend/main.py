@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response  # noqa: 
 from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
-from app.backend import agents_view, records, views  # noqa: E402
+from app.backend import agents_view, governance, records, views  # noqa: E402
 from app.backend import enterprise  # noqa: E402  (incidents, the audit trail and search)
 from app.backend import product  # noqa: E402  (names and lists the screens read)
 from app.backend.auth import current_user, need  # noqa: E402
@@ -22,7 +22,7 @@ from core import approvals, controls, duties, erasure, gate, living, pipeline, p
 from core import review as review_work  # noqa: E402
 from core.config import Config, effective  # noqa: E402
 from core import log as activity_log  # noqa: E402
-from core.log import activity, change_setting, set_setting, setting  # noqa: E402
+from core.log import activity, set_setting, setting  # noqa: E402
 from core.platform import get_platform  # noqa: E402
 from core.store import StoreError, check_location, open_store  # noqa: E402
 from intake.extract import mapped, suggest_mapping  # noqa: E402
@@ -178,6 +178,7 @@ class Source(Body):
     kind: Name
     location: Name
     mapping: dict[Name, Name | None] | None = None
+    reason: Text = ""                       # needed when a second admin has to agree
 
 
 class Flags(Body):
@@ -202,18 +203,20 @@ class Hold(Body):
     on: bool
     reason: Text
     person: Name | None = None              # their address, or the hash Arbiter keeps; left out, the hold covers everyone
+    confirm_none: bool = False              # the person knows that nothing is on record for this address, and means it
 
 
 class Erase(Body):
     person: Name
     reason: Text
+    confirm_none: bool = False
 
 
 def _requested(out: dict, response: Response) -> dict:
     """What became of a change, as every route that can need a second admin says it: 202 while part of it waits."""
     if out["state"] == duties.WAITING:
         response.status_code = 202
-    return {k: out[k] for k in ("state", "request_id", "applied", "waiting", "why")}
+    return {k: out[k] for k in ("state", "request_id", "applied", "waiting", "why", "result") if k in out}
 
 
 def _follow(action: str, change: dict) -> None:
@@ -264,7 +267,7 @@ def _at_least(demand: list[dict]) -> list[dict]:
 def _seen(user: dict):
     """The store to read from for this person. Every screen that lists, counts, filters or sorts reads here: a total that
     moves when one case closes, or a row that is there or not, would say what its verdict was."""
-    return privacy.Gate(STORE, user, views.FLOOR).view()
+    return privacy.gate_for(STORE, user, views.FLOOR).view()
 
 
 def _page(page: int, page_size: int) -> tuple[int, int]:
@@ -291,7 +294,7 @@ def cases(state: str | None = None, cause: str | None = None, domain: str | None
     elif q:
         where["search"] = ("like", "%" + q.replace("%", "").replace("_", " ") + "%")
     page, page_size = _page(page, page_size)
-    gate = privacy.Gate(STORE, user, views.FLOOR)
+    gate = privacy.gate_for(STORE, user, views.FLOOR)
     seen, hidden = gate.view(), gate.closed_cases(where)
     if hidden:          # finding a case by a verdict this person may not see would be seeing it, and so would its place in the order: these stand last
         found = seen.select("cases", where, columns=["case_id"], order="priority desc, opened_at desc")
@@ -317,7 +320,7 @@ def case(case_id: str, request: Request, user=Depends(current_user)):
             # The raw question and answer are read with the reviewer's own rights, not the app's.
             restricted = STORE.with_token(user["token"]) if user.get("token") and hasattr(STORE, "with_token") else STORE if BASE.sim else None
         out = views.case_detail(_seen(user), cfg(), case_id, restricted, True)
-        if restricted is not None:
+        if out["restricted"] is not None:
             _raw_read(user, case_id)      # logged once the read has succeeded
         for f in out["fixes"]:
             f["digest"] = approvals.digest(f)       # of the text in this very answer, whatever the column says
@@ -328,9 +331,9 @@ def case(case_id: str, request: Request, user=Depends(current_user)):
             restricted.close()
 
 
-def _raw_read(user: dict, case_id: str, detail: dict | None = None) -> None:
-    """Log that a person read raw text, and raise one alert when they read far more in a day than the work asks for."""
-    activity(STORE, user["email"], "restricted.viewed", case_id, detail or {})
+def _raw_read(user: dict, case_id: str) -> None:
+    """Log that a person read a raw question, and raise one alert when they read far more in a day than the work asks for."""
+    activity(STORE, user["email"], "restricted.viewed", case_id, {})
     since = util.iso()[:10] + "T00:00:00.000Z"
     today = {a["subject"] for a in STORE.select("activity_log", {"actor": user["email"], "action": "restricted.viewed", "time": (">=", since)}, columns=["subject"])}
     if len(today) > RAW_READS_PER_DAY and not STORE.count("alerts", {"kind": "restricted_read_volume", "subject": user["email"], "time": (">=", since)}):
@@ -350,7 +353,7 @@ def acknowledge(recall_id: str, user=Depends(current_user)):
 @app.get("/api/known-issues/lookup")
 def known_issue(q: str, user=Depends(current_user)):
     # "No known issue" about a case that was settled would say, by elimination, that the asker was mistaken: a small group's case is not looked at.
-    return living.known_issue(privacy.Gate(STORE, user, views.FLOOR).without("cases"), cfg(), q[:2000])
+    return living.known_issue(privacy.gate_for(STORE, user, views.FLOOR).without("cases"), cfg(), q[:2000])
 
 
 @app.get("/api/ledger")
@@ -389,20 +392,11 @@ def beliefs(user=Depends(current_user)):
 def contested(user=Depends(current_user)):
     need(user, *STAFF)
     out = views.contested(_seen(user), cfg())
+    by_case = governance.raters_of(STORE, [i["case_id"] for i in out["items"]])
     for item in out["items"]:
-        raters = _raters(item["case_id"])
+        raters = by_case[item["case_id"]]
         for side, thumb in (("teams_accept", "up"), ("teams_reject", "down")):      # five people of a team must have said it, not five be in the team
             item[side] = [t for t in item[side] if len(raters.get((t, thumb), ())) >= views.FLOOR]
-    return out
-
-
-def _raters(case_id: str) -> dict[tuple, set]:
-    case = STORE.get("cases", case_id) or {}
-    turns = {t["turn_id"]: t for t in STORE.select("turns_redacted", {"pattern_key": case["pattern_key"]}, columns=["turn_id", "team", "person_hash"])} if case.get("pattern_key") else {}
-    turns.update({t["turn_id"]: t for t in STORE.select("turns_redacted", {"turn_id": ("in", case.get("turn_ids") or [])}, columns=["turn_id", "team", "person_hash"])})
-    out: dict[tuple, set] = {}
-    for s in STORE.select("signals", {"turn_id": ("in", list(turns))}, columns=["turn_id", "thumb"]) if turns else []:
-        out.setdefault((turns[s["turn_id"]]["team"], s["thumb"]), set()).add(turns[s["turn_id"]]["person_hash"])
     return out
 
 
@@ -410,7 +404,7 @@ def _raters(case_id: str) -> dict[tuple, set]:
 def inbox(user=Depends(current_user)):
     need(user, *STAFF)
     out = views.inbox(_seen(user), cfg(), platform())
-    closed = privacy.Gate(STORE, user, views.FLOOR).closed_cases().values()
+    closed = privacy.gate_for(STORE, user, views.FLOOR).closed_cases().values()
     unranked = {c["owner"] or c["domain"] or "unassigned" for c in closed}
     (out["digest"] or {}).pop("patterns", None)                 # one more or less would tell a verdict
     if closed and out["digest"]:
@@ -510,7 +504,7 @@ def undone_by_hand(fix_id: str, body: Reason, user=Depends(current_user)):
 def rule_on_definition(case_id: str, body: Ruling, user=Depends(current_user)):
     """Data governance settles a contested definition. The decision binds later cases."""
     need(user, "governance", "admin")
-    c = STORE.get("cases", case_id)
+    c = _seen(user).get("cases", case_id)          # a refusal must not tell somebody the verdict they may not see
     if not c or c["cause"] != "org_disagrees":
         raise HTTPException(404, "No contested definition under that case.")
     return {"precedent_id": review_work.rule_on_definition(STORE, BASE, case_id, user["email"], body.decision, body.reason)}
@@ -522,7 +516,7 @@ def ops(user=Depends(current_user)):
     need(user, "admin", "reviewer", "approver")
     out = views.ops(_seen(user), cfg(), platform())
     out["activity"] = activity_log.visible(STORE, user, out["activity"])
-    out["patterns"] = privacy.Gate(STORE, user, views.FLOOR).patterns(out["patterns"])
+    out["patterns"] = privacy.gate_for(STORE, user, views.FLOOR).patterns(out["patterns"])
     return out
 
 
@@ -596,6 +590,14 @@ def _hash(person: str) -> str:
     return person if re.fullmatch(r"p_[0-9a-f]{16}", person) else privacy.hash_person(person, BASE)
 
 
+def _on_record(who: str, sure: bool) -> dict:
+    """How much is on record for this person. From a hash nobody sees that an address was mistyped: a count of nothing shows it."""
+    found = erasure.known(STORE, who)
+    if not any(found.values()) and not sure:
+        raise HTTPException(409, "Nothing is on record for this address. Check how it is written. If it is right, say that you want to go on although nothing was found.")
+    return found
+
+
 @app.get("/api/admin/privacy")
 def privacy_view(user=Depends(current_user)):
     need(user, "admin", "governance")
@@ -607,8 +609,15 @@ def privacy_view(user=Depends(current_user)):
 def legal_hold(body: Hold, user=Depends(current_user)):
     """Governance or an admin places a hold at once. Lifting one is for governance only: it is not the admins' to lift before an erasure."""
     need(user, *(("governance", "admin") if body.on else ("governance",)))
-    erasure.hold(STORE, BASE, user["email"], body.on, body.reason, _hash(body.person) if body.person else None)
-    return privacy_view(user)
+    who, found = _hash(body.person) if body.person else None, {}
+    if body.on and who:
+        found = _on_record(who, body.confirm_none)
+    elif not body.on:
+        there = setting(STORE, erasure.HOLD, {}) or {}
+        if not (who in (there.get("people") or {}) if who else there.get("all")):
+            raise HTTPException(409, "No hold is in place for this address, so nothing was lifted. Check how it is written." if who else "There is no hold on everyone, so nothing was lifted.")
+    erasure.hold(STORE, BASE, user["email"], body.on, body.reason, who)
+    return {**privacy_view(user), **found}
 
 
 @app.post("/api/admin/privacy/erase")
@@ -618,7 +627,8 @@ def erase(body: Erase, response: Response, user=Depends(current_user)):
     who = _hash(body.person)
     if erasure.held(STORE, who):
         raise HTTPException(409, erasure.held(STORE, who).capitalize() + ".")
-    return _requested(duties.request(STORE, "erase", who, {"person": who}, user["email"], body.reason, BASE), response)
+    found = _on_record(who, body.confirm_none)
+    return {**_requested(duties.request(STORE, "erase", who, {"person": who, **found}, user["email"], body.reason, BASE), response), **found}
 
 
 @app.post("/api/ops/jobs/{name}")
@@ -718,14 +728,39 @@ def inspect(body: Source, user=Depends(current_user)):
     return {"columns": columns, "rows": rows, "suggested": suggest_mapping(columns, default), "required": REQUIRED[body.kind]}
 
 
+SAMPLE = 2000           # rows read to see what a mapping finds
+ENOUGH = 200            # rows with a person from which on "nobody asked twice" cannot be chance any more
+
+
+def _people(kind: str, mapping: dict, sample: list[dict]) -> int | None:
+    """How many different people the sample has. Every figure about people is counted by this column, so one that says something
+    else, such as the number of the row, is refused: each question would then come from somebody new, and no group would be small."""
+    column = mapping.get("person")
+    if not column:
+        return None
+    for other in ("trace_id", "conversation_id", "annotation_id"):
+        pairs = [(r.get("person"), r.get(other)) for r in sample if r.get("person") not in (None, "") and r.get(other) not in (None, "")]
+        if mapping.get(other) and (mapping[other] == column or (pairs and all(str(a) == str(b) for a, b in pairs))):
+            raise HTTPException(400, f"The column for the person holds the same as the {other.replace('_', ' ')}. It has to say who asked.")
+    who = [str(r["person"]) for r in sample if r.get("person") not in (None, "")]
+    if kind != "directory" and len(who) >= ENOUGH and len(set(who)) == len(who):          # a directory has one row for each person
+        raise HTTPException(400, f"The column for the person is different in each of the {len(who)} rows that were tried, so it does not say who asked. Map the column with the person's address or name.")
+    return len(set(who))
+
+
 @app.put("/api/admin/sources")
-def attach(body: Source, user=Depends(current_user)):
+def attach(body: Source, response: Response, user=Depends(current_user)):
+    """Say where a table is and which column holds what. A later change of the table, or of the columns people are counted by, waits for a second admin."""
     need(user, "admin")
     if body.kind not in SOURCE_KINDS:
         raise HTTPException(400, "Unknown source kind.")
     location = body.location.strip()
     mapping = {k: (v or "").strip() for k, v in (body.mapping or {}).items()}
-    coverage = {}
+    fields, coverage, found = list(BASE.get(f"sources.{body.kind}.mapping") or {}), {}, {}
+    if any(k not in fields for k in mapping):           # a name nobody knows is not repeated: it is whatever was typed
+        raise HTTPException(400, f"A field is named that this table does not have. The fields are: {', '.join(fields)}.")
+    if any(v and not re.fullmatch(r"[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+)*", v) for v in mapping.values()):
+        raise HTTPException(400, "A column is written as its name, and a part inside it with a dot, such as request.question.")
     if location:
         check_location(location)
         names = {c["name"] for c in _columns_of(location)}
@@ -735,12 +770,12 @@ def attach(body: Source, user=Depends(current_user)):
         missing = [f for f in REQUIRED[body.kind] if not mapping.get(f)]
         if missing:
             raise HTTPException(400, "These fields need a column: " + ", ".join(missing))
-        sample = [mapped(r, mapping) for r in _source(lambda: STORE.read_source(location, limit=50))]
+        sample = [mapped(r, mapping) for r in _source(lambda: STORE.read_source(location, limit=SAMPLE))]
         coverage = {f: sum(1 for r in sample if r.get(f) not in (None, "", [])) for f in mapping if mapping[f]}
-        coverage["_rows"] = len(sample)
-    change_setting(STORE, "sources", lambda old: {**(old or {}), body.kind: {"location": location, "mapping": mapping}}, user["email"])
-    activity(STORE, user["email"], "source.attached" if location else "source.detached", body.kind, {"location": location})
-    return {"kind": body.kind, "location": location, "coverage": coverage}
+        coverage["_rows"], people = len(sample), _people(body.kind, mapping, sample)
+        found = {"rows_tried": len(sample), **({"people": people} if people is not None else {})}
+    out = _requested(duties.request(STORE, "source", body.kind, {"location": location, "mapping": mapping, **found}, user["email"], body.reason, BASE), response)
+    return {"kind": body.kind, "location": location, "coverage": coverage, **found, **out}
 
 
 @app.get("/api/admin/features")
@@ -807,8 +842,8 @@ def case_investigation(case_id: str, user=Depends(current_user)):
         restricted = STORE.with_token(user["token"]) if user.get("token") and hasattr(STORE, "with_token") else STORE if BASE.sim else None
     try:
         out = {"case_id": case_id, **agents_view.investigation(_seen(user), case_id, restricted)}
-        if restricted is not None:
-            _raw_read(user, case_id, {"what": "model notes"})
+        if out["notes"] is not None:            # what a model wrote about the question, and not the question: counted apart
+            activity(STORE, user["email"], "restricted.notes_viewed", case_id, {})
         return out
     finally:
         if restricted is not None and restricted is not STORE and hasattr(restricted, "close"):
@@ -843,9 +878,9 @@ def learning_view(user=Depends(current_user)):
 
 def _learning(user: dict) -> dict:
     out = agents_view.learning(_seen(user), cfg())
-    closed = privacy.Gate(STORE, user, views.FLOOR).closed_cases()
+    closed = privacy.gate_for(STORE, user, views.FLOOR).closed_cases()
     if closed:          # what was added up over many cases cannot be counted again without some of them: it is withheld where they are in it
-        small = {(STORE.get("cases", i) or {}).get("domain") for i in closed} | {"*"}
+        small = {c["domain"] for c in closed.values()} | {"*"}
         for p in out["playbooks"]:
             if str(p["key"]).split("|")[0] in small:
                 p["truth"] = None
@@ -907,7 +942,7 @@ def quality_run(user=Depends(current_user)):
     from core import evals
     frozen = evals.freeze(STORE, cfg())
     result = evals.run(STORE, cfg(), "Run from the app", "current", by=user["email"])
-    return {"set": frozen, "passed": result["passed"], "reasons": result["reasons"]}
+    return {"set": frozen, "passed": result["passed"], "reasons": (_seen(user).get("eval_runs", result["run_id"]) or result)["reasons"]}         # as the page shows them
 
 
 class WhatIf(Body):
@@ -921,7 +956,7 @@ def quality_what_if(body: WhatIf, user=Depends(current_user)):
     from core import evals
     if not 0 < body.review_confidence <= 1:
         raise HTTPException(400, "The threshold must be between 0 and 1.")
-    r = evals.run(STORE, cfg(), "What if", "what_if", threshold=body.review_confidence, by=user["email"], save=False)
+    r = evals.run(_seen(user), cfg(), "What if", "what_if", threshold=body.review_confidence, by=user["email"], save=False)
     return {"candidate": r["candidate"], "metrics": {k: v for k, v in r["metrics"].items() if k != "wrong"}, "baseline": r["baseline"], "passed": r["passed"], "reasons": r["reasons"]}
 
 

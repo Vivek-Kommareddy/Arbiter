@@ -77,8 +77,12 @@ def investigation(store, case_id: str, restricted_store=None) -> dict:
            "guard": store.select("guard_events", {"case_id": case_id}, order="time asc"),
            "hold": friday.must_review(store, case_id), "notes": None}
     if restricted_store is not None:      # model-written reasoning: for people with reviewer rights, never for agents
-        out["notes"] = [{k: d[k] for k in ("agent", "model", "purpose", "narrative", "screened", "cost", "time")}
-                        for d in restricted_store.select("deliberations", {"case_id": case_id}, order="time asc")]
+        try:
+            out["notes"] = [{k: d[k] for k in ("agent", "model", "purpose", "narrative", "screened", "cost", "time")}
+                            for d in restricted_store.select("deliberations", {"case_id": case_id}, order="time asc")]
+        except Exception as exc:        # read with the reviewer's own rights: without them the rest of the page stands
+            from app.backend.views import no_right
+            out["notes_missing"] = no_right(exc)
     return out
 
 
@@ -198,7 +202,7 @@ def quality(store, cfg) -> dict:
     items = store.select("eval_set")
     runs = store.select("eval_runs", order="time desc", limit=60)
     for r in runs:                                  # the per-case lists are for the gate, not for the browser
-        r["metrics"] = {k: v for k, v in (r["metrics"] or {}).items() if k not in ("right_ids", "escaped_ids", "ids", "labels", "was_right", "was_safe")}
+        r["metrics"] = {k: v for k, v in (r["metrics"] or {}).items() if k not in ("right_ids", "escaped_ids", "ids", "labels", "was_right", "was_safe", "openly")}
     current = next((r for r in runs if r["subject"] == "current"), None)
     threshold, asked = cfg.threshold("review_confidence"), setting(store, "evals.accept_asked", None) or {}        # written by jobs.run.ask_for_evidence, cleared by the job
     rules = engine.active_rules(store)
@@ -211,7 +215,7 @@ def quality(store, cfg) -> dict:
     return {
         "set": {"size": len(items), "min_items": evals.MIN_ITEMS, "labels": [{"label": k, "n": v} for k, v in labels.most_common()],
                 "sources": [{"source": k, "n": v} for k, v in sources.most_common()], "newest": max((i["frozen_at"] for i in items), default=None)},
-        "current": current and {"time": current["time"], "passed": current["passed"], "reasons": current["reasons"], "metrics": current["metrics"], "candidate": current["candidate"]},
+        "current": current and {"time": current["time"], "passed": current["passed"], "reasons": current["reasons"], "metrics": current["metrics"] or None, "candidate": current["candidate"]},
         "history": [{"run_id": r["run_id"], "time": r["time"], "label": r["label"], "kind": _run_kind(r), "passed": r["passed"], "reasons": r["reasons"], "by": r["by"],
                      **{k: r["metrics"].get(k) for k in ("n", "accuracy", "cause_accuracy", "escaped", "review_rate", "calibration_error")}} for r in runs],
         "rule_sets": rule_sets(store), "evidence_asked": {"by": asked["by"], "at": asked.get("at")} if asked.get("by") else None, "may_go_back": bool((setting(store, "rules.active", None) or {}).get("previous")),

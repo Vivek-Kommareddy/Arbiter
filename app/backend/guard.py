@@ -165,7 +165,7 @@ class Guard:
 
     def _gate(self, body: bytes, user: dict) -> bytes:
         from core import privacy
-        return json.dumps(privacy.Gate(self.store(), user, self.floor()).apply(json.loads(body)), ensure_ascii=False, separators=(",", ":")).encode()
+        return json.dumps(privacy.gate_for(self.store(), user, self.floor()).apply(json.loads(body)), ensure_ascii=False, separators=(",", ":")).encode()
 
     def _refusal(self, scope, method: str, status: int) -> None:
         from core import log

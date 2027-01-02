@@ -523,7 +523,7 @@ def test_the_answer_carries_notes_for_the_screen_and_not_for_a_file(seen):
     note = privacy.staff_text(seen.store, "s", WHO, "typed words")
     assert seen.apply({"n": str(note)}) == {"n": "typed words"} and seen.apply({"n": str(note)}, notes=False) == {"n": note}
     entry = {"action": "librarian.run", "detail": {"patterns": 4, "n": 1}}
-    assert seen.apply([entry]) == [{"action": "librarian.run", "detail": {"n": 1}}] and seen.apply([{**entry, "action": "x"}]) == [{**entry, "action": "x"}]
+    assert seen.apply([entry]) == [{"action": "librarian.run", "detail": {}}] and seen.apply([{**entry, "action": "x"}]) == [{**entry, "action": "x"}]
 
 
 @pytest.mark.parametrize("cohort, whole", [(None, True), (5, True), (4, False), (0, False)])

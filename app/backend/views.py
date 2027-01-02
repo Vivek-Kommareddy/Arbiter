@@ -174,10 +174,21 @@ def case_detail(store, cfg, case_id: str, restricted_store=None, can_see_finding
     if can_see_findings:
         out["evidence"] = dossier.build(store, cfg, case, findings, verdicts, fixes)
     if restricted_store is not None:
-        raw = restricted_store.get("turns", case["turn_id"])
+        try:
+            raw = restricted_store.get("turns", case["turn_id"])
+        except Exception as exc:            # the reviewer's own rights are used here: without them the case is still theirs to read
+            raw, out["restricted_missing"] = None, no_right(exc)
         if raw:
             out["restricted"] = {k: raw[k] for k in ("question", "answer", "sql", "error", "status", "cited_assets", "tools", "agent", "time")}
     return out
+
+
+def no_right(exc: Exception) -> str:
+    """Why a raw text is not shown, for the reviewer whose own rights it is read with. The error itself can quote a statement and is not repeated."""
+    import logging
+    logging.getLogger("arbiter").warning("a raw text could not be read with the reviewer's own rights: %s", type(exc).__name__)
+    return ("The raw question could not be read with your own rights in the workspace. You need the right to use the SQL warehouse (CAN USE), and USE CATALOG, USE SCHEMA and SELECT "
+            "on the tables turns and deliberations of Arbiter. docs/setup.md says who grants them.")
 
 
 def desk(store, cfg) -> dict:

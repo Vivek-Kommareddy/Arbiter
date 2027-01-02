@@ -14,13 +14,13 @@ from core import approvals, controls, erasure, log, privacy
 
 PERSON = "canary.person@example.invalid"
 WORD = "zyxnoodle"
-FIELDS = ("question", "answer", "sql", "error", "status", "agent", "channel", "tool", "conversation", "change", "reason", "note", "ruling", "review", "hold", "proposal")
+FIELDS = ("question", "answer", "sql", "error", "status", "agent", "channel", "tool", "conversation", "change", "reason", "note", "ruling", "review", "hold", "proposal", "filter", "key")
 
 
 def mark(n, field):
     """A name, a record number and an address that stand for one field of one row and nothing else."""
     k = FIELDS.index(field)
-    name = "Zeb" + "bcdfghjklmnprstv"[k] + "olin Quack" + "bcdfghjklmnprstvwxz"[n] + "ington"
+    name = "Zeb" + "bcdfghjklmnprstvwx"[k] + "olin Quack" + "bcdfghjklmnprstvwxz"[n] + "ington"
     return {"name": name, "mrn": f"8{k:02d}{n:02d}7731", "mail": f"canary.{field}.{n}@example.invalid"}
 
 
@@ -118,6 +118,14 @@ class Marked:
         ok(api("POST", "/admin/privacy/hold", "governance", GOV, {"on": True, "person": PERSON, "reason": typed(1, "hold")}))
         ok(api("POST", "/friday/agents/hunter/suspend", "admin", A1, {"reason": typed(2, "note")}))
         ok(api("POST", "/friday/agents/hunter/reinstate", "admin", A1, {"reason": typed(3, "note")}))
+        # What stands in an address, and the name of a field: neither is a box, and the log takes both.
+        for n, name in enumerate(("actor", "action", "subject", "q")):
+            for form in ("csv", "jsonl"):
+                ok(api("GET", "/audit/export", "governance", GOV, params={"format": form, name: words(n, "filter")}))
+        for body in ({"kind": "traces", "location": "turns", "mapping": {words(1, "key"): "turn_id"}}, {"kind": "traces", "location": "turns", "mapping": {"question": f"question.{words(2, 'key')}"}}, {"kind": words(3, "key"), "location": "turns"}):
+            assert api("PUT", "/admin/sources", "admin", A1, body).status_code == 400
+        for path, body in (("/admin/features", {"flags": {words(4, "key"): True}}), ("/admin/gate", {"dependencies": {words(5, "key"): True}}), ("/admin/gate", {"other_checks": {words(6, "key"): True}}), (f"/approval-modes/{words(7, 'key')}", {"mode": "auto"})):
+            assert api("PUT", path, "admin", A1, {**body, "reason": typed(1, "key")}).status_code in (400, 404)
         closed = [c for c in s.select("cases", {"case_id": ("in", self.cases)}) if c["state"] in ("close", "learn", "prove")][:1]
         for c in closed:
             log.set_setting(s, "audit.queue", [c["case_id"]], "auditor")
@@ -199,7 +207,8 @@ def test_a_hold_keeps_everything_and_an_erased_person_is_nowhere(marked):
     with pytest.raises(erasure.Held):
         erasure.erase(s, m.base, who, A1)
     assert m.api("POST", "/admin/privacy/hold", "admin", A1, {"on": False, "person": PERSON, "reason": WHY}).status_code in (200, 403)
-    assert m.api("POST", "/admin/privacy/hold", "governance", GOV, {"on": False, "person": PERSON, "reason": WHY}).status_code == 200
+    assert m.api("POST", "/admin/privacy/hold", "governance", GOV, {"on": False, "person": PERSON, "reason": WHY}).status_code in (200, 409)       # 409: lifted in the line above already
+    assert erasure.held(s, who) is None
     others = s.count("turns", {"person_hash": ("!=", who)})
     asked = m.api("POST", "/admin/privacy/erase", "admin", A1, {"person": PERSON, "reason": WHY})
     assert m.api.settle(asked, A2)["state"] == "applied"

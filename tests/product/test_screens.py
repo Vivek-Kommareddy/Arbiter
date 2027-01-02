@@ -102,6 +102,43 @@ def test_another_rule_set_is_only_proposed(api):
     assert api("POST", "/quality/rule-set", "admin", A1, {"version": "../../secret"}).status_code == 404
 
 
+def test_two_admins_are_enough_to_change_the_rules_and_to_go_back(api):
+    """Whoever proposes it is the first of the two. Were two more needed, an installation with two admins could never change its rules, nor go back."""
+    from rules import engine
+    now = engine.active_rules(api.store)["version"]
+    other = next(r["version"] for r in api("GET", "/quality", "admin", A1).json()["rule_sets"] if not r["in_use"])
+    evals_pass = lambda p: api.store.update("proposals", {"proposal_id": p["proposal_id"]}, {"change": {**p["change"], "back": True}})         # noqa: E731  how well they score is not asked here
+    for path, body, version in (("/quality/rule-set", {"version": other}, other), ("/quality/rule-set/back", None, now)):
+        assert api("POST", path, "admin", A1, body).status_code == 202
+        p, = api.store.select("proposals", {"kind": "rule_set", "state": "proposed"})
+        evals_pass(p)
+        decide = lambda who: api("POST", f"/learning/proposals/{p['proposal_id']}/decide", "admin", who, {"decision": "approved", "reason": "Both read the scorecard together."})      # noqa: E731
+        assert decide(A1).status_code == 403 and api.store.get("proposals", p["proposal_id"])["state"] == "proposed"
+        r = decide(A2)
+        assert r.status_code == 200 and r.json()["change"]["state"] == "applied", r.text
+        assert engine.active_rules(api.store)["version"] == version
+    assert api.store.count("change_requests", {"state": "failed"}) == 0
+
+
+def test_what_arbiter_proposes_itself_still_takes_two_admins_and_a_yes_that_cannot_count_leaves_the_request(api):
+    s = api.store
+    s.insert("proposals", {"proposal_id": "prop_low", "kind": "threshold", "target": "review_confidence", "change": {"from": 0.7, "to": 0.65}, "evidence": {}, "replay": {}, "state": "proposed", "proposed_by": "learning", "created_at": "2026-10-01T00:00:00.000Z"})
+    decide = lambda who: api("POST", "/learning/proposals/prop_low/decide", "admin", who, {"decision": "approved", "reason": "Both read the scorecard together."})      # noqa: E731
+    first = decide(A1)
+    assert first.status_code == 202 and s.get("proposals", "prop_low")["state"] == "proposed"
+    s.update("proposals", {"proposal_id": "prop_low"}, {"proposed_by": A2})             # proposed by somebody who was no admin then
+    r = api("POST", f"/changes/{first.json()['change']['request_id']}/decide", "admin", A2, {"decision": "approved", "reason": "Both read the scorecard together."})
+    assert r.status_code == 403 and s.get("change_requests", first.json()["change"]["request_id"])["state"] == "waiting"
+
+
+def test_who_has_to_approve_a_ruling_is_said_as_it_is(api):
+    ask = lambda role, email: api("POST", "/governance/rulings", role, email, {"metric": "net_revenue", **RULING})       # noqa: E731
+    assert ask("admin", A1).json()["sentence"].startswith("Another admin has to approve it")
+    p, = api.store.select("proposals", {"kind": "metric_ruling"})
+    r = api("POST", f"/learning/proposals/{p['proposal_id']}/decide", "admin", A2, {"decision": "rejected", "reason": "Governance should ask for it."})
+    assert r.status_code == 200 and ask("governance", GOV).json()["sentence"].startswith("Two admins have to approve it")
+
+
 def test_still_wrong_is_for_ones_own_question_and_leaves_no_name(api):
     me = "asker@example.invalid"
     api.store.update("turns_redacted", {"turn_id": "q2_0"}, {"person_hash": privacy.hash_person(me, api.main.BASE)})

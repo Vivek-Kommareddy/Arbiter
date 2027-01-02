@@ -78,7 +78,7 @@ def visible(store, viewer, rows: list[dict]) -> list[dict]:
         return []
     if not roles & {"governance", "admin"}:
         rows = [r for r in rows if not str(r["action"]).startswith(AUDIT_ONLY)]
-    gate = privacy.Gate(store, viewer)
+    gate = privacy.gate_for(store, viewer)
     gate._find(gate._names(rows))
     return gate.apply([r for r in rows if not gate.hides(r)])
 

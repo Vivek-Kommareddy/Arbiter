@@ -454,6 +454,7 @@
   "stop_release": "Release of the stop switch",
   "proposal": "Learning proposal",
   "setting": "Setting",
+  "source": "Where Arbiter reads from",
   "erase": "Erase a person's records"
  },
  "change_state": {
@@ -728,6 +729,7 @@
   "recall.acknowledged": "A recall notice was read",
   "reconcile.repaired": "A half-finished step was finished",
   "restricted.viewed": "The raw question was read",
+  "restricted.notes_viewed": "The notes of the model were read",
   "retention.run": "Expired records removed",
   "seal.made": "Log sealed",
   "sentinel.run": "Arbiter's own checks ran",

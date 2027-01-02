@@ -260,7 +260,7 @@ def _say(a: dict) -> str:
         v = d.get("value") or {}
         return ("Safe mode went on: " if v.get("on") else "Safe mode ended: ") + str(v.get("reason") or "no reason recorded")
     if act == "eval.run":
-        return f"Evaluation run {sub}: {'passed' if d.get('passed') else 'did not pass'}, accuracy {d.get('accuracy')}, {d.get('escaped')} escaped of {d.get('n')}."
+        return f"Evaluation run {sub}: {'passed' if d.get('passed') else 'did not pass'}" + (f", accuracy {d['accuracy']}, {d.get('escaped')} escaped of {d.get('n')}." if d.get("accuracy") is not None else ".")
     if act == "intake.skipped":
         return f"Intake read nothing: {d.get('skipped') or 'no reason recorded'}."
     if act == "intake.run":

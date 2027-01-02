@@ -17,7 +17,15 @@ import logging
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+def _here() -> str:
+    """This file. A `spark_python_task` runs the text of a file in a notebook process, where `__file__` may not be set: then the code
+    itself knows what it was compiled from, and the first argument is the path the task was started with."""
+    named = [globals().get("__file__"), sys._getframe().f_code.co_filename, sys.argv[0] if sys.argv else None]
+    return next((os.path.abspath(p) for p in named if p and os.path.isfile(p)), os.path.join(os.getcwd(), "jobs", "run.py"))
+
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(_here())))
 
 from agents.auditor import agent as auditor  # noqa: E402
 from agents.librarian import agent as librarian  # noqa: E402

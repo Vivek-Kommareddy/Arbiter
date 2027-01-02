@@ -449,6 +449,7 @@ def same_words(store, note_id: str | None, text: str) -> bool:
 
 
 ASKER = "asker_"
+FLOOR = 5            # the fewest people a figure may be about. A setting may ask for more and never for fewer (core/config.py).
 
 
 def remember_asker(store, case_id: str, turn_id: str) -> None:
@@ -564,7 +565,7 @@ UNSAID = ("cause", "sub_cause", "confidence", "priority", "note", "related_cases
 ABOUT = {"verdicts": "case_id", "fixes": "case_id", "recalls": "case_id", "approvals": "case_id", "findings": "case_id", "beliefs": "case_id", "messages": "case_id", "reruns": "case_id",
          "deliberations": "case_id", "eval_set": "case_id", "guard_events": "case_id", "audit_samples": "case_id", "clusters": "case_id", "memory": "scope", "alerts": "subject", "activity_log": "subject",
          "precedents": "cases"}
-KEPT_ENTRIES = ("case.opened", "case.joined", "restricted.viewed")          # log entries that say a case is there and who read it, not what became of it
+KEPT_ENTRIES = ("case.opened", "case.joined", "restricted.viewed", "restricted.notes_viewed")          # log entries that say a case is there and who read it, not what became of it
 
 
 def _case_like(value: str) -> bool:
@@ -578,7 +579,7 @@ def _blank(value):
 class Gate:
     """What one viewer may see of an answer. Built per request; the counts behind it are kept for ten minutes."""
 
-    def __init__(self, store, viewer: dict | None, floor: int = 5):
+    def __init__(self, store, viewer: dict | None, floor: int = FLOOR):
         self.store, self.viewer, self.floor = store, viewer or {}, max(1, int(floor))
         self.roles = set(self.viewer.get("roles") or ())
         self._cases: dict[str, dict] = {}
@@ -777,8 +778,8 @@ class Gate:
         case_id = self._case_of(v) or inside
         c = self._cases.get(case_id) if case_id else None
         out = {k: self._walk(x, k if k in self._cases else case_id, asked or k in ASKED) for k, x in v.items()}         # {"case_…": {…}} names its case in the key
-        if out.get("action") == "librarian.run" and isinstance(out.get("detail"), dict):          # how many patterns there are moves with one verdict
-            out["detail"].pop("patterns", None)
+        if out.get("action") in COUNTED and isinstance(out.get("detail"), dict) and self.closed_cases():          # how many patterns there are moves with one verdict
+            out["detail"] = uncounted(out["detail"])
         if c is None:
             return out
         if not c["reviewing"]:
@@ -798,6 +799,35 @@ class Gate:
                 out["sub"] = "withheld"
             out["withheld"] = SMALL
         return out
+
+
+def gate_for(store, viewer: dict | None, floor: int | None = None) -> Gate:
+    """The gate for one request. While it only reads, one gate serves it from its first query to the check of its answer: what is
+    withheld is then worked out once. A request that changes something gets a new one each time."""
+    kept = (viewer or {}).get("gate")
+    floor = floor or (viewer or {}).get("floor") or FLOOR
+    if kept is None:
+        return Gate(store, viewer, floor)
+    if "gate" not in kept or kept["gate"].store is not store or kept["gate"].floor != floor:
+        kept["gate"] = Gate(store, viewer, floor)
+    return kept["gate"]
+
+
+NOT_LISTED = "the figures of this run are over cases you may not all see, so they are not listed"
+COUNTED = ("eval.run", "eval.skipped", "eval.evidence", "eval.evidence_accepted", "librarian.run")       # log entries with counts over every case
+
+
+def uncounted(detail) -> dict:
+    """What is left of such an entry for somebody who may not see every case: whether it passed, and no count."""
+    return {k: v for k, v in (detail or {}).items() if k in ("subject", "passed", "reason", "owners", "retired")}
+
+
+def shown_to_all(run: dict) -> dict:
+    """A scoring run with the figures it has over the cases everybody may see. One that has none gives no figures."""
+    openly = (run.get("metrics") or {}).get("openly")
+    if openly is True:
+        return run
+    return {**run, **{k: v for k, v in (openly or {"metrics": {}, "reasons": [NOT_LISTED]}).items() if k in run}, **({"baseline": None} if "baseline" in run else {})}
 
 
 class View:
@@ -825,7 +855,9 @@ class View:
             return None if self._only else {**r, **{k: None for k in UNSAID if k in r}, **({"state": r["state"] if r["state"] in BEFORE else SETTLED} if "state" in r else {}),
                                             **({"updated_at": r.get("opened_at")} if "updated_at" in r else {})}
         if table == "activity_log":
-            return None if r["action"] not in KEPT_ENTRIES and self._names_one(self._gate._names([r])) else r
+            return None if r["action"] not in KEPT_ENTRIES and self._names_one(self._gate._names([r])) else {**r, "detail": uncounted(r["detail"])} if r["action"] in COUNTED else r
+        if table == "eval_runs":
+            return shown_to_all(r)
         if table == "precedents":
             left = [c for c in r["cases"] or [] if c not in self._cases]
             return r if len(left) == len(r["cases"] or []) else {**r, "cases": left, **({"case_count": len(left)} if "case_count" in r else {})} if left or r.get("binding") else None
@@ -833,11 +865,11 @@ class View:
         return None if about in self._cases or (about.startswith("fix_") and self._names_one([about])) else r
 
     def _need(self, table: str, columns) -> list | None:
-        more = {"cases": ["case_id", "opened_at"], "activity_log": ["action", "subject", "detail"], "precedents": ["cases", "binding"]}.get(table) or [ABOUT.get(table)]
+        more = {"cases": ["case_id", "opened_at"], "activity_log": ["action", "subject", "detail"], "precedents": ["cases", "binding"], "eval_runs": ["metrics"]}.get(table) or [ABOUT.get(table)]
         return columns and list(dict.fromkeys([*columns, *more]))
 
     def _touched(self, table: str) -> bool:
-        return table == self._only if self._only else table == "cases" or table in ABOUT
+        return table == self._only if self._only else table in ("cases", "eval_runs") or table in ABOUT
 
     def select(self, table, where=None, order=None, limit=None, columns=None, offset=None):
         if not self._touched(table):
@@ -863,7 +895,7 @@ class View:
     def _apart(self, table, where) -> dict | None:
         """The same condition for the rows that name a withheld case, where the database can tell them from the others. Then a
         figure is everything less these, and no screen reads a hundred thousand rows to leave twenty out."""
-        if self._only or table in ("activity_log", "alerts", "precedents", "memory"):
+        if self._only or table in ("activity_log", "alerts", "precedents", "memory", "eval_runs"):
             return None
         column = ABOUT.get(table, "case_id")
         return None if column in (where or {}) else {**(where or {}), column: ("in", sorted(self._cases))}
