@@ -46,7 +46,7 @@ def metrics(store, cfg, platform, some_withheld: bool = False) -> dict:
         domains, metric = sorted({c["domain"] or "unknown" for c in rows}), name if kind == "metric" else None
         domain, opened = domains[0] if len(domains) == 1 else None, [c for c in rows if c["state"] in views.OPEN]
         question = readable((asked.get(rows[0]["turn_id"]) or {}).get("question"))
-        definitions = _definitions(platform, question, [f for c in rows for f in board[c["case_id"]] if f["claim"] == "definition_match"])
+        definitions = _definitions(platform, question, [f for c in reversed(rows) for f in board[c["case_id"]] if f["claim"] == "definition_match"])
         counted = max([len(definitions), *((f["value"] or {}).get("definitions") or 0 for c in rows for f in board[c["case_id"]] if f["claim"] == "dual_definition")])
         raters = _raters(store, rows)
         teams = [{"team": t, "accepts": len(r["up"]) >= floor, "rejects": len(r["down"]) >= floor} for t, r in sorted(raters.items()) if max(len(r["up"]), len(r["down"])) >= floor]
@@ -90,7 +90,7 @@ def _teams(teams: list[dict], rated: bool, floor: int) -> str:
 
 
 def _definitions(platform, question: str | None, found: list[dict]) -> list[dict]:
-    """The certified definitions side by side. The figure of each is the one an agent worked out for the latest case."""
+    """The certified definitions side by side. The figure of each is the one an agent worked out for the latest case: `found` is in the order of time."""
     values = {(f["value"] or {}).get("definition"): f["value"] for f in found}
     try:
         known = {d.id: d for d in platform.definitions(question) or []} if question else {}

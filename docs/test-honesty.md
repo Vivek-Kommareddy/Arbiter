@@ -81,17 +81,14 @@ What would help most now: run `--random` every night with a new seed (the workfl
 
 ## Faults of the product that came to light
 
-These tests are marked as expected failures that must be unmarked when the fault is gone (`xfail(strict=True)`).
+These tests are marked as expected failures that must be unmarked when the fault is gone (`xfail(strict=True)`). Four more are gone since: the oldest figure
+of a contested definition, a change without a time that counted as one of this moment, a lesson that gave a small group away, and the reasons of a lifted hold that were kept for ever.
 
 | Where | What is wrong |
 | --- | --- |
-| `app/backend/governance.py` | the figure of a contested definition is the one of the oldest case, not of the latest |
-| `core/databricks_platform.py` | a change whose time the feed does not give is taken for a change of this moment |
 | `core/answer.py` | "$5M (about €4.6M)" is taken for one amount; a metric that is called a loss is not known as one |
 | `core/sqlshape.py` | `upper(region) = 'WEST' GROUP BY region` can give two groups and is read as one; so can a group by a column of an optional table |
 | `core/sqlshape.py` | `lower(region) = 'west' AND upper(region) = 'WEST'` is taken for a condition no row meets |
-| `app/backend/main.py` | the learning page withholds a lesson when a case of fewer than five people is among the first twenty it names, and shows the verdict of every case behind it: a lesson of more than twenty cases can give one away |
-| `core/erasure.py` | the reasons given for a legal hold are kept for ever once it was lifted |
 | `core/sqlshape.py` | a UNION ALL of a whole table and a part of it ends the reading; a name from WITH that only a condition uses is not followed to its table |
 
 ## The planted faults

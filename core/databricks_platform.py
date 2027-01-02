@@ -1034,9 +1034,11 @@ class DatabricksPlatform(Platform):
         out = []
         for r in self.store.read_source(where, column, since if column else None):
             r = mapped(r, fields)
+            if r.get("time") is None:
+                continue                # when it happened is not known: it is no change of this moment
             try:
                 r["time"] = util.iso(r["time"])
-            except (KeyError, TypeError, ValueError, OverflowError):
+            except (TypeError, ValueError, OverflowError):
                 continue                # one row without a readable time does not hide the others
             if r.get("asset") and (not since or r["time"] > since):
                 out.append(r)
