@@ -659,13 +659,17 @@ class Gate:
             return stored
         groups: dict = {}
         for p in self.store.select("precedents", {"state": "active"}, order="precedent_id asc"):
+            if p["binding"]:          # a ruling is no settled case
+                continue
             left = [c for c in p["cases"] or [] if c not in closed]
             if p["cases"] and not left:
                 continue
             k = (p["domain"] or "unknown", p["verdict"], p["sub_cause"] or None)
-            g = groups.setdefault(k, {"domain": k[0], "verdict": k[1], "sub_cause": k[2], "signatures": set(), "cases": 0})
+            g = groups.setdefault(k, {"domain": k[0], "verdict": k[1], "sub_cause": k[2], "signatures": set(), "cases": 0, "last_seen": None})
             g["signatures"].add(p["pattern_key"])
             g["cases"] += len(left) or 1
+            if len(left) == len(p["cases"] or []):          # the time of a case that is withheld would tell of it
+                g["last_seen"] = max(g["last_seen"] or "", p["last_seen"] or "") or None
         return sorted(({**g, "signatures": sorted(g["signatures"])[:12]} for g in groups.values()), key=lambda g: (-g["cases"], g["domain"], g["verdict"], g["sub_cause"] or ""))
 
     # -- one answer -------------------------------------------------------------------------------------------------

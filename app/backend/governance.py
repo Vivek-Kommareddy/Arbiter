@@ -38,9 +38,8 @@ def metrics(store, cfg, platform, some_withheld: bool = False) -> dict:
     for c in cases:
         named = c["metric"] or next(((f["value"] or {}).get("metric") for f in reversed(board[c["case_id"]]) if f["claim"] == "dual_definition"), None)
         groups[("metric", named) if named else ("question", c["pattern_key"] or c["case_id"])].append(c)
-    bound = {p["pattern_key"] for p in store.select("precedents", {"binding": True, "state": "active"}, columns=["pattern_key"])}
     asked = views._questions(store, {rows[0]["turn_id"] for rows in groups.values()})
-    settled = {k: p for k in {c["pattern_key"] for c in cases if c["pattern_key"]} if k in bound and (p := precedents.on_question(store, k))}
+    settled = precedents.on_questions(store, {c["pattern_key"] for c in cases if c["pattern_key"]})
     waiting = {p["target"]: p for p in store.select("proposals", {"kind": "metric_ruling", "state": "proposed"})}
     out = []
     for (kind, name), rows in groups.items():

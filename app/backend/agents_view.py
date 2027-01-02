@@ -179,7 +179,7 @@ def proposal_sentence(p: dict) -> str:
     if p["kind"] == "metric_ruling":
         when = (f" from {c['effective_from'][:10]}" if c.get("effective_from") else "") + (f" until {c['expires_at'][:10]}" if c.get("expires_at") else "")
         if c.get("case_id"):
-            return f"Settle which definition answers one exact question, the one of case {c['case_id'][5:13]}{when}."
+            return f"Settle which definition answers one exact question, the one of case {c['case_id'][5:13]}." + (f" It holds{when}." if when else "")
         return f"Settle what {dossier.W(c.get('metric'))} means{' in ' + dossier.W(c['domain']) if c.get('domain') else ' in every subject area'}{when}."
     if p["kind"] == "threshold":
         return f"Send a verdict to a person when its confidence is below {c.get('to')}, instead of {c.get('from')}."

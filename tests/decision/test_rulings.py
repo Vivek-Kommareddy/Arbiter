@@ -116,6 +116,18 @@ def test_a_ruling_that_has_run_out_is_not_ended_again(store, cfg, ruled):
     assert store.get("precedents", pid) == before and not store.select("activity_log", {"action": "precedent.ended"})
 
 
+def test_a_ruling_that_has_run_out_is_shown_nowhere_as_the_decision(store, cfg, ruled):
+    """The night that marks it as expired may be hours away."""
+    from app.backend import views
+    pid = ruled(expires_at=util.ago(days=-30))
+    approve(store, cfg)
+    store.insert("verdicts", {"verdict_id": "v1", "case_id": "case_1", "verdict": "org_disagrees", "superseded": False, "created_at": util.iso()})
+    shown = lambda: views.contested(store, cfg)["items"][0]["decision"]  # noqa: E731
+    assert shown()["precedent_id"] == pid
+    store.update("precedents", {"precedent_id": pid}, {"expires_at": util.ago(days=1)})
+    assert shown() is None
+
+
 def test_ending_a_ruling_says_what_applies_from_then_on(store, cfg, ruled):
     """One for a limited time only set the standing one aside. When it ends, disputes do not go to a person: the standing one applies again."""
     from app.backend import governance

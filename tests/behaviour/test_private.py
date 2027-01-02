@@ -402,7 +402,7 @@ def test_patterns_are_counted_again_without_the_small_cases():
         want: dict = {}
         for p in plain.select("precedents", {"state": "active"}):
             full = b.store.get("precedents", p["precedent_id"])["cases"]
-            if full and not p["cases"]:
+            if full and not p["cases"] or p["binding"]:          # a ruling is no settled case: the cases about it have a precedent of their own
                 continue
             e = want.setdefault((p["domain"] or "unknown", p["verdict"], p["sub_cause"] or None), [set(), 0])
             e[0].add(p["pattern_key"])

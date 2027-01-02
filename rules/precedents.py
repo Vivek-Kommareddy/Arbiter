@@ -34,6 +34,12 @@ def on_question(store, pattern_key: str | None, at: str | None = None) -> dict |
     return next(iter(_on_question(store, pattern_key, at or util.iso())), None)
 
 
+def on_questions(store, keys) -> dict[str, dict]:
+    """{question: the ruling on it that applies now}, for many questions at once."""
+    rows = store.select("precedents", {"pattern_key": ("in", sorted(keys)), "state": "active", "binding": True}) if keys else []
+    return {p["pattern_key"]: p for p in sorted(rows, key=lambda p: p["decided_at"] or "") if p["scope"] != "metric" and _now(p, util.iso())}
+
+
 def _on_question(store, pattern_key: str | None, at: str) -> list[dict]:
     rows = [p for p in store.select("precedents", {"pattern_key": pattern_key, "state": "active", "binding": True}) if p["scope"] != "metric" and _now(p, at)] if pattern_key else []
     return sorted(rows, key=lambda p: p["decided_at"] or "", reverse=True)
