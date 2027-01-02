@@ -115,14 +115,20 @@ def about_question(pattern_key: str) -> str:
     return "question " + hashlib.sha256(pattern_key.encode()).hexdigest()[:12]
 
 
+def starts(effective_from: str | None, expires_at: str | None) -> str:
+    """When a ruling begins: now, unless a later day was named. One that is over by then is refused."""
+    start = util.iso(effective_from) if effective_from else util.iso()
+    if expires_at and util.iso(expires_at) <= start:
+        raise ValueError("a ruling must end after it starts")
+    return start
+
+
 def record_ruling(store, metric: str, domain: str | None, decision: str, by: str, reason: str, effective_from: str | None = None, expires_at: str | None = None,
                   question: dict | None = None) -> str:
     """A governance lead rules which definition of a metric stands, or which one answers the exact question of the case
     `question`. It waits as a proposal of the kind `metric_ruling` and decides nothing until an admin approves it (core/learning.py)."""
     from core import learning
-    start = util.iso(effective_from) if effective_from else util.iso()
-    if expires_at and util.iso(expires_at) <= start:
-        raise ValueError("a ruling must end after it starts")
+    start = starts(effective_from, expires_at)
     target = about_question(question["pattern_key"]) if question else metric + (f" in {domain}" if domain else "")
     if store.select("proposals", {"kind": "metric_ruling", "target": target, "state": "proposed"}, limit=1):
         raise ValueError(f"a ruling on this {'question' if question else 'metric'} is already waiting for an admin")
@@ -157,6 +163,8 @@ def in_force_or_refuse(store, precedent_id: str) -> None:
     held = store.get("precedents", precedent_id)
     if not held or not held["binding"] or held["state"] != "active":
         raise ValueError("this ruling is not in force")
+    if held["expires_at"] and held["expires_at"] <= util.iso():
+        raise ValueError("this ruling has already ended")
 
 
 def end(store, precedent_id: str, by: str, reason: str) -> dict:

@@ -128,7 +128,9 @@ def rule(store, seen, base, user: dict, metric: str, domain: str | None, decisio
 def end(store, user: dict, precedent_id: str, reason: str) -> dict:
     privacy.reason_given(reason)
     precedents.in_force_or_refuse(store, precedent_id)
-    return {"ended": precedents.end(store, precedent_id, user["email"], privacy.staff_text(store, f"ruling:{precedent_id}", user["email"], reason))["precedent_id"]}
+    over = precedents.end(store, precedent_id, user["email"], privacy.staff_text(store, f"ruling:{precedent_id}", user["email"], reason))
+    holds = (precedents.on_question(store, over["pattern_key"]) if over["scope"] != "metric" else None) or precedents.in_force(store, over["metric"], over["domain"])
+    return {"ended": precedent_id, "sentence": "Ended. " + (f"Another ruling applies from now on: {holds['decision']}" if holds else "No ruling is left on this, so a new dispute about it goes to a person.")}
 
 
 def waiting(store, base, pid: str) -> dict:

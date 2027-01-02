@@ -206,6 +206,16 @@ def test_an_agent_that_is_suspended():
     assert (i["status"], i["resolved_at"]) == ("resolved", d.at(30)) and "was suspended" in i["title"] and words(i)[-1] == "The diagnoser agent was reinstated: prompt fixed" and not offered(i)["reinstate_agent"]
 
 
+def test_an_agent_suspended_long_ago_is_dated_from_the_suspension():
+    """The row of the agent holds the time of the last reinstatement, and the suspension is older than the days that are read."""
+    d = Desk()
+    d.add("agent_health", agent="analyst", state="suspended", reason="suspended_by_admin", updated_at=d.at(-200 * 24 * 60))
+    for days in (150, 90):
+        d.act("agent.suspended", "analyst", -days * 24 * 60, actor=WHO, reason="tests first")
+    i = d.one("agent_suspended")
+    assert i["active"] and i["opened_at"] == i["first_seen"] == d.at(-90 * 24 * 60)
+
+
 def test_an_agent_suspended_by_hand_and_an_alert_nobody_can_place():
     d = Desk()
     d.add("agent_health", agent="analyst", state="suspended", reason="suspended_by_admin", updated_at=d.at(4)), d.act("agent.suspended", "analyst", 4, actor=WHO, reason="tests first")

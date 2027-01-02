@@ -277,7 +277,7 @@ One item per metric, whatever the number of cases. `GET /api/contested` stays as
 For `kind: "pattern"` use `POST /api/contested/{case_id}/decide` with `decision`, `reason` and, if the ruling is to end, `expires_at`. The reply
 is the same as above, with status 200: a ruling on one question waits for an admin too. In the proposal, `change.case_id` names the case it was made on.
 
-`POST /api/governance/rulings/{precedent_id}/end` (admin): `{"reason": "..."}` takes a ruling of either kind out of force. Reply `{"ended": "prec_1"}`;
+`POST /api/governance/rulings/{precedent_id}/end` (admin): `{"reason": "..."}` takes a ruling of either kind out of force. Reply `{"ended": "prec_1", "sentence": "..."}`, where the sentence says which other ruling applies from then on, if one does;
 400 when it is not in force. `questions_settled` now has `precedent_id` and `expires_at`.
 
 ## Overview: `GET /api/overview` (staff)

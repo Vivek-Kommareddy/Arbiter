@@ -26,10 +26,10 @@ export function Beliefs() {
 
 /* A ruling: which definition holds. It decides nothing before it is approved. */
 function Rule({ m, onClose, done }: { m: any; onClose: () => void; done: () => void }) {
-  const [text, setText, forget] = useKept(`rule:${m.metric}`, ""), [wide, setWide] = useState(false), [from, setFrom] = useState(""), [until, setUntil] = useState("");
+  const [text, setText, forget] = useKept(`rule:${m.metric || m.cases[0]}`, ""), [wide, setWide] = useState(false), [from, setFrom] = useState(""), [until, setUntil] = useState("");
   const only = m.ruling_scope?.kind === "pattern", iso = (d: string) => (d ? new Date(d + "T00:00:00").toISOString() : null);
   return (
-    <Ask title={`Which definition of ${m.label || words(m.metric)} holds`} go="Put it to an admin" icon="scale" keep={`ruling:${m.metric}`} ready={text.trim().length >= 10} onClose={onClose} wide
+    <Ask title={`Which definition of ${m.label || words(m.metric)} holds`} go="Put it to an admin" icon="scale" keep={`ruling:${m.metric || m.cases[0]}`} ready={text.trim().length >= 10} onClose={onClose} wide
       send={async (reason) => {
         const r = only ? (await call(`/contested/${m.cases[0]}/decide`, { method: "POST", body: { decision: text.trim(), reason, expires_at: iso(until) } })).body : await post("/governance/rulings", { metric: m.metric, domain: wide ? null : m.domain, decision: text.trim(), reason, effective_from: iso(from), expires_at: iso(until) });
         forget(); done(); return r?.sentence || "Recorded. It decides nothing before it is approved."; }}>
@@ -43,7 +43,7 @@ function Rule({ m, onClose, done }: { m: any; onClose: () => void; done: () => v
 
 /* A ruling that should no longer hold. The cases it settled stay as they are. */
 function End({ id, onClose, done }: { id: string; onClose: () => void; done: () => void }) {
-  return <Ask title="End this ruling" go="End it" icon="scale" keep={`end:${id}`} onClose={onClose} send={async (reason) => { await post(`/governance/rulings/${id}/end`, { reason }); done(); return "Ended. A new dispute about this goes to a person again."; }}>
+  return <Ask title="End this ruling" go="End it" icon="scale" keep={`end:${id}`} onClose={onClose} send={async (reason) => { const r = await post(`/governance/rulings/${id}/end`, { reason }); done(); return r?.sentence || "Ended."; }}>
     <p>It stops at once. Cases that are closed do not change.</p></Ask>;
 }
 

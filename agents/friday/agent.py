@@ -109,7 +109,7 @@ def healths(store, agents=None) -> dict[str, dict]:
         events[g["agent"]] += 1
         if g["severity"] == "strike":
             strikes[g["agent"]].append(g["time"])
-    for r in store.group("messages", ["sender", "kind"], where={"kind": ("in", ["report", "handoff"])}):      # a report is a case an agent worked. FRIDAY ends each with a handoff
+    for r in store.group("messages", ["sender", "kind"], where={"kind": ("in", ["report", "handoff"]), **({"sender": only["agent"]} if only else {})}):      # a report is a case an agent worked. FRIDAY ends each with a handoff
         runs[r["sender"]] += r["n"]
     out = {}
     for a in {*rows, *events, *runs, *(agents or ())} if agents is None else set(agents):

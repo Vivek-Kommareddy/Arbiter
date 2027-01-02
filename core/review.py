@@ -172,6 +172,7 @@ def rule_on_definition(store, cfg, case_id: str, by: str, decision: str, reason:
     duties.check(store, "case.rule", case_id, by, cfg)
     if store.select("proposals", {"kind": "metric_ruling", "target": precedents.about_question(case["pattern_key"]), "state": "proposed"}, limit=1):
         raise ValueError("a ruling on this question is already waiting for an admin")
+    precedents.starts(None, expires_at)          # before the log hears of a ruling that cannot be made
     said = privacy.staff_text(store, case_id, by, decision)
     why = privacy.staff_text(store, case_id, by, reason)
     activity(store, by, "governance.decided", case_id, {"decision": said, "reason": why})

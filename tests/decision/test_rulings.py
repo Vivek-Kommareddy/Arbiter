@@ -105,6 +105,33 @@ def test_a_ruling_on_one_question_can_have_an_end_and_can_be_ended(store, cfg, r
         precedents.end(store, pid, "admin@example.invalid", "note_1")
 
 
+def test_a_ruling_that_has_run_out_is_not_ended_again(store, cfg, ruled):
+    """Its end is on record. A late click may not move it to today, as if the ruling had held until then."""
+    pid = ruled(expires_at=util.ago(days=-30))
+    approve(store, cfg)
+    store.update("precedents", {"precedent_id": pid}, {"effective_from": util.ago(days=60), "expires_at": util.ago(days=10)})
+    before = store.get("precedents", pid)
+    with pytest.raises(ValueError, match="already ended"):
+        precedents.end(store, pid, "admin@example.invalid", "note_1")
+    assert store.get("precedents", pid) == before and not store.select("activity_log", {"action": "precedent.ended"})
+
+
+def test_ending_a_ruling_says_what_applies_from_then_on(store, cfg, ruled):
+    """One for a limited time only set the standing one aside. When it ends, disputes do not go to a person: the standing one applies again."""
+    from app.backend import governance
+    first, admin = (ruled(), approve(store, cfg))[0], {"email": "admin@example.invalid"}
+    short = (ruled("Gross until the audit.", expires_at=util.ago(days=-30)), approve(store, cfg))[0]
+    assert precedents.on_question(store, "net revenue last month")["precedent_id"] == short
+    assert governance.end(store, admin, short, "The audit is over.")["sentence"] == "Ended. Another ruling applies from now on: " + store.get("precedents", first)["decision"]
+    assert governance.end(store, admin, first, "Both teams were wrong.")["sentence"].endswith("goes to a person.")
+
+
+def test_a_ruling_that_cannot_be_made_is_not_in_the_log(store, cfg, ruled):
+    with pytest.raises(ValueError, match="must end after it starts"):
+        ruled(expires_at=util.ago(days=1))
+    assert not store.select("activity_log") and not store.select("precedents") and not store.select("proposals")
+
+
 @pytest.mark.parametrize("verdict, sub_cause", [("ai_wrong", "wrong_source"), ("org_disagrees", None)])
 def test_a_case_that_closes_leaves_a_ruling_as_it_is(store, cfg, ruled, verdict, sub_cause):
     pid = ruled()
