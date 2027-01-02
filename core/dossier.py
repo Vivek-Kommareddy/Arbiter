@@ -173,6 +173,8 @@ def describe(f: dict, among=()) -> str:
         return {"no_sql": "The trace holds no SQL for this turn.", "no_definition": "No certified route exists to compare the SQL with.", "unparsed": "The SQL could not be read.",
                 "unknown_syntax": "The SQL uses syntax that could not be read, so it was not compared.", "bound_parameter": "The SQL holds a parameter whose value is not in the trace.",
                 "dynamic_table": "The SQL picks its table while it runs, so the table is not known.", "not_a_query": "The statement is not a query.", "too_large": "The SQL is too long to be read."}.get(v.get("reason"), "No SQL to read.")
+    if c == "context_cause" and (v["sub_cause"], v.get("basis")) == ("presentation_error", "experiment"):       # no part of the query and no table is at fault
+        return f"{called(v['sub_cause'])}. The answer gives the digits its query comes to, in another unit or scale: comparing the figures shows it."
     if c == "context_cause":
         how = {"coincidence": "Hinted at by", "elimination": "Left over after"}.get(v.get("basis"), "Shown by")
         return called(v.get("sub_cause")) + (f": {v['asset']}" if v.get("asset") else "") + f". {how} the trial \"{EXPERIMENT.get(v.get('experiment'), (W(v.get('experiment') or 'not named'),))[0]}\"."
@@ -199,7 +201,9 @@ def describe(f: dict, among=()) -> str:
     if c == "dual_definition":
         return f"{W(v.get('metric')).capitalize()} has {many(v['definitions'], 'certified definition')}."
     if c == "unit_or_scale_mismatch":
-        return f"The figure is right and its unit or scale is {'not stated' if v.get('stated') == 'missing' else 'wrong'}" + (f": off by a factor of {num(v['factor'])}." if v.get("factor") is not None else ".")
+        off, known = v.get("factor") or 1, (f": the figure is {'a percentage' if v['unit'] == 'percent' else 'in ' + v['unit'].upper()}" if v.get("unit") else "")      # a factor of one: the unit alone
+        return f"The figure is right and its unit or scale is {'not stated' if v.get('stated') == 'missing' else 'wrong'}" + \
+            (f": the right figure is {num(off)} times the number in the answer." if off > 1 else f": the number in the answer is {num(1 / off)} times the right figure." if off < 1 else f"{known}.")
     if c == "reconciles":
         return f"The figure agrees with its own parts ({IDENTITY.get(v.get('identity'), 'the declared check')})."
     if c == "does_not_reconcile":
@@ -314,7 +318,11 @@ def trial(v: dict) -> str:
         part = GAP_PART[about].lower()
         if out == "supports":
             return f"With only the {part} put right the figure changes" + (f", to {num(value, beside)}." if value is not None else ". Which figure it then gives is not known.")
-        return f"Putting the {part} right does not change the figure." if out == "refutes" else f"Whether putting the {part} right changes the figure could not be told."
+        if out == "refutes":            # it may have been as certified all along: this does not say that it was wrong
+            return f"Putting the certified {part} in its place does not change the figure, so this is not the cause."
+        if None not in (value, beside):
+            return f"With only the {part} put right the figure is {num(value, beside)}, against the certified {num(beside, value)}. That does not show whether this is the cause."
+        return f"Whether putting the {part} right changes the figure could not be told."
     if name == "clause_repair":     # the whole certified query, or the statement's own measure on the certified table
         what = "The measure the statement used, on the certified table," if v.get("points_to") == "missing_knowledge" else "The certified query, run as it is written,"
         if value is None:
