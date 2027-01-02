@@ -465,14 +465,15 @@ def remember_asker(store, case_id: str, turn_id: str) -> None:
 
 
 FIRST = "first_"
-FIRSTS_KEPT = 20        # for each subject. An erasure takes one of them away, and the next one counts in their place
+FIRSTS_KEPT = 20        # for each subject, and more where the floor is higher. An erasure takes one of them away, and the next one counts in their place
 
 
-def remember_first(store) -> int:
+def remember_first(store, floor: int = FLOOR) -> int:
     """Who asked first about each subject, and when, before retention removes the questions that tell it. Whether five people
     had asked when a case was opened is a fact about that day: without this it would be worked out from the questions that are
     left, and every older verdict would be withheld for good. Kept like `remember_asker`: the hash, the time, no word."""
     from core import util
+    most = max(FIRSTS_KEPT, 2 * int(floor))
     known = {n["note_id"]: n for n in store.select("staff_notes", {"note_id": ("like", FIRST + "%")}, columns=["note_id", "subject", "created_at"])}
     subjects: dict[str, list] = {}
     for t in store.group("turns_redacted", ["domain", "person_hash"], {"first": ("min", "time")}):
@@ -480,14 +481,14 @@ def remember_first(store) -> int:
             subjects.setdefault(t["domain"] or "unknown", []).append((t["first"], t["person_hash"]))
     rows = {}
     for subject, people in subjects.items():
-        for at, who in sorted(people)[:FIRSTS_KEPT]:
+        for at, who in sorted(people)[:most]:
             note = FIRST + hashlib.sha256(f"{subject}|{who}".encode()).hexdigest()[:24]
             if note not in known or at < known[note]["created_at"]:
                 rows[note, subject] = {"note_id": note, "subject": subject, "author": who, "text": None, "digest": None, "erased": False, "created_at": util.iso(at)}
     have: dict[str, list] = {}
     for n in known.values():
         have.setdefault(n["subject"], []).append(n["created_at"])
-    full = {s: sorted(at)[FIRSTS_KEPT - 1] for s, at in have.items() if len(at) >= FIRSTS_KEPT}          # nobody later than the last of them is needed
+    full = {s: sorted(at)[most - 1] for s, at in have.items() if len(at) >= most}          # nobody later than the last of them is needed
     go = [r for (_, subject), r in rows.items() if subject not in full or r["created_at"] < full[subject]]
     store.upsert_many("staff_notes", go)
     return len(go)

@@ -317,7 +317,7 @@ def test_retention_changes_nothing_of_what_is_shown(remembered, monkeypatch):
     before = shown()
     assert len(before) == len(cases) - 2
     if not remembered:
-        monkeypatch.setattr(privacy, "remember_first", lambda store: 0)
+        monkeypatch.setattr(privacy, "remember_first", lambda *_: 0)
     pipeline.retention(b.store, b.cfg)
     b.store._reached_floor = None
     assert (shown() == before) is remembered and b.store.count("turns_redacted") == 30
@@ -326,6 +326,22 @@ def test_retention_changes_nothing_of_what_is_shown(remembered, monkeypatch):
         for n in range(3):
             erasure.erase(b.store, b.cfg, f"p_{n}", "admin")
         assert before - shown() == {"case_6"} and b.store.count("staff_notes") == privacy.FIRSTS_KEPT - 3, "the eighth person is the fifth now, a day after that case"
+
+
+def test_a_floor_above_twenty_survives_retention_too():
+    """Twenty first askers were remembered whatever the floor was: at a floor of 25 every verdict went dark with the first clean-up."""
+    from datetime import timedelta
+    from intake import pipeline
+    b = Board()
+    b.cfg = type(b.cfg)({**b.cfg.data, "privacy": {**b.cfg.data["privacy"], "min_group_size": 25}})
+    b.add("cases", case_id="case_1", domain="hr", opened_at=util.iso(util.now() - timedelta(days=100)), state="learn", cause="ai_wrong", turn_id="x", turn_ids=[], planted=False)
+    for n in range(40):
+        b.add("turns_redacted", domain="hr", person_hash=f"p_{n}", time=util.iso(util.now() - timedelta(days=200 - n)), question="q")
+    small = lambda: privacy.Gate(b.store, {"roles": []}, 25).small("case_1")  # noqa: E731
+    assert not small()
+    pipeline.retention(b.store, b.cfg)
+    b.store._reached_floor = None
+    assert b.store.count("turns_redacted") == 0 and not small()
 
 
 def test_an_earlier_question_moves_the_moment_back_and_never_on():

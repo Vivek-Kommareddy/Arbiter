@@ -249,7 +249,7 @@ def retention(store, cfg) -> dict:
         activity(store, ACTOR, "retention.run", "", {"cutoff": cutoff, "removed": removed, "held": "everything"})
         return removed
 
-    privacy.remember_first(store)           # before the questions that say it go
+    privacy.remember_first(store, cfg.setting("privacy.min_group_size"))           # before the questions that say it go
 
     def drop(table, cond):
         """Remove what is old, less what a hold names."""

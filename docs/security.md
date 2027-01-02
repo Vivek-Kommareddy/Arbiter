@@ -153,7 +153,8 @@ JSON answer and the audit export pass there, for every route.
   added later is withheld until somebody puts it there.
 - It stays withheld when the question is gone, by retention or by an erasure. And it
   does not become withheld by that: `staff_notes` keeps, for each subject, the hashes of the
-  first twenty people who asked and when. This has no end date. An erasure removes the person from it.
+  first twenty people who asked and when (twice the smallest
+  group, where that is set above ten). This has no end date. An erasure removes the person from it.
 - The counts on the beliefs screen are rounded down to a multiple of five.
 
 Tested by building each invented organisation twice, the same in all but who
