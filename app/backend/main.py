@@ -503,7 +503,6 @@ def rollback(fix_id: str, body: Reason, user=Depends(current_user)):
 def undone_by_hand(fix_id: str, body: Reason, user=Depends(current_user)):
     """A fix was rolled back and Arbiter could not undo it at its target. A person did, and says what they did there."""
     need(user, "approver", "admin")
-    privacy.reason_given(body.reason)
     return approvals.undone_by_hand(STORE, fix_id, user["email"], body.reason)
 
 
@@ -511,8 +510,6 @@ def undone_by_hand(fix_id: str, body: Reason, user=Depends(current_user)):
 def rule_on_definition(case_id: str, body: Ruling, user=Depends(current_user)):
     """Data governance settles a contested definition. The decision binds later cases."""
     need(user, "governance", "admin")
-    privacy.reason_given(body.decision)
-    privacy.reason_given(body.reason)
     c = STORE.get("cases", case_id)
     if not c or c["cause"] != "org_disagrees":
         raise HTTPException(404, "No contested definition under that case.")
@@ -852,7 +849,7 @@ def _learning(user: dict) -> dict:
         for p in out["playbooks"]:
             if str(p["key"]).split("|")[0] in small:
                 p["truth"] = None
-        out["lessons"] = [x for x in out["lessons"] if not set(x.get("cases") or []) & set(closed)]
+        out["lessons"] = [x for x in out["lessons"] if not {*(x.get("cases") or []), *(x.get("by_case") or [])} & set(closed)]      # `cases` names twenty at most
         out["learned"]["from"] = [x for x in out["learned"]["from"] if x["case_id"] not in closed]
         for p in out["priors"]:
             if p["domain"] in small:

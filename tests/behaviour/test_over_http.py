@@ -102,10 +102,7 @@ def test_beliefs_are_rounded_down(a):
     assert [(x["count"], x["confirmed"], x["people"]) for x in out["cells"]] == [(5, 5, 5)] and out["hidden_small_groups"] is None and out["rounded_down_to"] == 5
 
 
-LEAK = pytest.mark.xfail(strict=True, reason="app/backend/main.py _learning looks for small cases among the twenty a lesson names first (`cases`), and shows the verdict of every one (`by_case`)")
-
-
-@pytest.mark.parametrize("others", [0, 2, 19, pytest.param(20, marks=LEAK), pytest.param(40, marks=LEAK)])
+@pytest.mark.parametrize("others", [0, 2, 19, 20, 40])
 def test_what_was_learned_from_a_subject_few_ask_about(a, others):
     """A lesson holds the verdict of every case behind it, and a count gives one away by what is missing. Each is withheld where a case
     of fewer than five people is in it, and shown where none is."""
