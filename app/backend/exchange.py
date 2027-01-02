@@ -174,7 +174,7 @@ def story(rows: list[dict], beliefs: list[dict], findings: list[dict]) -> dict:
                           "about": p.get("alternative"), "sentence": _ended(m, outcome)})
     turning = [{"agent": t["agent"], "from": t["before"], "to": t["after"], "sentence": t["sentence"], "evidence": t["found"][:2] or [x["sentence"] for x in t["trials"][:1]]} for t in turns if t["changed"]]
     ends = None if not beliefs else "Still open: no explanation stands out." if not stands_out(beliefs[-1]["posterior"]) else \
-        None if turning else "The explanation that stood out at the start is the one that stands out at the end."
+        None if any(led.values()) else "The explanation that stood out at the start is the one that stands out at the end."
     return {"turns": turns, "exchanges": exchanges, "turning": turning, "ends": ends, "quiet": [t["agent"] for t in turns if t["quiet"]]}
 
 
