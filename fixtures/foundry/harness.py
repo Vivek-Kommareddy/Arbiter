@@ -8,12 +8,12 @@ from __future__ import annotations
 import os
 import sys
 import time
-from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from pathlib import Path
 
-from core import approvals, pipeline, queue, util
+from board.schema import PROPOSED_SUB_CAUSES
+from core import approvals, learning, pipeline, queue, util
 from core.config import Config
 from core.log import set_setting
 from core.store import SqliteStore, StoreUnavailable
@@ -28,7 +28,7 @@ from rules import engine
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = {"traces": "src_traces", "annotations": "src_annotations", "audit": "src_audit", "directory": "src_directory"}
 TOLERANCE, CLEAR = 0.02, 0.06        # a planted fault must move the figure at least three times as far as the judge allows
-RULES = {"current": None, "v2": ROOT / "rules" / "challenger.yaml"}
+RULES = {"current": None, "v2": ROOT / "rules" / "challenger.yaml", "approved": ROOT / "rules" / "challenger.yaml"}      # approved: the new rule set with every sub-cause that waits for an admin
 MINE, THEIRS, SMALL = "alpha_desk", "beta_desk", "tiny_desk"
 _ready: dict = {}
 
@@ -120,9 +120,21 @@ def base() -> Config:
     return _ready["cfg"]
 
 
-def _store(reruns: bool) -> SqliteStore:
+def accepted(rules: str) -> tuple[dict | None, list[str]]:
+    """(the rule set, the sub-causes beyond the first eight) that an admin has approved in this mode. `approved:wrong_filter` is the
+    new rule set with that one sub-cause."""
+    name, _, only = rules.partition(":")
+    unknown = {*filter(None, only.split("+"))} - set(PROPOSED_SUB_CAUSES)
+    if name not in RULES or unknown or only and name != "approved":
+        raise ValueError(f"no such mode: {rules}")
+    path = RULES[name]
+    return path and engine.load_rules(path), only.split("+") if only else list(PROPOSED_SUB_CAUSES) if name == "approved" else []
+
+
+def _store(reruns: bool, rules: str = "current") -> SqliteStore:
     """A fresh store with the schema and the settings an admin would have made. Copied from one prepared store: far cheaper than building it."""
-    if reruns not in _ready:
+    key = reruns, rules
+    if key not in _ready:
         cfg, st = base(), SqliteStore(":memory:")
         util.set_clock(cal.asked_at("leap_day") - timedelta(days=30))
         try:
@@ -131,11 +143,14 @@ def _store(reruns: bool) -> SqliteStore:
             if reruns:
                 set_setting(st, "features", {"reruns": True}, "admin@example.invalid")
                 set_setting(st, "budget", {"rerun_spend_cap_per_day": 5000}, "admin@example.invalid")
+            new, subs = accepted(rules)
+            if new:                                       # what an admin's approval of the proposal writes, and nothing else
+                learning._activate(st, {"to": new["version"], "rules": new, "sub_causes": subs}, "admin@example.invalid")
         finally:
             util.set_clock(None)
-        _ready[reruns] = st
+        _ready[key] = st
     fresh = SqliteStore(":memory:")
-    _ready[reruns]._db.backup(fresh._db)
+    _ready[key]._db.backup(fresh._db)
     return fresh
 
 
@@ -179,21 +194,6 @@ def rows(s: Scenario, facts: dict) -> dict:
     return {"traces": traces, "annotations": thumbs, "audit": [{"event_time": util.iso(at), "action_name": "open", "user": me, "request_params": {"conversation_id": "none"}}], "directory": directory}
 
 
-@contextmanager
-def rule_set(name: str):
-    """Score another rule set as if an admin had approved it."""
-    path = RULES[name]
-    if path is None:
-        yield
-        return
-    rules, keep = engine.load_rules(path), engine.active_rules
-    engine.active_rules = lambda store: rules
-    try:
-        yield
-    finally:
-        engine.active_rules = keep
-
-
 def _cause(name: str | None) -> str | None:
     """A cause as this harness writes it: `ai_wrong/wrong_source`, or the verdict alone."""
     if not name:
@@ -220,7 +220,7 @@ def run(s: Scenario, reruns: bool = False, rules: str = "current", keep: bool = 
     """Work one scenario to its end and judge it. `keep` leaves the store open in `detail["store"]`. `change(rows)` edits the
     source rows and `prepare(store, platform)` runs before the first case is worked: both are for tests of the harness itself."""
     facts = facts or planted(s)
-    st, at, started = _store(reruns), cal.asked_at(s.clock), time.process_time()
+    st, at, started = _store(reruns, rules), cal.asked_at(s.clock), time.process_time()
     p = ScenarioPlatform(base(), st, s)
     data = rows(s, facts)
     if change:
@@ -234,17 +234,16 @@ def run(s: Scenario, reruns: bool = False, rules: str = "current", keep: bool = 
             prepare(st, p)
         if s.outage == "store":
             _cut_store(st, p, 40 * s.outage_at)
-        with rule_set(rules):
-            for _ in range(6):                            # an outage puts the work back in the queue with a wait: let the wait pass
-                try:
-                    pipeline.run(st, base(), p)
-                except Exception:                         # the job run itself was cut off; the next scheduled run goes on
-                    if s.outage == "none":
-                        raise
-                    continue
-                if not st.select("work", {"state": ("in", list(queue.OPEN))}):
-                    break
-                util.advance(4 * 3600.0 * 4)
+        for _ in range(6):                                # an outage puts the work back in the queue with a wait: let the wait pass
+            try:
+                pipeline.run(st, base(), p)
+            except Exception:                             # the job run itself was cut off; the next scheduled run goes on
+                if s.outage == "none":
+                    raise
+                continue
+            if not st.select("work", {"state": ("in", list(queue.OPEN))}):
+                break
+            util.advance(4 * 3600.0 * 4)
         st.__dict__.pop("_run", None)                     # a cut that never came stays away from the reading below
         if p.mistakes:
             raise AssertionError(f"the harness failed inside a call, or was asked a question it never issued: {p.mistakes[:3]} in {s.to_json()}")

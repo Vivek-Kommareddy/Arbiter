@@ -30,6 +30,7 @@ from core import sqldiff, util
 from core.platform import Interval
 
 BUDGET, MOST = 0.3, 12                 # what the second look may cost on one case, and how many tables are looked at
+IN_PARTS = 0.9                         # the same, where one figure takes several queries (a rate, a condition turned round) or two periods are looked at
 UNTESTED = 0.6                         # a suspicion nobody could test: below the review threshold
 WEIGHT = {"yes": 2, "unknown": 1, "no": 0}
 
@@ -114,7 +115,8 @@ class _Look:
 
     def __init__(self, ctx: Ctx):
         self.ctx, self.r = ctx, figures.read(ctx)
-        self.bench = figures.Bench(ctx, self.r, BUDGET)
+        parts = isinstance(self.r.used.get("measure"), figures.Share) or any(isinstance(x, figures.Not) for x in (self.r.used.get("filter") or {}).values())
+        self.bench = figures.Bench(ctx, self.r, IN_PARTS if parts or "window" in self.r.differ() else BUDGET)
         self.at, self.tol = util.parse_ts(ctx.turn["time"]), ctx.cfg.threshold("judge_tolerance", 0.02)
         self.near = ctx.cfg.threshold("changed_just_before_hours", 24)
         r, held = self.r, figures.windows(self.r.value)
@@ -122,6 +124,7 @@ class _Look:
         # The period the figure was asked for, as the comparison with the route settled it: a label may stand for other days than this
         # workspace's calendar says. Where the dates have two readings and nobody settled them, either will do here.
         self.window = r.used.get("window") or (ours if ours in held else held[0] if held else None if r.value else ours)
+        self.asked = ours if r.quality == "exact" and "window" in r.differ() else None      # the statement took another period than this
         self._events: dict[str, list] = {}
         self._rate = isinstance(r.used.get("measure"), figures.Share) and "measure" not in r.changed() and r.certified.get("measure") is not None
 
@@ -160,7 +163,7 @@ class _Look:
         found = []
         if h.fresh is False:
             s = Suspect(asset, "freshness", h.age_hours, depth, table)
-            s.material = self._missing(table, s.hours)
+            s.material = "no" if self.asked and self._missing(table, s.hours, self.asked) == "no" else self._missing(table, s.hours, self.window)      # the days that are missing are days nobody asked for
             if s.material == "yes" or not depth or not self._on_time(asset, s.hours):
                 found.append(s)
         if h.quality_ok is False:
@@ -283,9 +286,9 @@ class _Look:
     def _figure(self, window: Interval | None, at: str) -> float | None:
         return self.bench.value(self._mine(window), at) if window else None
 
-    def _missing(self, table: str, hours: float | None) -> str:
+    def _missing(self, table: str, hours: float | None, window: Interval | None) -> str:
         """A table that stopped loading holds nothing after its last load. The figure asks for those days, or it does not."""
-        window, now = self.window, util.iso(self.at)
+        now = util.iso(self.at)
         if window is None or hours is None or not self._certified(table):
             return "unknown"
         last = self.at - timedelta(hours=hours)

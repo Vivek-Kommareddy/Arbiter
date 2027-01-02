@@ -299,6 +299,17 @@ def test_a_ruling_changed_after_the_evidence_expired_keeps_what_was_seen(desk):
     assert learning._get(desk.store, "calibration", "verifier", None)["n"] == n["n"] == 1
 
 
+def test_a_verdict_that_could_not_tell_is_not_remembered_as_nobody_at_fault(desk):
+    """`unresolved` is what the rules say when they cannot tell. "Nobody was at fault" is a finding about the case."""
+    desk.store.update("verdicts", {"case_id": "c0"}, {"verdict": "unresolved", "sub_cause": None, "rule": "none"})
+    pipeline.review(desk.store, desk.cfg, None, "c0", _somebody(), "overturned", WHY, "data_wrong", None)
+    seen, lesson = learning._get(desk.store, "absorbed", "c0", None), desk.store.select("memory", {"kind": "lesson"})[0]["value"]
+    assert (lesson["said"], lesson["truth"]) == ("unresolved", "data_wrong") and learning.load(desk.store)["prior"]["*"] == {"data_wrong": 1}
+    assert learning.lesson_for(desk.store, seen["outcomes"], "unresolved") and learning.lesson_for(desk.store, seen["outcomes"], "no_fault") is None
+    item = {"item_id": "i", "case_id": "i", "label": "data_wrong", "findings": [], "precedents": []}
+    assert evals.score([item])["decided_as"] == {"i": ["unresolved", True]} and evals.score([item])["wrong"][0]["got"] == "unresolved"
+
+
 def test_a_fix_that_helped_confirms_the_fix_and_not_the_cause(desk):
     desk.store.update("cases", {"case_id": "c0"}, {"state": "learn"})
     desk.store.insert("fixes", {"fix_id": "x", "case_id": "c0", "type": "ontology_page", "state": "confirmed", "handed_off_at": util.ago(days=14), "watch_result": {"helped": True, "final": True}})

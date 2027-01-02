@@ -96,7 +96,7 @@ def score(items: list[dict], rules: dict | None = None, threshold: float = 0.7, 
         if v["rule"] in held or (sub_causes is not None and v["sub_cause"] and v["sub_cause"] not in sub_causes):
             v = {**v, "needs_review": True}
         want_v = reasoning.verdict_of(it["label"])[0]
-        got_h = reasoning.hypothesis_of(v["verdict"], v["sub_cause"])
+        got_h = reasoning.said_by_rules(v["verdict"], v["sub_cause"])
         ok = v["verdict"] == want_v
         right += ok
         cause_right += got_h == it["label"] or (ok and want_v != "ai_wrong")

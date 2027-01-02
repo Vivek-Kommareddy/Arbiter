@@ -399,9 +399,10 @@ def _broken(findings: list[dict]) -> bool:
 
 
 def _agrees(cfg, belief, v: dict) -> bool:
-    """Does the belief go along with the verdict? Unless it is sure of another cause, it does."""
+    """Does the belief go along with the verdict? Unless it is sure of another cause, it does. The wrong agent reads its own table, so the
+    wrong table is no other cause."""
     top, p = belief.ranked()[0]
-    return top == reasoning.hypothesis_of(v["verdict"], v["sub_cause"]) or reasoning.verdict_of(top)[0] == v["verdict"] and v["verdict"] != "ai_wrong" or p < cfg.threshold("dissent_belief", 0.8)
+    return (top, v["sub_cause"]) == ("ai_wrong:wrong_source", "wrong_agent") or top == reasoning.hypothesis_of(v["verdict"], v["sub_cause"]) or reasoning.verdict_of(top)[0] == v["verdict"] and v["verdict"] != "ai_wrong" or p < cfg.threshold("dissent_belief", 0.8)
 
 
 def _doubted(cfg, belief, v: dict, broken: bool) -> bool:
@@ -410,18 +411,18 @@ def _doubted(cfg, belief, v: dict, broken: bool) -> bool:
 
 
 def _about(ctx) -> dict:
-    """What the holds need to know that is no finding: the answer's text, the metric's name, and how much conversation came before."""
-    return {"turn": ctx.turn, "metric": ctx.context().metric, "turns_used": ctx.asked().turns_used or 1}
+    """What the holds need to know that is no finding: the answer's text, the metric's name, the segment, and how much conversation came before."""
+    return {"turn": ctx.turn, "metric": ctx.context().metric, "segment": ctx.asked().segment or ctx.context().segment, "turns_used": ctx.asked().turns_used or 1, "own_period": ctx.names_its_period() is True}
 
 
 def _compare(store, cfg, case, belief, findings, settled, decided: dict | None = None) -> list[str]:
     """The rules decide. FRIDAY only says whether its belief agrees, and sends real disagreement to a person."""
     v = decided or engine.decide(findings, engine.active_rules(store), precedents=precedents.for_case(store, case), review_threshold=cfg.threshold("review_confidence", 0.7))
-    said = reasoning.hypothesis_of(v["verdict"], v["sub_cause"])
+    said = reasoning.said_by_rules(v["verdict"], v["sub_cause"])
     top, p = belief.ranked()[0]
     hold = []
     if settled or _agrees(cfg, belief, v):
-        messages.post(store, case["case_id"], NAME, "rules", "consensus", {"verdict": v["verdict"], "sub_cause": v["sub_cause"], "rule": v["rule"], "p": round(belief.p.get(said, 0.0), 3)})
+        messages.post(store, case["case_id"], NAME, "rules", "consensus", {"verdict": v["verdict"], "sub_cause": v["sub_cause"], "rule": v["rule"], "p": round(belief.p.get(reasoning.hypothesis_of(v["verdict"], v["sub_cause"]), 0.0), 3)})
     else:
         messages.post(store, case["case_id"], NAME, "reviewer", "dissent", {"rules": said, "belief": top, "p": round(p, 3), "rule": v["rule"]})
         hold.append("belief_disagrees_with_rules")

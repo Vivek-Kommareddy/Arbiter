@@ -13,8 +13,9 @@
 # that it is not no, `.open` that it may be why the answer differs: no query of ours gave the same figure. `definition_match.other` means a non-default definition matches the answer and the default does not.
 # `context_cause.elimination` and `.coincidence` say how the leading cause was established. The Diagnoser says so itself;
 # where it does not, its experiment tells. A cause that the statement shows by itself, or that one change puts right, is neither.
+# `unit_or_scale_mismatch.shown` is a wrong unit in the answer, or a missing one where the statement does in every part what the certified route does.
 # `context_cause.unchecked` is a cause shown by two certified queries, one of which gives the answer, with no check to lean on.
-version: "2027.01-3"
+version: "2027.01-4"
 order: [ai_wrong_failed_turn, org_other_definition, ai_wrong, ai_wrong_presentation, ai_wrong_unchecked, data_wrong, org_disagrees, belief_wrong]
 rules:
   ai_wrong_failed_turn:
@@ -30,7 +31,7 @@ rules:
   ai_wrong_presentation:
     verdict: ai_wrong
     sub_cause: presentation_error
-    needs: [unit_or_scale_mismatch.wrong]
+    needs: [unit_or_scale_mismatch.shown]
   ai_wrong_unchecked:
     verdict: ai_wrong
     needs: [context_cause.unchecked]

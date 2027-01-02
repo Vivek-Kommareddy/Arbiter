@@ -275,3 +275,54 @@ def test_a_bound_is_not_a_figure(word):
 def test_powers_of_ten_and_a_total_in_a_list(text, value):
     f = answer.read(text, "net revenue", "$")
     assert f.value is None and f.ambiguous if value is None else f.value == pytest.approx(value)
+
+
+# A scale as people write it. READ: joined to the digits, with a space, with a currency. OPEN: more than one meaning, or none this module knows: then it is said, never dropped.
+READ = {"k": 1e3, "K": 1e3, "Tsd.": 1e3, "tsd": 1e3, "Mio.": 1e6, "mio": 1e6, "Mio": 1e6, "mn": 1e6, "mln": 1e6, "mill.": 1e6, "million": 1e6, "Mrd.": 1e9, "mrd": 1e9, "mld": 1e9, "Mds": 1e9, "bn": 1e9, "B": 1e9, "billion": 1e9, "tn": 1e12,
+        "trillion": 1e12, "lakh": 1e5, "lakhs": 1e5, "lac": 1e5, "crore": 1e7, "crores": 1e7, "thousand": 1e3, "Milliarden": 1e9, "万": 1e4, "億": 1e8}
+OPEN = {"kk": 1e6, "Bio.": 1e12, "tr": 1e12, "L": 1e5, "G": 1e9, "arab": 1e9, "milion": 1e6, "gazillion": None, "TEUR": 1e3, "千": 1e3, "cr": 1e7, "MM": 1e6, "hundred": 1e2, "dozen": 12}
+WRITTEN = ["{n}{s}", "{n} {s}", "€{n}{s}", "€{n} {s}", "EUR {n}{s}", "{n} {s} EUR", "{n}{s} €"]
+
+
+@pytest.mark.parametrize("said", ["Net revenue last month was {}.", "Net revenue: {}", "{}", "In 12 regions net revenue was {} last month"])
+@pytest.mark.parametrize("scale", [*READ, *OPEN])
+def test_a_scale_behind_a_figure_is_read_or_said_to_be_open_and_never_dropped(scale, said):
+    for number, n in (("5.2", 5.2), ("5,2", 5.2), ("520", 520), ("1,234.5", 1234.5)):
+        for way in WRITTEN:
+            text = said.format(way.format(n=number, s=scale))
+            f = answer.read(text, "net_revenue", "€")
+            want = n * (READ.get(scale) or OPEN.get(scale) or 0)
+            assert f.value == pytest.approx(want) if f.value is not None else f.ambiguous is True, text
+            if scale in READ and "€" in way and number != "1,234.5" and not (scale == "k" and "." in number):
+                assert f.value == pytest.approx(want) and f.unit == "eur", text
+
+
+@pytest.mark.parametrize("text,value", [("5.2mio", 5.2e6), ("USD 5.2mio", 5.2e6), ("5.2MEUR", 5.2e6), ("520kUSD", 520e3), ("520 kEUR", 520e3), ("5.2E+06", 5.2e6), ("5.2 * 10^6", 5.2e6), ("5.2h", 5.2), ("5.2x", 5.2), ("₹12L", 12e5), ("₹1.2cr", 1.2e7),
+                                        ("5.2 x 10⁶", None), ("5.2 billing days", 5.2), ("5.2 miles", 5.2), ("5.2 mbps", 5.2), ("12 MDs", None), ("3.2 bikes", 3.2), ("5.2 trials", 5.2)])
+def test_what_stands_right_behind_the_digits(text, value):
+    f = answer.read(f"It was {text}.")
+    assert f.value == (pytest.approx(value) if value else None) and f.ambiguous is (value is None)
+
+
+@pytest.mark.parametrize("text", ["half a million", "five million", "2 and a half million", "a quarter of a million", "a few hundred thousand", "two crore", "2½ million", "a couple of million"])
+def test_a_figure_in_words_is_a_figure_that_is_not_exact(text):
+    for said in (f"Net revenue was {text}.", f"Net revenue was {text} in 12 regions."):
+        f = answer.read(said, "net_revenue")
+        assert f.value is None and f.ambiguous is True, said
+    assert answer.read(f"Net revenue was $5.2M, over {text} more than in May.", "net_revenue").value == 5.2e6 or "2" in text
+
+
+@pytest.mark.parametrize("text, value", [
+    ("$7.5 bln", 7.5e9), ("$7.5 mlrd", 7.5e9), ("$7.5 (million)", 7.5e6), ("$7.5 [M]", 7.5e6), ("$7.5\nmillion", 7.5e6), ("$7.5\u2011million", 7.5e6), ("$7.5\u2013million", 7.5e6), ("7.5 USD mn", 7.5e6), ("$7.5 US million", 7.5e6),
+    ("€bn 7.5", 7.5e9), ("USDm 7.5", 7.5e6), ("7.5 (USD m)", 7.5e6),
+    *[(t, None) for t in ("7.5 mia. kr", "7.5 tys.", "$7.5 grand", "$7.5 thous", "$7.5 mils", "4,812 (x 1,000)", "4,812 (x1000)", "4,812 (x 10³)", "4,812 (10^3 USD)", "4,812 (in 1000s)", "4,812 in units of 1,000 dollars", "$4,812 (divided by 1,000)", "4,812 milliers de dollars")],
+    ("$7.5 (most of it from March)", 7.5), ("$4,812 in 12 stores", 4812), ("$7.5 and a grand total of 3 regions", 7.5), ("$4,812, and it took 1,000 ms", 4812)])
+def test_a_scale_set_apart_from_its_digits_is_read_or_said_to_be_open(text, value):
+    for said in ("Net revenue was {}", "Net revenue last month was {}"):
+        f = answer.read(said.format(text), "net_revenue")
+        assert f.value == (pytest.approx(value) if value else None) and f.ambiguous is (value is None), f
+    assert value and value < 1e4 or answer.scales_named(text)
+
+
+def test_a_million_that_describes_something_else_is_no_scale():
+    assert answer.read("We had 412 million-dollar accounts").value is None

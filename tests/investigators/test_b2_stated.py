@@ -12,7 +12,7 @@ from fixtures.foundry.spec import NEIGHBOUR, Scenario
 from tests.investigators import DEEP
 
 N = 400 if DEEP else 25
-RULES = ("current", "v2")
+RULES = ("current", "v2", "approved")
 
 
 def work(s, rules="current"):

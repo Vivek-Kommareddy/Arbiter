@@ -442,6 +442,8 @@ def _filters(v: Value, route: CertifiedRoute) -> tuple[list[Part], list[Filter]]
         for f in mine:
             left.remove(f)
             outcome, relation = _held(f, wanted)
+            if relation == "wider" and any(g is not f and g.op not in ("in", "null", "notnull") for g in mine):
+                outcome, relation = "cannot_tell", "none"      # another condition on the column may keep just the right value of these
             out.append(Part("filter", outcome, relation, column, column, why=is_segment or "value" if outcome == "different" else None if outcome == "same" else "may_change_nothing" if f.op == "not in" else "spelling"))
     if segment and not any(_same(segment, x) for value in (route.filters or {}).values() for x in (value if isinstance(value, (list, tuple, set, frozenset)) else [value])):
         tried = [(f, *_held(f, [segment])) for f in left if f.op in ("in", "not in")]

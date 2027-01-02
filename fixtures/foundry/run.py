@@ -390,7 +390,7 @@ def main(argv=None) -> int:
     a.add_argument("--family", action="append", help="only this family; may be repeated")
     a.add_argument("--seed", type=int, default=0)
     a.add_argument("--reruns", choices=("off", "on", "both"), default="both")
-    a.add_argument("--rules", choices=("current", "v2", "both"), default="current")
+    a.add_argument("--rules", default="current", help="current, v2, both (these two), approved (v2 with every sub-cause that waits for an admin), or approved:wrong_filter for one of them; several with commas")
     a.add_argument("--out", help="write the whole report as JSON")
     a.add_argument("--replay", help="one scenario as JSON, or @file")
     a.add_argument("--shrink", action="store_true", help="make failing examples as small as they get")
@@ -402,8 +402,13 @@ def main(argv=None) -> int:
     a.add_argument("--strict", action="store_true", help="exit 1 when a family does not meet the bar")
     a.add_argument("--no-worse", action="store_true", help="exit 1 when a family or a relation fails more often than the list of known failures says")
     o = a.parse_args(argv)
-    modes = [(r, k) for k in (("current", "v2") if o.rules == "both" else (o.rules,)) for r in {"off": (False,), "on": (True,), "both": (False, True)}[o.reruns]]
-    from fixtures.foundry import shrink
+    modes = [(r, k) for k in (("current", "v2") if o.rules == "both" else tuple(o.rules.split(","))) for r in {"off": (False,), "on": (True,), "both": (False, True)}[o.reruns]]
+    from fixtures.foundry import harness, shrink
+    for _, k in modes:
+        try:
+            harness.accepted(k)
+        except ValueError as e:
+            a.error(str(e))
     known = families.everything()
     if o.close_fixed:
         closed, back = close_fixed()

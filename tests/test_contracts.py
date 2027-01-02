@@ -572,7 +572,7 @@ def test_the_live_rules_are_unchanged_and_every_verdict_carries_the_new_fields(s
 
 
 def test_rule_set_two_fires_on_its_derived_names():
-    assert V2["version"] == "2027.01-3" and V2["order"] == ["ai_wrong_failed_turn", "org_other_definition", "ai_wrong", "ai_wrong_presentation", "ai_wrong_unchecked", "data_wrong", "org_disagrees", "belief_wrong"]
+    assert V2["version"] == "2027.01-4" and V2["order"] == ["ai_wrong_failed_turn", "org_other_definition", "ai_wrong", "ai_wrong_presentation", "ai_wrong_unchecked", "data_wrong", "org_disagrees", "belief_wrong"]
     d = lambda *c: _decide(*c, rules=V2)  # noqa: E731
     right, wrong, cause = ("answer_correct", {}), ("answer_incorrect", {}), ("context_cause", {"sub_cause": "wrong_source", "basis": "experiment"})
     assert d(right, ("source_unhealthy", {"material": "yes"}))["verdict"] == "data_wrong"

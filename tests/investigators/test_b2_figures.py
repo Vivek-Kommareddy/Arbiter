@@ -206,6 +206,29 @@ def test_a_statement_can_be_rebuilt_as_a_closed_query_that_gives_its_own_figure(
     assert bench.value(bench.mix()) == RIGHT and bench.value(bench.mix(r.changed())) == told
 
 
+TURNED = WHERE.replace("o.region = 'north'", "NOT (o.region = 'north')")
+
+
+@pytest.mark.parametrize("how", ["SUM(o.net)", "COUNT(*)", "AVG(o.net)", "COUNT(DISTINCT o.buyer_id)"])
+def test_a_condition_turned_round_is_all_rows_less_those_it_leaves_out(store, cfg, how):
+    """Two closed queries make it, for what can be taken away. Accounts counted once each cannot."""
+    col, agg = {"SUM(o.net)": ("net", "sum"), "COUNT(*)": ("*", "count"), "AVG(o.net)": ("net", "avg")}.get(how, ("buyer_id", "count_distinct"))
+    told = total([r for r in rows() if r["region"] != "north"], spec(measure=col, aggregate=agg, filters={"status": "paid"}))
+    ctx = scene(store, cfg, f"SELECT {how} AS v FROM {T} AS o WHERE {TURNED}", told)
+    r = figures.read(ctx)
+    got = figures.Bench(ctx, r, 1.0).value(r.used)
+    assert "filter" in r.changed() and (got is None if agg == "count_distinct" else got == pytest.approx(told, abs=1e-3))
+
+
+def test_rows_with_nothing_in_the_column_are_never_taken_for_rows_the_statement_kept(store, cfg):
+    """NOT (region = 'north') drops a row with no region, and all rows less the northern ones does not. The figure is then not the answer, and proves nothing."""
+    data = [{**r, "region": None} if r["order_id"] % 10 == 1 else r for r in rows()]
+    told = total([r for r in data if r["region"] not in ("north", None)], spec(filters={"status": "paid"}))
+    ctx = scene(store, cfg, f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {TURNED}", told, versions={T: [(AT, "data_load", data)]})
+    r = figures.read(ctx)
+    assert not figures.same(figures.Bench(ctx, r, 1.0).value(r.used), told, 0.02)
+
+
 PAID = CertifiedRoute(T, "status", "rate", JULY, {"region": "north"}, "north", OWN, [], {T: ["order_id"]}, "metric_view", [], "sold_on")
 SHARE = f"SELECT 100.0 * SUM(CASE WHEN o.status = '{{}}' THEN 1 ELSE 0 END) / COUNT(*) AS v FROM {T} AS o WHERE {WHERE.replace(" AND o.status = 'paid'", '')}"
 
@@ -237,11 +260,22 @@ def test_a_checked_rate_settles_the_value_only_when_it_is_the_same_figure(store,
     """The platform cannot give the certified rate. A check a little off may be a rate of another value, and proves nothing either way."""
     ctx = scene(store, cfg, SHARE.format("paid"), share("paid"), route=PAID)
     bench = figures.Bench(ctx, figures.read(ctx), 1.0)
-    assert figures.settle_share(bench, None if off is None else off * share("paid")) is same
+    assert figures.settle_share(bench, None if off is None else off * share("paid")) is same and bench.r.changed() == []
+
+
+def test_a_rate_over_a_condition_turned_round_is_made_of_counts(store, cfg, monkeypatch):
+    told = Company._told
+    monkeypatch.setattr(Company, "_told", lambda self, data, spec: Verified(share("paid", spec.window), cost=0.02) if spec.aggregate == "rate" else told(self, data, spec))
+    held = [r for r in rows() if JULY.start <= r["sold_on"] < JULY.end and r["region"] != "north"]
+    want = 100.0 * sum(r["status"] == "paid" for r in held) / len(held)
+    bench = figures.Bench(ctx := scene(store, cfg, SHARE.format("paid").replace("o.region = 'north'", "o.region <> 'north'"), want, route=PAID), figures.read(ctx), 1.0)
+    assert figures.settle_share(bench) is True and bench.r.changed() == ["filter"]
+    assert bench.value(bench.r.used) == pytest.approx(want, abs=1e-3) and bench.value(bench.mix()) == pytest.approx(share("paid"), abs=1e-3)
+    assert figures.kin(ctx, bench.r) == "same"
 
 
 def test_what_cannot_be_put_in_the_closed_form_is_not_known_and_nothing_is_asked(store, cfg):
-    for n, sql in enumerate((f"SELECT SUM(v) FROM (SELECT o.net AS v FROM {T} AS o WHERE {WHERE} LIMIT 10) AS x", f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE} AND o.region LIKE 'n%'",
+    for n, sql in enumerate((f"SELECT SUM(v) FROM (SELECT o.net AS v FROM {T} AS o WHERE {WHERE} LIMIT 10) AS x", f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE {WHERE} AND o.note LIKE 'n%'",
                               f"SELECT SUM(o.net * o.buyer_id) AS v FROM {T} AS o WHERE {WHERE}", "SELECT", None)):
         store.delete("turns", {"turn_id": "t1"}), store.delete("cases", {"case_id": "case1"})
         ctx = scene(store, cfg, "SELECT 1", 5.0, turn={"sql": sql})
@@ -297,6 +331,15 @@ def test_dates_with_two_readings_are_settled_by_the_one_that_gives_the_answer(st
         r = figures.read(ctx)
         assert len(figures.windows(r.value)) == 2 and r.used["window"] is None
         assert figures.settle(figures.Bench(ctx, r, 1.0), told, 0.0001) is (held is not None) and r.used["window"] == held
+
+
+def test_another_period_with_two_readings_is_taken_by_the_one_nearest_the_answer(store, cfg):
+    """Neither reading is the period asked for. Which of the two it was changes nothing about that, and the figure has to be rebuilt by one of them."""
+    sql = f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE o.sold_on BETWEEN '2025-05-01' AND '2025-06-30' AND o.status = 'paid' AND o.region = 'north'"
+    told = total(rows(), spec(window=Interval(date(2025, 5, 1), date(2025, 7, 1))))
+    ctx = scene(store, cfg, sql, told)
+    bench = figures.Bench(ctx, r := figures.read(ctx), 1.0)
+    assert len(figures.windows(r.value)) == 2 and figures.settle(bench, told, 0.5) and r.used["window"] == Interval(date(2025, 5, 1), date(2025, 7, 1)) and "window" in r.changed()
 
 
 def test_two_readings_that_give_the_same_figure_are_the_certified_period(store, cfg):

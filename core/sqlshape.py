@@ -836,7 +836,7 @@ class Reader:
             for x, y in ((a, b), (b, a)):
                 if x[0] == "col" and y[0] == "lit" and periods.role(x[2]) == "period":
                     self.periods.append(str(y[1]))
-            return ("cmp", _OPS[t], a, b)
+            return ("sure", ("cmp", "=", a, b)) if t is exp.NullSafeEQ else ("cmp", _OPS[t], a, b)
         if t is exp.Between:
             if _set(node, "this", "low", "high"):
                 return ("unk", "unknown_syntax")
@@ -850,16 +850,21 @@ class Reader:
         if t is exp.Exists and isinstance(node.this, exp.Query):
             return self.semi(node.this, env)
         if t is exp.Is:
+            if _set(node, "this", "expression"):
+                return ("unk", "unknown_syntax", go(node.this))
             right = node.expression
             if isinstance(right, exp.Null):
                 return ("null", go(node.this))
             if isinstance(right, exp.Boolean):
                 c = self.cond(node.this, scope, env, aliases)
-                return c if right.this else ("not", c)
+                return ("sure", c if right.this else ("not", c))
             return ("unk", "unknown_syntax", go(node.this))
         if t in (exp.Like, exp.ILike):
             pattern = go(node.expression)
-            return ("like", go(node.this), pattern, t is exp.ILike) if pattern[0] == "lit" and isinstance(pattern[1], str) and "\\" not in pattern[1] else ("unk", "unknown_syntax", go(node.this))
+            if _set(node, "this", "expression", "negate") or pattern[0] != "lit" or not isinstance(pattern[1], str) or "\\" in pattern[1]:
+                return ("unk", "unknown_syntax", go(node.this))
+            c = ("like", go(node.this), pattern, t is exp.ILike)
+            return ("not", c) if node.args.get("negate") else c      # the parser keeps the NOT of NOT LIKE in here
         if t is exp.Escape:
             return ("unk", "unknown_syntax", go(node.this.this))
         e = go(node)
@@ -976,6 +981,19 @@ def _bare(e: tuple) -> tuple[tuple, bool]:
     return e, any_case
 
 
+def _lets(f: Filter, x) -> bool | None:
+    """Does this condition let the value through? None when that cannot be worked out here."""
+    low = lambda v: v.lower() if f.any_case and isinstance(v, str) else v  # noqa: E731
+    if f.op in ("null", "notnull"):
+        return None if f.values else f.op == "notnull"
+    if f.op in ("in", "not in"):
+        return (low(x) in {low(v) for v in f.values}) == (f.op == "in") if all(type(v) is type(x) for v in f.values) else None
+    if f.op in ("like", "notlike") and isinstance(x, str):
+        pattern = "".join({"%": ".*", "_": "."}.get(c, re.escape(c)) for c in low(next(iter(f.values))))
+        return bool(re.fullmatch(pattern, low(x), re.S)) == (f.op == "like")
+    return periods._TEST[f.op](x, next(iter(f.values))) if f.op in ("<", "<=", ">", ">=") and type(x) in (int, float) and all(type(v) in (int, float) for v in f.values) else None
+
+
 class Conditions:
     """Conditions as a list of alternatives, each a list of parts that must all hold: ("time", Atom), Filter, or ("lost", field, reason)."""
 
@@ -1000,6 +1018,8 @@ class Conditions:
                 return out
             out = [case for x in c[1:] for case in self.cases(x, no)]
             return out if len(out) <= MAX_CASES else [[("lost", "window", "too_many_conditions"), ("lost", "filter", "too_many_conditions")]]
+        if kind == "sure":                                 # never empty, so NOT lets the rows through where the column is
+            return self.cases(("nottrue", c[1]) if no else c[1])
         if kind == "nottrue":
             inner = self.cases(c[1], True)
             timed = any(p[0] != "lost" and p[0] == "time" for case in inner for p in case if isinstance(p, tuple))
@@ -1008,7 +1028,7 @@ class Conditions:
             if timed:
                 return [[("lost", "window", "conditional_nulls")]]
             # The rows where the column is empty are kept as well, so this is wider than the values it names.
-            return [[("lost", "filter", "conditional_nulls")]] if any(isinstance(p, Filter) and p.op == "in" for case in inner for p in case) else inner
+            return [[("lost", "filter", "conditional_nulls")]] if any(isinstance(p, Filter) and p.op not in ("null", "notnull") for case in inner for p in case) else inner
         return [self.leaf(c, no)] if (p := self.fixed(c, no)) is None else [[]] if p else []
 
     @staticmethod
@@ -1167,6 +1187,16 @@ class Conditions:
             if op == "in" and not values:
                 return None
             out[key] = Filter(f.ref, f.column, op, values, f.any_case)
+        for one in [f for f in out.values() if f.op == "in" and not f.any_case]:      # beside the values it may have, another condition on the column lets each through or does not
+            for key, f in [(k, f) for k, f in out.items() if f is not one and (f.ref, f.column.lower()) == (one.ref, one.column.lower())]:
+                told = {x: _lets(f, x) for x in one.values}
+                if None not in told.values():
+                    del out[key]
+                    left = frozenset(x for x in one.values if told[x])
+                    if not left:
+                        return None
+                    held = next(k for k, v in out.items() if v is one)
+                    out[held] = one = replace(one, values=left)
         return frozenset(out.values())
 
     @staticmethod

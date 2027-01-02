@@ -23,7 +23,7 @@ from core.platform import Interval
 _LOOSE = re.compile(r"(?<![\d.,])([1-9]\d{0,2}\.\d{3})(?=\s?(?:k|m|bn|b|thousand|million|billion|trillion)\b)", re.I)
 _SHORT = {"avg": "average", "pct": "percent", "qty": "quantity", "amt": "amount", "num": "number", "cnt": "count", "tot": "total", "ttl": "total", "rev": "revenue"}
 _DASH = re.compile(r"(?<!\bwas)(?<!\bis)(?<!\bat)(?<!\bto)(?<!\bof)(?<=[a-z)]) [-–—] (?=[$€£¥₹]?\d)", re.I)      # "Last month - $5,000": a dash, and no minus
-_LINE = re.compile(r"(?<=\d)(?=[ \t]*\n\s*[^\W\d_])")           # a line that ends with its figure: the word below is not what it counts
+_LINE = re.compile(rf"(?<=\d)(?=[ \t]*\n\s*(?!{answer._NAMED_SCALE}\b)[^\W\d_])", re.I)           # a line that ends with its figure: the word below is not what it counts, unless it is its scale
 _FOREIGN = re.compile(r"\d\.\d{3},\d|\d,\d{1,2}(?!\d)|\d\.\d{3}\.\d{3}")       # a comma stands for the decimal point somewhere in the text
 
 
@@ -68,7 +68,10 @@ def read(text: str | None, question: str = "", metric: str | None = None, unit: 
     text, metric = re.sub(r"\*\*|__(?=\S)|(?<=\S)__|`", "", str(text)[:answer.MAX_CHARS]).translate(answer._SPACES), _called(metric, question or "")
     text = _LINE.sub(".", _DASH.sub(": ", text))
     told = _Told(question or "", metric, "percent" if unit in FRACTION else unit, segment, dates, asked)          # a rate is written as one, however the measure holds it
-    return _rows(text, told) or _by_period(text, told) or _taken(text, told)
+    got = _rows(text, told) or _by_period(text, told) or _taken(text, told)
+    if got.value is not None and got.scale is None and got.unit not in ("percent", "basis_points") and answer._MULTIPLIED.search(text):
+        return Figure(ambiguous=True, kind="number")        # "Unit: 1,000 USD", wherever it stands
+    return got
 
 
 @dataclass
@@ -155,6 +158,29 @@ def _periods(text: str) -> list[tuple[int, int, str]]:
             if token:
                 out.append((m.start(), m.end(), token))
     return sorted(out)
+
+
+_DATED = re.compile(rf"\b\d{{1,2}}(?:st|nd|rd|th)? (?:of )?{answer._MONTH}\b|\b{answer._MONTH} \d{{1,2}}\b|\b(?:19|20)\d\d\b|\b\d{{1,2}}[./]\d{{1,2}}\b", re.I)
+_ASKING = set("and but or so then now ok okay also just only again same what how about was were is are did it that this for in on at over during of from the a an figure number value show give me tell please thanks".split())
+
+
+def names_its_period(text: str | None, known: tuple = (), window: str | None = None, dates=None, asked: Interval | None = None) -> bool | None:
+    """Does this turn say itself which days it asks about? False: it leaves that to the turns before. None: nobody here can tell.
+
+    A word of time is not yet the period of the figure: "I need it today", "you told me 5M last month", "the month before that". So
+    it counts only where the turn names one period, that is the one asked about, and every other word is one that asks or is `known`:
+    the metric, the segment."""
+    text = str(text or "")
+    found = [p for p in _periods(text) if p[2] not in (ASKED, BEFORE, "a_year_ago")]
+    rest = text
+    for a, b, _ in _periods(text):
+        rest = rest[:a] + " " * (b - a) + rest[b:]
+    if not found and not _DATED.search(rest):
+        return False
+    said = {w for k in known for w in re.findall(r"\w+", str(k or "").lower().replace("_", " "))} | _ASKING
+    if len(found) != 1 or len(found) != len(_periods(text)) or not set(re.findall(r"\w+", rest.lower())) <= said:
+        return None
+    return True if found[0][2] == window or _Told("", None, None, None, dates, asked).of(found[0][2]) == "asked" else None
 
 
 # ---- the figure that belongs to the period asked about --------------------------------------------------

@@ -16,7 +16,8 @@ import yaml
 from board.findings import CLAIMS
 from board.schema import SUB_CAUSES, VERDICTS
 from core.log import setting
-from core.reasoning import SQL_KINDS, other_definition
+from core.reasoning import SQL_KINDS, other_definition, standing
+from core.util import same_number
 
 RULES_PATH = Path(__file__).with_name("rules.yaml")
 # The part of a statement that departs from the certified route -> the cause it shows. Groups and dropped rows have no cause of their own.
@@ -28,7 +29,7 @@ GUESSES = {"window_match": "coincidence", "metric_match": "coincidence", "deep_d
 ROW_COUNT = ("all_rows", "row_count")
 # Every name a rule may ask for: the claims, and what `board` derives from them.
 DERIVED = ("sql_diff.found", "context_cause.status", "context_cause.elimination", "context_cause.coincidence", "rating_split.team_lines", "source_unhealthy.material",
-           "source_unhealthy.suspect", "source_unhealthy.untested", "context_cause.unchecked", "visibility_scoped.affects", "visibility_scoped.limits", "visibility_scoped.open", "unit_or_scale_mismatch.wrong", "definition_match.other")
+           "source_unhealthy.suspect", "source_unhealthy.untested", "context_cause.unchecked", "visibility_scoped.affects", "visibility_scoped.limits", "visibility_scoped.open", "unit_or_scale_mismatch.wrong", "unit_or_scale_mismatch.shown", "definition_match.other")
 EVIDENCE = frozenset(CLAIMS) | set(DERIVED)
 SHAPE = {"version", "order", "rules", "review_if", "confidence", "always_review"}
 RULE_SHAPE = {"verdict", "sub_cause", "needs", "needs_any", "not"}
@@ -107,7 +108,7 @@ def board(findings: list[dict]) -> Board:
     b = Board()
     for f in findings:
         b.lists.setdefault(f["claim"], []).append({**(f["value"] or {}), "_confidence": f["confidence"]})
-        if f["claim"] == "context_cause" and "context_cause" in b and b["context_cause"]["_confidence"] > f["confidence"]:
+        if f["claim"] == "context_cause" and "context_cause" in b and standing(b["context_cause"], b["context_cause"]["_confidence"]) > standing(f["value"] or {}, f["confidence"]):
             continue      # two agents named a cause: the better-evidenced one stands
         b[f["claim"]] = {**(f["value"] or {}), "_confidence": f["confidence"]}
     diff = b.get("sql_diff")
@@ -122,7 +123,7 @@ def board(findings: list[dict]) -> Board:
     exp = b.get("stated_expectation")
     if exp and exp.get("direction") in (None, "none"):
         b.pop("stated_expectation")
-    # What rule set 2027.01-3 asks for (rules/challenger.yaml). The live rules use none of these.
+    # What rule set 2027.01-4 asks for (rules/challenger.yaml). The live rules use none of these.
     for basis in ("elimination", "coincidence"):
         if cause and basis_of(cause, b) == basis:
             b["context_cause." + basis] = cause
@@ -135,6 +136,7 @@ def board(findings: list[dict]) -> Board:
     b.some("visibility_scoped.open", "visibility_scoped", lambda v: v.get("affects_measure") == "yes" or v.get("affects_measure") != "no" and not reproduced(b))
     b.some("visibility_scoped.affects", "visibility_scoped", lambda v: v.get("affects_measure") != "no")
     b.some("unit_or_scale_mismatch.wrong", "unit_or_scale_mismatch", lambda v: v.get("stated") == "wrong")
+    b.some("unit_or_scale_mismatch.shown", "unit_or_scale_mismatch", lambda v: v.get("stated") == "wrong" or as_certified(b))
     if other_definition(b.lists.get("definition_match", [])):
         b.some("definition_match.other", "definition_match", lambda v: v.get("matches"))
     return b
@@ -186,8 +188,17 @@ def doubts(b: Board) -> dict[str, dict]:
 
 
 def undefined(b: Board) -> bool:
-    """Does the statement add up something the route has no word for?"""
+    """Does the statement add up something the route has no word for? Not when the same measure, with all else as certified, gives the checked
+    figure to the digit: then it is the certified one, and only its page is missing."""
+    if any(t.get("name") == "clause_repair" and t.get("points_to") == "missing_knowledge" and t.get("outcome") == "refutes" and same_number(t.get("value"), t.get("compared_with"), 0.001) for t in b.lists.get("experiment", [])):
+        return False
     return any(p["part"] == "measure" and p.get("outcome") == "cannot_tell" and not p.get("expected") for p in b.lists.get("sql_part", []))
+
+
+def as_certified(b: Board) -> bool:
+    """Was the whole statement read, and does it do in every part what the certified route does? Its figure is then the certified one,
+    whatever the answer made of it."""
+    return read_whole(b) and bool(b.lists.get("sql_part")) and not departures(b) and not doubts(b) and not undefined(b)
 
 
 def check_confirmed(b: Board) -> bool:
@@ -200,25 +211,31 @@ def metric_matched(b: Board) -> bool:
     return any(t.get("name") == "metric_match" and t.get("outcome") == "supports" for t in b.lists.get("experiment", []))
 
 
+def _one_metric(b: Board) -> bool:
+    """Did the Diagnoser find that what was added up, and how, is another metric's own way? It then names the metric alone."""
+    named = {c.get("sub_cause"): c for c in b.lists.get("context_cause", [])}
+    return named.get("wrong_metric_definition", {}).get("basis") == "experiment" and "wrong_aggregation" not in named and not any(c.get("observation") == "aggregate" for c in b.lists.get("no_context_cause", []))
+
+
 def shown_causes(b: Board) -> dict[str, dict]:
     """{sub-cause: the row that shows it}: what a full reading of the statement proves by itself.
 
     One mistake can show in two places. The wrong agent brings its own table; a count of rows where people should be
     counted is a wrong calculation, not also a wrong metric; another metric, whose figure the answer is, comes with its own
-    way of adding up; and what a person set earlier and Genie One dropped is
-    missing from the statement because it was dropped."""
+    way of adding up; and what a person set earlier and Genie One dropped is missing from the statement because it was
+    dropped. That it was dropped shows nothing where the comparison with the certified route does not show it missing."""
     seen = departures(b)
     out = {PART_CAUSES[p]: rows[0] for p, rows in seen.items() if p in PART_CAUSES and (read_whole(b) or p == "agent")}
     if "wrong_agent" in out:
         out.pop("wrong_source", None)
     if "wrong_aggregation" in out and out.get("wrong_metric_definition", {}).get("found") in ROW_COUNT:
         out.pop("wrong_metric_definition")
-    elif {"wrong_aggregation", "wrong_metric_definition"} <= set(out) and metric_matched(b):
+    elif {"wrong_aggregation", "wrong_metric_definition"} <= set(out) and (metric_matched(b) or _one_metric(b)):
         out.pop("wrong_aggregation")
     for claim in ("context_lost", "context_overcarried"):
         for v in b.lists.get(claim, []):
-            out.pop(PART_CAUSES.get(SLOT_PARTS.get(v.get("slot"), ""), ""), None)
-            out["lost_context"] = v
+            if out.pop(PART_CAUSES.get(SLOT_PARTS.get(v.get("slot"), ""), ""), None):
+                out["lost_context"] = v
     return out
 
 
@@ -264,15 +281,15 @@ def _causes(b: Board, right: bool) -> list[dict]:
             out.append({"cause": cause, "asset": asset or None, "basis": basis, "confidence": round(confidence, 3)})
         elif basis == "experiment" != same["basis"]:
             same["basis"] = basis
-    for c in sorted(b.lists.get("context_cause", []), key=lambda c: -c["_confidence"]):
+    for c in sorted(b.lists.get("context_cause", []), key=lambda c: standing(c, c["_confidence"]), reverse=True):
         if c.get("sub_cause"):
             add("ai_wrong:" + c["sub_cause"], c.get("asset"), basis_of(c, b), c["_confidence"])
     if not right:
         for sub, row in shown_causes(b).items():
             at = row.get("found") if sub in ("wrong_agent", "wrong_source") and row.get("found") != "other_value" else None
             add("ai_wrong:" + sub, at, "experiment", row["_confidence"])
-    if "unit_or_scale_mismatch.wrong" in b:
-        add("ai_wrong:presentation_error", None, "experiment", b["unit_or_scale_mismatch.wrong"]["_confidence"])
+    if "unit_or_scale_mismatch.shown" in b:
+        add("ai_wrong:presentation_error", None, "experiment", b["unit_or_scale_mismatch.shown"]["_confidence"])
     for v in b.lists.get("source_unhealthy", []):
         if v.get("material") == "yes":
             add("data_wrong", v.get("asset"), "experiment", v["_confidence"])

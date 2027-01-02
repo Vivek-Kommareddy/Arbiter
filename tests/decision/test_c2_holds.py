@@ -1,15 +1,19 @@
 """When FRIDAY asks for a person. Each reason has boards that must raise it and near neighbours that must not."""
+import random
+from pathlib import Path
+
 import pytest
 
 from agents.friday import agent as friday
 from agents.friday import holds
-from board.schema import HOLD_REASONS, PROPOSED_SUB_CAUSES
+from board.schema import HOLD_REASONS, PROPOSED_SUB_CAUSES, SUB_CAUSES
 from core import pipeline, reasoning
 from core.log import set_setting
 from fixtures.foundry import harness
 from fixtures.foundry.platform import ScenarioPlatform
 from fixtures.foundry.spec import Scenario
 from rules import engine
+from tests.reading import DEEP
 
 T, RAW = "main.sales.orders", "main.sales.orders_raw"
 RIGHT = ("answer_correct", {"answer_value": 100.0, "verified_value": 100.0}, 0.9)
@@ -54,6 +58,7 @@ THIRD = ("check_conflict", {"between": "second_route", "gap": 0.1}, 0.88)
 FIXED = ("minimal_repair", {"clause": "window", "matches": True, "alternatives": 1}, 0.9)
 HIDES = ("visibility_scoped", {"asset": T, "affects_measure": "unknown"}, 0.9)
 DUAL = ("dual_definition", {"definitions": 2}, 0.9)
+V2 = engine.load_rules(path=engine.RULES_PATH.with_name("challenger.yaml"))
 
 
 def off(answer, verified):
@@ -208,6 +213,30 @@ def test_a_person_is_asked_for_these_reasons_and_no_others(name):
     assert look(*reversed(board))[1] == want, "the order of the findings"
 
 
+def test_any_board_at_all_is_looked_at_in_any_order_and_says_the_same():
+    """Boards nobody thought of, under both rule sets: what other boards hold, mixed. A scale that is wrong beside a wrong figure and no cause, for one."""
+    rng, pool = random.Random(7), list({str(c): c for board, _ in BOARDS.values() for c in [*board, ("unit_or_scale_mismatch", {"stated": "wrong"}, 0.9)]}.values())
+    second = engine.load_rules(Path(engine.__file__).with_name("challenger.yaml"))
+    for n in range(30_000 if DEEP else 1500):
+        mixed = rng.sample(pool, rng.randint(1, 6))
+        if len({c for c, _, _ in mixed if c not in ("context_cause", "sql_part", "source_unhealthy", "definition_match", "experiment")}) != sum(c not in ("context_cause", "sql_part", "source_unhealthy", "definition_match", "experiment") for c, _, _ in mixed):
+            continue            # two answers to one question: the later one stands, and that is meant
+        for rules in (None, second):
+            v, why = look(*mixed, rules=rules, approved=SUB_CAUSES)
+            again, same = look(*rng.sample(mixed, len(mixed)), rules=rules, approved=SUB_CAUSES)
+            assert why <= set(HOLD_REASONS) and (again["verdict"], again["sub_cause"], again["confidence"], same) == (v["verdict"], v["sub_cause"], v["confidence"], why), mixed
+
+
+@pytest.mark.parametrize("first,then", [("wrong_source", "wrong_filter"), ("wrong_time_window", "lost_context"), ("wrong_metric_definition", "wrong_aggregation")])
+def test_of_two_causes_equally_sure_the_same_one_leads_whoever_posted_last(first, then):
+    for a, b in ((cause(first), cause(then)), (cause(then), cause(first))):
+        v, _ = look(WRONG, a, b)
+        assert v["sub_cause"] == first and [c["cause"] for c in v["contributing"]] == ["ai_wrong:" + then]
+        assert reasoning.observe([{"agent": "diagnoser", "claim": c, "value": {**x, "derived_from": "none"}, "confidence": k} for c, x, k in (a, b)])["cause"] == "cause:" + first
+    shown, guessed = cause(then, basis="experiment"), cause(first, "metric_match", basis="coincidence")
+    assert {look(WRONG, *pair)[0]["sub_cause"] for pair in ((shown, guessed), (guessed, shown))} == {then}, "what was shown, before what was guessed"
+
+
 def test_these_boards_raise_every_reason_the_evidence_can_give():
     """The other six of the closed list come from the run itself: suspended or crashed agents, contradictions, belief."""
     raised = set().union(*[want for _, want in BOARDS.values()])
@@ -219,6 +248,8 @@ def test_a_follow_up_is_held_until_somebody_has_read_the_earlier_turns():
     assert look(*WINDOW, ("resolved_request", {"turns_used": 2}, 0.9), turns_used=2)[1] == set()
     changed = ("resolved_request", {"turns_used": 2, "changed": True}, 0.9)
     assert look(*WINDOW, changed, turns_used=2)[1] == {"unmodelled_evidence"}, "the period may have come from the conversation, and nobody says that it did or did not"
+    assert look(*WINDOW, changed, turns_used=2, turn={"question": "And for the west? I need it in March"})[1] == {"unmodelled_evidence"}, "a word of time alone settles nothing"
+    assert look(*WINDOW, changed, turns_used=2, own_period=True)[1] == set(), "this turn is known to have named the period itself, so it was not lost on the way"
     assert look(*SOURCE, changed, turns_used=2)[1] == set(), "a table is not something the conversation sets"
     v, why = look(*WINDOW, ("context_lost", {"slot": "window"}, 0.9), turns_used=2)
     assert why == {"compound_cause"} and [c["cause"] for c in v["contributing"]] == ["ai_wrong:lost_context"], "the period is missing because it was dropped"
@@ -378,13 +409,55 @@ def test_a_case_that_a_ruling_covers_is_not_held_for_what_people_have_judged_alr
 def test_an_answer_on_the_other_definition_may_be_the_wrong_column_or_a_team_that_means_it():
     """The second policy lets the figure of the other definition decide. With the asked one checked and another column proven, only people who rate apart show a disagreement."""
     board = [WRONG, diff("measure"), TABLE, part("measure", expected="net", found="gross"), DUAL, *OTHER]
-    v2 = engine.load_rules(path=engine.RULES_PATH.with_name("challenger.yaml"))
+    v2 = V2
     v, why = look(*board, rules=v2)
     assert v["verdict"] == "org_disagrees" and why == {"answer_matches_other_definition"}
     assert look(*board, SPLIT, rules=v2)[1] == set()
     unchecked = [("answer_unverifiable", {"reason": "route_failed"}, 0.9), *board[1:]]
     assert "answer_matches_other_definition" not in look(*unchecked, rules=v2)[1], "nobody showed the figure to be wrong"
     assert "answer_matches_other_definition" not in look(WRONG, diff("none"), TABLE, DUAL, *OTHER, rules=v2)[1], "no other column in the statement"
+
+
+GROSS = [WRONG, diff("measure"), TABLE, part("measure", expected="net", found="gross"), DUAL, *[(c, {**v, "value": 80.0 if v["matches"] else 100.0}, k) for c, v, k in OTHER]]
+
+
+@pytest.mark.parametrize("more, settled", [
+    ([], False),                                                                            # a column taken by mistake looks the same to the digit
+    ([("rating_split", {"follows_team_lines": False, "ratings": 6, "strength": "unclear"}, 0.5)], False),
+    ([SPLIT], True),
+    ([SPLIT, sick("yes")], False),                                                          # the figure of each definition comes from a table that is itself wrong
+], ids=["one person", "too few ratings to tell", "teams apart", "a broken table"])
+def test_the_other_definitions_very_figure_is_a_disagreement_only_where_teams_rate_apart(more, settled):
+    v, why = look(*GROSS, *more, rules=V2, approved=SUB_CAUSES)
+    assert (v["verdict"] == "org_disagrees" and not why) == settled
+
+
+SAME = [diff(), TABLE, part("measure", "same", "net", "net"), part("filter", "same", "region", "region")]
+
+
+@pytest.mark.parametrize("text, board, settled", [
+    ("Net sales were 4,812.", SAME, True),
+    ("In thousands of dollars:\n\n| Net sales |\n|---|\n| 4,812 |", SAME, False),          # it may have said so, out of our reach
+    ("Net sales were 4,812.", [diff("window"), TABLE, part("window")], False),
+    ("Net sales were 4,812.", [*SAME, unread("window", expected_start="2025-07-01")], False),
+    ("Net sales were 4,812.", [diff("none", "partial"), *SAME[1:]], False),
+    ("Net sales for the West in March 2025 were $4,812, up 3% on the month before. This comes from main.sales.orders.", SAME, True),
+    ("Across 12 branches, net sales were 4,812.", SAME, True),
+    *[(f"Net sales were {x}.", SAME, False) for x in ("4,812 (in 1000s)", "$4,812 grand", "$4,812 zorkmids", "4,812 milliers de dollars", "USDm 4,812", "4,812 (x 10³)", "4,812 in units of 1,000 dollars", "4,812 ktusd")],
+    *[(f"Net sales were 4,812. {x}", SAME, False) for x in ("All amounts are in zorks.", "Unit: 1,000 USD.", "Figures were divided by 1,000.", "(kilo)", "Everything here is in kilodollars.")],
+])
+def test_a_figure_without_its_thousands_is_settled_where_the_statement_gives_the_right_one(text, board, settled):
+    """And where no word of the answer could be a scale that nobody here knows. Whether a unit is called wrong or missing makes no difference."""
+    for stated in ("missing", "wrong"):
+        v, why = look(("unit_or_scale_mismatch", {"factor": 1000, "stated": stated}, 0.9), *board, rules=V2, approved=SUB_CAUSES, turn={"answer": text}, metric="net sales", segment="West")
+        assert (v["sub_cause"] == "presentation_error" and not why) == settled
+        assert settled or why or v["verdict"] == "unresolved"
+
+
+def test_a_currency_that_only_the_checker_gives_the_figure_accuses_nobody_alone():
+    for stated in ("wrong", "missing"):
+        _, why = look(("unit_or_scale_mismatch", {"factor": 1.0, "unit": "usd", "stated": stated}, 0.9), *SAME, rules=V2, approved=SUB_CAUSES, turn={"answer": "Net sales were €4,812."}, metric="net sales")
+        assert "ambiguous_number" in why
 
 
 def test_the_belief_asks_for_a_person_over_another_cause_it_holds_likely_or_an_open_alternative():
@@ -399,3 +472,5 @@ def test_the_belief_asks_for_a_person_over_another_cause_it_holds_likely_or_an_o
     alone = reasoning.Belief()
     alone.p = {h: 0.0 for h in alone.p} | {leader: 0.9, second: 0.1}
     assert not friday._doubted(cfg, alone, v, False) and friday._doubted(cfg, alone, {"verdict": "belief_wrong", "sub_cause": None}, False)
+    alone.p = {h: 0.0 for h in alone.p} | {"ai_wrong:wrong_source": 0.9, "ai_wrong:wrong_time_window": 0.1}      # the wrong agent reads its own table: that is no other cause
+    assert friday._agrees(cfg, alone, {"verdict": "ai_wrong", "sub_cause": "wrong_agent"}) and not friday._agrees(cfg, alone, {"verdict": "ai_wrong", "sub_cause": "wrong_time_window"})

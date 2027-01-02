@@ -42,6 +42,10 @@ READ = [   # (answer, question, metric, unit, segment, figure or None when it ca
     ("It came to 3,082. The job finished in 12.", "What was net revenue?", "net_revenue", None, None, None),                      # twelve of what?
     ("3,082. The scan covered 1,204 rows.", "How many orders?", "orders", None, None, 3082),
     ("I could not find that.", "What was net revenue?", "net_revenue", "usd", None, None),
+    ("Net revenue was $7.5\nmillion", "What was net revenue?", "net_revenue", "usd", None, 7.5e6),
+    ("Net revenue was 5.2 x 10^6.", "What was net revenue?", "net_revenue", "usd", None, 5.2e6),
+    ("Net revenue was $4,812. Unit: 1,000 USD.", "What was net revenue?", "net_revenue", "usd", None, None),
+    ("Net revenue was $4,812 (amounts divided by 1,000).", "What was net revenue?", "net_revenue", "usd", None, None),
 ]
 
 
@@ -338,3 +342,10 @@ def test_a_check_that_is_no_number_is_no_check(bad):
     assert only(run(V, desk(check=Verified(bad, "sim", None, 0.1)))) == ("answer_unverifiable", {"reason": "route_failed"})
     assert only(run(V, desk(check=Verified(bad, "sim", None, 0.1), path=route(), figures={"net_amount": 1000.0})))[0] == "answer_correct"
     assert only(run(V, desk(check=Verified(bad, "sim", None, 0.1), path=route(), figures={"net_amount": bad})))[1] == {"reason": "route_failed"}
+
+
+def test_a_checker_that_names_another_currency_than_the_admin_did_is_itself_in_doubt():
+    euros = {"endpoints": {"verifier_metric_views": {"net_revenue": {"view": TABLE, "unit": "eur"}}}}
+    off = lambda config: only(run(V, desk("Net revenue last month was €1,000.", check=Verified(1000.0, "sim", None, 0.1, unit="usd"), config=config)))  # noqa: E731
+    assert off(euros) == ("answer_unverifiable", {"reason": "scale"})
+    assert off(None) == ("unit_or_scale_mismatch", {"factor": 1.0, "unit": "usd", "stated": "wrong"})
