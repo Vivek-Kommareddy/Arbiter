@@ -233,19 +233,20 @@ Others are unchanged. Create the six agent folders with `agent.py` (stub), `prom
 ## 2.7 Rule set v2 (`rules/challenger.yaml`, live only after admin approval)
 
 ```yaml
-version: "2027.01-3"
-order: [ai_wrong_failed_turn, org_other_definition, ai_wrong, ai_wrong_presentation, data_wrong, org_disagrees, belief_wrong]
+version: "2027.01-4"
+order: [ai_wrong_failed_turn, org_other_definition, ai_wrong, ai_wrong_presentation, ai_wrong_unchecked, data_wrong, org_disagrees, belief_wrong]
 rules:
   org_other_definition:  {verdict: org_disagrees, needs: [definition_match.other]}
-  ai_wrong:              {verdict: ai_wrong, needs: [answer_incorrect, context_cause], not: [visibility_scoped.affects]}
-  ai_wrong_presentation: {verdict: ai_wrong, sub_cause: presentation_error, needs: [unit_or_scale_mismatch.wrong]}
-  data_wrong:            {verdict: data_wrong, needs: [answer_correct, source_unhealthy.material]}
+  ai_wrong:              {verdict: ai_wrong, needs: [answer_incorrect, context_cause], not: [visibility_scoped.limits]}
+  ai_wrong_presentation: {verdict: ai_wrong, sub_cause: presentation_error, needs: [unit_or_scale_mismatch.shown]}
+  ai_wrong_unchecked:    {verdict: ai_wrong, needs: [context_cause.unchecked], not: [answer_correct, answer_incorrect, visibility_scoped.limits]}
+  data_wrong:            {verdict: data_wrong, needs: [answer_correct, source_unhealthy.suspect]}
   belief_wrong:          {verdict: belief_wrong, needs: [answer_correct, source_healthy, stated_expectation], not: [source_unhealthy, visibility_scoped.affects]}
   # ai_wrong_failed_turn and org_disagrees unchanged
-review_if: [context_cause.elimination, context_cause.coincidence, check_conflict, intermittent, answer_unverifiable+rating_split.team_lines]
+review_if: [context_cause.elimination, context_cause.coincidence, source_unhealthy.untested, check_conflict, visibility_scoped.open, intermittent, answer_unverifiable+rating_split.team_lines]
 ```
 
-Derived names: `.material` means `material == yes`. `.affects` means `affects_measure != no`. `definition_match.other` means a non-default definition matches and the default does not.
+As the file stands now: it has changed since the plan was written, and the file counts. It explains every derived name at its head.
 
 ## 2.8 Tables and columns (`board/schema.py`, `SCHEMA_VERSION = 4`)
 

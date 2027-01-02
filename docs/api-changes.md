@@ -15,7 +15,7 @@ changes that take two people, privacy) follows it and still holds. A later chang
   - Desk rows have `waiting_since`: when the fix came to the desk. `due_at` is counted from it. `assignee=me` includes the work of
     people who delegated to this person. `halted` is a sentence or null.
   - `item.proof.runs` is the number of runs with the fix. `low` and `high` belong to `after`; `gain_low` and `gain_high` to `gain`.
-  - `POST /api/quality/rule-set` takes the `version` as `rule_sets` gives it (for example `2027.01-3`) and answers 202, as does `/back`.
+  - `POST /api/quality/rule-set` takes the `version` as `rule_sets` gives it (for example `2027.01-4`) and answers 202, as does `/back`.
     Offer the way back only when `may_go_back`. In a workspace `accept-evidence` answers 202 and a job does it (below).
   - Governance items have `domains` (every subject area). `metric` is null where it is not known; `label` is then the question.
     A ruling on a metric nobody disputes is 404.

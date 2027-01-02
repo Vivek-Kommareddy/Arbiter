@@ -36,9 +36,10 @@ What to keep in mind:
 What each agent adds is measured in [agents.md](agents.md). The Verifier, the Diagnoser and the Lineage agent carry most
 of it. Without the Lineage agent wrong verdicts do get through. Some agents change no verdict: they say how far a failure reaches and who relied on it.
 
-**A better set of rules waits for an admin.** Version 2027.01-3 was no worse than the present rules in any kind of fault and
+**A better set of rules waits for an admin.** It is version 2027.01-4. The version before it was no worse than the present rules in any kind of fault and
 better where there is no checker or a metric has two certified definitions: 74.9% right instead of 70.2%, with no more
-cases for a person (the 18,000). It lets Arbiter name a cause without a checked figure, only when two certified queries show it. Nothing changes until an
+cases for a person (the 18,000). One rule has changed since: a unit that is missing counts as an error only where the rest of the query is as certified.
+In 1,800 new cases the present version let no wrong verdict through without a person. It was not run on the 18,000. It lets Arbiter name a cause without a checked figure, only when two certified queries show it. Nothing changes until an
 admin approves it.
 
 ## How the rest holds up
