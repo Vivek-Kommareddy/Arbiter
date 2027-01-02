@@ -316,6 +316,14 @@ def test_an_empty_flag_is_not_a_yes():
         assert the_same(f"SELECT SUM(CASE WHEN {no} THEN 0 ELSE amount END) FROM main.sales.orders", database(data), data) != "never"
 
 
+@pytest.mark.parametrize("empty", ["region IS NULL", "region IS NOT NULL", "NOT region IS NULL"])
+def test_the_else_of_an_empty_field_leaves_nothing_in_doubt(empty):
+    """A field is empty or it is not: there is no third answer that the ELSE could keep as well."""
+    data = invented(Chance(7))
+    text = f"SELECT SUM(CASE WHEN {empty} THEN 0 ELSE amount END) FROM main.sales.orders"
+    assert sqlshape.read(text, AT).reasons == [] and the_same(text, database(data), data) is None
+
+
 @pytest.mark.xfail(strict=True, reason="core/sqlshape.py: a column held to one value in any case is taken to be the same for every row")
 def test_two_spellings_of_one_value_are_two_groups():
     rng = Chance(7)
