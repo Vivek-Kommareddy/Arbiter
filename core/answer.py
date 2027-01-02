@@ -339,7 +339,9 @@ def _roles(text: str, figures: list[_Figure]) -> list[_Figure]:
 
 
 def _close(a: _Figure, b: _Figure) -> bool:
-    """Two statements of one value: "13,020,000 (13.02 million)"."""
+    """Two statements of one value: "13,020,000 (13.02 million)". Amounts in two currencies are never one amount: €4.6M is not $5M said more exactly."""
+    if a.unit != b.unit and {a.unit, b.unit} <= set(_CURRENCY.values()):
+        return False
     if a.value == b.value:
         return a.unit == b.unit or a.unit is None or b.unit is None or not {"percent"} & {a.unit, b.unit}
     small, big = sorted((a, b), key=lambda f: f.exact)
@@ -391,7 +393,7 @@ def _fits(f: _Figure, unit: str | None) -> bool | None:
 
 
 def _words(metric: str | None) -> list[str]:
-    return [w.rstrip("s") for w in re.findall(r"[a-z]+", (metric or "").lower().replace("_", " ")) if len(w) > 2]
+    return [w.rstrip("s") for w in re.findall(r"[a-z]+", (metric or "").lower().replace("_", " ")) if len(w) > 2]      # without the s of a plural, as every word it is held against: "loss" is "lo" on both sides
 
 
 def _tied(f: _Figure, text: str, metric: str | None, others: list[_Figure]) -> bool:
@@ -473,8 +475,7 @@ def _loss(f: _Figure, text: str, metric: str | None) -> bool | None:
     before, after = re.split(r"[.;,!?\n]\s", text[:f.start])[-1], text[f.end:f.end + 30]
     if f.value <= 0 or not (re.search(rf"\b{_LOSS}[^\d]{{0,30}}$", before, re.I) or re.match(rf"\s?(?:net\s)?{_LOSS}|\s(?:in the red|negative)\b|-(?=\s|$|[.,)])", after, re.I)):
         return False
-    words = set(_words(metric))
-    return False if words & {"loss", "losse", "deficit", "shortfall"} else True if words & _SIGNED else None
+    return False if re.search(r"\b(?:loss|losses|deficits?|shortfalls?)\b", (metric or "").replace("_", " "), re.I) else True if set(_words(metric)) & _SIGNED else None
 
 
 def _frame(f: _Figure, candidates: list[_Figure], kind: str = "number", items: list | None = None) -> AnswerFrame:

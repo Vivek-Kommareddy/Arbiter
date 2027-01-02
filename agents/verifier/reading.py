@@ -71,6 +71,8 @@ def read(text: str | None, question: str = "", metric: str | None = None, unit: 
     got = _rows(text, told) or _by_period(text, told) or _taken(text, told)
     if got.value is not None and got.scale is None and got.unit not in ("percent", "basis_points") and answer._MULTIPLIED.search(text):
         return Figure(ambiguous=True, kind="number")        # "Unit: 1,000 USD", wherever it stands
+    if got.value is not None and got.kind == "number" and (got.unit or "").rstrip("s") not in answer._TIME_UNITS and _counts_another(got, told):
+        return Figure(ambiguous=True, kind="number")        # "There were 340 accounts." says how many accounts, and orders were asked for
     return got
 
 

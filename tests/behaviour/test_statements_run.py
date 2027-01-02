@@ -5,7 +5,6 @@ the reader made of it is carried out here, row by row, by code that knows nothin
 everything, the two figures must be the same, and a statement made of ordinary parts only must be read whole."""
 import os
 import random
-from pathlib import Path
 import re
 import sqlite3
 import statistics
@@ -126,7 +125,7 @@ def a_statement(rng) -> str:
     o, kind = rng.choice(["", "o."]), rng.choice(["plain"] * 4 + ["nested", "with", "renamed", "union", "halves", "customers", "left", "right", "using", "calendar", "twice_grouped", "product", *(["having"] if rng.tied else [])])
     table = "main.sales.orders"
     keys = rng.choice([None] * 6 + [f"{o}region", f"date_trunc('MONTH', {o}order_date)", f"{o}status, {o}region", f"month({o}order_date)"])
-    grouped = lambda sql: sql if not keys or re.search("lower|upper", sql) else f"{sql} GROUP BY {keys}"  # noqa: E731 - two spellings of one value are two groups: see the last test
+    grouped = lambda sql: f"{sql} GROUP BY {keys}" if keys else sql  # noqa: E731
     total = a_total(rng, o)
     shown = rng.choice([total, f"{total} AS figure"])
     if kind == "plain":
@@ -307,8 +306,6 @@ def test_a_statement_made_of_ordinary_parts_is_read_whole(seed):
     assert set(left) <= {None, "always_false", "union_branches", "conditional_nulls"} and left[None] > 350, (left, told)      # `status = 'open' AND status <> 'open'`; a median over two tables
 
 
-# The reader of the fourth wave gives these up as `conditional_nulls`; the one before it did so for `IN` alone.
-@pytest.mark.xfail('not in ("null", "notnull")' not in Path(sqlshape.__file__).read_text(), strict=True, reason="core/sqlshape.py: the rows with an empty flag are kept by the ELSE, and the reader says only the rows where it is true are")
 def test_an_empty_flag_is_not_a_yes():
     rng = Chance(7)
     data = invented(rng)
@@ -324,23 +321,43 @@ def test_the_else_of_an_empty_field_leaves_nothing_in_doubt(empty):
     assert sqlshape.read(text, AT).reasons == [] and the_same(text, database(data), data) is None
 
 
-@pytest.mark.xfail(strict=True, reason="core/sqlshape.py: a column held to one value in any case is taken to be the same for every row")
 def test_two_spellings_of_one_value_are_two_groups():
     rng = Chance(7)
     data = invented(rng)
-    the_same("SELECT COUNT(*) FROM main.sales.orders WHERE upper(region) = 'WEST' GROUP BY region", database(data), data)
+    for where, key, splits in (("upper(region) = 'WEST'", "region", True), ("upper(region) = 'WEST'", "upper(region)", False), ("upper(region) = 'WEST'", "lower(region)", False), ("region = 'west'", "upper(region)", False),
+                               ("trim(region) = 'west'", "region", True), ("trim(region) = 'west'", "lower(trim(region))", False), ("lower(trim(region)) = 'west'", "trim(region)", True)):
+        text = f"SELECT COUNT(*) FROM main.sales.orders WHERE {where} GROUP BY {key}"
+        assert the_same(text, database(data), data) in (None, "trim") and bool(sqlshape.read(text, AT).values[0][0].keys) is splits, text
 
 
-@pytest.mark.xfail(strict=True, reason="core/sqlshape.py: `west` and `WEST` are taken for two values where the statement says that case does not matter")
 def test_one_value_in_capitals_is_the_same_value():
     rng = Chance(7)
     data = invented(rng)
     for where in ("lower(region) = 'west' AND upper(region) = 'WEST'", "lower(region) = 'west' AND NOT upper(region) = 'WEST'"):
         assert the_same(f"SELECT COUNT(*) FROM main.sales.orders WHERE {where}", database(data), data) in (None, "always_false")
     assert sqlshape.read("SELECT COUNT(*) FROM t WHERE lower(region) = 'west' AND upper(region) = 'WEST'", AT).reasons == []
+    assert sqlshape.read("SELECT COUNT(*) FROM t WHERE upper(region) = 'west'", AT).reasons == sqlshape.read("SELECT COUNT(*) FROM t WHERE region = 'a' AND region = 'b'", AT).reasons == ["always_false"]
+    assert sqlshape.read("SELECT COUNT(*) FROM t WHERE trim(region) = 'west' AND region <> 'west'", AT).reasons == []      # ' west' is left
 
 
-@pytest.mark.xfail(strict=True, reason="core/sqlshape.py: a UNION ALL of a whole table and a part of it ends in reader_failed")
+def test_rows_side_by_side_keep_what_is_their_own():
+    """Two subqueries of one row each: what the one counts, and where, says nothing of the other. A join in brackets keeps the names of its tables."""
+    data = invented(Chance(7))
+    a, b = "(SELECT COUNT(*) AS n FROM main.sales.orders WHERE status = 'paid') x", "(SELECT COUNT(*) AS n FROM main.crm.customers WHERE tier = 'gold') y"
+    for text, tables in ((f"SELECT x.n FROM {a}, {b}", ["main.sales.orders"]), (f"SELECT y.n FROM {a} CROSS JOIN {b}", ["main.crm.customers"]), (f"SELECT x.n FROM {a}, {b}, (SELECT MAX(day) AS d FROM main.ref.calendar) z", ["main.sales.orders"]),
+                         ("SELECT SUM(o.amount) FROM (main.sales.orders o JOIN main.crm.customers c ON o.customer_id = c.customer_id) WHERE c.tier = 'gold' AND o.status = 'paid'", ["main.sales.orders"])):
+        assert the_same(text, database(data), data) is None and [v.tables for v in sqlshape.read(text, AT).values[0]] == [tables], text
+    assert "filter" in sqlshape.read(f"SELECT x.n / y.n FROM {a}, {b}", AT).values[0][0].unknown
+
+
+@pytest.mark.parametrize("where", ["(status = 'open') IS NOT TRUE", "NOT (status = 'open') IS TRUE", "(status = 'open') IS NOT FALSE"])
+def test_a_condition_that_keeps_the_empty_rows_is_not_read_as_one_that_drops_them(where):
+    data = invented(Chance(7))
+    assert the_same(f"SELECT COUNT(*) FROM main.sales.orders WHERE {where}", database(data), data) == "conditional_nulls"
+
+
 def test_a_table_and_a_part_of_it_again_is_read():
     part = "SELECT region, amount FROM main.sales.orders"
-    assert sqlshape.read(f"SELECT SUM(amount) FROM ({part} UNION ALL {part} WHERE region = 'west') t", AT).reasons != ["reader_failed"]
+    for a, b in ((part, f"{part} WHERE region = 'west'"), (f"{part} WHERE amount > 5", part)):
+        shape = sqlshape.read(f"SELECT SUM(amount) FROM ({a} UNION ALL {b}) t", AT)
+        assert shape.reasons == [] and shape.flags[:1] == ["repeated"] and shape.values[0][0].filters == []      # every row, and some of them twice

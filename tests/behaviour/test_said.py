@@ -111,14 +111,13 @@ def test_the_metric_and_its_unit_decide(text, metric, unit, want):
     assert value(text, metric, unit) == (None if want is None else pytest.approx(want)), answer.read(text, metric, unit)
 
 
-@pytest.mark.xfail(strict=True, reason="amounts in two currencies that round to each other are taken for one amount, and the more exact one wins (core/answer.py _close does not look at the currency)")
 def test_an_amount_beside_it_in_another_currency_is_not_the_same_amount():
     assert value("Net revenue was $5M (about €4.6M)", "net revenue", "$") == 5e6
+    assert value("Net revenue was $5M (about €4.6M)", "net revenue", "€") == 4.6e6 and value("Net revenue was $5M (about €4.6M)", "net revenue", None) is None
 
 
-@pytest.mark.xfail(strict=True, reason="a metric named a loss is not known as one: _words strips every s and makes it 'lo' (core/answer.py _loss)")
 def test_a_metric_that_is_a_loss_is_stated_as_one():
-    assert value("The net loss was $5M", "net loss", "$") == 5e6
+    assert value("The net loss was $5M", "net loss", "$") == 5e6 and value("Losses were $5M", "operating_losses", "$") == 5e6 and value("The net loss was $5M", "net income", "$") == -5e6
 
 
 @pytest.mark.parametrize("text, unit, want, others", [

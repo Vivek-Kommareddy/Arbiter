@@ -90,6 +90,8 @@ def test_a_number_that_counts_something_else(text, want):
 
 def test_what_was_asked_about_may_be_counted():
     assert value("There were 340 accounts.", "How many accounts do we have?", "account_count") == 340
+    assert value("There were 340 accounts.", "How many orders did we have?", "order_count") is None and value("There were 340 orders.", "How many orders did we have?", "order_count") == 340
+    assert value("It was 4.6 days.", "How long is a stay?", "length_of_stay") == 4.6
 
 
 def test_figures_grouped_two_ways():
