@@ -118,7 +118,7 @@ def num(v, beside=None) -> str:
 # What a sentence cannot be said without. An older or half-filled finding is named as one instead of read out with holes in it.
 NEEDS = {"stated_expectation": ["direction"], "answer_unverifiable": ["reason"], "context_cause": ["sub_cause"], "no_context_cause": ["experiments"], "intermittent": ["passes", "runs"], "experiment": ["name"],
          "answer_incorrect": ["verified_value", "answer_value"], "answer_correct": ["verified_value", "answer_value"],
-         "source_unhealthy": ["asset"], "source_healthy": ["assets"], "source_changed": ["asset"], "source_unknown": ["asset"], "dual_definition": ["metric", "definitions"], "definition_match": ["definition"],
+         "source_unhealthy": ["asset"], "source_healthy": ["assets"], "source_changed": ["asset"], "source_unknown": ["asset"], "dual_definition": ["metric", "definitions"], "certified_definition": ["definition"], "definition_match": ["definition"],
          "visibility_scoped": ["asset"], "minimal_repair": ["clause", "value", "target"], "no_single_repair": ["tried"], "gap_part": ["part"], "failure_region": ["tested", "failed", "rounds"],
          "impact": ["tier", "follow_ups", "similar_turns"], "rating_split": ["ratings"], "deep_dive": ["hypothesis", "outcome", "rank"], "sql_diff": ["kind"], "fix_conflict": ["asset", "with_definition"], "skipped": ["reason"]}
 
@@ -135,7 +135,7 @@ def told_share(share: float) -> str:
 
 ABOUT = {"stated_expectation": "what the person expected", "answer_unverifiable": "the check of the figure", "answer_incorrect": "the check of the figure", "answer_correct": "the check of the figure", "context_cause": "the cause",
          "no_context_cause": "the cause", "experiment": "a trial", "deep_dive": "a trial", "intermittent": "how steady the answer is", "source_unhealthy": "a table", "source_healthy": "the tables", "source_changed": "a table", "source_unknown": "a table",
-         "dual_definition": "the definitions", "definition_match": "the definitions", "fix_conflict": "the definitions", "visibility_scoped": "who may see the figure", "minimal_repair": "changes to the query", "no_single_repair": "changes to the query",
+         "dual_definition": "the definitions", "definition_match": "the definitions", "certified_definition": "the definitions", "fix_conflict": "the definitions", "visibility_scoped": "who may see the figure", "minimal_repair": "changes to the query", "no_single_repair": "changes to the query",
          "gap_part": "the gap", "failure_region": "related questions", "impact": "who relied on the answer", "rating_split": "the ratings", "sql_diff": "the SQL", "skipped": "an agent that did not run"}
 
 
@@ -209,6 +209,9 @@ def describe(f: dict, among=()) -> str:
     if c == "does_not_reconcile":
         side = {"answer": "The answer does", "verified": "The certified figure does"}.get(v.get("side"), "One of the two figures does")
         return f"{side} not agree with its own parts ({IDENTITY.get(v.get('identity'), 'the declared check')})."
+    if c == "certified_definition":
+        how = ", ".join([*([f"{W(v['aggregate'])} of {v['measure']}"] if v.get("aggregate") and v.get("measure") else []), *([f"from {v['source']}"] if v.get("source") else [])])
+        return f"{'The default' if v.get('is_default') else 'A'} certified definition is {v.get('definition')}" + (f": {how}." if how else ".") + (f" It gives {num(v['value'])}." if v.get("value") is not None else "")
     if c == "definition_match":
         which = f"the {'default ' if v.get('is_default') else ''}definition {v.get('definition')}"
         return f"Under {which} the figure is {num(v['value'])}: the answer {'matches' if v.get('matches') else 'does not match'} it." if v.get("value") is not None else f"No figure could be worked out under {which}."
@@ -254,7 +257,7 @@ def describe(f: dict, among=()) -> str:
         return f"Could not check {THING.get(v.get('what'), 'the source')}: " + {"unreachable": "no answer came back", "no_access": "Arbiter may not read it", "not_configured": "that is not set up",
                                                                                 "malformed": "what came back could not be read"}.get(v.get("reason"), "no reason given") + "."
     if c == "identity_differs":
-        return f"The failure does not repeat under {'the service identity ' + v['identity'] if v.get('identity') else 'a service identity'}: the person's own access or context matters."
+        return f"Asked again under {'the service identity ' + v['identity'] if v.get('identity') else 'a service identity'}, it came right. The person's access, chance, or a change since then may explain that."
     if c == "experiment":
         return trial(v)
     if c == "failure_region":
@@ -539,8 +542,8 @@ def build(store, cfg, case: dict, findings: list[dict], verdicts: list[dict], fi
                  "variants": [{"question": privacy.redact(q), "kind": v["kind"], "runs": v["runs"], "failed": v["failed"], "fails": v["failed"] * 2 > v["runs"],
                                "answer": v["answer"], "expected": v["expected"]} for q, v in shown]}
 
-    sources = [{"asset": f["value"].get("asset"), "healthy": False, "check": f["value"].get("check"), "age_hours": f["value"].get("age_hours")} for f in by.get("source_unhealthy", [])]
-    sources += [{"asset": a, "healthy": True, "check": None, "age_hours": None} for f in by.get("source_healthy", []) for a in f["value"].get("assets") or []]
+    sources = [{"asset": f["value"].get("asset"), "healthy": False, "check": f["value"].get("check"), "age_hours": f["value"].get("age_hours"), "material": f["value"].get("material")} for f in by.get("source_unhealthy", [])]
+    sources += [{"asset": a, "healthy": True, "check": None, "age_hours": None, "material": None} for f in by.get("source_healthy", []) for a in f["value"].get("assets") or []]
 
     beliefs = store.select("beliefs", {"case_id": case["case_id"]}, order="step asc")
     final = (beliefs[-1]["posterior"] if beliefs else {}) or {}

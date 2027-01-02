@@ -91,3 +91,35 @@ def test_what_the_server_names_is_named_here_too():
     labels = pytest.importorskip("app.backend.labels", reason="the server does not send its own words yet").LABELS
     for kind, table in labels.items():
         assert not {c.replace("ai_wrong:", "") for c in table} - set(WORDS.get(kind, {})), kind
+
+
+def test_what_a_verdict_rests_on_is_said_for_every_name_the_rules_use():
+    """`context_cause.status` was printed as "Status (context cause)": the page took the part after the dot for a claim."""
+    from rules import engine
+    assert set(WORDS["rests_on"]) == set(engine.DERIVED)
+    assert not [s for s in WORDS["rests_on"].values() if "(" in s or "_" in s]
+
+
+def test_no_cause_is_explained_as_the_misuse_of_sound_data():
+    """A query that timed out was said to be certified data that Genie One used wrongly."""
+    assert set(WORDS["cause_says"]) == {*schema.CORE_SUB_CAUSES, *schema.PROPOSED_SUB_CAUSES}
+    for s in (WORDS["verdict_says"]["ai_wrong"], *WORDS["cause_says"].values()):
+        assert "sound" not in s
+    assert all("no answer came" in WORDS["cause_says"][c] for c in ("tool_error", "access_gap"))
+
+
+def test_a_figure_that_matches_a_broken_table_is_not_called_right():
+    from app.backend import labels
+    assert "right" not in WORDS["rule"]["data_wrong"] and "right" not in labels.LABELS["rule"]["data_wrong"]
+
+
+def test_the_share_of_planted_breaks_is_the_measured_one_wherever_it_is_said():
+    """Three pages went on saying 75% after the sample that gave 90%."""
+    got = yaml.safe_load((ROOT / "tests/mutants.yaml").read_text())["by_chance"]
+    share, sizes = f"{got['noticed'] * 100 // got['tried']}%", (str(got["noticed"]), str(got["tried"]))
+    for path, mark in (("README.md", "planted in the code by chance"), ("docs/handback.md", "put into the code by chance")):
+        line = next(x for x in (ROOT / path).read_text().splitlines() if mark in x)
+        assert share in line and all(n in line for n in sizes), (path, line)
+    line = next(x for x in (ROOT / "docs/untested.md").read_text().splitlines() if "put into the code by chance" in x)
+    assert f"{got['tried'] - got['noticed']} of {got['tried']}" in line
+    assert f"{got['noticed']} of {got['tried']}" in (ROOT / "docs/test-honesty.md").read_text()

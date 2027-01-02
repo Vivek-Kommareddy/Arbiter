@@ -146,8 +146,12 @@ def _checks(store, cfg, aside: int) -> dict:
     return {**left, "waiting_on": why, "set_aside": aside}
 
 
+ENOUGH = 20             # investigations in the window from which on their share says anything: of four, two held is no finding
+
+
 def targets(cfg, snap: dict) -> list[dict]:
-    slo = cfg.get("slo") or {}
+    slo, done = cfg.get("slo") or {}, snap["cost"].get("investigations")
+    few = done is not None and done < ENOUGH
     # No reading is a miss, not a pass: intake that never ran, or is switched off, must not look healthy.
     age = snap["intake"]["minutes_since_last_run"] if snap["intake"]["ever_ran"] else 10 ** 6
     rows = [
@@ -161,10 +165,11 @@ def targets(cfg, snap: dict) -> list[dict]:
         ("Records that do not agree and could not be repaired", "rules", 0, len(snap["reconciler"]["broken"])),
         ("Cases set aside after every retry failed", "cases", slo.get("set_aside_max"), snap["queue"]["cases_set_aside"]),
         ("Checks of benchmark questions set aside after every retry failed", "checks", slo.get("set_aside_max"), snap["checks"]["set_aside"]),
-        ("Share of investigations held for a person", "share", slo.get("held_for_person_share_max"), snap["cost"]["held_for_person_share"]),
+        ("Share of investigations held for a person", "share", slo.get("held_for_person_share_max"), None if few else snap["cost"]["held_for_person_share"]),
         ("Peak responses in one hour, against the design rate", "per hour", slo.get("design_rate_per_hour"), snap["intake"]["per_hour_peak"]),
     ]
-    return [{"name": n, "unit": u, "target": t, "actual": a, "ok": None if a is None else a <= t} for n, u, t, a in rows if t is not None]
+    return [{"name": n, "unit": u, "target": t, "actual": a, "ok": None if a is None else a <= t,
+             "note": f"Too few to say: {done} of the {ENOUGH} investigations it takes" if u == "share" and few and done else None} for n, u, t, a in rows if t is not None]
 
 
 def check(store, cfg) -> dict:

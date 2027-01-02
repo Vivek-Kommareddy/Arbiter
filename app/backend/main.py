@@ -330,6 +330,8 @@ def case(case_id: str, request: Request, user=Depends(current_user)):
         for f in out["fixes"]:
             f["digest"] = approvals.digest(f)       # of the text in this very answer, whatever the column says
         out["timeline"] = activity_log.visible(STORE, user, out["timeline"])
+        may, note = (False, None) if out["case"].get("withheld") or not {"reviewer", "admin"} & set(user["roles"]) else review_work.standing(STORE, cfg(), STORE.get("cases", case_id), user["email"])
+        out["case"] |= {"may_review": may, "review_note": note}
         return out
     finally:
         if restricted is not None and restricted is not STORE and hasattr(restricted, "close"):

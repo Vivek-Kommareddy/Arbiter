@@ -264,7 +264,7 @@ def test_the_ledger_of_a_fortnight():
     def say(day, n, failed, assets=("s.a",), **kw):
         for i in range(n):
             t = b.add("turns_redacted", **{"time": util.iso(START + timedelta(days=day)), "cited_assets": list(assets), "agent": None, "domain": "sales", "person_hash": f"p{next(k)}", "pattern_key": "x", "status": "ok", **kw})
-            b.add("scores", turn_id=t["turn_id"], satisfaction=0.0 if i < failed else 1.0, basis=["thumb_down" if i < failed else "thumb_up"])
+            b.add("scores", turn_id=t["turn_id"], scored_at=t["time"], satisfaction=0.0 if i < failed else 1.0, basis=["thumb_down" if i < failed else "thumb_up"])
     say(3, 40, 4), say(13.9, 1, 0), say(14, 40, 30), say(20, 2, 0, ("s.b",), agent="agent:x"), say(27, 1, 0, ("s.c",), domain=None), say(-1, 5, 5, ("s.old",))
     b.add("turns_redacted", time=util.iso(START + timedelta(days=20)), cited_assets=["s.none"], domain="sales")
 
@@ -287,7 +287,7 @@ def test_the_ledger_of_a_fortnight():
 
 def test_where_demand_meets_low_trust():
     b = Board()
-    ask = lambda domain, person, sat=None, day=1, **kw: (lambda t: sat is None or b.add("scores", turn_id=t["turn_id"], satisfaction=sat))(b.add("turns_redacted", **{"time": util.ago(days=day), "domain": domain, "person_hash": person, "status": "ok", "cited_assets": ["s.t"], **kw}))  # noqa: E731
+    ask = lambda domain, person, sat=None, day=1, **kw: (lambda t: sat is None or b.add("scores", turn_id=t["turn_id"], satisfaction=sat, scored_at=t["time"]))(b.add("turns_redacted", **{"time": util.ago(days=day), "domain": domain, "person_hash": person, "status": "ok", "cited_assets": ["s.t"], **kw}))  # noqa: E731
     for k in range(5):
         ask("sales", f"p{k}", 1.0 if k < 3 else 0.0)
     ask("sales", "p1", status="error"), ask("sales", "p1", cited_assets=[]), ask("sales", "p9", day=31)

@@ -5,7 +5,7 @@ import { can, useMe } from "../App";
 import { RangeBar } from "../charts";
 import { clock, count, day, dec, fig, num, pct, person, units, prose } from "../format";
 import { Coded, Ask, Banner, Button, Chip, Empty, Field, FixState, Glass, Head, Icon, Meter, Panel, pending, Segmented, StateChip, useNarrow, VerdictChip, When } from "../ui";
-import { agent, cause, codes, say, says, verdictLine, words } from "../words";
+import { agent, cause, codes, evidence, say, says, verdictLine, verdictSays, words } from "../words";
 import { Investigation } from "./Agents";
 import { Claims, Decision, Lifecycle, PageHead, Proof, shortId, teamName, Watch } from "./common";
 import { EvidenceDossier } from "./Evidence";
@@ -50,14 +50,15 @@ export function SecondLook({ c: given, onClose, done, refused }: { c: any; onClo
 }
 
 /* ---------- what happens now, and what would change the verdict ---------- */
-function Next({ c, next, go }: { c: any; next: any; go: () => void }) {
+function Next({ c, next, go, staff }: { c: any; next: any; go: () => void; staff: boolean }) {
   return (
     <Glass label="What happens next" className="stack">
       <Head title="What happens next" aside={next?.who && next.who !== "arbiter" ? <Chip tone="warning" icon="user">Waits for {next.who === "owner" ? "the owner" : `${/^[aeiou]/.test(next.who) ? "an" : "a"} ${says("role", next.who)}`}</Chip> : next?.who === "arbiter" ? <Chip tone="accent" icon="auto">Arbiter is on it</Chip> : undefined} />
       <Lifecycle state={c.state} />
       {next && <div className="next"><p className="now"><Coded>{prose(next.sentence)}</Coded></p>
         {next.steps?.length > 0 && <ol className="ticks">{next.steps.map((s: any, i: number) => <li key={i} className={s.done ? "yes" : "open"}><Icon name={s.done ? "check" : "clock"} /><span><Coded>{prose(s.sentence)}</Coded>{s.done ? <span className="sr"> (done)</span> : <span className="sr"> (still to do)</span>}</span></li>)}</ol>}
-        {next.to && <div>{next.to.startsWith("/cases/") ? <Button kind="primary" icon="arrow" onClick={go}>Review the verdict</Button> : <Button kind="primary" icon="arrow" to={next.to}>{next.to.startsWith("/desk") ? "Open it on the approval desk" : "Go there"}</Button>}</div>}</div>}
+        {next.to && (!next.to.startsWith("/cases/") || c.may_review) && <div>{next.to.startsWith("/cases/") ? <Button kind="primary" icon="arrow" onClick={go}>Review the verdict</Button> : <Button kind="primary" icon="arrow" to={next.to}>{next.to.startsWith("/desk") ? "Open it on the approval desk" : "Go there"}</Button>}</div>}</div>}
+      {staff && c.review_note && <p className="small faint">{c.review_note}</p>}
     </Glass>);
 }
 
@@ -69,7 +70,7 @@ function Verdict({ data, verdict }: { data: any; verdict: any }) {
     <Glass label="Verdict" className="stack">
       <Head title="Verdict" aside={<span className="small">Rules {verdict.rules_version}</span>} />
       <p className="now-verdict" style={{ "--c": verdictColor(verdict.verdict) } as any}>{verdictLine(verdict.verdict, verdict.sub_cause)}</p>
-      <p className="muted small">{say("verdict_says", verdict.verdict)}</p>
+      <p className="muted small">{verdictSays(verdict.verdict, verdict.sub_cause)}</p>
       <div className="stack tight"><div className="row between small"><span className="faint">Confidence</span><b className="num">{pct(verdict.confidence)}</b></div><Meter value={verdict.confidence} color={verdictColor(verdict.verdict)} label={`Confidence ${pct(verdict.confidence)}`} /></div>
       {causes.length > 0 && <section><h3 style={{ marginBottom: 8 }}>{causes.length === 1 ? "Its cause" : `All ${causes.length} causes`}</h3><ul className="list">{causes.map((x: any, i: number) => (
         <li key={i} style={{ padding: "9px 0" }} className="stack tight"><div className="row between top"><b className="strong">{cause(x.cause)}</b>{x.confidence != null && <span className="num faint">{pct(x.confidence)}</span>}</div>
@@ -78,8 +79,8 @@ function Verdict({ data, verdict }: { data: any; verdict: any }) {
       <dl className="kv small">
         <dt>Decided by</dt><dd>{verdict.rule === "human_review" ? "A person" : `Fixed rule: ${say("rule", verdict.rule).replace(/^The |^Teams |^No |^A /, (x: string) => x.toLowerCase())}`}, <When iso={verdict.created_at} /></dd>
         {verdict.support?.held_by?.length > 0 && <><dt>Held because</dt><dd>{verdict.support.held_by.map((h: string) => says("hold", h)).join("; ")}</dd></>}
-        {d?.for?.length > 0 && <><dt>Rests on</dt><dd><ul className="stack tight">{d.for.map((s: string) => <li key={s}>{stated(s)}</li>)}</ul></dd></>}
-        {d?.against?.length > 0 && <><dt>Against it</dt><dd><ul className="stack tight">{d.against.map((s: string) => <li key={s}>{stated(s)}</li>)}</ul></dd></>}
+        {d?.for?.length > 0 && <><dt>Rests on</dt><dd><ul className="stack tight">{d.for.map((s: string) => <li key={s}>{evidence(s)}</li>)}</ul></dd></>}
+        {d?.against?.length > 0 && <><dt>Against it</dt><dd><ul className="stack tight">{d.against.map((s: string) => <li key={s}>{evidence(s)}</li>)}</ul></dd></>}
         {verdict.precedents?.length > 0 && <><dt>Precedents</dt><dd>{count(verdict.precedents.length, "earlier decision")} followed</dd></>}
         {data.verdicts.length > 1 && <><dt>Earlier</dt><dd>{count(data.verdicts.length - 1, "verdict")} replaced</dd></>}
       </dl>
@@ -87,16 +88,15 @@ function Verdict({ data, verdict }: { data: any; verdict: any }) {
       {(would || ev?.would_change_note) && <section className="well"><h3>What would change it</h3>{would ? <><ul className="ticks" style={{ margin: "8px 0" }}>{would.changes.map((x: any) => <li key={x.finding_id} className="open"><Icon name="arrow" />{x.sentence}</li>)}</ul><p className="small">{would.sentence}</p>{would.others?.length > 0 && <details className="small" style={{ marginTop: 6 }}><summary>Other changes that would</summary>{would.others.map((o: any, i: number) => <p key={i} style={{ marginTop: 4 }}>{typeof o === "string" ? o : o.sentence}</p>)}</details>}</> : <p className="small muted" style={{ marginTop: 6 }}>{ev.would_change_note}</p>}</section>}
     </Glass>);
 }
-/* `verifier.answer_incorrect` or `answer_incorrect` as its sentence */
-const stated = (s: string) => { const [a, b] = s.split("."); return b ? `${say("claim", b)} (${says("agent", a)})` : say("claim", a); };
 
 /* ---------- the tabs ---------- */
 const reading = (k: string, v: any) => `${words(k)}: ${Array.isArray(v) ? v.join(", ") : typeof v === "number" ? fig(v) : v && typeof v === "object" ? JSON.stringify(v) : String(v)}`;
-function Answer({ r, first }: { r: any; first: any }) {
+function Answer({ r, first, missing }: { r: any; first: any; missing?: string }) {
   const x = r || first;
   if (!x) return <Empty>The question and the answer were removed when their time was up.</Empty>;
   return (
     <div className="stack">
+      {missing && <Banner tone="warning" live>{missing}</Banner>}
       <Banner icon={r ? "eye" : "lock"}>{r ? <><b>Restricted.</b> You see the original with your reviewer rights. Opening it is on the record.</> : "This is the cleaned record. The original question, answer and SQL are for reviewers only."}</Banner>
       <dl className="kv"><dt>Question</dt><dd>{x.question}</dd><dt>Answer</dt><dd>{x.answer || <span className="faint">None was recorded</span>}</dd>{r?.error && <><dt>Error</dt><dd className="bad">{r.error}</dd></>}
         <dt>Asked</dt><dd>{clock(x.time)}{first?.channel ? `, through ${words(first.channel)}` : ""}{first?.team ? `, ${teamName(first.team).toLowerCase()}` : ""}</dd><dt>Answered by</dt><dd className="mono">{x.agent || "Not known"}</dd>
@@ -150,17 +150,17 @@ export function CaseDetail() {
     <div className="page">
       <PageHead title={c.question || "The question was removed when its time was up"} name={`Case ${shortId(c.case_id)}`} actions={<>
         {reviewer && drawn && <Button icon="eye" onClick={() => setAsk("second")}>Second look</Button>}{reviewer && !settled && <Button icon="user" onClick={() => setAsk("assign")}>Assign</Button>}
-        {reviewer && verdict && !settled && !c.withheld && <Button kind="primary" icon="check" onClick={() => setAsk("review")}>Review the verdict</Button>}</>}
+        {reviewer && verdict && c.may_review && <Button kind="primary" icon="check" onClick={() => setAsk("review")}>Review the verdict</Button>}</>}
         under={<><VerdictChip verdict={c.cause} sub={c.sub_cause} withheld={c.withheld} /><StateChip state={c.state} /><Chip>{say("trigger", c.trigger)}</Chip>{c.planted && <Chip tone="accent" icon="target">Planted test</Chip>}{c.reopened ? <Chip tone="serious" icon="undo">Reopened {c.reopened === 1 ? "once" : `${c.reopened} times`}</Chip> : null}</>}>
         Case <span className="mono">{shortId(c.case_id)}</span>{c.domain ? `, ${words(c.domain)}` : ""}{c.owner ? `, owned by ${words(c.owner)}` : ""}. Opened <When iso={c.opened_at} />{c.withheld ? "" : <>, {count(c.members, "report")}{c.reach != null ? `, reach ${c.reach}` : ""}{c.impact != null ? `, impact ${c.impact} of 3` : ""}{c.priority != null ? `, priority ${dec(c.priority)}` : ""}</>}.</PageHead>
       <div className="grid cols-21">
         <div className="grid">
-          <Next c={c} next={ev?.next} go={() => setAsk("review")} />
+          <Next c={c} next={ev?.next} go={() => setAsk("review")} staff={reviewer} />
           {narrow && <Verdict data={data} verdict={verdict} />}
           <Glass label="The case file" className="stack">
             <Segmented label="The case file" tabs="case" value={tab} onChange={(t) => setQ(t === "evidence" ? {} : { tab: t }, { replace: true })} options={tabs.map(([value, label]) => ({ value, label }))} />
             <Panel tabs="case" value={tab}>
-              {tab === "evidence" ? <EvidenceDossier ev={ev} statement={data.restricted?.sql} /> : tab === "answer" ? <Answer r={data.restricted} first={data.turns[0]} /> : tab === "findings" ? <Findings list={data.findings} /> : tab === "reports" ? <Reports turns={data.turns} /> : tab === "agents" ? <Investigation caseId={c.case_id} /> : <History list={data.timeline} />}</Panel>
+              {tab === "evidence" ? <EvidenceDossier ev={ev} statement={data.restricted?.sql} /> : tab === "answer" ? <Answer r={data.restricted} first={data.turns[0]} missing={data.restricted_missing} /> : tab === "findings" ? <Findings list={data.findings} /> : tab === "reports" ? <Reports turns={data.turns} /> : tab === "agents" ? <Investigation caseId={c.case_id} /> : <History list={data.timeline} />}</Panel>
           </Glass>
           <Fixes fixes={data.fixes} />
         </div>

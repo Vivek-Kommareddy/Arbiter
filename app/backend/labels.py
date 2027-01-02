@@ -9,7 +9,7 @@ CLAIM = {
     "answer_incorrect": "The answer does not match the certified figure", "answer_correct": "The answer matches the certified figure", "answer_unverifiable": "The answer could not be checked",
     "context_cause": "The cause is named", "no_context_cause": "No cause was found in the context", "intermittent": "The answer varies from run to run",
     "source_unhealthy": "Something was wrong with a table", "source_healthy": "The tables were sound", "source_changed": "A table was changed before the answer", "source_unknown": "The state of a table is not known",
-    "dual_definition": "More than one certified definition exists", "definition_match": "The figure under another definition", "rating_split": "Ratings differ by team",
+    "dual_definition": "More than one certified definition exists", "definition_match": "The figure under another definition", "certified_definition": "What a certified definition is", "rating_split": "Ratings differ by team",
     "stated_expectation": "The person said what they expected", "no_expectation": "The person did not say what they expected",
     "sql_diff": "The SQL compared with the certified route", "sql_part": "One part of the SQL compared", "sql_unavailable": "No SQL could be read",
     "check_conflict": "Two checks disagree", "reconciles": "The figure agrees with its own parts", "does_not_reconcile": "A figure does not agree with its own parts",
@@ -17,7 +17,7 @@ CLAIM = {
     "ambiguous_slot": "The question leaves something open", "visibility_full": "Everybody may see the tables", "visibility_scoped": "A policy limits who sees the tables", "visibility_unknown": "Who may see the tables is not known",
     "minimal_repair": "One change gives the certified figure", "no_single_repair": "No single change gives the certified figure", "gap_part": "A part of the difference explained",
     "sceptic_test": "An attempt to break the explanation", "failure_region": "How far the failure reaches", "impact": "Who relied on the answer", "deep_dive": "A model's suggestion, tested",
-    "experiment": "An experiment", "identity_differs": "The failure depends on who asks", "could_not_check": "Something could not be checked", "skipped": "An agent did not run",
+    "experiment": "An experiment", "identity_differs": "It came right when asked again under the service identity", "could_not_check": "Something could not be checked", "skipped": "An agent did not run",
     "fix_conflict": "The fix contradicts something certified", "blast_radius": "What the fix would touch"}
 CASE_STATE = {"open": "Waiting to be looked at", "enrich": "Collecting the facts", "investigate": "Being investigated", "verdict": "The rules decide", "review": "Waiting for a reviewer", "act": "Drafting the fix",
               "prove": "Testing or waiting for a decision", "close": "Closed", "learn": "Closed and learned from", "settled": "Settled"}
@@ -66,6 +66,6 @@ LABELS = {
     "recall_state": {"awaiting_signoff": "Waiting for a decision", "notified": "The person was told", "acknowledged": "Read by the person", "corrected": "Recorded, nobody told", "withdrawn": "Withdrawn"},
     "recall_reason": {"corrected": "The figure was corrected", "source_was_stale": "The table was out of date", "unknown": "No corrected figure is known"},
     "sql_part": SQL_PART, "sql_outcome": {"same": "Same", "different": "Different", "cannot_tell": "Not read"}, "gap_part": GAP_PART, "feedback": FEEDBACK, "still_wrong": STILL_WRONG,
-    "rule": {"ai_wrong_failed_turn": "The answer never arrived, so the AI is wrong", "ai_wrong": "The figure is wrong and its cause is known", "data_wrong": "The figure is right for a table that was not", "org_disagrees": "Teams use two definitions", "belief_wrong": "The figure and its table are right, and another was expected", "human_review": "A person decided", "known_pattern": "A pattern confirmed before", "none": "No rule fitted, so a person reads it"},
+    "rule": {"ai_wrong_failed_turn": "The answer never arrived, so the AI is wrong", "ai_wrong": "The figure is wrong and its cause is known", "data_wrong": "The answer matches a table that was itself wrong", "org_disagrees": "Teams use two definitions", "belief_wrong": "The figure and its table are right, and another was expected", "human_review": "A person decided", "known_pattern": "A pattern confirmed before", "none": "No rule fitted, so a person reads it"},
     "proposal": {"rule_set": "Another set of rules", "metric_ruling": "A ruling on a metric", "threshold": "Another threshold", "rule_review": "A rule whose verdicts a person always reads"},
     "run_kind": {"current": "The rules in use", "what_if": "A trial", "proposal": "A proposed change", "evidence": "The agents, read again"}, "action": ACTION}
