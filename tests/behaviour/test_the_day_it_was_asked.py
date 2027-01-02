@@ -47,7 +47,8 @@ def test_about_the_day_of_the_question(store, cfg, monkeypatch, statement):
         agent().run(ctx)
         seen[agent.__name__] = set(Recorded.days)
     days = {(n, d) for s in seen.values() for n, d in s}
-    assert {n for n, _ in days} >= {"verify", "asset_health"} and {d for _, d in days} == {util.iso(AT)}
+    assert {n for n, _ in days} >= {"verify", "asset_health"} and {d for n, d in days if n != "asset_health"} == {util.iso(AT)}
+    assert util.iso(AT) in {d for n, d in days if n == "asset_health"} <= {util.iso(AT), util.iso(AT + util.timedelta(hours=2))}, "the health of a table is asked once more, two hours after the answer"
     assert any(n == "verify" for n, _ in seen["Diagnoser"]) is (statement is None), "without a statement it compares with the figures of the questions nearby"
 
 
