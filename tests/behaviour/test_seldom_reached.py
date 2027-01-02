@@ -9,11 +9,13 @@ import pytest
 
 from app.backend import auth, guard
 from core import approvals, breaker, controls, intents, llm, pipeline, privacy, replay
+from core.log import set_setting
 from core.platform import LostLease, Unavailable
-from core.store import StoreError, WriteConflict
+from core.store import DatabricksStore, StoreError, WriteConflict
 from rules import engine
 from tests.behaviour.desk import WHO, WHY, Board
 from tests.behaviour.test_over_http import a, told  # noqa: F401
+from tests.behaviour.test_small_measures import warehouse  # noqa: F401
 
 
 # ---- what a model may say --------------------------------------------------------------------------------------------------------------
@@ -231,3 +233,96 @@ def test_the_terms_of_the_business_are_no_names(monkeypatch):
     monkeypatch.setattr(privacy, "_terms", None)
     monkeypatch.setattr(Config, "load", classmethod(lambda cls, *a: (_ for _ in ()).throw(OSError("gone"))))
     assert privacy._known_terms() == set()
+
+
+# ---- the workspace's own tables -----------------------------------------------------------------------------------------------------------
+def test_setting_up_in_a_workspace_adds_what_is_missing_and_drops_nothing(warehouse, monkeypatch):  # noqa: F811
+    s, short = warehouse, "alerts"
+    from board.schema import TABLES
+
+    def run(sql, params):
+        s.sent.append(sql)
+        if not sql.startswith("DESCRIBE TABLE"):
+            return []
+        table = next(t for t in sorted(TABLES, key=len, reverse=True) if f"`{t}`" in sql)
+        cols = [c for c in TABLES[table]["columns"] if (table, c) != (short, "seen")]
+        return [{"col_name": c} for c in cols] + [{"col_name": ""}, {"col_name": "# Partition"}, {"col_name": "day"}]
+    s._run = run
+    monkeypatch.setattr(s, "_protect", lambda t: t == "activity_log")
+    changed = s.ensure_schema()
+    assert changed.count("alerts.seen") == 1 and set(changed) == {"alerts.seen", "activity_log: append-only"}
+    made = [q for q in s.sent if q.startswith("CREATE SCHEMA")]
+    assert len(made) == len(set(made)) == len(set(s.schemas.values())) and s.sent[:len(made)] == made and not any("DROP" in q or "REPLACE" in q for q in s.sent)
+    assert [q for q in s.sent if "ALTER" in q and "ADD COLUMN" in q and "alerts" in q and "seen" in q]
+
+
+def test_what_a_workspace_says_about_a_table(warehouse):  # noqa: F811
+    s = warehouse
+    s.rows = [{"col_name": "a", "data_type": "string"}, {"col_name": "b", "data_type": None}, {"col_name": "# Detail"}, {"col_name": "owner", "data_type": "x"}]
+    assert s.describe_source("main.raw.trace") == [{"name": "a", "type": "string"}, {"name": "b", "type": ""}] and s._columns("alerts") == ["a", "b"]
+
+
+def test_a_workspace_says_how_many_rows_a_write_changed(warehouse):  # noqa: F811
+    s = warehouse
+    s.rows = [{"num_affected_rows": "2"}]
+    assert s.update("alerts", {"alert_id": "a"}, {"seen": True}) == 2
+
+
+def test_rows_come_back_as_plain_values():
+    from datetime import datetime, timedelta, timezone
+    at = datetime(2026, 3, 1, 12, 30, tzinfo=timezone(timedelta(hours=2)))
+    row = types.SimpleNamespace(asDict=lambda recursive: {"a": 1} if recursive else None)
+    assert [DatabricksStore._plain(v) for v in (row, at, 5, None)] == [{"a": 1}, "2026-03-01T10:30:00.000Z", 5, None]
+
+
+def test_a_catalog_has_to_be_named(monkeypatch):
+    from core.config import Config
+    monkeypatch.delenv("ARBITER_CATALOG", raising=False), monkeypatch.setenv("ARBITER_MODE", "databricks")
+    with pytest.raises(RuntimeError, match="ARBITER_CATALOG"):
+        Config.load()
+    monkeypatch.setenv("ARBITER_CATALOG", "named")
+    assert Config.load().get("catalog") == "named"
+
+
+# ---- refusals of the app ------------------------------------------------------------------------------------------------------------------
+def test_is_it_alive(a, monkeypatch):  # noqa: F811
+    from app.backend import main
+    live = lambda: a.http.get("/api/livez")  # noqa: E731
+    assert live().status_code == 200
+    monkeypatch.setattr(main, "BASE", main.BASE.with_overrides({"deployment": {"mode": "databricks"}}))
+    assert told(live(), 503, "setup job")
+    set_setting(a.store, "schema.version", {"version": 1}, "setup")
+    assert live().status_code == 200
+    monkeypatch.setattr(a.store, "get", lambda *x: (_ for _ in ()).throw(OSError("host of the warehouse")))
+    assert told(live(), 503, "OSError") and "host" not in live().text
+
+
+def test_what_an_admin_is_told_when_it_cannot_be_done(a, monkeypatch, tmp_path):  # noqa: F811
+    from app.backend import main
+    assert told(a("POST", "/friday/agents/verifier/dance", body={"reason": WHY}), 404) and told(a("POST", "/friday/agents/nobody/suspend", body={"reason": WHY}), 400, "Unknown agent")
+    p = a.b.add("proposals", kind="threshold", target="review_confidence", change={"from": 0.7, "to": 0.8}, state="proposed", replay={}, proposed_by="auditor")
+    assert a("POST", f"/learning/proposals/{p['proposal_id']}/decide", body={"decision": "perhaps", "reason": WHY}).status_code in (400, 422) and a.store.get("proposals", p["proposal_id"])["state"] == "proposed"
+    monkeypatch.setattr(a.store, "describe_source", lambda location: [])
+    assert told(a("POST", "/admin/sources/inspect", body={"kind": "traces", "location": "main.raw.trace"}), 400, "no columns")
+    monkeypatch.setattr(main, "ROOT", tmp_path)
+    assert told(a("POST", "/ops/challenger"), 404, "challenger")
+    monkeypatch.setattr(main, "BASE", main.BASE.with_overrides({"deployment": {"mode": "databricks"}}))
+    with pytest.raises(main.HTTPException) as e:        # the demo is never built over real tables
+        main.sim_reset(user={"email": WHO, "roles": ["admin"]})
+    assert e.value.status_code == 404 and a.store.get("proposals", p["proposal_id"])
+
+
+@pytest.mark.parametrize("cleared, sim, phi, stays_off", [(False, False, True, True), (None, False, True, True), (True, False, True, False), (False, True, True, False), (False, False, False, False)])
+def test_a_service_that_is_not_cleared_cannot_be_switched_on(monkeypatch, cleared, sim, phi, stays_off):
+    from fastapi import HTTPException
+
+    from app.backend import main
+    monkeypatch.setattr(main.gate, "check", lambda store, cfg: {"handles_phi": phi, "dependencies": [{"flag": "hosted_models", "cleared": cleared}, {"flag": None, "cleared": False}]})
+    monkeypatch.setattr(main, "cfg", lambda: types.SimpleNamespace(sim=sim, cloud="aws"))
+    main._cleared({"hosted_models": False, "reruns": True})         # switching off is always allowed, and a switch without a service too
+    if stays_off:
+        with pytest.raises(HTTPException) as e:
+            main._cleared({"hosted_models": True})
+        assert e.value.status_code == 400 and "hosted_models" in e.value.detail
+    else:
+        main._cleared({"hosted_models": True})
