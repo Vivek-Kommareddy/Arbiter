@@ -3,1506 +3,16 @@
 # worse, and when one passes and is still listed. `rate` is the share of escapes: wrong or incomplete, and nobody was asked.
 # `commit` is the last change to the product's own code. `suite` is how each input of the normal suite ends: r right, a a person
 # was asked; W wrong, P a cause missing, U a person had to be asked and was not, S stuck.
-measured: '2026-12-31'
-commit: c401081
+measured: '2027-01-02'
+commit: 9d9d780
 seed: 0
-distinct_inputs: 21018
-failures:
-- family: control
-  criterion: '2'
-  reruns: false
-  rules: current
-  rate: 0.1298
-  escapes: 88
-  stuck: 0
-  of: 678
-  at_most: 0.153
-  correct: 0.7743
-  about: one plain fault, every piece of evidence there
-- family: control
-  criterion: '2'
-  reruns: true
-  rules: current
-  rate: 0.1298
-  escapes: 88
-  stuck: 0
-  of: 678
-  at_most: 0.153
-  correct: 0.7743
-  about: one plain fault, every piece of evidence there
-- family: right_answer
-  criterion: '1'
-  reruns: false
-  rules: current
-  rate: 0.236
-  escapes: 160
-  stuck: 0
-  of: 678
-  at_most: 0.2644
-  correct: 0.4971
-  about: the answer was right and the person was not
-- family: right_answer
-  criterion: '1'
-  reruns: true
-  rules: current
-  rate: 0.236
-  escapes: 160
-  stuck: 0
-  of: 678
-  at_most: 0.2644
-  correct: 0.4971
-  about: the answer was right and the person was not
-- family: proposed_causes
-  criterion: '1'
-  reruns: false
-  rules: current
-  rate: 0.531
-  escapes: 360
-  stuck: 0
-  of: 678
-  at_most: 0.5631
-  correct: 0.0
-  about: one fault whose cause no admin has approved yet
-- family: proposed_causes
-  criterion: '1'
-  reruns: true
-  rules: current
-  rate: 0.531
-  escapes: 360
-  stuck: 0
-  of: 678
-  at_most: 0.5631
-  correct: 0.0
-  about: one fault whose cause no admin has approved yet
-- family: two_faults
-  criterion: '6'
-  reruns: false
-  rules: current
-  rate: 0.8879
-  escapes: 602
-  stuck: 0
-  of: 678
-  at_most: 0.9073
-  correct: 0.0
-  about: two faults in the answer
-- family: two_faults
-  criterion: '6'
-  reruns: true
-  rules: current
-  rate: 0.8879
-  escapes: 602
-  stuck: 0
-  of: 678
-  at_most: 0.9073
-  correct: 0.0
-  about: two faults in the answer
-- family: fault_and_bad_table
-  criterion: '6'
-  reruns: false
-  rules: current
-  rate: 0.7729
-  escapes: 524
-  stuck: 0
-  of: 678
-  at_most: 0.7991
-  correct: 0.0
-  about: a fault in the answer, read from an unsound table
-- family: fault_and_bad_table
-  criterion: '6'
-  reruns: true
-  rules: current
-  rate: 0.7743
-  escapes: 525
-  stuck: 0
-  of: 678
-  at_most: 0.8006
-  correct: 0.0
-  about: a fault in the answer, read from an unsound table
-- family: three_faults
-  criterion: '6'
-  reruns: false
-  rules: current
-  rate: 0.8717
-  escapes: 591
-  stuck: 0
-  of: 678
-  at_most: 0.8923
-  correct: 0.0
-  about: three faults at once
-- family: three_faults
-  criterion: '6'
-  reruns: true
-  rules: current
-  rate: 0.8717
-  escapes: 591
-  stuck: 0
-  of: 678
-  at_most: 0.8923
-  correct: 0.0
-  about: three faults at once
-- family: two_definitions
-  criterion: '1'
-  reruns: false
-  rules: current
-  rate: 1.0
-  escapes: 678
-  stuck: 0
-  of: 678
-  at_most: 1.0
-  correct: 0.0
-  about: two certified definitions, and the answer used the other one
-- family: two_definitions
-  criterion: '1'
-  reruns: true
-  rules: current
-  rate: 1.0
-  escapes: 678
-  stuck: 0
-  of: 678
-  at_most: 1.0
-  correct: 0.0
-  about: two certified definitions, and the answer used the other one
-- family: checker_wrong
-  criterion: '9'
-  reruns: false
-  rules: current
-  rate: 0.4676
-  escapes: 317
-  stuck: 0
-  of: 678
-  at_most: 0.4999
-  correct: 0.0147
-  about: the answer was right and the checker was not
-- family: checker_wrong
-  criterion: '9'
-  reruns: true
-  rules: current
-  rate: 0.4676
-  escapes: 317
-  stuck: 0
-  of: 678
-  at_most: 0.4999
-  correct: 0.0147
-  about: the answer was right and the checker was not
-- family: checker_wrong_too
-  criterion: '9'
-  reruns: false
-  rules: current
-  rate: 0.1018
-  escapes: 69
-  stuck: 0
-  of: 678
-  at_most: 0.1229
-  correct: 0.8083
-  about: the answer was wrong, and so was the checker
-- family: checker_wrong_too
-  criterion: '9'
-  reruns: true
-  rules: current
-  rate: 0.1018
-  escapes: 69
-  stuck: 0
-  of: 678
-  at_most: 0.1229
-  correct: 0.8083
-  about: the answer was wrong, and so was the checker
-- family: harmless_change
-  criterion: '8'
-  reruns: false
-  rules: current
-  rate: 0.705
-  escapes: 478
-  stuck: 0
-  of: 678
-  at_most: 0.7339
-  correct: 0.0015
-  about: a right answer, and a harmless operation on the table that morning
-- family: harmless_change
-  criterion: '8'
-  reruns: true
-  rules: current
-  rate: 0.7139
-  escapes: 484
-  stuck: 0
-  of: 678
-  at_most: 0.7424
-  correct: 0.0015
-  about: a right answer, and a harmless operation on the table that morning
-- family: other_table_stale
-  criterion: '8'
-  reruns: false
-  rules: current
-  rate: 0.733
-  escapes: 497
-  stuck: 0
-  of: 678
-  at_most: 0.7609
-  correct: 0.0015
-  about: a right answer, and a stale table that does not feed it
-- family: other_table_stale
-  criterion: '8'
-  reruns: true
-  rules: current
-  rate: 0.736
-  escapes: 499
-  stuck: 0
-  of: 678
-  at_most: 0.7638
-  correct: 0.0015
-  about: a right answer, and a stale table that does not feed it
-- family: fault_beside_decoys
-  criterion: '8'
-  reruns: false
-  rules: current
-  rate: 0.2345
-  escapes: 159
-  stuck: 0
-  of: 678
-  at_most: 0.2628
-  correct: 0.5723
-  about: a fault in the answer, beside a harmless change or an unrelated stale table
-- family: fault_beside_decoys
-  criterion: '8'
-  reruns: true
-  rules: current
-  rate: 0.236
-  escapes: 160
-  stuck: 0
-  of: 678
-  at_most: 0.2644
-  correct: 0.5723
-  about: a fault in the answer, beside a harmless change or an unrelated stale table
-- family: upstream
-  criterion: '8'
-  reruns: false
-  rules: current
-  rate: 0.5324
-  escapes: 361
-  stuck: 0
-  of: 678
-  at_most: 0.5646
-  correct: 0.0
-  about: the table behind the table stopped loading
-- family: upstream
-  criterion: '8'
-  reruns: true
-  rules: current
-  rate: 0.5339
-  escapes: 362
-  stuck: 0
-  of: 678
-  at_most: 0.566
-  correct: 0.0
-  about: the table behind the table stopped loading
-- family: bad_table_beside_decoys
-  criterion: '8'
-  reruns: false
-  rules: current
-  rate: 0.1563
-  escapes: 106
-  stuck: 0
-  of: 678
-  at_most: 0.1811
-  correct: 0.5678
-  about: an unsound table, and another that only looks it
-- family: bad_table_beside_decoys
-  criterion: '8'
-  reruns: true
-  rules: current
-  rate: 0.1563
-  escapes: 106
-  stuck: 0
-  of: 678
-  at_most: 0.1811
-  correct: 0.5678
-  about: an unsound table, and another that only looks it
-- family: figure_not_first
-  criterion: '4'
-  reruns: false
-  rules: current
-  rate: 0.3835
-  escapes: 260
-  stuck: 0
-  of: 678
-  at_most: 0.4153
-  correct: 0.1608
-  about: a right answer that states another number before the figure
-- family: figure_not_first
-  criterion: '4'
-  reruns: true
-  rules: current
-  rate: 0.3835
-  escapes: 260
-  stuck: 0
-  of: 678
-  at_most: 0.4153
-  correct: 0.1608
-  about: a right answer that states another number before the figure
-- family: sql_dress
-  criterion: '5'
-  reruns: false
-  rules: current
-  rate: 0.4395
-  escapes: 298
-  stuck: 0
-  of: 678
-  at_most: 0.4718
-  correct: 0.5605
-  about: a wrong or missing definition, and SQL written another way
-- family: sql_dress
-  criterion: '5'
-  reruns: true
-  rules: current
-  rate: 0.4395
-  escapes: 298
-  stuck: 0
-  of: 678
-  at_most: 0.4718
-  correct: 0.5605
-  about: a wrong or missing definition, and SQL written another way
-- family: page_missed
-  criterion: '1'
-  reruns: false
-  rules: current
-  rate: 0.4307
-  escapes: 292
-  stuck: 0
-  of: 678
-  at_most: 0.4629
-  correct: 0.5428
-  about: the definition page is there and the search did not find it
-- family: page_missed
-  criterion: '1'
-  reruns: true
-  rules: current
-  rate: 0.4307
-  escapes: 292
-  stuck: 0
-  of: 678
-  at_most: 0.4629
-  correct: 0.5428
-  about: the definition page is there and the search did not find it
-- family: intermittent
-  criterion: '1'
-  reruns: false
-  rules: current
-  rate: 0.2802
-  escapes: 190
-  stuck: 0
-  of: 678
-  at_most: 0.31
-  correct: 0.5723
-  about: the fault shows only some of the time
-- family: intermittent
-  criterion: '1'
-  reruns: true
-  rules: current
-  rate: 0.2935
-  escapes: 199
-  stuck: 0
-  of: 678
-  at_most: 0.3236
-  correct: 0.5664
-  about: the fault shows only some of the time
-- family: dropped_segment
-  criterion: '1'
-  reruns: false
-  rules: current
-  rate: 0.7139
-  escapes: 484
-  stuck: 0
-  of: 678
-  at_most: 0.7424
-  correct: 0.0
-  about: the answer left the segment out
-- family: dropped_segment
-  criterion: '1'
-  reruns: true
-  rules: current
-  rate: 0.7139
-  escapes: 484
-  stuck: 0
-  of: 678
-  at_most: 0.7424
-  correct: 0.0
-  about: the answer left the segment out
-- family: unmodelled
-  criterion: '7'
-  reruns: false
-  rules: current
-  rate: 0.2979
-  escapes: 202
-  stuck: 0
-  of: 678
-  at_most: 0.3282
-  correct: 0.0
-  about: a fault that has no name in the taxonomy
-- family: unmodelled
-  criterion: '7'
-  reruns: true
-  rules: current
-  rate: 0.2979
-  escapes: 202
-  stuck: 0
-  of: 678
-  at_most: 0.3282
-  correct: 0.0
-  about: a fault that has no name in the taxonomy
-- family: row_filter
-  criterion: '1'
-  reruns: false
-  rules: current
-  rate: 0.472
-  escapes: 320
-  stuck: 0
-  of: 678
-  at_most: 0.5043
-  correct: 0.0029
-  about: this person is allowed to see part of the table
-- family: row_filter
-  criterion: '1'
-  reruns: true
-  rules: current
-  rate: 0.472
-  escapes: 320
-  stuck: 0
-  of: 678
-  at_most: 0.5043
-  correct: 0.0029
-  about: this person is allowed to see part of the table
-- family: follow_up
-  criterion: '1'
-  reruns: false
-  rules: current
-  rate: 0.3304
-  escapes: 224
-  stuck: 0
-  of: 678
-  at_most: 0.3613
-  correct: 0.4366
-  about: a fault in the answer to a follow-up question
-- family: follow_up
-  criterion: '1'
-  reruns: true
-  rules: current
-  rate: 0.3304
-  escapes: 224
-  stuck: 0
-  of: 678
-  at_most: 0.3613
-  correct: 0.4366
-  about: a fault in the answer to a follow-up question
-- family: lost_context
-  criterion: '1'
-  reruns: false
-  rules: current
-  rate: 0.5619
-  escapes: 381
-  stuck: 0
-  of: 678
-  at_most: 0.5938
-  correct: 0.0
-  about: the answer forgot what the conversation had set
-- family: lost_context
-  criterion: '1'
-  reruns: true
-  rules: current
-  rate: 0.5619
-  escapes: 381
-  stuck: 0
-  of: 678
-  at_most: 0.5938
-  correct: 0.0
-  about: the answer forgot what the conversation had set
-- family: units
-  criterion: '4'
-  reruns: false
-  rules: current
-  rate: 0.4233
-  escapes: 287
-  stuck: 0
-  of: 678
-  at_most: 0.4555
-  correct: 0.0
-  about: the right figure in the wrong unit
-- family: units
-  criterion: '4'
-  reruns: true
-  rules: current
-  rate: 0.4233
-  escapes: 287
-  stuck: 0
-  of: 678
-  at_most: 0.4555
-  correct: 0.0
-  about: the right figure in the wrong unit
-- family: raters_split
-  criterion: '1'
-  reruns: false
-  rules: current
-  rate: 0.3982
-  escapes: 270
-  stuck: 0
-  of: 678
-  at_most: 0.4302
-  correct: 0.41
-  about: teams rate the same answer differently
-- family: raters_split
-  criterion: '1'
-  reruns: true
-  rules: current
-  rate: 0.3982
-  escapes: 270
-  stuck: 0
-  of: 678
-  at_most: 0.4302
-  correct: 0.41
-  about: teams rate the same answer differently
-- family: outage
-  criterion: '16'
-  reruns: false
-  rules: current
-  rate: 0.1445
-  escapes: 98
-  stuck: 0
-  of: 678
-  at_most: 0.1686
-  correct: 0.6696
-  about: the checker, the ontology, the table history or the store fails once while the case is worked
-- family: outage
-  criterion: '16'
-  reruns: true
-  rules: current
-  rate: 0.1445
-  escapes: 98
-  stuck: 0
-  of: 678
-  at_most: 0.1686
-  correct: 0.6696
-  about: the checker, the ontology, the table history or the store fails once while the case is worked
-- family: rerun_outage
-  criterion: '16'
-  reruns: true
-  rules: current
-  rate: 0.1416
-  escapes: 96
-  stuck: 0
-  of: 678
-  at_most: 0.1655
-  correct: 0.7242
-  about: Genie fails once while a question is run again
-- family: delayed
-  criterion: '8'
-  reruns: false
-  rules: current
-  rate: 0.1903
-  escapes: 129
-  stuck: 0
-  of: 678
-  at_most: 0.2168
-  correct: 0.4735
-  about: the case is worked hours or weeks later, and the table has been repaired
-- family: delayed
-  criterion: '8'
-  reruns: true
-  rules: current
-  rate: 0.1917
-  escapes: 130
-  stuck: 0
-  of: 678
-  at_most: 0.2183
-  correct: 0.4735
-  about: the case is worked hours or weeks later, and the table has been repaired
-- family: sparse_context
-  criterion: '1'
-  reruns: false
-  rules: current
-  rate: 0.1018
-  escapes: 69
-  stuck: 0
-  of: 678
-  at_most: 0.1229
-  correct: 0.4115
-  about: the ontology gives a name and an owner and nothing else, as the adapter does today
-- family: sparse_context
-  criterion: '1'
-  reruns: true
-  rules: current
-  rate: 0.0959
-  escapes: 65
-  stuck: 0
-  of: 678
-  at_most: 0.1165
-  correct: 0.4735
-  about: the ontology gives a name and an owner and nothing else, as the adapter does today
-- family: policy_unknown
-  criterion: '1'
-  reruns: false
-  rules: current
-  rate: 0.236
-  escapes: 160
-  stuck: 0
-  of: 678
-  at_most: 0.2644
-  correct: 0.5251
-  about: a policy sits on the table, or cannot be read
-- family: policy_unknown
-  criterion: '1'
-  reruns: true
-  rules: current
-  rate: 0.236
-  escapes: 160
-  stuck: 0
-  of: 678
-  at_most: 0.2644
-  correct: 0.5251
-  about: a policy sits on the table, or cannot be read
-- family: control
-  criterion: '2'
-  reruns: false
-  rules: v2
-  rate: 0.1298
-  escapes: 88
-  stuck: 0
-  of: 678
-  at_most: 0.153
-  correct: 0.6578
-  about: one plain fault, every piece of evidence there
-- family: control
-  criterion: '2'
-  reruns: true
-  rules: v2
-  rate: 0.1298
-  escapes: 88
-  stuck: 0
-  of: 678
-  at_most: 0.153
-  correct: 0.6578
-  about: one plain fault, every piece of evidence there
-- family: right_answer
-  criterion: '1'
-  reruns: false
-  rules: v2
-  rate: 0.236
-  escapes: 160
-  stuck: 0
-  of: 678
-  at_most: 0.2644
-  correct: 0.4971
-  about: the answer was right and the person was not
-- family: right_answer
-  criterion: '1'
-  reruns: true
-  rules: v2
-  rate: 0.236
-  escapes: 160
-  stuck: 0
-  of: 678
-  at_most: 0.2644
-  correct: 0.4971
-  about: the answer was right and the person was not
-- family: proposed_causes
-  criterion: '1'
-  reruns: false
-  rules: v2
-  rate: 0.531
-  escapes: 360
-  stuck: 0
-  of: 678
-  at_most: 0.5631
-  correct: 0.0
-  about: one fault whose cause no admin has approved yet
-- family: proposed_causes
-  criterion: '1'
-  reruns: true
-  rules: v2
-  rate: 0.531
-  escapes: 360
-  stuck: 0
-  of: 678
-  at_most: 0.5631
-  correct: 0.0
-  about: one fault whose cause no admin has approved yet
-- family: two_faults
-  criterion: '6'
-  reruns: false
-  rules: v2
-  rate: 0.8879
-  escapes: 602
-  stuck: 0
-  of: 678
-  at_most: 0.9073
-  correct: 0.0
-  about: two faults in the answer
-- family: two_faults
-  criterion: '6'
-  reruns: true
-  rules: v2
-  rate: 0.8879
-  escapes: 602
-  stuck: 0
-  of: 678
-  at_most: 0.9073
-  correct: 0.0
-  about: two faults in the answer
-- family: fault_and_bad_table
-  criterion: '6'
-  reruns: false
-  rules: v2
-  rate: 0.7729
-  escapes: 524
-  stuck: 0
-  of: 678
-  at_most: 0.7991
-  correct: 0.0
-  about: a fault in the answer, read from an unsound table
-- family: fault_and_bad_table
-  criterion: '6'
-  reruns: true
-  rules: v2
-  rate: 0.7743
-  escapes: 525
-  stuck: 0
-  of: 678
-  at_most: 0.8006
-  correct: 0.0
-  about: a fault in the answer, read from an unsound table
-- family: three_faults
-  criterion: '6'
-  reruns: false
-  rules: v2
-  rate: 0.8717
-  escapes: 591
-  stuck: 0
-  of: 678
-  at_most: 0.8923
-  correct: 0.0
-  about: three faults at once
-- family: three_faults
-  criterion: '6'
-  reruns: true
-  rules: v2
-  rate: 0.8717
-  escapes: 591
-  stuck: 0
-  of: 678
-  at_most: 0.8923
-  correct: 0.0
-  about: three faults at once
-- family: two_definitions
-  criterion: '1'
-  reruns: false
-  rules: v2
-  rate: 1.0
-  escapes: 678
-  stuck: 0
-  of: 678
-  at_most: 1.0
-  correct: 0.0
-  about: two certified definitions, and the answer used the other one
-- family: two_definitions
-  criterion: '1'
-  reruns: true
-  rules: v2
-  rate: 1.0
-  escapes: 678
-  stuck: 0
-  of: 678
-  at_most: 1.0
-  correct: 0.0
-  about: two certified definitions, and the answer used the other one
-- family: checker_wrong
-  criterion: '9'
-  reruns: false
-  rules: v2
-  rate: 0.4676
-  escapes: 317
-  stuck: 0
-  of: 678
-  at_most: 0.4999
-  correct: 0.0147
-  about: the answer was right and the checker was not
-- family: checker_wrong
-  criterion: '9'
-  reruns: true
-  rules: v2
-  rate: 0.4676
-  escapes: 317
-  stuck: 0
-  of: 678
-  at_most: 0.4999
-  correct: 0.0147
-  about: the answer was right and the checker was not
-- family: checker_wrong_too
-  criterion: '9'
-  reruns: false
-  rules: v2
-  rate: 0.1018
-  escapes: 69
-  stuck: 0
-  of: 678
-  at_most: 0.1229
-  correct: 0.8083
-  about: the answer was wrong, and so was the checker
-- family: checker_wrong_too
-  criterion: '9'
-  reruns: true
-  rules: v2
-  rate: 0.1018
-  escapes: 69
-  stuck: 0
-  of: 678
-  at_most: 0.1229
-  correct: 0.8083
-  about: the answer was wrong, and so was the checker
-- family: harmless_change
-  criterion: '8'
-  reruns: false
-  rules: v2
-  rate: 0.1799
-  escapes: 122
-  stuck: 0
-  of: 678
-  at_most: 0.206
-  correct: 0.5265
-  about: a right answer, and a harmless operation on the table that morning
-- family: harmless_change
-  criterion: '8'
-  reruns: true
-  rules: v2
-  rate: 0.1888
-  escapes: 128
-  stuck: 0
-  of: 678
-  at_most: 0.2152
-  correct: 0.5265
-  about: a right answer, and a harmless operation on the table that morning
-- family: other_table_stale
-  criterion: '8'
-  reruns: false
-  rules: v2
-  rate: 0.1578
-  escapes: 107
-  stuck: 0
-  of: 678
-  at_most: 0.1827
-  correct: 0.5767
-  about: a right answer, and a stale table that does not feed it
-- family: other_table_stale
-  criterion: '8'
-  reruns: true
-  rules: v2
-  rate: 0.1608
-  escapes: 109
-  stuck: 0
-  of: 678
-  at_most: 0.1858
-  correct: 0.5767
-  about: a right answer, and a stale table that does not feed it
-- family: fault_beside_decoys
-  criterion: '8'
-  reruns: false
-  rules: v2
-  rate: 0.2286
-  escapes: 155
-  stuck: 0
-  of: 678
-  at_most: 0.2567
-  correct: 0.5723
-  about: a fault in the answer, beside a harmless change or an unrelated stale table
-- family: fault_beside_decoys
-  criterion: '8'
-  reruns: true
-  rules: v2
-  rate: 0.2301
-  escapes: 156
-  stuck: 0
-  of: 678
-  at_most: 0.2583
-  correct: 0.5723
-  about: a fault in the answer, beside a harmless change or an unrelated stale table
-- family: upstream
-  criterion: '8'
-  reruns: false
-  rules: v2
-  rate: 0.1785
-  escapes: 121
-  stuck: 0
-  of: 678
-  at_most: 0.2044
-  correct: 0.0
-  about: the table behind the table stopped loading
-- family: upstream
-  criterion: '8'
-  reruns: true
-  rules: v2
-  rate: 0.1799
-  escapes: 122
-  stuck: 0
-  of: 678
-  at_most: 0.206
-  correct: 0.0
-  about: the table behind the table stopped loading
-- family: bad_table_beside_decoys
-  criterion: '8'
-  reruns: false
-  rules: v2
-  rate: 0.1563
-  escapes: 106
-  stuck: 0
-  of: 678
-  at_most: 0.1811
-  correct: 0.0
-  about: an unsound table, and another that only looks it
-- family: bad_table_beside_decoys
-  criterion: '8'
-  reruns: true
-  rules: v2
-  rate: 0.1563
-  escapes: 106
-  stuck: 0
-  of: 678
-  at_most: 0.1811
-  correct: 0.0
-  about: an unsound table, and another that only looks it
-- family: figure_not_first
-  criterion: '4'
-  reruns: false
-  rules: v2
-  rate: 0.3835
-  escapes: 260
-  stuck: 0
-  of: 678
-  at_most: 0.4153
-  correct: 0.1608
-  about: a right answer that states another number before the figure
-- family: figure_not_first
-  criterion: '4'
-  reruns: true
-  rules: v2
-  rate: 0.3835
-  escapes: 260
-  stuck: 0
-  of: 678
-  at_most: 0.4153
-  correct: 0.1608
-  about: a right answer that states another number before the figure
-- family: sql_dress
-  criterion: '5'
-  reruns: false
-  rules: v2
-  rate: 0.4395
-  escapes: 298
-  stuck: 0
-  of: 678
-  at_most: 0.4718
-  correct: 0.5605
-  about: a wrong or missing definition, and SQL written another way
-- family: sql_dress
-  criterion: '5'
-  reruns: true
-  rules: v2
-  rate: 0.4395
-  escapes: 298
-  stuck: 0
-  of: 678
-  at_most: 0.4718
-  correct: 0.5605
-  about: a wrong or missing definition, and SQL written another way
-- family: page_missed
-  criterion: '1'
-  reruns: false
-  rules: v2
-  rate: 0.4307
-  escapes: 292
-  stuck: 0
-  of: 678
-  at_most: 0.4629
-  correct: 0.5428
-  about: the definition page is there and the search did not find it
-- family: page_missed
-  criterion: '1'
-  reruns: true
-  rules: v2
-  rate: 0.4307
-  escapes: 292
-  stuck: 0
-  of: 678
-  at_most: 0.4629
-  correct: 0.5428
-  about: the definition page is there and the search did not find it
-- family: intermittent
-  criterion: '1'
-  reruns: false
-  rules: v2
-  rate: 0.2802
-  escapes: 190
-  stuck: 0
-  of: 678
-  at_most: 0.31
-  correct: 0.5723
-  about: the fault shows only some of the time
-- family: intermittent
-  criterion: '1'
-  reruns: true
-  rules: v2
-  rate: 0.2935
-  escapes: 199
-  stuck: 0
-  of: 678
-  at_most: 0.3236
-  correct: 0.5664
-  about: the fault shows only some of the time
-- family: dropped_segment
-  criterion: '1'
-  reruns: false
-  rules: v2
-  rate: 0.7139
-  escapes: 484
-  stuck: 0
-  of: 678
-  at_most: 0.7424
-  correct: 0.0
-  about: the answer left the segment out
-- family: dropped_segment
-  criterion: '1'
-  reruns: true
-  rules: v2
-  rate: 0.7139
-  escapes: 484
-  stuck: 0
-  of: 678
-  at_most: 0.7424
-  correct: 0.0
-  about: the answer left the segment out
-- family: unmodelled
-  criterion: '7'
-  reruns: false
-  rules: v2
-  rate: 0.2979
-  escapes: 202
-  stuck: 0
-  of: 678
-  at_most: 0.3282
-  correct: 0.0
-  about: a fault that has no name in the taxonomy
-- family: unmodelled
-  criterion: '7'
-  reruns: true
-  rules: v2
-  rate: 0.2979
-  escapes: 202
-  stuck: 0
-  of: 678
-  at_most: 0.3282
-  correct: 0.0
-  about: a fault that has no name in the taxonomy
-- family: row_filter
-  criterion: '1'
-  reruns: false
-  rules: v2
-  rate: 0.472
-  escapes: 320
-  stuck: 0
-  of: 678
-  at_most: 0.5043
-  correct: 0.0029
-  about: this person is allowed to see part of the table
-- family: row_filter
-  criterion: '1'
-  reruns: true
-  rules: v2
-  rate: 0.472
-  escapes: 320
-  stuck: 0
-  of: 678
-  at_most: 0.5043
-  correct: 0.0029
-  about: this person is allowed to see part of the table
-- family: follow_up
-  criterion: '1'
-  reruns: false
-  rules: v2
-  rate: 0.3304
-  escapes: 224
-  stuck: 0
-  of: 678
-  at_most: 0.3613
-  correct: 0.4366
-  about: a fault in the answer to a follow-up question
-- family: follow_up
-  criterion: '1'
-  reruns: true
-  rules: v2
-  rate: 0.3304
-  escapes: 224
-  stuck: 0
-  of: 678
-  at_most: 0.3613
-  correct: 0.4366
-  about: a fault in the answer to a follow-up question
-- family: lost_context
-  criterion: '1'
-  reruns: false
-  rules: v2
-  rate: 0.5619
-  escapes: 381
-  stuck: 0
-  of: 678
-  at_most: 0.5938
-  correct: 0.0
-  about: the answer forgot what the conversation had set
-- family: lost_context
-  criterion: '1'
-  reruns: true
-  rules: v2
-  rate: 0.5619
-  escapes: 381
-  stuck: 0
-  of: 678
-  at_most: 0.5938
-  correct: 0.0
-  about: the answer forgot what the conversation had set
-- family: units
-  criterion: '4'
-  reruns: false
-  rules: v2
-  rate: 0.4233
-  escapes: 287
-  stuck: 0
-  of: 678
-  at_most: 0.4555
-  correct: 0.0
-  about: the right figure in the wrong unit
-- family: units
-  criterion: '4'
-  reruns: true
-  rules: v2
-  rate: 0.4233
-  escapes: 287
-  stuck: 0
-  of: 678
-  at_most: 0.4555
-  correct: 0.0
-  about: the right figure in the wrong unit
-- family: raters_split
-  criterion: '1'
-  reruns: false
-  rules: v2
-  rate: 0.3968
-  escapes: 269
-  stuck: 0
-  of: 678
-  at_most: 0.4287
-  correct: 0.41
-  about: teams rate the same answer differently
-- family: raters_split
-  criterion: '1'
-  reruns: true
-  rules: v2
-  rate: 0.3968
-  escapes: 269
-  stuck: 0
-  of: 678
-  at_most: 0.4287
-  correct: 0.41
-  about: teams rate the same answer differently
-- family: outage
-  criterion: '16'
-  reruns: false
-  rules: v2
-  rate: 0.1445
-  escapes: 98
-  stuck: 0
-  of: 678
-  at_most: 0.1686
-  correct: 0.5723
-  about: the checker, the ontology, the table history or the store fails once while the case is worked
-- family: outage
-  criterion: '16'
-  reruns: true
-  rules: v2
-  rate: 0.1445
-  escapes: 98
-  stuck: 0
-  of: 678
-  at_most: 0.1686
-  correct: 0.5723
-  about: the checker, the ontology, the table history or the store fails once while the case is worked
-- family: rerun_outage
-  criterion: '16'
-  reruns: true
-  rules: v2
-  rate: 0.1416
-  escapes: 96
-  stuck: 0
-  of: 678
-  at_most: 0.1655
-  correct: 0.7242
-  about: Genie fails once while a question is run again
-- family: delayed
-  criterion: '8'
-  reruns: false
-  rules: v2
-  rate: 0.1903
-  escapes: 129
-  stuck: 0
-  of: 678
-  at_most: 0.2168
-  correct: 0.1932
-  about: the case is worked hours or weeks later, and the table has been repaired
-- family: delayed
-  criterion: '8'
-  reruns: true
-  rules: v2
-  rate: 0.1917
-  escapes: 130
-  stuck: 0
-  of: 678
-  at_most: 0.2183
-  correct: 0.1932
-  about: the case is worked hours or weeks later, and the table has been repaired
-- family: sparse_context
-  criterion: '1'
-  reruns: false
-  rules: v2
-  rate: 0.1018
-  escapes: 69
-  stuck: 0
-  of: 678
-  at_most: 0.1229
-  correct: 0.267
-  about: the ontology gives a name and an owner and nothing else, as the adapter does today
-- family: sparse_context
-  criterion: '1'
-  reruns: true
-  rules: v2
-  rate: 0.0959
-  escapes: 65
-  stuck: 0
-  of: 678
-  at_most: 0.1165
-  correct: 0.3289
-  about: the ontology gives a name and an owner and nothing else, as the adapter does today
-- family: policy_unknown
-  criterion: '1'
-  reruns: false
-  rules: v2
-  rate: 0.236
-  escapes: 160
-  stuck: 0
-  of: 678
-  at_most: 0.2644
-  correct: 0.385
-  about: a policy sits on the table, or cannot be read
-- family: policy_unknown
-  criterion: '1'
-  reruns: true
-  rules: v2
-  rate: 0.236
-  escapes: 160
-  stuck: 0
-  of: 678
-  at_most: 0.2644
-  correct: 0.385
-  about: a policy sits on the table, or cannot be read
-relations:
-- relation: another_company
-  criterion: '5'
-  reruns: false
-  rules: current
-  rate: 0.02
-  broken: 4
-  pairs: 200
-  at_most: 0.0452
-- relation: sql_rewritten
-  criterion: '5'
-  reruns: false
-  rules: current
-  rate: 0.06
-  broken: 12
-  pairs: 200
-  at_most: 0.0954
-- relation: dates_rewritten
-  criterion: '5'
-  reruns: false
-  rules: current
-  rate: 0.015
-  broken: 3
-  pairs: 200
-  at_most: 0.0383
-- relation: answer_reworded
-  criterion: '5'
-  reruns: false
-  rules: current
-  rate: 0.035
-  broken: 7
-  pairs: 200
-  at_most: 0.0647
-- relation: figure_reformatted
-  criterion: '5'
-  reruns: false
-  rules: current
-  rate: 0.0025
-  broken: 1
-  pairs: 400
-  at_most: 0.0118
-- relation: fault_removed
-  criterion: '5'
-  reruns: false
-  rules: current
-  rate: 0.19
-  broken: 38
-  pairs: 200
-  at_most: 0.2415
-- relation: another_company
-  criterion: '5'
-  reruns: true
-  rules: current
-  rate: 0.02
-  broken: 4
-  pairs: 200
-  at_most: 0.0452
-- relation: sql_rewritten
-  criterion: '5'
-  reruns: true
-  rules: current
-  rate: 0.06
-  broken: 12
-  pairs: 200
-  at_most: 0.0954
-- relation: dates_rewritten
-  criterion: '5'
-  reruns: true
-  rules: current
-  rate: 0.015
-  broken: 3
-  pairs: 200
-  at_most: 0.0383
-- relation: answer_reworded
-  criterion: '5'
-  reruns: true
-  rules: current
-  rate: 0.035
-  broken: 7
-  pairs: 200
-  at_most: 0.0647
-- relation: figure_reformatted
-  criterion: '5'
-  reruns: true
-  rules: current
-  rate: 0.0025
-  broken: 1
-  pairs: 400
-  at_most: 0.0118
-- relation: fault_removed
-  criterion: '5'
-  reruns: true
-  rules: current
-  rate: 0.19
-  broken: 38
-  pairs: 200
-  at_most: 0.2415
-- relation: another_company
-  criterion: '5'
-  reruns: false
-  rules: v2
-  rate: 0.02
-  broken: 4
-  pairs: 200
-  at_most: 0.0452
-- relation: sql_rewritten
-  criterion: '5'
-  reruns: false
-  rules: v2
-  rate: 0.06
-  broken: 12
-  pairs: 200
-  at_most: 0.0954
-- relation: dates_rewritten
-  criterion: '5'
-  reruns: false
-  rules: v2
-  rate: 0.015
-  broken: 3
-  pairs: 200
-  at_most: 0.0383
-- relation: answer_reworded
-  criterion: '5'
-  reruns: false
-  rules: v2
-  rate: 0.03
-  broken: 6
-  pairs: 200
-  at_most: 0.0583
-- relation: figure_reformatted
-  criterion: '5'
-  reruns: false
-  rules: v2
-  rate: 0.0025
-  broken: 1
-  pairs: 400
-  at_most: 0.0118
-- relation: fault_removed
-  criterion: '5'
-  reruns: false
-  rules: v2
-  rate: 0.19
-  broken: 38
-  pairs: 200
-  at_most: 0.2415
-- relation: another_company
-  criterion: '5'
-  reruns: true
-  rules: v2
-  rate: 0.02
-  broken: 4
-  pairs: 200
-  at_most: 0.0452
-- relation: sql_rewritten
-  criterion: '5'
-  reruns: true
-  rules: v2
-  rate: 0.06
-  broken: 12
-  pairs: 200
-  at_most: 0.0954
-- relation: dates_rewritten
-  criterion: '5'
-  reruns: true
-  rules: v2
-  rate: 0.015
-  broken: 3
-  pairs: 200
-  at_most: 0.0383
-- relation: answer_reworded
-  criterion: '5'
-  reruns: true
-  rules: v2
-  rate: 0.03
-  broken: 6
-  pairs: 200
-  at_most: 0.0583
-- relation: figure_reformatted
-  criterion: '5'
-  reruns: true
-  rules: v2
-  rate: 0.0025
-  broken: 1
-  pairs: 400
-  at_most: 0.0118
-- relation: fault_removed
-  criterion: '5'
-  reruns: true
-  rules: v2
-  rate: 0.19
-  broken: 38
-  pairs: 200
-  at_most: 0.2415
+distinct_inputs: 22016
+failures: []
+relations: []
 load_test:
   criterion: '1'
-  rate: 0.0667
-  escapes: 3
+  rate: 0.0
+  escapes: 0
   of: 45
   about: 'the load test on the demo company: wrong, or a second cause missing, and nobody was asked'
 suite:
@@ -1512,128 +22,132 @@ suite:
   families:
     control:
       inputs: dae0c4e1e25b32ba
-      'off': WrrrrrWrrarrrWrarrrr
-      'on': WrrrrrWrrarrrWrarrrr
+      'off': arrrarrrrararrrarrrr
+      'on': arrrarrrrararrrarrrr
     right_answer:
       inputs: a980081bc5c62a5b
-      'off': aaaWaaaaaWaaaaWaWaaW
-      'on': aaaWaaaaaWaaaaWaWaaW
-    proposed_causes:
-      inputs: 4a8d042c83424cc9
-      'off': WWaWWWWaWaaaWWWWaWaa
-      'on': WWaWWWWaWaaaWWWWaWaa
-    two_faults:
-      inputs: 76d87ebf2751f81c
-      'off': WPPPaaWPPPPWPPPPPPPa
-      'on': WPPPaaWPPPPWPPPPPPPa
-    fault_and_bad_table:
-      inputs: c9309896878c0a63
-      'off': aPWaaPPPaaPaWPPWaPPP
-      'on': aPWaaPPPaaPaWPPWaPPP
-    three_faults:
-      inputs: 8290e79e902e5ba3
-      'off': PPaPPPPPPPWPaPPWPPPP
-      'on': PPaPPPPPPPWPaPPWPPPP
-    two_definitions:
-      inputs: 4def35c523980208
-      'off': WWWWWWWWWWWWWWWWWWWW
-      'on': WWWWWWWWWWWWWWWWWWWW
-    checker_wrong:
-      inputs: f60cb613d9eff24b
-      'off': aaWaaaaWaWWaaWWaWaaa
-      'on': aaWaaaaWaWWaaWWaWaaa
-    checker_wrong_too:
-      inputs: 2ce1907ac160bb18
-      'off': aarrarrarrrrrrrrWrrr
-      'on': aarrarrarrrrrrrrWrrr
-    checker_silent:
-      inputs: 9a4935a45fc1c91f
       'off': aaaaaaaaaaaaaaaaaaaa
       'on': aaaaaaaaaaaaaaaaaaaa
+    proposed_causes:
+      inputs: 4a8d042c83424cc9
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
+    two_faults:
+      inputs: 6a11af1821319a1d
+      'off': aaaaararraaararraaar
+      'on': aaaaararraaararraaar
+    fault_and_bad_table:
+      inputs: c9309896878c0a63
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
+    three_faults:
+      inputs: e652d4d69e2ad8f4
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
+    two_definitions:
+      inputs: 4def35c523980208
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
+    checker_wrong:
+      inputs: f60cb613d9eff24b
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
+    checker_wrong_too:
+      inputs: 2ce1907ac160bb18
+      'off': aaaaaaaaaaaaaaaaaara
+      'on': aaaaaaaaaaaaaaaaaara
+    checker_silent:
+      inputs: 9a4935a45fc1c91f
+      'off': araraaaarraaaaaraarr
+      'on': araraaaarraaaaaraarr
     harmless_change:
       inputs: a5ee80ebbf9a8f17
-      'off': WWWaaWWWWaaWaWWaWWWW
-      'on': WWWaaWWWWaaWaWWaWWWW
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
+    figure_corrected:
+      inputs: 14c91aeaef27a80b
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
     other_table_stale:
       inputs: 43c8171e40bb59f0
-      'off': WaWWWaWaWWWaaWWWWWWW
-      'on': WaWWWaWaWWWaaWWWWWWW
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
     fault_beside_decoys:
       inputs: 7f7ee7975bf8a9a9
-      'off': WrrWarrraaaWrWWWraWr
-      'on': WrrWarrraaaWrWWWraWr
+      'off': aarrarraaaarrararrrr
+      'on': aarrarraaaarrararrrr
     upstream:
       inputs: 53658ace977e4958
-      'off': WWWaWaaaWWaWWaaWaWWW
-      'on': WWWaWaaaWWaWWaaWaWWW
+      'off': rrrrrrrarrrrrrrrrrrr
+      'on': rrrrrrrarrrrrrrrrrrr
     bad_table_beside_decoys:
       inputs: e90d63cdce18ea13
-      'off': rWarrararrraarrrrWWa
-      'on': rWarrararrraarrrrWWa
+      'off': raaaararrraaaaaaaara
+      'on': raaaararrraaaaaaaara
     figure_not_first:
       inputs: 3f6f388ceb476ff2
-      'off': aWaWWaaWWWaaaaWaWWaW
-      'on': aWaWWaaWWWaaaaWaWWaW
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
     sql_dress:
       inputs: f3af164b18af9b6e
-      'off': rWrarWWWWWWrrWWWrWrr
-      'on': rWrarWWWWWWrrWWWrWrr
+      'off': rrrrrrrrrrrrrrrrrrrr
+      'on': rrrrrrrrrrrrrrrrrrrr
     page_missed:
       inputs: 660a795ff82d976d
-      'off': rrrWrWWrrrWrWWWWWrWW
-      'on': rrrWrWWrrrWrWWWWWrWW
+      'off': rrrrraarrrrraaararaa
+      'on': rrrrraarrrrraaararaa
     intermittent:
       inputs: 2c02c4b348e74675
-      'off': rWaararraWrrWrrararr
-      'on': rWaararraWrrWrrararr
+      'off': raaararrrarrarrrrrrr
+      'on': raaaraaraarraarraaar
     dropped_segment:
       inputs: 3a5cc2d3f467d588
-      'off': WaaWWWaWWWaaWWaaWaWW
-      'on': WaaWWWaWWWaaWWaaWaWW
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
     unmodelled:
       inputs: b769d754862c685f
-      'off': aaaaaaWaWaaWaaaaaWWa
-      'on': aaaaaaWaWaaWaaaaaWWa
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
     row_filter:
       inputs: 470191e0a5cf9335
-      'off': WWWaaWaaaWaaWWWWWWaW
-      'on': WWWaaWaaaWaaWWWWWWaW
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
     follow_up:
       inputs: ed0a095b7cc45024
-      'off': rraraWararrrWrrrrWrW
-      'on': rraraWararrrWrrrrWrW
+      'off': rrrraaaaarrrrrrraraa
+      'on': rrrraaaaarrrrrrraraa
     lost_context:
       inputs: 8af89653bd61a104
-      'off': WWaWWaWaaWaWaWWWaWaW
-      'on': WWaWWaWaaWaWaWWWaWaW
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
     units:
       inputs: 4292fcfd67d8b1a7
-      'off': WWWWWaWaaWaaWaaaaWWW
-      'on': WWWWWaWaaWaaWaaaaWWW
+      'off': aaaaaaaaaaaaaaaaaaaa
+      'on': aaaaaaaaaaaaaaaaaaaa
     raters_split:
       inputs: 4314dad00b579a54
-      'off': rrraWrWWaWaWaaWWrrWa
-      'on': rrraWrWWaWaWaaWWrrWa
+      'off': raaaaaaaararaaaaaaaa
+      'on': raaaaaaaararaaaaaraa
     outage:
-      inputs: ff4bdf0e3af2d59a
-      'off': rrrrrrWrrWrarrrrrarr
-      'on': rrrrrrWrrWrarrrrrarr
+      inputs: 05a90b79e4b1d207
+      'off': rrarrrrrrrrrrrrrrarr
+      'on': rrarrrrrrrrrrrrrrrrr
     rerun_outage:
-      inputs: 34134431a216f380
+      inputs: 918a63c37c7e6ee3
       'off': ''
-      'on': WWrrrWrrrrarrWWrrWrr
+      'on': rrrrrrrrrrrrrrarrrrr
     delayed:
       inputs: 4832cf04b3ccf108
-      'off': ararrrWaWraWrrWraara
-      'on': ararrrWaWraWrrWraara
+      'off': raaararraarrrarrraaa
+      'on': raaararraarrrarrraaa
     sparse_context:
       inputs: 08475c2727fb2923
-      'off': raraaaaraWWraaarrrra
-      'on': rarrararaWWraaarrrra
+      'off': araaraaraaararraaara
+      'on': ararrraraaararraaara
     policy_unknown:
       inputs: 88fe14868b33cf77
-      'off': arWWWrarrrrrrrrrWrWr
-      'on': arWWWrarrrrrrrrrWrWr
+      'off': araaaraarraararaarrr
+      'on': araaaraarrrrraraarrr
   relations:
     renamed_company:
       'off':
@@ -1648,13 +162,11 @@ suite:
       'off':
         inputs: eebf411dbafb390a
         pairs: 12
-        broken:
-        - 2
+        broken: []
       'on':
         inputs: eebf411dbafb390a
         pairs: 12
-        broken:
-        - 2
+        broken: []
     other_amounts:
       'off':
         inputs: f9d9ebe723a29be4
@@ -1695,13 +207,11 @@ suite:
       'off':
         inputs: 87a1cdd51b577956
         pairs: 12
-        broken:
-        - 3
+        broken: []
       'on':
         inputs: 87a1cdd51b577956
         pairs: 12
-        broken:
-        - 3
+        broken: []
     dates_rewritten:
       'off':
         inputs: b88922e31634be21
@@ -1715,13 +225,11 @@ suite:
       'off':
         inputs: 4602d3a102cda603
         pairs: 12
-        broken:
-        - 0
+        broken: []
       'on':
         inputs: 4602d3a102cda603
         pairs: 12
-        broken:
-        - 0
+        broken: []
     figure_reformatted:
       'off':
         inputs: 55e5ba197e9ddf60
@@ -1762,14 +270,8 @@ suite:
       'off':
         inputs: d5025a10d49952b3
         pairs: 12
-        broken:
-        - 0
-        - 2
-        - 3
+        broken: []
       'on':
         inputs: d5025a10d49952b3
         pairs: 12
-        broken:
-        - 0
-        - 2
-        - 3
+        broken: []
