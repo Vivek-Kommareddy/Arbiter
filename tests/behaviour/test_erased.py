@@ -177,13 +177,57 @@ def test_what_a_hold_keeps_from_the_nightly_clean_up():
     old = b.add("turns_redacted", person_hash=ANN)
     joined = b.add("cases", turn_id="x", turn_ids=["x", old["turn_id"]])
     erasure.hold(b.store, b.cfg, "gov", True, "the court asked for it", ANN)
-    assert erasure.on_hold(b.store) == {"all": False, "turns": sorted([turn["turn_id"], old["turn_id"]]), "cases": sorted([case["case_id"], joined["case_id"]])}
+    assert erasure.on_hold(b.store) == {"all": False, "turns": sorted([turn["turn_id"], old["turn_id"], "x"]), "cases": sorted([case["case_id"], joined["case_id"]])}
     b.store.delete("turns", {"person_hash": ANN})
     b.store.delete("turns_redacted", {"person_hash": ANN})
     assert erasure.on_hold(b.store) == {"all": False, "turns": [turn["turn_id"]], "cases": [case["case_id"]]}, "what the case remembers of who asked leads to it"
     with pytest.raises(erasure.Held, match="lift it"):
         erasure.erase(b.store, b.cfg, ANN, "admin")
     assert erasure.erase(b.store, b.cfg, BOB, "admin")["cases"] == 1
+
+
+def test_a_hold_on_one_person_keeps_the_case_another_one_opened():
+    """An erasure that two admins approved used to empty the case that the held person had joined."""
+    b = Board()
+    turn, case, fix, note = asked_by(b, ANN)
+    alone, gone, _, _ = asked_by(b, ANN, "How many orders were shipped?", "order shipped")
+    theirs = b.add("turns_redacted", person_hash=BOB, question="Alpine revenue?", pattern_key="alpine revenue")
+    b.store.update("cases", {"case_id": case["case_id"]}, {"turn_ids": [turn["turn_id"], theirs["turn_id"]]})
+    erasure.hold(b.store, b.cfg, "gov", True, "the court asked for it", BOB)
+    about = ("findings", "deliberations", "messages", "beliefs", "spans", "reruns", "verdicts", "fixes", "recalls", "eval_set", "cases")
+    rows = lambda: {**{t: b.store.select(t, {"case_id": case["case_id"]}) for t in about}, **{t: b.store.select(t, {"turn_id": turn["turn_id"]}) for t in ("turns", "turns_redacted", "signals")},  # noqa: E731
+                    **{t: b.store.select(t, {"pattern_key": turn["pattern_key"]}) for t in ("benchmark", "precedents")}, "note": b.store.get("staff_notes", note)}
+    before = rows()
+    assert erasure.approved(b.store, b.cfg, ANN, "admin") == {"state": "waits", "questions": 1, "cases": 1, "waiting_for_a_hold": [case["case_id"]]}
+    assert rows() == before and all(before.values()), "what the hold covers is untouched"
+    assert not where_it_says(b, "shipped") and b.store.count("findings", {"case_id": gone["case_id"]}) == 0, "the rest is gone"
+    assert setting(b.store, "privacy.to_erase") == [ANN] and erasure.run(b.store, b.cfg) == {"erased": 0, "waiting_for_a_hold": 1} and rows() == before
+    erasure.hold(b.store, b.cfg, "gov", False, "the court has closed it", BOB)
+    assert erasure.run(b.store, b.cfg) == {"erased": 1, "waiting_for_a_hold": 0} and setting(b.store, "privacy.to_erase") == []
+    assert set(where_it_says(b, f'"{turn["turn_id"]}"')) == {"activity_log", "cases"} and b.store.get("turns_redacted", theirs["turn_id"]) and b.store.count("findings") == 0
+
+
+def test_a_test_arbiter_planted_is_nobody_else_who_asked():
+    """The benchmark kept the person's raw question because Arbiter's own planted case had the same key."""
+    b = Board()
+    asked_by(b, ANN)
+    key = "alpine net region revenue"
+    for turn in ("planted_1", "sentinel_1"):
+        b.add("turns", turn_id=turn, question="What was net revenue in the alpine region?", pattern_key=key, person_hash=None)
+        own = b.add("cases", case_id=f"case_{turn}", turn_id=turn, turn_ids=[turn], pattern_key=key, search="net revenue in the alpine region", state="learn", planted=turn == "planted_1")
+        b.add("reruns", case_id=own["case_id"], question="alpine")
+    out = erasure.erase(b.store, b.cfg, ANN, "admin")
+    assert out["cases"] == 1 and where_it_says(b, "alpine") == {}
+
+
+def test_how_much_is_on_record_for_somebody():
+    b = Board()
+    turn, case, _, _ = asked_by(b, ANN)
+    b.add("turns_redacted", person_hash=ANN)
+    privacy.remember_asker(b.store, case["case_id"], turn["turn_id"])
+    assert erasure.known(b.store, ANN) == {"questions": 2, "cases": 1} and erasure.known(b.store, "p_nobody") == {"questions": 0, "cases": 0}
+    b.store.delete("turns_redacted", {"person_hash": ANN})
+    assert erasure.known(b.store, ANN) == {"questions": 1, "cases": 1}, "the case remembers"
 
 
 def test_an_approved_erasure_waits_for_a_hold():

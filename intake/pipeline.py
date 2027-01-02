@@ -249,6 +249,8 @@ def retention(store, cfg) -> dict:
         activity(store, ACTOR, "retention.run", "", {"cutoff": cutoff, "removed": removed, "held": "everything"})
         return removed
 
+    privacy.remember_first(store)           # before the questions that say it go
+
     def drop(table, cond):
         """Remove what is old, less what a hold names."""
         named = {c: set(hold[w]) for c, w in (("turn_id", "turns"), ("case_id", "cases")) if c in SCHEMA[table]["columns"]} if hold else {}

@@ -440,6 +440,22 @@ class Store:
             sql += f" OFFSET {int(offset)}"
         return [{c: self._dec(cols[c], r.get(c)) for c in names} for r in self._ask(sql, params)]
 
+    def select_any(self, table: str, ways: list[dict], columns: list[str] | None = None) -> list[dict]:
+        """The rows that meet at least one of several conditions, each row once, in as few statements as the limit on
+        parameters allows. An empty list of conditions finds nothing."""
+        self._read(table)
+        cols, key = TABLES[table]["columns"], TABLES[table]["key"]
+        names, out = columns or list(cols), {}
+        ways = [_settled(w) for w in ways]
+        ways = [p for w in ways for p in (self._pieces(w, self._long(w)) if self._long(w) else [w])]
+        while ways:
+            params, parts = [], []
+            while ways and (not parts or len(params) + sum(len(c[1]) if isinstance(c, tuple) and c[0] == "in" else 1 for c in ways[0].values()) <= self.max_params):
+                parts.append("(" + (self._where(table, ways.pop(0), params).removeprefix(" WHERE ") or "1 = 1") + ")")
+            sql = f"SELECT {', '.join(dict.fromkeys([*names, key]))} FROM {self._table(table)} WHERE {' OR '.join(parts)}"
+            out.update({r[key]: {c: self._dec(cols[c], r.get(c)) for c in names} for r in self._ask(sql, params)})
+        return list(out.values())
+
     def _select_split(self, table, where, col, order, limit, names, offset) -> list[dict]:
         """A long IN list is read in pieces, then ordered and cut here: no statement outgrows its parameter limit."""
         values, out = list(dict.fromkeys(where[col][1])), []
