@@ -271,5 +271,6 @@ def run(store, cfg, by: str = "erasure", only: str | None = None) -> dict:
             done += 1
             change_setting(store, "privacy.to_erase", lambda old, p=person_hash: [x for x in old or [] if x != p], by)
         if only:
-            return {"state": out["state"], "questions": out["turns"], "cases": out["cases"], "waiting_for_a_hold": out["waiting_for_a_hold"]}
+            return {"state": out["state"], "questions": out["turns"], "cases": out["cases"], "waiting_for_a_hold": out["waiting_for_a_hold"],
+                    **({"cases_nobody_can_place": out["cases_nobody_can_place"]} if out["cases_nobody_can_place"] else {})}
     return {"erased": done, "waiting_for_a_hold": waiting}

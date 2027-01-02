@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { api, ApiError, post, useApi } from "../api";
 import { can, useMe } from "../App";
 import { count, dec, due, num, pct, person } from "../format";
-import { Coded, Ask, Banner, Button, Chip, Empty, Field, FixState, Glass, Head, Loading, pageOf, Pager, pending, Segmented, usePast, useToast, VerdictChip, When } from "../ui";
+import { Coded, Ask, Banner, Button, Chip, Empty, Field, FixState, Glass, Head, Loading, pageOf, Pager, pending, Segmented, usePast, useToast, VerdictChip, When, dialogClosed } from "../ui";
 import { cause, say, says, words } from "../words";
 import { AutoChecks, Claims, Decision, PageHead, Proof, Watch } from "./common";
 
@@ -102,7 +102,7 @@ function Item({ id, lists, go, way, changed, within }: { id: string; lists: any;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (!d || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]") || !t.closest?.(".desk") || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === "INPUT" && (t as HTMLInputElement).type !== "checkbox")) return;
+      if (!d || e.repeat || performance.now() - dialogClosed.at < 1000 || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]") || !t.closest?.(".desk") || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === "INPUT" && (t as HTMLInputElement).type !== "checkbox")) return;
       const by = { j: next && 1, k: before && -1 }[e.key] as 1 | -1 | undefined | false, act = { a: "approved", r: "rejected", s: "sent_back" }[e.key] as Verb | undefined;
       if (by) { e.preventDefault(); step(by); } else if (act && may && wait) { e.preventDefault(); setVerb(act); }
     };

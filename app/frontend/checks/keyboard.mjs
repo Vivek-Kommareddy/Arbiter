@@ -32,7 +32,9 @@ for (const [key, verb, after] of [["a", "approve", ["approved", "handed_off", "w
   const id = page.url().match(/fix_\w+/)[0];
   await press(page, key);
   if (!(await now(page)).modal) problems.push(`${who}: the key ${key} opened no dialog, or the focus is not in it`);
-  if (key === "s") { stops += (await tab(page, (a) => a.type === "radio", { who, max: 20 })) || 0; await press(page, "Space", "ArrowDown"); }
+  // the work begins where the focus is: what somebody types at once goes into the dialog, and never to a shortcut behind it
+  if (key === "s" ? (await now(page)).type !== "radio" : (await now(page)).tag !== "TEXTAREA") problems.push(`${who}: the dialog opens with the focus on ${(await now(page)).tag} "${(await now(page)).text}"`);
+  if (key === "s") await press(page, "Space", "ArrowDown");
   if ((await now(page)).tag !== "TEXTAREA") stops += (await tab(page, (a) => a.tag === "TEXTAREA", { who, max: 20 })) || 0;
   await page.keyboard.type("Read the draft and its proof. Decided by keyboard.");
   // the focus stays in the dialog, all the way round
@@ -42,6 +44,17 @@ for (const [key, verb, after] of [["a", "approve", ["approved", "handed_off", "w
   const said = await toast(page), state = (await get(`/desk/items/${id}`, "admin", user)).body?.item?.state;
   if (!after.includes(state)) problems.push(`${who}: ${id} is ${state} afterwards. The page said: ${said}`);
   done.push({ verb, id, state, stops, said }); await page.context().close();
+}
+
+/* letters that are still on their way when a dialog closes open no other one */
+{
+  const page = await person(b, { role: "approver", user: "keys.late@example.invalid", still: true });
+  await page.goto(BASE + "/desk"); await settled(page); await tab(page, (a) => a.tag === "A" && a.text.length > 25, { who: "late letters" });
+  await press(page, "Enter"); await page.waitForURL(/\/desk\/fix_/, { timeout: 20000 }); await settled(page);
+  await press(page, "a"); await page.keyboard.type("Reads are right"); await page.keyboard.press("Escape"); await page.keyboard.type("rsa");
+  await page.waitForTimeout(300); if ((await now(page)).modal) problems.push("late letters: what was typed after the dialog closed opened another one");
+  await page.waitForTimeout(1100); await press(page, "r"); if ((await now(page)).tag !== "TEXTAREA") problems.push("late letters: a second later the shortcuts do not work again");
+  await page.context().close();
 }
 
 /* a review: from the start page, through the list, to a ruling */
@@ -57,7 +70,7 @@ for (const [outcome, right] of [["confirmed", 0], ["overturned", 1]]) {
   const id = page.url().match(/case_\w+/)[0], before = (await get(`/cases/${id}`, "admin", user)).body;
   stops += (await tab(page, (a) => a.tag === "BUTTON" && /^Review/.test(a.text), { who })) || 0;
   await press(page, "Enter"); await page.waitForTimeout(300);
-  stops += (await tab(page, (a) => a.text === "Confirm" || /^It is right|^Confirm/.test(a.text) || a.tag === "BUTTON" && !/Close/.test(a.text), { who, max: 12 })) || 0;
+  if (!/^Confirm it/.test((await now(page)).text)) problems.push(`${who}: the dialog opens with the focus on "${(await now(page)).text}" and not on the decision`);
   for (let i = 0; i < right; i++) await press(page, "ArrowRight");
   if (right) { stops += (await tab(page, (a) => a.tag === "SELECT", { who, max: 12 })) || 0; await page.keyboard.type("The data"); await page.waitForTimeout(150); }
   stops += (await tab(page, (a) => a.tag === "TEXTAREA", { who, max: 15 })) || 0;
