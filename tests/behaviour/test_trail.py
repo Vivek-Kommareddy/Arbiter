@@ -204,13 +204,15 @@ def test_tables_that_are_sound_and_tables_that_moved_nothing():
     assert values(board(Lineage, None, RIGHT, health={T: Health()})[0], "source_unknown") == [{"asset": T, "reason": "no_history"}]
 
 
-@pytest.mark.parametrize("keep, material, check", [(0.4, "yes", "partial_load"), (0.7, "yes", "quality"), (1.0, None, None)])
+@pytest.mark.parametrize("keep, material, check", [(0.4, "unknown", "partial_load"), (0.7, "unknown", "quality"), (1.0, None, None)])
 def test_a_load_that_lost_rows(keep, material, check):
+    """The figure moved at the load and stayed. A correction leaves the same record, so both figures are posted and a person decides."""
     data = [r for r in rows() if (r["order_id"] * 7) % 10 < keep * 10]
     versions = {T: [(AT - timedelta(hours=8 + 24 * k), "data_load", rows() if k else data) for k in range(6)]}
     found, _ = board(Lineage, None, RIGHT, versions=versions, health={T: Health(True, True, 8.0, False)})
     got = values(found, "source_unhealthy")
-    assert [(v["asset"], v["check"], v["material"], v["depth"], v["cited"]) for v in got] == ([(T, check, material, 0, T)] if material else []) and ([f.confidence for f in found if f.claim == "source_unhealthy"] == [0.85] if material else values(found, "source_healthy"))
+    assert all(v["figure_after"] < v["figure_before"] for v in got)
+    assert [(v["asset"], v["check"], v["material"], v["depth"], v["cited"]) for v in got] == ([(T, check, material, 0, T)] if material else []) and ([f.confidence for f in found if f.claim == "source_unhealthy"] == [0.6] if material else values(found, "source_healthy"))
 
 
 def test_a_feed_far_up_that_stopped():
