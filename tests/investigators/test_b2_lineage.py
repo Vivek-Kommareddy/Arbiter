@@ -6,6 +6,7 @@ from datetime import timedelta
 import pytest
 
 from agents.lineage.agent import Lineage
+from core import util
 from core.platform import CertifiedRoute, Edge, Health, Interval, QuestionContext, Unavailable, Verified
 from tests.investigators.test_b2_figures import AT, Company, FEED, JULY, LANDING, MEMO, OLD, PAID, RIGHT, SHARE, T, WHERE, ran, right, rows, scene, spec, total, values
 
@@ -73,6 +74,25 @@ def test_a_table_is_blamed_only_when_it_moved_the_figure(store, cfg, name):
     assert all(s["material"] == material and s["asset"] == T and s["at_turn"] for s in sick)
     assert bool(values(found, "source_healthy")) is not bool(sick)
     assert [s["operation"] for s in values(found, "source_changed")] == ([lead] if lead else [])
+
+
+@pytest.mark.parametrize("late_after, age, looked_at, window, sick", [
+    (1.0, 24.0, 3.0, "this_month", True),                # called late an hour after the answer, and not loaded since
+    (1.0, 0.5, 3.0, "this_month", False),                # the load that came after the answer is a new one
+    (5.0, 24.0, 72.0, "this_month", False),              # days later any table that stopped since is late: looked at two hours after the answer, it was not
+    (1.0, 24.0, 3.0, "last_month", False)])              # a period that was over long before misses nothing
+def test_a_table_that_is_late_soon_after_the_answer_was_due_at_the_answer(store, cfg, late_after, age, looked_at, window, sick):
+    sql = f"SELECT SUM(o.net) AS v FROM {T} AS o WHERE o.sold_on >= DATE '{AT:%Y-%m}-01' AND o.status = 'paid' AND o.region = 'north'" if window == "this_month" else None
+    ctx = scene(store, cfg, sql, 100.0, [right()])
+    late = lambda asset, at: Health(True, util.parse_ts(at) < AT + timedelta(hours=late_after), age, True)      # noqa: E731
+    ctx.platform.asset_health = late
+    util.set_clock(AT + timedelta(hours=looked_at))
+    try:
+        found = ran(Lineage(), ctx)
+    finally:
+        util.set_clock(None)
+    assert [(s["check"], s["at_turn"], s["material"]) for s in values(found, "source_unhealthy")] == ([("freshness", False, "unknown")] if sick else [])
+    assert bool(values(found, "source_healthy")) is not sick and all(f.confidence < 0.7 for f in found if f.claim == "source_unhealthy")
 
 
 CHAIN = [Edge(FEED, T, ["net", "gross", "sold_on", "status"]), Edge(LANDING, FEED, None), Edge(MEMO, T, ["remark"])]

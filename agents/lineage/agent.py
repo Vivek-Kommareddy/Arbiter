@@ -3,6 +3,10 @@
 It looks at the tables the figure was read from, and up to three levels at what feeds the columns that figure uses, all as
 they were at the time of the answer. A table that was cited and fed nothing is not a source, however old it is.
 
+A table can be called late minutes after the answer although it was called on time at the answer, with no load in between. Then
+it had not been loaded in time for the answer either, and nobody had noticed yet. So a second look is taken shortly after the
+answer. What only that look shows is posted with `at_turn: false`, and a person decides unless the figure shows more.
+
 Three things can make a table suspect: it was not loaded in time, it failed a quality check, or it changed just before the
 answer. Each is only a suspicion. A nightly reload, an OPTIMIZE and a new column all change a table and leave the figure
 alone. So before a table is blamed the figure itself is asked for again, on the certified source only:
@@ -31,6 +35,7 @@ from core.platform import Interval
 
 BUDGET, MOST = 0.3, 12                 # what the second look may cost on one case, and how many tables are looked at
 IN_PARTS = 0.9                         # the same, where one figure takes several queries (a rate, a condition turned round) or two periods are looked at
+SOON = 2.0                             # hours after the answer: a table that is late by then, and was not loaded since, was due at the answer
 UNTESTED = 0.6                         # a suspicion nobody could test: below the review threshold
 WEIGHT = {"yes": 2, "unknown": 1, "no": 0}
 
@@ -45,6 +50,7 @@ class Suspect:
     operation: str | None = None
     since: datetime | None = None      # the first change of its rows that may have done it
     material: str = "unknown"
+    at_turn: bool = True               # found as the table stood at the answer, and not by a look taken soon after it
 
 
 class Lineage(Agent):
@@ -70,7 +76,7 @@ class Lineage(Agent):
                         dark.append(asset)
                     continue
                 deepest = max(deepest, depth)
-                s = look.suspect(asset, h, depth, table)
+                s = look.suspect(asset, h, depth, table) or look.soon_late(asset, depth, table)
                 if s is None:
                     healthy.append(asset)
                 else:
@@ -78,7 +84,7 @@ class Lineage(Agent):
         guilty = [s for s in suspects if s.material != "no"]
         named = self._origins(guilty)
         for s in named:
-            value = {"asset": s.asset, "check": s.check, "age_hours": s.hours, "depth": s.depth, "cited": s.cited, "material": s.material, "at_turn": True}
+            value = {"asset": s.asset, "check": s.check, "age_hours": s.hours, "depth": s.depth, "cited": s.cited, "material": s.material, "at_turn": s.at_turn}
             sure = {"freshness": 0.9, "changed_just_before": 0.8}.get(s.check, 0.85) if s.material == "yes" else UNTESTED
             out.append(Finding(self.name, "source_unhealthy", {k: v for k, v in value.items() if v is not None}, ev, sure))
         for s in suspects:
@@ -171,6 +177,20 @@ class _Look:
         elif h.changed_hours_before is not None and 0 <= h.changed_hours_before <= self.near:
             found.append(self._changed(Suspect(asset, "changed_just_before", h.changed_hours_before, depth, table)))
         return max(found, key=lambda s: WEIGHT[s.material], default=None)
+
+    def soon_late(self, asset: str, depth: int, table: str) -> Suspect | None:
+        """A table that was on time at the answer and is late shortly after it, without a load in between. Days later it says nothing:
+        any table that stopped since would be late by then. A period that was over long before the answer misses nothing."""
+        if self.window is not None and self.window.end < self.at.date() - timedelta(days=1):
+            return None
+        then = min(util.now(), self.at + timedelta(hours=SOON))
+        gone = (then - self.at).total_seconds() / 3600
+        h = self.ctx.platform.asset_health(asset, util.iso(then)) if gone > 0 else None
+        if h is None or h.fresh is not False or h.age_hours is None or h.age_hours < gone:
+            return None
+        s = Suspect(asset, "freshness", round(h.age_hours - gone, 2), depth, table, at_turn=False)
+        s.material = self._missing(table, s.hours, self.window)
+        return s
 
     def events(self, asset: str) -> list:
         """(when, operation, rows) of everything that happened to a table up to the answer, oldest first. Empty: not known."""
