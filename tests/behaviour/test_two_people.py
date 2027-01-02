@@ -110,6 +110,18 @@ def test_a_mode_that_makes_no_sense(subject, change, error):
     assert b.store.count("change_requests") == 0
 
 
+@pytest.mark.parametrize("phi, cleared, status", [(True, True, "cleared"), (True, None, "blocked"), (True, False, "blocked"), (True, "yes", "blocked"), (None, None, "blocked"), (False, None, "cleared"), (False, False, "cleared"), (False, True, "cleared")])
+def test_who_handles_no_health_data_needs_no_clearance(phi, cleared, status):
+    b = Board()
+    sheet = {**({} if phi is None else {"handles_phi": phi}), "dependencies": {"d": {"cleared": cleared}}}
+
+    class Ours(type(b.cfg)):
+        def compliance(self):
+            return sheet
+    d, = gate.check(b.store, Ours(b.cfg.data))["dependencies"]
+    assert d["status"] == status and d["cleared"] is (cleared if cleared in (True, False) else None)
+
+
 def test_the_compliance_sheet():
     b = Board()
     sheet = gate.check(b.store, b.cfg)

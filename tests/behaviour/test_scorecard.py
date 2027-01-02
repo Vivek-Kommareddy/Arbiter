@@ -1,5 +1,6 @@
 """The scorecard of the rules, counted again by hand, and what it takes for a change to pass. What the rules say is set by each item."""
 import random
+from datetime import timedelta
 
 import pytest
 
@@ -183,6 +184,20 @@ def test_which_cases_are_frozen():
     assert evals.freeze(b.store, b.cfg) == {"added": 0, "relabelled": 1, "removed": 0, "size": 1} and b.store.select("eval_set")[0]["label"] == "data_wrong"
     b.store.update("verdicts", {"case_id": cases["good"]["case_id"]}, {"review_outcome": "overturned"})
     assert evals.freeze(b.store, b.cfg) == {"added": 0, "relabelled": 0, "removed": 1, "size": 0}
+
+
+def test_a_case_is_asked_again_without_the_ruling_it_led_to():
+    """Only a ruling that binds, that stood before the case was decided and was not made from it may help with the case later."""
+    b = Board()
+    c = ruled(b)
+    b.store.update("cases", {"case_id": c["case_id"]}, {"pattern_key": "k"})
+    decided = util.iso(util.parse_ts(b.store.select("verdicts", {"case_id": c["case_id"]}, order="created_at desc")[0]["created_at"]))
+    before, after = util.iso(util.parse_ts(decided) - timedelta(days=1)), util.iso(util.parse_ts(decided) + timedelta(days=1))
+    for name, binding, at, cases in (("earlier", True, before, ["x"]), ("no cases named", True, before, None), ("not binding", False, before, ["x"]), ("later", True, after, ["x"]), ("of that moment", True, decided, ["x"]), ("its own", True, before, ["x", c["case_id"]])):
+        b.add("precedents", precedent_id=name, pattern_key="k", scope="pattern", state="active", binding=binding, decided_at=at, cases=cases, decision="d")
+    b.add("findings", case_id=c["case_id"], agent="verifier", claim="answer_incorrect", value={"x": 1}, confidence=0.9)
+    evals.freeze(b.store, b.cfg)
+    assert {p["precedent_id"] for p in b.store.select("eval_set")[0]["precedents"]} == {"earlier", "no cases named"}
 
 
 def test_an_order_that_does_not_matter():

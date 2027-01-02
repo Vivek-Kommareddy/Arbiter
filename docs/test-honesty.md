@@ -2,7 +2,7 @@
 
 Measured on 1 and 2 January 2027, on invented data and the simulator. Nothing here has run on a real workspace.
 
-`python -m jobs.mutate --random 240 --seed 14407 --each 60` breaks the product in one place at a time and runs the tests
+`python -m jobs.mutate --random 240 --seed 880217 --each 60` breaks the product in one place at a time and runs the tests
 that reach that place. A place is drawn by chance from 19,424 in all product Python: a comparison turned round, an
 `and` made an `or`, a condition that never holds, a number that is one more, a step left out. Each break meets the tests
 that run its line, the quickest and the most pointed first, for at most 60 seconds of processor time, and then the kept
@@ -24,9 +24,11 @@ is green without any break.
 | Seed 9011 | fourth round | 98 of 130 | 75% (67% to 82%) |
 | **Seed 14407** | `tests/behaviour` added | **208 of 240** | **87% (82% to 91%)** |
 | Seed 620931, drawn by an independent reviewer | the same tests, a little later | 141 of 160 | 88% (82% to 93%) |
+| **Seed 880217** | with what the reviewer asked for, and the tool put right | **209 of 240** | **87% (82% to 91%)** |
 
 **The bar is 95%. It is not met.** Every seed was new when it was used. The tests written for the survivors of a sample
-came after it was counted, and do not change its figure.
+came after it was counted, and do not change its figure. The last three together: 558 of
+640, 87% (84% to 90%). In the modules where a silent break hurts most it is 316 of 349, 91% (87% to 93%), when seed 14408 below is counted as well.
 
 | The new samples | Noticed | Share | Without the breaks that change nothing |
 | --- | --- | --- | --- |
@@ -43,7 +45,7 @@ The seeds were new, but not every place was: whoever wrote the tests had already
 places and 51 of the 130 had been tried that way. Of the places never tried 169 of 196 (86%) and 69 of 79 (87%) were noticed. The overlap makes
 little difference to the whole product, and flatters the critical modules by about two points.
 
-| Of the 240 places | Noticed |
+| Of the 240 places of seed 14407 | Noticed |
 | --- | --- |
 | Conditions and steps left out | 102 of 109 = 94% |
 | Comparisons (often `<` against `<=`) | 53 of 62 = 85% |
@@ -177,3 +179,19 @@ an `if`, a function that returns nothing): 122 were noticed, 94%. He also took o
 | `core/sqlshape.py:799`, `1222`, `agents/reconciler/agent.py:46`, `agents/diagnoser/agent.py:214`, `core/benchmark.py:44`, `core/review.py:72` | | **not looked into: open** |
 | `app/backend/views.py:185`, `core/store.py:100`, `jobs/run.py:72`, `app/backend/main.py:91` | a page of 501, one marker more in a statement, a fifth digit, one case more in the demo | **open**, a matter of taste |
 | `core/effect.py:86`, `117`, `core/queue.py:357`, `core/stats.py:200`, `203`, `core/sqlshape.py:901`, `app/backend/enterprise.py:365`, `434`, `core/erasure.py:80`, `core/periods.py:438` | | changes nothing, as far as the code can be read |
+
+## What seed 880217 left
+
+By kind: conditions and steps left out 107 of 112 (96%), comparisons 53 of 59 (90%), numbers 49 of 69 (71%). `tests/behaviour` noticed 150 of the 209, the
+kept record alone 15. In the modules where a silent break hurts most 76 of 84 (90%) were noticed. Nobody has judged for all of the 31 survivors whether
+they change anything, so there is no second rate for this sample.
+
+| Place | What about it |
+| --- | --- |
+| `core/gate.py:24` | who handles no health data needs a clearance all the same: gap, closed |
+| `core/evals.py:71` | a labelled case is asked again with the ruling it led to itself: gap, closed |
+| `core/reconcile.py:205` | changes next to nothing: what only a person can settle fails one line later, with another error in the log |
+| `core/learning.py:417` | **open**, as in seed 14407 |
+| `app/backend/auth.py:31`, `app/backend/guard.py:32`, `core/obs.py:121`, `128`, `core/periods.py:402`, `411`, `core/privacy.py:318`, `core/replay.py:24`, `core/databricks_platform.py:164`, `core/stats.py:132`, `core/sqldiff.py:160`, `core/answer.py:267`, `429`, `intake/pipeline.py:183`, `agents/diagnoser/agent.py:93`, `agents/repairer/agent.py:79`, `agents/friday/worth.py:44`, `agents/sceptic/agent.py:138`, `agents/steward/agent.py:353` | **open**, a number each. Some are a matter of taste (a pause, a page, a length); nobody has looked at every one |
+| `core/stats.py:230`, `core/fixes.py:168`, `core/effect.py:109`, `core/sqlshape.py:997`, `1287`, `agents/repairer/agent.py:89` | **open**, a limit or a tie each |
+| `agents/diagnoser/agent.py:285`, `core/sqlshape.py:1434` | **open**, a condition each |
