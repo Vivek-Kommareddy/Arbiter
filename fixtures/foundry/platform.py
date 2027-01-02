@@ -351,17 +351,23 @@ class ScenarioPlatform(Platform):
         """Run a query Arbiter built itself. It may read certified tables only, and names must be ones this company has."""
         cost, back = self.cfg.get("budget.cost_per_verification", 0.1), {v: k for k, v in self.c.col.items()}
         column = "row_id" if (spec.measure, spec.aggregate) == ("*", "count") else back.get(spec.measure)
-        if spec.source != self.c.table["certified"] or column is None or not spec.window:
+        known = spec.aggregate in ("sum", "avg", "count", "count_distinct") or spec.aggregate in ("min", "max") and column in ("amount", "gross", "units")
+        if spec.source != self.c.table["certified"] or column is None or not spec.window or not known:
             return Verified(None, "sim", "no_route", cost)
         segment, status = [], False
         values = {v: ("region", k) for k, v in self.c.regions.items()} | {v: ("tier", k) for k, v in self.c.tiers.items()}
-        for name, v in (spec.filters or {}).items():
-            col = back.get(name)
-            if col == "status" and v in self.c.status.values():
-                status = v == self.c.status["complete"]
-                segment += [] if status else [("status", "=", next(k for k, w in self.c.status.items() if w == v))]
-            elif v in values and col == values[v][0]:
-                segment.append((col, "=", values[v][1]))
+        states = {w: k for k, w in self.c.status.items()}
+        for name, v in (spec.filters or {}).items():          # one value, a list of them, or None for an empty field: what the real query takes
+            col, many = back.get(name), list(v) if isinstance(v, (list, tuple)) else [v]
+            codes = states if col == "status" else {w: k for w, (c, k) in values.items() if c == col}
+            if col in ("status", "region", "tier") and v is None:
+                segment.append((col, "=", None))
+            elif many and all(isinstance(x, str) and x in codes for x in many):
+                keys = tuple(dict.fromkeys(codes[x] for x in many))
+                if col == "status" and keys == ("complete",):
+                    status = True
+                else:
+                    segment.append((col, "=", keys[0] if len(keys) == 1 else keys))
             else:
                 return Verified(None, "sim", "no_route", cost)
         column = "complete" if column == "status" else column
